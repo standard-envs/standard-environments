@@ -53,6 +53,7 @@ async function forwardIdentifiedRequest(
     if (value) headers.set(name, value);
   }
   // The page that asked, from the browser's own Referer; the API logs it and decides nothing by it.
+  // Review finding shown invalid: like `page_view`'s path it is client-asserted and only counted in logs, never trusted.
   const asking = pageLabel(request.headers.get("referer"));
   if (asking) {
     headers.set("x-ge-page", asking.page);

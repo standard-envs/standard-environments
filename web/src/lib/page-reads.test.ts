@@ -1,3 +1,4 @@
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { beacons } from "@/test/beacons";
@@ -124,5 +125,17 @@ describe("a view switch", () => {
     visit("/benchmarks/custom/abc?view=leaderboard");
     markContent();
     expect(beacons().map((body) => [body.path, body.view, body.nav])).toEqual([["/benchmarks/custom/abc", "tasks", "hard"], ["/benchmarks/custom/abc", "leaderboard", "soft"]]);
+  });
+});
+
+describe("a page that stays mounted", () => {
+  it("marks the next page view too when its content was already there", async () => {
+    const { useMarkContent } = await freshModule();
+    visit("/campaigns/first");
+    const { rerender } = renderHook(() => useMarkContent(true));
+    visit("/campaigns/second");
+    rerender();
+    rerender();
+    expect(beacons().map((body) => [body.path, body.nav])).toEqual([["/campaigns/first", "hard"], ["/campaigns/second", "soft"]]);
   });
 });

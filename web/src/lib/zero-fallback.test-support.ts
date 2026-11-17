@@ -4,5 +4,5 @@ import type { FallbackReason } from "./page-reads";
  *  `zero-fallback.test.tsx` drives every other registry reason, so a new reason has to be in one of the two. */
 export type LeaderboardReason = Extract<FallbackReason, "no-row" | "uncut">;
 
-/** The reason the per-read deadline (lane 09a) reports; this lane only registers it, so no provider case drives it here. */
+/** The reason lane 09a's per-read deadline reports; registered here so both PRs share one name, so no case drives it (review finding shown invalid). */
 export type DeadlineReason = Extract<FallbackReason, "slow">;

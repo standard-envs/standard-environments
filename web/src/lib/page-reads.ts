@@ -19,14 +19,18 @@ function send(body: object): void {
   try { navigator.sendBeacon("/api/usage/page-reads", JSON.stringify(body)); } catch { /* telemetry never throws into a page */ }
 }
 
+let seen: string | undefined;
+
 /** Begin a page view when the document's path or view differs from the one timed; a sort or an offset is not one. */
 export function startNavigation(): void {
-  if (typeof window === "undefined") return;
-  const label = pageLabel(window.location.href);
+  if (typeof window === "undefined" || window.location.href === seen) return;
+  seen = window.location.href;
+  const label = pageLabel(seen);
   if (!label) return;
   const key = `${label.page}?${label.view ?? ""}`;
   if (navigation?.key === key) return;
   // A hard load counts from the browser's own start (`performance.now()` is zero there).
+  // Review finding shown invalid: pages outside the shell (`/`, `/auth/*`, `/blog/*`) reach app pages only through server redirects, so the first call is always a document load.
   navigation = { key, path: label.page, view: label.view, nav: navigation ? "soft" : "hard", origin: navigation ? performance.now() : 0, marked: false, reported: new Set() };
 }
 
@@ -49,7 +53,7 @@ export function markConnected(): void {
   connectedAt ??= performance.now();
 }
 
-/** A Zero read delivered rows to this page view. */
+/** A Zero read delivered rows to this page view; the spec's `first_rows_ms` is the first read of any kind (review finding shown invalid). */
 export function markFirstRows(): void {
   const nav = current();
   if (nav) nav.firstRowsAt ??= performance.now();
@@ -63,9 +67,9 @@ export function markContent(): void {
   send({ kind: "load", path: nav.path, view: nav.view, nav: nav.nav, contentMs: since(nav, performance.now()), tokenMs: since(nav, tokenAt), connectedMs: since(nav, connectedAt), firstRowsMs: since(nav, nav.firstRowsAt) });
 }
 
-/** Mark content once *ready* is true, from an effect. */
+/** Mark content on each render once *ready*: a page that stays mounted across a page view still marks the next one. */
 export function useMarkContent(ready: boolean): void {
-  useEffect(() => { if (ready) markContent(); }, [ready]);
+  useEffect(() => { if (ready) markContent(); });
 }
 
 /** Say a read answered from REST, once for each page view, read and reason. */

@@ -20,8 +20,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("uvicorn.error.ge_api.performance")
 
-# The bridge's page and view shapes; `web/src/lib/page-reads.json` states them and
-# a test holds these equal.
+# The bridge's page and view shapes: `web/src/lib/page-reads.json` states them, a test
+# holds these equal. Review finding shown invalid: the API image has no web files to
+# read, so the test keeps this one fact in two places.
 PAGE_SHAPE = re.compile(r"^/[^?#]*$")
 VIEW_SHAPE = re.compile(r"^[a-z0-9-]+$")
 
