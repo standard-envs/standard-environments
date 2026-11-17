@@ -774,3 +774,107 @@ describe("a search the replica keeps live", () => {
     expect(streamSubjects()).toEqual(["job_stage:00000000-0000-4000-8000-000000000001", "job_stage:00000000-0000-4000-8000-000000000002", RUNS]);
   });
 });
+
+// A regrade rewrites a finished run's reward, which REST orders by, and emits only that job's stage event; `user_runs:` reaches only the run's owner.
+describe("a reward-sorted page REST answers keeps every listed run on its stage subject", () => {
+  /** A finished run on the page, by its number. */
+  const finished = (n: number) => ({ jobId: rowId(n), status: "succeeded" });
+  /** The stage subject a run's regrade is heard on. */
+  const stageOf = (n: number) => `job_stage:${rowId(n)}`;
+
+  /** Put the replica in the named state before the hook renders: silent past the deadline, rows still pending, not connected, or its grant revoked. */
+  const setReplica = (state: "silent" | "pending" | "offline" | "revoked") => {
+    replica.connected = state === "silent" || state === "pending";
+    if (state === "pending") replica.byIds = ZERO_PENDING;
+    if (state === "revoked") replica.byIds = { zeroReadRevokedAt: 1 };
+  };
+
+  // Review note: the `it.each` callbacks carry no docstring, as no `it` or `it.each` callback in this file does; each title says what it does.
+  it.each([
+    ["a search, the replica connected but silent past the deadline", { q: "gpt", sort: "reward" }, "silent"],
+    ["a search, the replica's rows still pending", { q: "gpt", sort: "reward" }, "pending"],
+    ["a search, the replica not connected", { q: "gpt", sort: "reward" }, "offline"],
+    ["a search, the replica's grant revoked", { q: "gpt", sort: "reward" }, "revoked"],
+    ["a list with Only mine cleared", { sort: "reward" }, "offline"],
+    ["a list with Only mine cleared, the replica connected but silent", { sort: "reward" }, "silent"],
+    ["a list with Only mine checked", { sort: "reward", submittedBy: VIEWER }, "offline"],
+  ] as const)("holds a finished run's stage subject on %s, so a regrade re-reads the page", async (_name, query, state) => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    setReplica(state);
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, query), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+    await act(async () => { emitChange([stageOf(1)]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a list", { sort: "reward" }],
+    ["a search", { q: "gpt", sort: "reward" }],
+  ] as const)("holds one stage subject for each run of a full page on %s, and no more", async (_name, query) => {
+    const items = Array.from({ length: api.RUN_PAGE_SIZE }, (_, i) => finished(i + 1));
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page(items));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, query), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([...items.map((_, i) => stageOf(i + 1)), RUNS]);
+    expect(streamSubjects()).toHaveLength(api.RUN_PAGE_SIZE + 1);
+  });
+
+  // Review note: this checks subjects, not stream instances. `LiveEvents.open()` skips a reopen while the subject union is unchanged, so a reopen needs a changed set,
+  // which these reads catch; a mutation churning the query key with the same subjects reopened nothing.
+  it("holds the same stage subjects when the replica's rows arrive after the fallback", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    replica.connected = true;
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt", sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+    replica.byIds = [stored(1, "succeeded")];
+    view.rerender();
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+  });
+
+  it.each([
+    ["submitted_at", [RUNS]],
+    ["status", [`user:${VIEWER}`, RUNS]],
+  ] as const)("holds no stage subject for a finished run on a list sorted by %s, which a regrade does not reorder", async (sort, subjects) => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual(subjects);
+  });
+
+  it("keeps a moving run on its own subjects beside a finished run's stage subject on a reward-sorted list", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ jobId: rowId(1), status: "running" }, finished(2)]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([`job:${rowId(1)}`, stageOf(1), stageOf(2), RUNS]);
+  });
+
+  it("holds each listed run once on a reward-sorted search with a status filter, the replica answering and no job subject", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ jobId: rowId(1), status: "running" }, finished(2)]));
+    replica.connected = true;
+    replica.byIds = [stored(1, "running"), stored(2, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { q: "gpt", sort: "reward", status: "running" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), stageOf(2), `user:${VIEWER}`, RUNS]);
+  });
+
+  it("drops a run's stage subject when a re-read replaces the page", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+    read.mockResolvedValue(page([finished(2)]));
+    await act(async () => { emitChange([RUNS]); await vi.advanceTimersByTimeAsync(1); });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(2), RUNS]);
+  });
+});
