@@ -19,8 +19,9 @@ export type ZeroSlow = { readonly reason: typeof ZERO_SLOW; readonly waitedMs: n
 /** The fallback once a read waiting under *key* has waited the deadline; one timer, cleared when the wait ends. */
 export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined {
   const [slow, setSlow] = useState<{ key: string; fallback: ZeroSlow }>();
-  // Review findings (the cleanup's reset, a clock that ignores reconnects), shown invalid: without the reset a read that goes
-  // pending again under one key is slow at once (`zero-connection.test.tsx` fails), and the spec runs the clock from the first pending render.
+  // Review findings (the cleanup's reset, a clock that ignores reconnects, no docstring on the effect, timer and cleanup callbacks), shown invalid:
+  // without the reset a read that goes pending again under one key is slow at once (`zero-connection.test.tsx` fails), the spec runs the clock from
+  // the first pending render, and an inline callback is an argument read in place: `useZeroConnection`'s effect has no docstring, its named `apply` has one.
   useEffect(() => {
     if (!waiting) return undefined;
     const started = Date.now();

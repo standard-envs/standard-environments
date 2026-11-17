@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS, useZeroPendingDeadline, useZeroSlow } from "./zero-connection";
 
+// Review finding (inline `it`, `beforeEach` and `renderHook` callbacks carry no docstring), shown invalid: each is an argument read in place,
+// as in `zero-leaderboard-page.test.tsx`; the named helper below has one (Code rule 1).
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 

@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T05:27:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note's Tests sentence on the deadline (line 259) against web/src/lib/zero-reads-deadline.test.tsx: its DEADLINE_CASES table has 19 rows, each registered by deadlineCase or deadlineCaseEach, and its last test fails for a row with none; the fake replica lives in zero-reads.test-support.ts. The rest of the note was read in earlier records and not read again."
+  details: "The deadline tests moved from zero-reads.test.tsx into zero-reads-deadline.test.tsx (the file crossed 1,000 lines), with the fake replica shared through zero-reads.test-support.ts; the note's Tests sentence now names them."
