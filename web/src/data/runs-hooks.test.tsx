@@ -785,6 +785,7 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
   // Review note: the table's setters and the callbacks carry no docstrings, as no `it` or `it.each` callback in this file does; each title says what it does.
   it.each([
     ["a search, the replica connected but silent past the deadline", { q: "gpt", sort: "reward" }, () => { replica.connected = true; }],
+    ["a search, the replica's rows still pending", { q: "gpt", sort: "reward" }, () => { replica.connected = true; replica.byIds = ZERO_PENDING; }],
     ["a search, the replica not connected", { q: "gpt", sort: "reward" }, () => {}],
     ["a search, the replica's grant revoked", { q: "gpt", sort: "reward" }, () => { replica.byIds = { zeroReadRevokedAt: 1 }; }],
     ["a list with Only mine cleared", { sort: "reward" }, () => {}],
@@ -815,7 +816,7 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
   });
 
   // Review note: this checks subjects, not stream instances. `LiveEvents.open()` skips a reopen while the subject union is unchanged, so a reopen needs a changed set,
-  // which these reads catch; a mutation churning the query key with the same subjects reopened nothing (2026-11-17).
+  // which these reads catch; a mutation churning the query key with the same subjects reopened nothing.
   it("holds the same stage subjects when the replica's rows arrive after the fallback", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
     replica.connected = true;
