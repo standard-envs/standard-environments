@@ -96,3 +96,38 @@
   status: unknown
   method: "Dependency-only: Named because docs_seed/tasks.json changed. Searched the body for tasks.json, fork and refusal; it describes guide authoring and gateway refusals, not the Update guide text this round edits. Nothing else read."
   details: "No note text changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:45:25Z"
+  kind: reread
+  status: pass
+  method: "Read the Update mode-rule passage against fork_updates._prepare (a path in keep_fork, or under a kept clash, keeps the fork's entry and mode and counts as owned; unkept paths take the target's entry), the re-point passage against _refuse_published and task_access.published_benchmark (visibility public, live or archived, admin carve-out, no lock), and the draft-source FK passage against the migration's upgrade (drop only when present, add only when missing, VALIDATE autocommitted)."
+  details: "Round 4: an explicit keep wins over the target's mode, the re-point refusal covers archived published benchmarks, and the FK upgrade resumes after a failed validation."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:45:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched the body for keep_fork, keep my copy, kept, is_published, published_benchmark, public_benchmark and _refuse_published; the only hits use kept in an unrelated sense or name public_benchmarks.MEASURED for listings. Nothing else read."
+  details: "No note text changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:45:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched the body for keep_fork, keep my copy, kept, is_published, published_benchmark, public_benchmark and _refuse_published; the only hits are kept build members and kept trial files, unrelated to fork updates. Nothing else read."
+  details: "No note text changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:45:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/tasks.json changed. Searched the body for tasks.json, keep my copy and fork; no hits. This round edits two Update guide sentences only. Nothing else read."
+  details: "No note text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:45:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_migrations.py changed. Searched the body for test_migrations, draft_source, source_draft_revision, resume, VALIDATE and NOT VALID; the hits list test_migrations.py among its governed files and use validate in an unrelated sense. The diff adds one resume test for the draft-source FK upgrade, which Skill2Env does not use. Nothing else read."
+  details: "No note text changes."

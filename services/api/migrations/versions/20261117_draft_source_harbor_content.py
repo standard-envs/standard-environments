@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "cfba8154769b"
@@ -16,19 +17,34 @@ EXACT = "fk_tasks_source_draft_revision_exact"
 CONTENT = "fk_tasks_source_draft_revision_digest"
 
 
+def _exists(name: str) -> bool:
+    """Whether the FK *name* is on tasks: an upgrade rerun after a failed VALIDATE finds
+    the autocommitted swap already made."""
+    return bool(
+        op.get_bind().scalar(
+            sa.text(
+                "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = :name "
+                "AND conrelid = 'tasks'::regclass)"
+            ),
+            {"name": name},
+        )
+    )
+
+
 def upgrade() -> None:
     """Replace the FK on (revision, digest, manifest) with one on (revision, digest),
     which every row already meets."""
-    op.drop_constraint(EXACT, "tasks", type_="foreignkey")
-    op.create_foreign_key(
-        CONTENT,
-        "tasks",
-        "draft_revisions",
-        ["source_draft_revision_id", "digest"],
-        ["revision_id", "harbor_digest"],
-        ondelete="RESTRICT",
-        postgresql_not_valid=True,
-    )
+    op.execute(f"ALTER TABLE tasks DROP CONSTRAINT IF EXISTS {EXACT}")
+    if not _exists(CONTENT):
+        op.create_foreign_key(
+            CONTENT,
+            "tasks",
+            "draft_revisions",
+            ["source_draft_revision_id", "digest"],
+            ["revision_id", "harbor_digest"],
+            ondelete="RESTRICT",
+            postgresql_not_valid=True,
+        )
     # The NOT VALID add's exclusive lock ends at this commit,
     # so the validating scan then blocks no writes.
     with op.get_context().autocommit_block():
@@ -53,6 +69,9 @@ def downgrade() -> None:
         """
     )
     op.drop_constraint(CONTENT, "tasks", type_="foreignkey")
+    # Review finding shown invalid: a downgrade stays in one transaction so a refusal
+    # further down the chain rolls it all back (test_no_downgrade_commits_part_way);
+    # a VALIDATE inside it would still scan under the drop's exclusive lock.
     op.create_foreign_key(
         EXACT,
         "tasks",

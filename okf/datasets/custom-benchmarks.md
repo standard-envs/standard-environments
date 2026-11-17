@@ -798,7 +798,9 @@ from a draft names its revision in `source_draft_revision_id`, and
 (`harbor_digest`), not its stored manifest: a fork Update may re-point the version's stored
 bundle (`archive_digest`) to the origin's entries where only modes or files outside Harbor's
 digest differ (below). Before that, the link also covered the manifest, and Update refused such
-a version; the migration's downgrade refuses while any re-pointed one exists. The mint resolves the bundle's declared domain and category
+a version; the migration's downgrade refuses while any re-pointed one exists. Its upgrade drops
+the old link only when present and adds the new one only when missing, so a rerun after a failed
+validation resumes. The mint resolves the bundle's declared domain and category
 through the taxonomy registry, as ingest does, so the version stores labels. The mint then copies the controlled taxonomy of its base over them, or of the parent on a fork draft's first save, so a saved or approved edit keeps its row's labels even though its bytes changed. It inherits the base's image bindings for the references
 it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
@@ -1132,8 +1134,9 @@ Then it locks the draft and writes the fork line's next version directly, with n
 row with a lineage digest take an identity that already has versions, which forking refuses.
 `_prepare` writes the target's entry, mode included, at every path whose chosen entry has the
 target's bytes there (all but the mode equal; task.toml compared under the fork's name, as `_merge`
-compares it), so a `fork` path or kept conflict that differs from
-the target only in its mode takes the target's mode. The preview's sources and conflicts and the
+compares it), so a `fork` path that differs from
+the target only in its mode takes the target's mode. A path the owner kept (in `keep_fork`, or under a
+kept file/folder clash) keeps the fork's entry, mode included, and so counts as the owner's edit. The preview's sources and conflicts and the
 shared unedited check do not change. State is `draft` when the new version holds any file the owner
 edited (a `fork` path or a kept conflict) that is not the target's entry; otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
 target unless the trigger copied a Skill2Env origin). Image bindings come from the target where it
@@ -1154,8 +1157,8 @@ from a draft included, as its link to that revision covers only the Harbor diges
 saves, above): its `archive_digest`
 moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
-through `_follow_draft` as after a save. While a live published benchmark (`public_benchmark()`)
-holds that version, `_refuse_published` refuses this with 409 unless the caller is an admin, the
+through `_follow_draft` as after a save. While a published benchmark, archived or not
+(`published_benchmark()`, the SQL form of `is_published`, which its lock follows) holds that version, `_refuse_published` refuses this with 409 unless the caller is an admin, the
 rule `repoint_members` applies to a save: the published benchmark keeps the version it was
 published with. The reason names the benchmark when the caller can read it (`benchmark_access`),
 else "a published benchmark pins this version"; the lookup takes no lock. Runs already launched keep the manifest their run group

@@ -44,6 +44,7 @@ from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
 from ge_api.services.task_access import (
     benchmark_grant,
     public_benchmark,
+    published_benchmark,
     runnable_to,
     visible_to,
 )
@@ -595,18 +596,15 @@ async def _prepare(
     chosen: dict[str, LayerEntry] = {}
     owned = rename = False
     for path, merge in plan.paths.items():
-        mine = (
-            merge.under in keep
-            if merge.under is not None
-            else merge.source in (None, "fork") or path in keep
-        )
+        kept = (path if merge.under is None else merge.under) in keep
+        mine = kept or (merge.under is None and merge.source in (None, "fork"))
         rename = rename or (path == TASK_TOML and not mine)
         entry, origin = merge.fork if mine else merge.origin, merge.origin
         if path == TASK_TOML and origin is not None:
             origin = _holding(origin, plan.origin_toml)
-        # Where the chosen entry has the newer origin version's bytes (task.toml under
-        # the fork's name, as _merge compares it), write that version's entry and mode.
-        if entry and origin and replace(entry, mode=origin.mode) == origin:
+        # Unless the owner kept their copy, where the chosen entry has the newer origin
+        # version's bytes (task.toml as _merge compares it), write its entry and mode.
+        if not kept and entry and origin and replace(entry, mode=origin.mode) == origin:
             entry = origin
         # Only a file counts as the owner's edit: the task digest hashes files alone
         # (collect_hashed_files), so a directory with no file under it changes no task.
@@ -707,8 +705,8 @@ async def _differs_from_fork(
 async def _refuse_published(
     session: AsyncSession, principal: Principal, fork: Task
 ) -> None:
-    """Refuse writing files onto a version a published benchmark holds, which
-    repoint_members leaves there, unless an admin updates; it names a readable one."""
+    """Refuse writing files onto a version a published benchmark holds, archived or not,
+    unless an admin updates; the reason names it only to a caller who can read it."""
     if principal.is_admin:
         return
     readable = benchmark_access(principal)
@@ -719,7 +717,7 @@ async def _refuse_published(
                 CustomBenchmarkTask,
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
-            .where(CustomBenchmarkTask.task_id == fork.task_id, public_benchmark())
+            .where(CustomBenchmarkTask.task_id == fork.task_id, published_benchmark())
             .order_by(readable.desc(), CustomBenchmark.benchmark_id)
             .limit(1)
         )

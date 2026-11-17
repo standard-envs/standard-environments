@@ -5400,6 +5400,48 @@ def test_draft_source_downgrade_refuses_once_a_saved_version_was_repointed(
         command.upgrade(config, "head")
 
 
+def test_draft_source_fk_swap_resumes_after_a_failed_validate(
+    downgrade_refusal_database: str,
+) -> None:
+    """The upgrade commits its FK swap before VALIDATE, so a rerun after a failed scan
+    finds the swap made, skips it and validates."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    exact = "fk_tasks_source_draft_revision_exact"
+    content = "fk_tasks_source_draft_revision_digest"
+    try:
+        command.downgrade(config, "c8e4a1d7b2f6")
+        # What the autocommitted swap leaves when its VALIDATE then fails.
+        with engine.begin() as connection:
+            connection.execute(sa.text(f"ALTER TABLE tasks DROP CONSTRAINT {exact}"))
+            connection.execute(
+                sa.text(
+                    f"ALTER TABLE tasks ADD CONSTRAINT {content} FOREIGN KEY "
+                    "(source_draft_revision_id, digest) REFERENCES draft_revisions "
+                    "(revision_id, harbor_digest) ON DELETE RESTRICT NOT VALID"
+                )
+            )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            found = {
+                row.conname: row.convalidated
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT conname, convalidated FROM pg_constraint "
+                        "WHERE conrelid = 'tasks'::regclass AND conname = ANY(:names)"
+                    ),
+                    {"names": [exact, content]},
+                )
+            }
+        assert found == {content: True}
+    finally:
+        command.upgrade(config, "head")
+
+
 def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
     downgrade_refusal_database: str,
 ) -> None:

@@ -406,11 +406,11 @@ async def _current(session, client, task_id: str, versions: int = 2) -> Task:
     return task
 
 
-async def test_a_kept_copy_differing_from_the_origin_only_in_mode_takes_its_mode(
+async def test_a_kept_copy_differing_from_the_origin_only_in_mode_keeps_its_mode(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
     """A saved edit with the origin's later bytes but not its executable bit: keeping
-    that copy still writes the origin's mode, onto the same version."""
+    that copy keeps its own mode, and the same version now follows the origin."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, _ = await _fork_into_benchmark(client, origin)
     edited_id = await _save(
@@ -431,7 +431,7 @@ async def test_a_kept_copy_differing_from_the_origin_only_in_mode_takes_its_mode
     assert kept.status_code == 200, kept.text
     assert kept.json()["task_id"] == edited_id
     edited = await _current(session, client, edited_id)
-    assert (await _modes(bundle_storage, edited))[TEST_SH] == 0o755
+    assert (await _modes(bundle_storage, edited))[TEST_SH] == 0o644
 
 
 async def test_an_origin_only_mode_change_reaches_the_forks_own_version(
@@ -494,12 +494,14 @@ async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_ver
     assert notes == {NOTES: b"Revised notes.\n"}
 
 
-@pytest.mark.parametrize("owner", [FORKER, ADMIN])
+@pytest.mark.parametrize(
+    ("owner", "archived"), [(FORKER, False), (FORKER, True), (ADMIN, False)]
+)
 async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin(
-    session, client, users, bundle_storage, tmp_path: Path, owner: str
+    session, client, users, bundle_storage, tmp_path: Path, owner: str, archived: bool
 ) -> None:
-    """A published benchmark keeps the version it was published with, as a save's
-    repoint_members does, so only an admin owner's update writes the origin's mode."""
+    """A published benchmark, archived or not, keeps the version it was published with,
+    so only an admin owner's update writes the origin's mode onto that version."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, benchmark_id = await _fork_into_benchmark(client, origin, user=owner)
     draft = await _edit(client, fork_id, "instruction.md", "Shared wording.\n", owner)
@@ -508,6 +510,7 @@ async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an
     benchmark = await session.get(CustomBenchmark, UUID(benchmark_id))
     assert benchmark is not None
     benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
+    benchmark.archived_at = datetime.now(UTC) if archived else None
     await session.commit()
     await _origin(
         session,
@@ -635,6 +638,30 @@ async def test_a_new_version_takes_the_origins_mode_where_it_has_the_origins_byt
     modes = await _modes(bundle_storage, new)
     assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o755, 0o755)
     assert applied.json()["state"] == "accepted"
+
+
+async def test_a_kept_mode_only_conflict_keeps_the_forks_mode_and_makes_a_draft(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Keeping test.sh, which differs from the origin's only in mode, keeps 0644 and is
+    the owner's edit, so the version is a draft; the unkept solve.sh takes 0755."""
+    pushed = await _pushed_at_0644(session, client, bundle_storage, tmp_path)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH, DOCKERFILE: FIXED_DOCKERFILE},
+        executable=SCRIPTS,
+    )
+
+    applied = await _update(client, str(pushed.task_id), keep_fork=[TEST_SH])
+
+    assert applied.status_code == 201, applied.text
+    new = await session.get(Task, UUID(applied.json()["task_id"]))
+    assert new is not None and new.version == 3
+    modes = await _modes(bundle_storage, new)
+    assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o644, 0o755)
+    assert applied.json()["state"] == "draft"
 
 
 async def test_a_renamed_task_toml_differing_only_in_mode_takes_the_origins_mode(
