@@ -34,7 +34,6 @@ from ge_api.testing import (
     build_setup,
     drain_score_queue,
     setup_page,
-    statement_log,
     stored_setup,
     worker_sessions,
 )
@@ -89,26 +88,40 @@ def test_model_group_collection_takes_empty_and_long_lists(count):
     assert len(body.groups) == count
 
 
-async def test_a_save_takes_the_setups_lock_before_its_row(client, session, users):
-    """A save of a stored setup asks for the setup's lock, then its row: waiting for a
-    build while it held the row would queue every scoring commit behind the save."""
+@contextmanager
+def _locks_taken(session) -> Iterator[list[str]]:
+    """Collect each advisory lock's key and where a setup row is locked, in order."""
+    engine = session.bind.engine.sync_engine
+    taken: list[str] = []
+
+    def record(_connection, _cursor, statement, parameters, _context, _many):
+        """Keep an advisory lock's key, or mark the setup row's FOR UPDATE."""
+        if "pg_advisory_xact_lock" in statement:
+            taken.append(str(parameters))
+        elif "leaderboard_model_settings" in statement and "FOR UPDATE" in statement:
+            taken.append("setup row")
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield taken
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
+async def test_a_save_takes_its_owners_lock_and_no_setup_lock(client, session, users):
+    """A save of a stored setup takes its owner's save lock, then its row, and never the
+    setup's lock, which only builds take."""
     benchmark, _versions, _runs = await seed_comparison_evidence(session)
     url = _url(benchmark)
     first = _body(await _settings(client, url), [_group()])
     saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=first)
     assert saved.status_code == 200, saved.text
     again = _body(await _settings(client, url), [_group(), _group("Model B")])
-    with statement_log(session) as statements:
+    with _locks_taken(session) as taken:
         saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=again)
     assert saved.status_code == 200, saved.text
-    [row] = [
-        index
-        for index, statement in enumerate(statements)
-        if "leaderboard_model_settings" in statement and "FOR UPDATE" in statement
-    ]
-    locks = [s for s in statements[:row] if "pg_advisory_xact_lock" in s]
-    # The owner's save lock, then the setup's own.
-    assert len(locks) == 2
+    [key] = taken[: taken.index("setup row")]
+    assert f"model-groups:{benchmark.benchmark_id}:" in key
 
 
 async def test_settings_are_separate_and_stale_saves_conflict(client, session, users):

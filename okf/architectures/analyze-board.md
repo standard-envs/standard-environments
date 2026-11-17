@@ -417,7 +417,11 @@ before pages or orders has neither until its next refresh, and the worker's star
 (`backfill_stored_pages`). `GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
 (`stored_leaderboard_page`, `custom-benchmarks.md`), `GET .../leaderboard/groups/summary`
 reads `group_summary`, and Zero publishes the row's page columns (`zero-display-sync.md`);
-all use the viewer check below. The document keeps no list of the group's other partitions: their runs
+all use the viewer check below. These reads, the settings and groups reads and the unsaved
+preview take no lock on the benchmark row (2026-11-16), so none waits behind a fork update or
+save holding it `FOR UPDATE`. A groups save still takes the row `FOR UPDATE`, so two saves take
+turns.
+The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
 The document's `usage` section is built from its own cells (`usage_totals`). `rounds` holds
@@ -1023,9 +1027,16 @@ whole build. `clear_mark` deletes first, and only a mark with no gathered change
 the two statements fails the delete's test and the update takes it. A model setup's pass
 stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_refresh.py`).
 Its builds take turns on the setup's advisory lock (`lock_setup`, `analyze-setup:<id>`) and
-never hold the setup's row. A save takes the same lock and then the row
-(`routers/leaderboard_model_groups.py`), in that order, so it waits for a build holding
-nothing a scoring commit needs. Every scoring commit marks
+never hold the setup's row. A save takes no setup lock (2026-11-16): it takes its owner's
+save lock and the row (`routers/leaderboard_model_groups.py`), writes the definition, marks
+the setup and returns, so it never waits out a build's `store_model_group_settings`. Its
+board marks can wait on a build only between that build's `clear_mark` and its commit, a few
+statements later. The save holds the setup row meanwhile, so a scoring commit that marks it
+waits that same window. A build reads the setup and its groups in one statement
+(`model_group_context`, `populate_existing`) and builds both its page and its board's
+failure windows (`store_model_setup`'s `windows`) from that read. It stamps that
+statement's `updated_at`, so a save during a build leaves the setup dirty for the next pass
+and never mixes into the board it stores (2026-11-16). Every scoring commit marks
 that row, and while a build held it `FOR UPDATE` those commits waited for the build to end
 (production, 2026-11-12, 5:15 to 6:15 PM ET: 363 marks at a mean of 1,154 ms, 419 s of lock
 wait). The build stores the page and board without writing the row; after it commits,

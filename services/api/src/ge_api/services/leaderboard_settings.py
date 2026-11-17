@@ -87,7 +87,7 @@ def settings_document(
     tasks: list[BenchmarkLeaderboardTask],
     groups: list[BenchmarkLeaderboardTaskSource],
 ) -> BenchmarkLeaderboardSettings:
-    """Project the saved selection using task choices already read under the lock."""
+    """Project the saved selection using task choices the caller already read."""
     source = (
         next(
             (

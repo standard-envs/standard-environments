@@ -1494,8 +1494,11 @@ sorts apart. Reasoning has no effort-level order in the data, so it sorts alphab
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
-A viewer the stored entries cannot answer queues for the live read with no benchmark lock held,
-so the same user's save, which holds the admission slot and waits on the row, can finish.
+No leaderboard read (settings, groups, groups summary, preview) locks the benchmark row
+(2026-11-16), so none waits behind a fork update or save holding it `FOR UPDATE`. A groups or
+settings save still takes the row `FOR UPDATE`, so two saves take turns. A viewer the stored entries
+cannot answer ends the read's transaction before queueing for the live read, so the wait holds
+no lock and the same user's save, which holds the admission slot, can finish.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 `GET` and `PUT .../leaderboard/groups/{group_id}/watch` read and turn on or off the analysis of a

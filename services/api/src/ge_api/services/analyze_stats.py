@@ -1517,10 +1517,11 @@ async def store_model_setup(
     viewer: Principal | None,
     page: BenchmarkLeaderboardPage | None,
     compared: Sequence[UUID] = (),
+    *,
+    windows: Mapping[UUID, tuple[int, int]],
 ) -> None:
-    """Store a model setup's page over its *compared* tasks and the board over its
-    groups, as *viewer* (the benchmark's owner, the creator, or None for a public setup)
-    sees them; no page drops the row, whose delete trigger drops its parts."""
+    """Store a setup's page (*compared* tasks) and board (group *windows*) for *viewer*
+    (owner, creator, None if public); no page drops the row and its parts by trigger."""
     kind = setup_kind(settings)
     table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
@@ -1563,7 +1564,7 @@ async def store_model_setup(
             "default": True,
             "kind": "model",
         },
-        await _group_windows(session, settings.id),
+        windows,
         kept.board_id if kept else None,
     )
     covered, named = _carried(trials, page.items)

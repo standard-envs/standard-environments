@@ -49,7 +49,6 @@ from ge_api.services.leaderboard_model_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
-from ge_api.services.model_setup_tables import lock_setup
 from ge_api.services.round_completion import (
     RoundCompletion,
     complete_gap,
@@ -138,10 +137,8 @@ async def _operation(
                     )
                 )
                 held = sa.select(LeaderboardModelSettings.id).where(owner.holds())
-                # The setup's lock before its row: a save waiting for a build while
-                # it held the row would queue every scoring commit behind it.
-                for settings_id in sorted(await session.scalars(held)):
-                    await lock_setup(session, settings_id)
+                # No setup lock: a build stamps only the definition it read. Marking may
+                # still wait out a build's clear_mark-to-commit, with this row held.
                 await session.execute(held.with_for_update())
             context = await model_group_context(session, owner)
             # Review 4432548044: private callers fix compatible operation flags.
