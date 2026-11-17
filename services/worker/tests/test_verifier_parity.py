@@ -661,6 +661,7 @@ def test_the_image_downloads_under_the_client_name_pinned_clis_sends(
     installer = _installer()
     sent: list[object] = []
 
+    # Code rule 2: every function gets a docstring, stubs included.
     def urlopen(request: object, timeout: float) -> io.BytesIO:
         """Record the request and serve a canned artifact."""
         sent.append(request)

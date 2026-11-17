@@ -384,6 +384,7 @@ def test_a_download_names_a_generic_client_not_pythons_default(
     artifact download sends one of its own."""
     sent: list[object] = []
 
+    # Code rule 2: every function gets a docstring, stubs included.
     def urlopen(request: object, timeout: float) -> io.BytesIO:
         """Record the request and serve a canned artifact."""
         sent.append(request)
