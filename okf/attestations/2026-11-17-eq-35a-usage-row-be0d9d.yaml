@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: named because live-events.md or temporal-orchestration.md changed. Searched each for housekeeping, reconcile row, compute usage, display preparation, cli listing, ask wake, wake_, _asks and Sweep(: no match in either. Neither was re-read."
   details: "No text in these notes describes the housekeeping rows, their kinds or the three consumers' wakes this PR changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
+  details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
+  details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
+  details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."

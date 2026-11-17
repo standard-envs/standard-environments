@@ -300,7 +300,8 @@ The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
 `compute_usage_number_asks`, `compute_usage_day_asks` and `compute_usage_month_asks`, which send
 `queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
 consumer waits on that notice alone, drains what waits at start and after a reconnect, and
-retries only a failed pass, on a backoff that doubles with no ceiling. No reconcile row wakes it
+retries only a failed pass, on a backoff that doubles with no ceiling; a pass that finds another
+worker holding its rewrite lock counts as failed. No reconcile row wakes it
 (the `compute-usage-asks` row went on 2026-11-17, PR 35a): the next ask's own insert sends the
 notice and ends a long wait, so after an outage the next try can be as far off as the outage was
 long. Nothing on the page subscribes to it.

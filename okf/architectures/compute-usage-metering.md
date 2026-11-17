@@ -273,7 +273,9 @@ the worker's control consumer (`services/compute_usage_stored.py`) rewrites the 
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
 asks it answered. The consumer drains what waits at start, retries a failed pass on a backoff
 that doubles with no ceiling, and no reconcile row wakes it (the `compute-usage-asks` row went
-with PR 35a, 2026-11-17): the next ask's insert ends a long wait. At worker start it asks for
+with PR 35a, 2026-11-17): the next ask's insert ends a long wait. A pass that finds another
+worker holding its rewrite lock counts as failed too, so a holder that exits before its commit
+leaves asks the skipping worker retries itself. At worker start it asks for
 every row missing or of an older
 `NUMBERS_VERSION` or `LINES_VERSION`; the months it asks for are the booked and usage months of
 every bill line, the booked month of every allocated amount and the start month of every

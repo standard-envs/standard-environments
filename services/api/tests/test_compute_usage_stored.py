@@ -16,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     ComputeBillLine,
@@ -917,6 +918,35 @@ async def test_a_failing_pass_keeps_its_asks_and_stores_every_other_month(
     assert await session.get(ComputeUsageAttemptNumbers, attempt.attempt_id) is None
 
 
+@pytest.mark.parametrize("held", ["numbers", "month"])
+async def test_a_pass_skipped_for_a_held_lock_is_left_for_the_retry(
+    session, engine, held
+) -> None:
+    """A pass that finds another worker holding its lock keeps its asks and reports a
+    retry: the holder can exit before its commit, and nothing then sends a notice."""
+    attempt = await _attempt(session)
+    await _estimate(session, attempt, 13)
+    key = stored._NUMBERS_LOCK if held == "numbers" else NOV
+    asked = {
+        "numbers": sa.select(sa.func.count()).select_from(ComputeUsageNumberAsk),
+        "month": sa.select(sa.func.count()).select_from(ComputeUsageMonthAsk),
+    }
+    async with AsyncSession(engine) as holder:
+        assert await stored._locked(holder, key)
+
+        assert await stored.drain_asks(worker_sessions(session)) is True
+
+        assert await session.scalar(asked[held])
+        await holder.rollback()
+
+    assert await stored.drain_asks(worker_sessions(session)) is False
+    assert not await session.scalar(asked["numbers"])
+    assert not await session.scalar(asked["month"])
+    row = await session.get(ComputeUsageAttemptNumbers, attempt.attempt_id)
+    assert row is not None and row.estimate_cents == 13
+    assert await session.get(ComputeUsageMonthLines, NOV) is not None
+
+
 @pytest.fixture
 def wakes(monkeypatch) -> WorkerWakes:
     """A listener that is up, with worker start's own ask stubbed out."""
@@ -948,6 +978,39 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(
     await asyncio.wait_for(stored.compute_usage_stored(object(), stop), 2)
 
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+
+
+async def test_a_holder_that_exits_leaves_asks_the_skipping_worker_retries_itself(
+    session, engine, monkeypatch, wakes
+) -> None:
+    """The lock holder exits before its commit and sends no notice: the worker that
+    skipped its rewrite waits a timed retry, not a notice, and its next pass clears."""
+    attempt = await _attempt(session)
+    await _estimate(session, attempt, 13)
+    stop = asyncio.Event()
+    waited: list[float | None] = []
+    async with AsyncSession(engine) as holder:
+        assert await stored._locked(holder, stored._NUMBERS_LOCK)
+
+        async def _wait(_changed, _stop, delay) -> None:  # noqa: ANN001
+            """Record the wait; the holder exits in the first, the second ends it."""
+            waited.append(delay)
+            if len(waited) == 1:
+                await holder.rollback()
+            else:
+                stop.set()
+
+        monkeypatch.setattr(stored, "wait_for_change", _wait)
+        await asyncio.wait_for(
+            stored.compute_usage_stored(worker_sessions(session), stop), 5
+        )
+
+    assert waited == [stored.FIRST_BACKOFF_SECONDS, None]
+    row = await session.get(ComputeUsageAttemptNumbers, attempt.attempt_id)
+    assert row is not None and row.estimate_cents == 13
+    assert not await session.scalar(
+        sa.select(sa.func.count()).select_from(ComputeUsageNumberAsk)
+    )
 
 
 async def test_the_consumer_passes_on_a_notice_and_retries_only_a_failure(

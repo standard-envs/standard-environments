@@ -153,8 +153,9 @@ async def store_numbers(session: AsyncSession) -> bool:
 async def store_month(session: AsyncSession, month: str) -> bool:
     """Rewrite *month*'s lines and clear its asks, in the caller's transaction; False
     when another worker holds the month."""
-    # Review note: a worker that loses this lock or the numbers lock drops nothing:
-    # every control worker hears every notice, so the holder passes again.
+    # Review note: a worker that loses this lock or the numbers lock drops nothing: the
+    # holder passes again, and `drain_asks` retries the loser, so a holder that exits
+    # before its commit strands no ask.
     if not await _locked(session, month):
         return False
     asks = list(
@@ -189,11 +190,11 @@ async def store_month(session: AsyncSession, month: str) -> bool:
 
 async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
     """Answer every ask once, the numbers in one commit and each month in its own; True
-    when a pass failed, leaving its asks for the retry."""
+    when a pass failed or met a held lock, leaving its asks for the retry."""
     failed = False
     try:
         async with factory() as session, session.begin():
-            await store_numbers(session)
+            failed = not await store_numbers(session)
     except Exception:  # noqa: BLE001 -- the months must not wait on the numbers
         logger.exception("compute usage numbers pass failed")
         failed = True
@@ -204,7 +205,7 @@ async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
     for month in asked:
         try:
             async with factory() as session, session.begin():
-                await store_month(session, month)
+                failed |= not await store_month(session, month)
         except Exception:  # noqa: BLE001 -- one month must not hold up the others
             logger.exception("compute usage month pass failed month=%s", month)
             failed = True
