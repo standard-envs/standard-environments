@@ -3,6 +3,7 @@ tests and the worker's placement replay (as `ge_worker/testing.py` is)."""
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import hashlib
 import json
@@ -126,6 +127,13 @@ class FakeBatch:
         self.fail_get_error: Exception | None = None
         self.list_jobs_error: Exception | None = None
         self.listed_filters: list[str] = []
+        #: Every job name `get_job` was asked for, in call order.
+        self.got: list[str] = []
+        #: Opt in: each `get_job` yields once to the event loop, like a network read.
+        self.yield_on_get = False
+        #: The most `get_job` calls in flight at once; above 1 means reads overlapped.
+        self.most_gets_in_flight = 0
+        self._gets_in_flight = 0
         self.cancel_error: Exception | None = None
         self.cancel_attempts = 0
         self.reservations = reservations
@@ -169,13 +177,23 @@ class FakeBatch:
         return view
 
     async def get_job(self, name: str) -> BatchJobView:
-        if self.fail_get_error is not None:
-            raise self.fail_get_error
-        if self.fail_get:
-            raise RuntimeError("api down")
-        if name not in self.jobs:
-            raise BatchJobMissing(name)
-        return self.jobs[name]
+        """Job *name* as this fake holds it. Each call counts as in flight until it
+        returns, so `most_gets_in_flight` records the most at once."""
+        self.got.append(name)
+        self._gets_in_flight += 1
+        self.most_gets_in_flight = max(self.most_gets_in_flight, self._gets_in_flight)
+        try:
+            if self.yield_on_get:
+                await asyncio.sleep(0)
+            if self.fail_get_error is not None:
+                raise self.fail_get_error
+            if self.fail_get:
+                raise RuntimeError("api down")
+            if name not in self.jobs:
+                raise BatchJobMissing(name)
+            return self.jobs[name]
+        finally:
+            self._gets_in_flight -= 1
 
     #: Real Batch cancels asynchronously; tests opt in to that shape.
     async_cancel: bool = False

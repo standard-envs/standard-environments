@@ -519,19 +519,23 @@ first the counts that scale the row, then each step's milliseconds. `timed_row` 
 keeps, and every other row's line is unchanged.
 
 - `sweep_batch_status`: `live` (this stack's running Batch rows looked at), `listed` (Batch
-  jobs the list returned), `due` (rows marked for a look), `held` (held rows retried, the
-  oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
-  `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (the GCP Batch list call),
-  `batch_marks_ms`, `held_ms` and `wake_ms`.
+  jobs read, one by name for each of those rows whose handle names a live job; a job Batch
+  no longer has is not counted), `due` (rows marked for a look), `held` (held rows retried,
+  the oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
+  `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (reading those jobs by name,
+  concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
+  `held_ms` and `wake_ms`.
 - `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
   `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
   task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
   aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
 - `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
   `reconcile` is handed; `known` is every row the lane ever ran, in every deployment), then
-  `live`, `listed` and `due` from `mark_batch_looks(settled=True)`, whose Batch list
-  includes finished jobs, then `publish_ms`, `lane_rows_ms`, `lane_reconcile_ms`,
-  `batch_rows_ms`, `batch_list_ms`, `batch_marks_ms`, `cloud_run_ms` and `refinements_ms`.
+  `live`, `listed` and `due` from `mark_batch_looks(settled=True)`, which reads the same
+  jobs and also counts one that ended or is gone, then `publish_ms`, `lane_rows_ms`,
+  `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
+  managed job), `batch_rows_ms`, `batch_list_ms`, `batch_marks_ms`, `cloud_run_ms` and
+  `refinements_ms`.
 
 The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
 that raises still shows its time, and the counts show what was counted before the raise.

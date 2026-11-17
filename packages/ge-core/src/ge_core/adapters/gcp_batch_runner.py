@@ -3757,15 +3757,38 @@ class GcpBatchRunner:
 
     # -- reconcile -------------------------------------------------------
 
-    async def batch_views(self, *, live_only: bool = False) -> dict[str, BatchJobView]:
-        """Managed Batch jobs by name, one list call per candidate region; *live_only*
-        leaves out the ended jobs kept for days, which only the reconcile reads."""
-        listed = f'labels.{MANAGED_LABEL}="true"'
-        if live_only:
-            states = " OR ".join(f'status.state="{s}"' for s in sorted(LIVE_STATES))
-            listed = f"{listed} AND ({states})"
-        jobs = await self._list_jobs(listed, regions=candidate_regions(self._settings))
-        return {view.name: view for view in jobs}
+    async def batch_views(
+        self, external_refs: Iterable[str]
+    ) -> dict[str, BatchJobView]:
+        """Each running handle's job, read by name, concurrently. A job Batch no
+        longer has is absent, and any other failed read raises."""
+        named = []
+        for external_ref in external_refs:
+            try:
+                name = _look_job_name(_parse_handle(external_ref, "external_ref"))
+            except GcpBatchRefused:
+                continue  # `batch_look` reports this row's handle
+            if name is not None:
+                named.append(name)
+        names = list(dict.fromkeys(named))
+
+        async def read(name: str) -> BatchJobView | None:
+            """Job *name*, or None once Batch no longer has it."""
+            try:
+                return await self._get_job(name)
+            except BatchJobMissing:
+                return None
+
+        # Review note: a failed read fails the pass, as a failed list did, because a
+        # job left out of the views counts as missing in the reconcile. The client
+        # retries ServiceUnavailable first. The reads share the default thread pool,
+        # with no cap (Code rule 12). Only mark_batch_looks and tests call this.
+        views = await asyncio.gather(*(read(name) for name in names))
+        return {
+            name: view
+            for name, view in zip(names, views, strict=True)
+            if view is not None
+        }
 
     @staticmethod
     def batch_look(
@@ -3774,10 +3797,11 @@ class GcpBatchRunner:
         """Why a running row's live Batch job needs a look no event brought: status
         events its last evaluation did not see, or (with *settled*) no job at all."""
         typed = _parse_handle(external_ref, "external_ref")
-        record = typed.live()
-        if record.job_name is None or typed.terminal_status is not None:
+        name = _look_job_name(typed)
+        if name is None:
             return None
-        view = views.get(record.job_name)
+        record = typed.live()
+        view = views.get(name)
         if view is None:
             return BatchLook(True, record.created_at) if settled else None
         if not settled and view.state not in LIVE_STATES:
@@ -3803,6 +3827,8 @@ class GcpBatchRunner:
         now = self._clock()
         retention = timedelta(seconds=self._settings.job_retention_seconds)
         report = ReconcileReport()
+        # Only a list finds the jobs no row here names, such as another deployment's,
+        # so the reconcile keeps it; the looks read their rows' jobs by name instead.
         # Batch's list grammar wants the value quoted; `=true` is rejected.
         jobs = await self._list_jobs(
             f'labels.{MANAGED_LABEL}="true"', regions=candidate_regions(self._settings)
@@ -4379,6 +4405,12 @@ def _parse_handle(raw: str, source: str) -> GcpBatchHandle:
         return _refuse_newer(GcpBatchHandle.model_validate_json(raw))
     except ValueError as exc:
         raise GcpBatchRefused(f"{source} is not a readable gcpbatch handle") from exc
+
+
+def _look_job_name(typed: GcpBatchHandle) -> str | None:
+    """The job a look reads: the live record's, or None before the phase has a job
+    or once the handle has ended."""
+    return None if typed.terminal_status is not None else typed.live().job_name
 
 
 def _refuse_newer(typed: GcpBatchHandle) -> GcpBatchHandle:

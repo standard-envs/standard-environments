@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Collection, Mapping
@@ -163,14 +164,18 @@ class BatchPluginJobs:
             return None
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """The *wanted* jobs Batch still lists; one it no longer lists is absent."""
-        names = set(wanted)
-        if not names:
-            return {}
-        listed = await self._batch.list_jobs(
-            f'labels."{LABEL}"="true"', regions=[self._shape.region]
-        )
-        return {view.name: _view(view) for view in listed if view.name in names}
+        """The *wanted* jobs, each read by name, concurrently. A job Batch no longer
+        has is absent, and any other failed read raises."""
+        names = list(dict.fromkeys(wanted))
+        # Review note: LaneJobs, the only caller, sends only names `owns` accepts, so
+        # `_job` refuses none. A failed read fails the look, as a failed list did, since
+        # the poll counts an absent execution as ended and wakes its run.
+        views = await asyncio.gather(*(self.get(name) for name in names))
+        return {
+            name: view
+            for name, view in zip(names, views, strict=True)
+            if view is not None
+        }
 
     async def cancel(self, name: str) -> None:
         """Stop job *name*; one Batch no longer has counts as stopped."""
@@ -206,7 +211,7 @@ class _LaneJobs(Protocol):
         ...
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """The *wanted* executions the lane still lists."""
+        """The *wanted* executions the lane still has."""
         ...
 
     async def cancel(self, name: str) -> None:
@@ -261,7 +266,7 @@ class LaneJobs:
         await self._lane_of(name).cancel(name)
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """Each lane's listing of the *wanted* names it made."""
+        """The *wanted* executions, each read from the lane that made it."""
         found: dict[str, ExecutionView] = {}
         batch = {name for name in wanted if self._lane_of(name) is self._batch}
         if batch and self._batch is not None:

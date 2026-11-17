@@ -1,0 +1,33 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-batch-list-only-live"
+  at: "2026-11-17T19:59:57Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping-line paragraph and its sweep_batch_status and reconcile_remote_lanes bullets against service.py (mark_batch_looks, reconcile_remote_lanes, _maybe_reconcile_remote_lanes) and gcp_batch_runner.py (batch_views, batch_look, reconcile); the rest of the note was not re-read."
+  details: "listed is now the Batch jobs read, one get by name per running row whose handle names a live job, and batch_list_ms times those reads; the reconcile's look reads the same jobs and also counts an ended or missing one, and lane_reconcile_ms is each lane's own reconcile, which for GCP Batch still lists every managed job."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-list-only-live"
+  at: "2026-11-17T19:59:58Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on Batch events, next_look_at, placement_held, events_seen and the look against gcp_batch_runner.py (batch_views, batch_look, _get_job, candidate_regions, _parse_handle), batch_plugin_jobs.py (executions, get) and gcp_batch/client.py (get_job); the rest of the note was not re-read."
+  details: "batch_views(external_refs) reads each running handle's job by name, all at once, instead of listing every managed job; a missing job is absent, any other failed read fails the pass, a job in a region dropped from the settings is read instead of counted missing, and BatchPluginJobs.executions reads each wanted job by name."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-batch-list-only-live"
+  at: "2026-11-17T19:59:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because temporal-orchestration.md changed. Searched the whole note for batch_views, mark_batch_looks, batch_look, batch_list, listed, list_jobs, get_job, FakeBatch, executions, BatchPluginJobs, status sweep, batch status, live_only, state filter, jobs.get and jobs.list; nothing matched, and the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-batch-list-only-live"
+  at: "2026-11-17T20:00:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because gcp_batch/testing.py changed (FakeBatch now records each get_job name). Searched the whole note for batch_views, mark_batch_looks, batch_look, batch_list, listed, list_jobs, get_job, FakeBatch, testing.py, executions, BatchPluginJobs, status sweep, batch status, live_only, state filter, jobs.get and jobs.list; besides the sources list, the one hit is the sentence that the batch status sweep reads only GcpBatchRunner handles, still true, and the rest of the note was not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-list-only-live"
+  at: "2026-11-17T20:16:15Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on the look by name against gcp_batch_runner.py (batch_views, _look_job_name, batch_look, _get_job, _provider_read), gcp_batch/client.py (get_job and list_jobs, each through asyncio.to_thread) and batch_plugin_jobs.py (executions, get, owns); the rest of the note was not re-read."
+  details: "Where the figures come from: PR 2190's housekeeping lines (batch_list_ms, listed) in production on 2026-11-17, 19:27-19:38Z, with 8,439-8,451 kept jobs and 10 live, as the team orchestrator relayed them; this session read nothing in production. The dropped-region sentence is test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missing, red on 44b5c5ff3 and green here."
