@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/docs-refusals-lanes-note"
+  at: "2026-11-17T21:37:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the soft-refusal backfill paragraph against backfill_soft_refusals' candidate query (no lane predicate) and repair loop (typed path; resolve/read_agent_file returning None appends to failed_trial_ids), resolve_trial_artifacts' callers in cli.py, read_agent_file in trial_artifacts.py, and the lane list in lane-contract.md; other sections not re-read."
+  details: "The backfill paragraph now names the lanes the relabel reaches (docker, gke, gcpbatch) and what happens to a trial whose agent output cannot be read."

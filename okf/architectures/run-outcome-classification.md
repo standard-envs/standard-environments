@@ -312,7 +312,14 @@ with `--job-id`, `--limit` and `--after`. Its candidates are trials of any harne
 stored attempt failure names `AgentSafetyRefusalError`, and trials of every harness in
 `refusal_readers()` (each pinned Harbor agent with an output file and a
 `harness_error_events` filter), that carry no `_ge_refusal_repair`, are not labelled
-`refusal`, and hold no top-level `AgentSafetyRefusalError`. A split run's top-level record
+`refusal`, and hold no top-level `AgentSafetyRefusalError`. The query has no lane filter, so
+the relabel reaches trials from every lane (`docker`, `gke`, `gcpbatch`). A candidate typed
+by Harbor is repaired from its stored failure on any lane. A candidate from a
+`refusal_readers()` harness needs its retained agent output, which `read_agent_file` reads
+from this host's disk or from the stored tree. A trial whose output is in neither place is
+listed in `failed_trial_ids` and left as it is. A host-lane (`docker`, `gke`) trial is
+therefore read only when its output was stored or the pass runs on that trial's worker. A
+split run's top-level record
 holds no agent exception, so the label is checked as well as the exception type. A trial
 Harbor already typed a refusal needs nothing from this pass, even when its evidence does not
 count and ingest gave it no label. A candidate whose stored attempt failure already names
