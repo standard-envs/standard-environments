@@ -238,7 +238,7 @@ async def test_a_commit_whose_projection_asks_a_pass_asks_its_listing(
 ):
     """The listing listener runs after the score projection's, so a run's last job
     scored in this commit asks its listing's refresh too, past the gap."""
-    listing, benchmark, tasks, group = await _listed(session)
+    _, benchmark, tasks, group = await _listed(session)
     tried: list[tuple] = []
     monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 0))
     async with worker_sessions(session)() as writer, writer.begin():
@@ -246,8 +246,7 @@ async def test_a_commit_whose_projection_asks_a_pass_asks_its_listing(
         await _slot(writer, group, tasks[0], ended)
     await drain_beside()
     owner = benchmark.benchmark_id
-    assert ("benchmark", owner, True) in tried
-    assert (LISTING, owner, True) in tried
+    assert sorted(tried) == [("benchmark", owner, True), (LISTING, owner, True)]
 
 
 async def test_a_rolled_back_ask_asks_no_refresh(session, users, monkeypatch):
