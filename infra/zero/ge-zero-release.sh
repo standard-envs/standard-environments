@@ -23,6 +23,10 @@ report() {
 # Run compose in the Zero service directory.
 compose() { docker compose --project-directory "$config_dir" "$@"; }
 
+# Remove every image no container uses, so the VM holds the running image and the one it swaps to.
+# A failed removal is logged and never fails a swap.
+prune_images() { docker image prune -af >/dev/null || echo "ge-zero-release: image prune failed" >&2; }
+
 # Start an image and wait for its healthcheck, then name it in .env, so a poller killed
 # mid-swap leaves .env on the running image and the next poll applies the release again.
 start_image() {
@@ -63,8 +67,15 @@ apply_once() {
   [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
+  # The running container holds its image, so a disk already full is freed before the pull needs room.
+  # Left as is: start.sh racing this poll costs one re-pull (compose up pulls a missing image), no container
+  # means Zero is already down, and a failed swap leaves one unused image that the next release's pre-pull
+  # prune removes.
+  prune_images
   if start_image "$image"; then
     report "$running"
+    # Deploy has its report; the previous image has no use now that the new one is healthy.
+    prune_images
   else
     printf '%s\n' "$release" >"$config_dir/failed-image"
     if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then
