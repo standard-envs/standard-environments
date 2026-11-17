@@ -357,7 +357,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         # Start each owner whose rebuild start a dead process lost.
         ask_owed_beside(app.state.sessionmaker)
-        # Start the drain when a change waits, a start a dead process lost.
+        # Start the drain if a dead process lost its start and a change still waits.
         ask_waiting_beside(app.state.sessionmaker)
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",

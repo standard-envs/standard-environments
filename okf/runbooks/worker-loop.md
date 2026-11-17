@@ -1379,8 +1379,8 @@ No clock asks for the drain since PR 04a (2026-11-17), which removed the `score-
 row. A start that joins a running drain signals it, so the drain runs one more pass even
 when its last pass read the queue empty and its completion is in flight (the server
 refuses that completion and the run replays with the ask). A failed start arms the
-process's one retry of its start pass, which reads `queue_waits` and starts the drain, on
-a wait from 1 s that doubles until a pass succeeds. Each process that names a starter asks
+process's one retry of its start pass. That pass reads `queue_waits` and starts the
+drain, and it runs again on a wait that starts at 1 s and doubles until a pass succeeds. Each process that names a starter asks
 once at start while a change waits (`ask_waiting_beside`), after its start-up projection
 when it serves scores. A pass out of its three tries no longer fails the drain: it waits
 30 s, twice as long per failed pass in a row, ended by an ask (`wait_after_failure`, shared

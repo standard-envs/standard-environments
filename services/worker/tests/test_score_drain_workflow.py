@@ -41,7 +41,7 @@ from ge_worker.workflows.score_drain import (
 
 SETTINGS = TemporalSettings(score_task_queue="score-drain-test")
 DATA = Path(__file__).parent / "data"
-#: A scripted answer: the pass fails past its retries, as a broken database makes it.
+#: A scripted answer: the pass raises a non-retryable error, as one out of tries does.
 FAILED = None
 
 
@@ -129,7 +129,8 @@ class _Starts:
 
 
 async def _ask(client: Client) -> WorkflowHandle[Any, Any]:
-    """Ask for the drain exactly as a commit's starter does; the drain's handle."""
+    """Ask for the drain exactly as a commit's starter does, and return the drain's
+    handle."""
     starts = _Starts(client)
     starter = TemporalDatasetWorkflowClient(SETTINGS, client=cast(Client, starts))
     await starter.start_score_drain()

@@ -65,7 +65,7 @@ async def run() -> None:
     set_score_drain_starter(starters.start_score_drain)
     # Start each owner whose rebuild start a dead process lost.
     ask_owed_beside(get_sessionmaker())
-    # Start the drain when a change waits, a start a dead process lost.
+    # Start the drain if a dead process lost its start and a change still waits.
     ask_waiting_beside(get_sessionmaker())
     logger.info(
         "dataset worker starting namespace=%s queue=%s",

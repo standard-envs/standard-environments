@@ -70,8 +70,8 @@ def _retry_start_pass() -> None:
 
 
 async def ask_waiting_drain(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """Start the drain when a change waits untried, True when one did; a failed read,
-    or a failed start, raises."""
+    """Start the drain when an untried change waits, and return True when it started
+    one; a failed read or a failed start raises."""
     from ge_api.services import score_projection
 
     try:

@@ -48,7 +48,8 @@ class ScoreDrainWorkflow:
         adopted = workflow.patched(ASKS_AND_FAILED_PASS_WAIT)
 
         def adopt(passes: int) -> bool:
-            """Whether this run takes the new path; one begun before it, from now on."""
+            """Whether this run takes the asks and the wait; a run begun before them
+            takes them from this pass on."""
             nonlocal adopted
             adopted = adopted or workflow.patched(
                 f"{ASKS_AND_FAILED_PASS_WAIT}/{passes}"
@@ -74,7 +75,7 @@ class ScoreDrainWorkflow:
                 await wait_after_failure(failed, lambda: self.asked)
                 continue
             failed = 0
-            # A commit after the pass's last read asks here, as the run closes.
+            # An ask may arrive after the pass's last read, even as the run closes.
             if not (again or (self.asked and adopt(passes))):
                 return
         workflow.continue_as_new(replace(request, failed_passes=failed))
