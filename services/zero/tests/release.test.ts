@@ -58,6 +58,10 @@ case "$verb" in
   prune)
     echo prune >>"$TEST_STATE/order"
     test ! -f "$TEST_STATE/prune-fails" || exit 1
+    force=; all=; for arg in "$@"; do case "$arg" in -af|-fa) force=1; all=1 ;; -f|--force) force=1 ;; -a|--all) all=1 ;; esac; done
+    # Without -f Docker asks to confirm and a script has no terminal; without -a only dangling images go, and every image here is pulled by digest.
+    [ -n "$force" ] || exit 1
+    [ -n "$all" ] || exit 0
     grep -xF -- "$(cat "$TEST_STATE/container")" "$images" >"$images.new"; mv "$images.new" "$images"; exit 0 ;;
   pull)
     grep -qxF -- "$image" "$images" && exit 0
