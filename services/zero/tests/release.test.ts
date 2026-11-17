@@ -34,19 +34,38 @@ case "$url" in
     test ! -f "$TEST_STATE/reports-broken" || exit 22
     # A PUT records the report and keeps its value; a read answers with the value kept.
     case " $* " in
-      *" PUT "*) printf '%s\\n' "$*" >>"$TEST_STATE/reports"; prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
+      *" PUT "*) echo report >>"$TEST_STATE/order"; printf '%s\\n' "$*" >>"$TEST_STATE/reports"; prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
       *) cat "$TEST_STATE/attribute" 2>/dev/null || exit 22 ;;
     esac ;;
   *) exit 99 ;;
 esac
 `);
+  // The VM's disk: images holds what is pulled, container the image Compose last created a container on.
+  writeFileSync(join(directory, 'images'), `${OLD}\n`);
+  writeFileSync(join(directory, 'container'), `${OLD}\n`);
   // Compose takes the image from the environment before .env, and needs zero.env to start.
+  // A pull needs room unless the image is on disk, an up needs its image on disk, and prune keeps the container's image.
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=; for arg in "$@"; do case "$arg" in pull|up) verb="$arg" ;; esac; done
+verb=; for arg in "$@"; do case "$arg" in pull|up|prune) verb="$arg" ;; esac; done
 if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
+images="$TEST_STATE/images"
+case "$verb" in
+  prune)
+    echo prune >>"$TEST_STATE/order"
+    test ! -f "$TEST_STATE/prune-fails" || exit 1
+    grep -xF -- "$(cat "$TEST_STATE/container")" "$images" >"$images.new"; mv "$images.new" "$images"; exit 0 ;;
+  pull)
+    grep -qxF -- "$image" "$images" && exit 0
+    limit="$(cat "$TEST_STATE/disk-images" 2>/dev/null)"
+    if [ -n "$limit" ] && [ "$(wc -l <"$images" | tr -d ' ')" -ge "$limit" ]; then echo "failed to extract layer: no space left on device" >&2; exit 1; fi
+    printf '%s\\n' "$image" >>"$images"; exit 0 ;;
+  up)
+    grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
+    printf '%s\\n' "$image" >"$TEST_STATE/container" ;;
+esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
 `);
@@ -64,6 +83,17 @@ exit 0
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
+    /** Adds stale images and leaves the disk with no room for another, as on 2026-11-16 (362 images, 1 running). */
+    fillDisk: (stale: number) => {
+      const old = Array.from({length: stale}, (_, i) => `${REGISTRY}/zero@sha256:${String(i + 1).repeat(64)}`);
+      writeFileSync(join(directory, 'images'), [OLD, ...old].map(image => `${image}\n`).join(''));
+      writeFileSync(join(directory, 'disk-images'), String(stale + 1));
+    },
+    /** The images on disk, one per entry. */
+    images: () => read('images').split('\n').filter(Boolean),
+    /** The order in which prune and the report happened. */
+    order: () => read('order').split('\n').filter(Boolean),
+    breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     clean: () => rmSync(directory, {recursive: true, force: true})};
 }
 
@@ -233,3 +263,57 @@ for (const verb of ['pull', 'up']) {
     assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:b/);
   });
 }
+
+/** 2026-11-16: 362 images filled the 20 GiB boot disk, and the pull of the next release ran out of space. */
+test('a full disk is freed before the pull, so the swap moves to the new image', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.fillDisk(3);
+  const result = zero.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.match(zero.reports(), /running .*zero@sha256:b/);
+});
+
+test('a good swap prunes before the pull and again after its report, leaving only the new image', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.fillDisk(3);
+  assert.equal(zero.run().status, 0);
+  assert.deepEqual(zero.order(), ['prune', 'report', 'prune']);
+  assert.deepEqual(zero.images(), [NEW]);
+});
+
+test('a prune that fails is logged, and the swap still reports running', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.breakPrune();
+  const result = zero.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /image prune failed/);
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+  assert.match(zero.reports(), /running .*zero@sha256:b/);
+});
+
+/** The old container is replaced by the new one, so only the order of the calls keeps the old image for the restore. */
+test('a failed swap frees stale images before the pull but keeps the old image for the restore', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+  t.after(zero.clean);
+  zero.fillDisk(3);
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+  assert.match(zero.reports(), /could not start .*zero@sha256:b.*; restored .*zero@sha256:a/);
+  assert.deepEqual(zero.images(), [OLD, NEW]);
+  assert.deepEqual(zero.order(), ['prune', 'report']);
+});
+
+test('a poll that swaps nothing prunes nothing', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+  t.after(zero.clean);
+  zero.run();
+  zero.run();
+  assert.equal(zero.order().filter(step => step === 'prune').length, 1, 'only the swap that was tried pruned');
+  zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  zero.run();
+  assert.equal(zero.order().filter(step => step === 'prune').length, 1, 'a digest that already failed prunes nothing');
+});
