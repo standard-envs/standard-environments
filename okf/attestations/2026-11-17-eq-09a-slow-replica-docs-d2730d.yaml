@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T05:03:05Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the one change it covers: a sentence added to the Runs guide's runs-list-live paragraph in docs_seed/runs.json, checked with jq empty and test_docs_seed.py plus test_docs_seed_content.py (42 passed). The note names no claim about the Runs guide's live-connection paragraph, so the edit contradicts none of it. Not read: services/api/src/ge_api/services/docs_seed.py and the docs router, so the note's seeding, import and update rules were not checked against them; the two seed test files passing is the only evidence for those."
+  details: "The Runs guide now says a page with no rows that has waited 3 seconds for the live connection is read from the server once and the live rows replace that read; the note's text needed no change."

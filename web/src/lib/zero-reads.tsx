@@ -134,8 +134,6 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
-// Review finding (no in-app guide), shown invalid: the spec lists none, as no setting or screen changes; a page only stops waiting
-// on a silent replica after the deadline.
 /** The deadline's key for one read: the viewer and the read id, so a viewer switch waits afresh while a viewer's first client does not. */
 function useDeadlineKey(id: string | undefined): string {
   return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
@@ -206,8 +204,8 @@ export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean)
 export type ZeroAnalysisFile = { path: string; digest: string; sizeBytes: number };
 type FileView = { addListener(listener: (rows: unknown, resultType: string) => void): () => void; destroy(): void };
 
-/** Every file of an analysis, walked a replica page at a time; undefined until each page is
- *  complete, and a revocation marker once rows it had are taken away, so REST answers instead. */
+/** Every file of an analysis, walked a replica page at a time; pending until each page is complete, undefined (REST answers) once
+ *  the walk has waited the deadline, and a revocation marker once rows it had are taken away. */
 export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), useDeadlineKey(analysisId));
 }
@@ -293,8 +291,8 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: st
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
 );
 
-/** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer (the id before's rows with `keepWhilePending`); undefined, so REST answers,
- *  when none will or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
+/** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer, up to the deadline (the id before's rows with `keepWhilePending`); undefined, so REST answers,
+ *  when none will, it answers none (pending with `emptyIsPending`) or it has shown no rows for the deadline. With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
   // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.

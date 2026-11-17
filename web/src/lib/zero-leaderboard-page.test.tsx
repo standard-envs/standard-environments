@@ -607,6 +607,20 @@ it("waits while the provider is still starting the replica within the deadline, 
   expect(out().fallback).toBe(true);
 });
 
+it("keeps REST answering when the viewer's first replica mounts after the deadline and stays silent", () => {
+  vi.useFakeTimers();
+  const view = render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS + 1); });
+  expect(out().fallback).toBe(true);
+  const replica = pageReplica(() => undefined);
+  replica.publish(() => undefined, "unknown");
+  synced.zero = replica;
+  view.rerender(<ZeroReadStartingContext.Provider value={false}><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+  expect(out().fallback).toBe(true);
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS + 1); });
+  expect(out().fallback).toBe(true);
+});
+
 it("refuses a row for another benchmark or group than the one asked for", () => {
   synced.zero = pageReplica((args) => ({ ...pageRow(args), benchmarkId: "22222222-2222-4222-8222-222222222222" }));
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
