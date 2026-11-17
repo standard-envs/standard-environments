@@ -184,6 +184,20 @@ async def test_a_handle_with_no_job_yet_or_that_ended_is_neither_read_nor_looked
             assert GcpBatchRunner.batch_look(ref, views, settled=settled) is None
 
 
+async def test_the_reads_for_one_look_overlap(tmp_path: Path) -> None:
+    """The reads for one look overlap, so a pass does not wait for each running row's
+    read in turn."""
+    h = Harness(tmp_path)
+    refs = []
+    for _ in range(2):
+        handle = await h.launch(h.spec())
+        assert handle.external_ref is not None
+        refs.append(handle.external_ref)
+    h.batch.yield_on_get, h.batch.most_gets_in_flight = True, 0
+    assert len(await h.runner.batch_views(refs)) == 2
+    assert h.batch.most_gets_in_flight == 2
+
+
 async def test_two_handles_naming_one_job_cost_one_read(tmp_path: Path) -> None:
     """The look reads each named job once, however many handles name it."""
     h = Harness(tmp_path)

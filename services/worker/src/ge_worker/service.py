@@ -6236,8 +6236,8 @@ class JobService:
                     )
                 ).all()
         pass_count("live", len(rows))
-        # Listing the 8,451 jobs Batch kept took up to 14.7 s on 2026-11-17, so each
-        # look reads only the jobs its running rows name.
+        # Listing every job Batch kept takes seconds, so each look reads only the jobs
+        # its running rows name.
         with pass_lap("batch_list"):
             views = await runner.batch_views(ref for _, ref, _ in rows)
         pass_count("listed", len(views))

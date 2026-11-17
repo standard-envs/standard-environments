@@ -237,8 +237,8 @@ async def test_a_change_past_event_delivery_logs_as_missed_within_one_pass(
 async def test_both_looks_read_only_the_jobs_this_stacks_running_rows_name(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Measured 2026-11-17 with 10 live: listing 8,451 kept jobs took up to 14.7 s and
-    the state-filtered list up to 9.9 s, so each look reads its rows' jobs by name."""
+    """Each look lists nothing and reads by name only the jobs of this stack's running
+    rows, never a finished row's job or another stack's."""
     h = Harness(tmp_path)
     now = datetime.now(UTC)
     seeded: dict[str, list[UUID]] = {}

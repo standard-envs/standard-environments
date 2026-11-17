@@ -211,7 +211,7 @@ class _LaneJobs(Protocol):
         ...
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """The *wanted* executions the lane still lists."""
+        """The *wanted* executions the lane still has."""
         ...
 
     async def cancel(self, name: str) -> None:
@@ -266,7 +266,7 @@ class LaneJobs:
         await self._lane_of(name).cancel(name)
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """Each lane's listing of the *wanted* names it made."""
+        """The *wanted* executions, each read from the lane that made it."""
         found: dict[str, ExecutionView] = {}
         batch = {name for name in wanted if self._lane_of(name) is self._batch}
         if batch and self._batch is not None:
