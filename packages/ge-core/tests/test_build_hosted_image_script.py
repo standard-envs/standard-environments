@@ -1330,6 +1330,9 @@ def test_an_uncommitted_dockerfile_or_ignore_edit_names_a_new_image(
     assert _printed_tag(mod, capsys) == clean
 
 
+# Review note (PR 2111: "remove review-history labels from test docstrings"): a
+# `PR <n> review:` prefix is how this file marks a test added for a review finding
+# (Code rule 1), and the PR number it names cannot go stale.
 def test_a_zero_command_without_its_bundle_digest_is_refused(tmp_path: Path) -> None:
     """PR 2111 review: the bundle step refuses a build without its file's SHA-256, so
     build_command refuses to write a Zero command that lacks one."""
@@ -1528,9 +1531,9 @@ def test_the_bundle_file_is_fetched_in_the_last_stages_base(monkeypatch) -> None
         return mod.subprocess.CompletedProcess(command, 0, served, b"")
 
     monkeypatch.setattr(mod.subprocess, "run", run)
-    base, upgrades = mod.final_stage(mod.IMAGES["zero"].dockerfile)
+    base, fetched = mod.final_stage(mod.IMAGES["zero"].dockerfile)
 
-    assert upgrades == ["ca-certificates-bundle"]
+    assert fetched == ["ca-certificates-bundle"]
 
     assert base.startswith("ghcr.io/rocicorp/zero:")
     digest = mod.alpine_package_digest(base, "ca-certificates-bundle")
@@ -1696,7 +1699,7 @@ def test_a_release_already_tagged_is_reused_without_reading_alpine(
     assert record["ref"] == f"r.example/p/ge/zero@sha256:{'e' * 64}"
 
 
-def test_the_last_stage_names_its_base_and_upgrades_past_from_flags(
+def test_the_last_stage_names_its_base_and_fetched_packages_past_from_flags(
     tmp_path: Path,
 ) -> None:
     """Review of PR 09b: `FROM --platform=...` still yields the base, and the packages
@@ -1711,6 +1714,6 @@ def test_the_last_stage_names_its_base_and_upgrades_past_from_flags(
         "RUN apk fetch --no-cache --stdout musl > m.apk\n"
     )
 
-    base, upgrades = mod.final_stage(dockerfile)
+    base, fetched = mod.final_stage(dockerfile)
 
-    assert (base, upgrades) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])
+    assert (base, fetched) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])
