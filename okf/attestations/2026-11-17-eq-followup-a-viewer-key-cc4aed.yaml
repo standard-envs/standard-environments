@@ -1,0 +1,31 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-followup-a-viewer-key"
+  at: "2026-11-17T13:01:48Z"
+  kind: reread
+  status: pass
+  method: "Read the fallback-reasons paragraph (line 155), the deadline table row (line 252) and the Tests sentence (line 263) against useZeroDisplay, useZeroDisplayAnswer and useDeadlineKey in web/src/lib/zero-reads.tsx, the new test in web/src/lib/zero-reads.test.tsx, and the 2026-11-17 walk of #2139 (.notes/plans/sonnet4-walk-2139.md) for the slow-then-not-answering pair; searched the body for useIdentity, useDeadlineKey, useZeroDisplay, ping timeout, not-answering and ZERO_WAIT_DEADLINE and read the context of each hit. The zero-reads.tsx line numbers the note cites (:43, :120, :256, :307) were already stale on main and were not touched. The rest of the note was not re-read."
+  details: "The fallback paragraph gains that a frozen replica is dropped by the Zero client's ping timeout 5 to 10 s after slow and the read then logs not-answering too, so a count by reason is not a count of page views; the deadline row says a display read's snapshot reuses useDeadlineKey and reads the viewer once; the Tests sentence names the new test."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-followup-a-viewer-key"
+  at: "2026-11-17T13:01:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because web/src/lib/zero-reads.tsx, which this PR edits, is listed as a source. Searched the body for useIdentity, useDeadlineKey, useZeroDisplay, zero-reads, identity subscription, viewer key, ping timeout, not-answering and ZERO_WAIT_DEADLINE: the hits are the source lists (lines 34, 140) and the credential and deadline paragraph (lines 965-969), which says a new read id or an unmount clears the deadline and is unchanged by this PR. The rest of the note was not read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/eq-followup-a-viewer-key"
+  at: "2026-11-17T13:01:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because web/src/lib/zero-reads.tsx, which this PR edits, is listed as a source (line 22). Searched the body for the same terms: the only other hit is the passage at line 166 that names the hooks zero-reads.tsx exports, which this PR does not change. The rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-followup-a-viewer-key"
+  at: "2026-11-17T13:01:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because okf/architectures/zero-display-sync.md, which this PR edits, lists it. Searched the body for useIdentity, useDeadlineKey, useZeroDisplay, zero-reads, viewer key, ping timeout, not-answering and ZERO_WAIT_DEADLINE: no hits. The rest of the note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-followup-a-viewer-key"
+  at: "2026-11-17T13:01:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because okf/architectures/zero-display-sync.md, which this PR edits, lists it. Searched the body for the same terms: no hits. It compares Zero with other sync options, not how a display read keys its snapshot. The rest of the note was not read."
