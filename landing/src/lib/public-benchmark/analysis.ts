@@ -593,6 +593,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const sector = data && picked !== null ? sectorsOf(data, axis).find(/** Whether *each* is the pick. */ each => each.key === picked) : undefined;
     const pick: TermPick = sector ? sector.task_keys ?? [] : null;
     const last = told;
+    // Review (pre-push, an O(n) compare where identity would do) does not hold: Zero may hand `set` a fresh copy of an
+    // unchanged part, so identity would redraw the task list on every leaderboard update; the compare reads a term's
+    // keys once per draw, and a rebuild that reorders them costs one redraw.
     if (pick === last || (pick && last && pick.length === last.length && pick.every(/** Whether the last list told has *name* in the same place. */ (name, at) => name === last[at]))) return;
     told = pick;
     onPick(pick);

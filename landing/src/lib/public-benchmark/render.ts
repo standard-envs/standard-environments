@@ -431,9 +431,10 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
     const rows = visible.flatMap((task, offset) => {
-      // Review (pre-push, the lit state is colour only) does not hold: the pressed chip carries `aria-pressed`, a lit
-      // row's Domain or Capability cell names the term in text (a doubled family's older row shows its own version's),
-      // and the site has no forced-colors styling to match.
+      // Review (pre-push, a screen reader or forced colors miss the lit state) does not hold: every row's Domain or
+      // Capability cell names its term in text (a doubled family's older row shows its own version's) and the chip
+      // carries `aria-pressed`; the site has no forced-colors styling, not even for the pressed chip, so the rows
+      // add none.
       const picked = lit.has(`${task.org}/${task.name}`);
       const row = el(doc, "tr", picked ? "picked" : "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));

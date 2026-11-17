@@ -50,6 +50,8 @@
 .taskTable td.taskCell { min-width: 16em; }
 .taskTable > tbody > tr > td:nth-child(n+3):nth-child(-n+5) { min-width: 7em; }
 /* A task of the term picked in Analysis wears the pressed chip's lime tint, edged in lime, on every page. */
+/* Review (pre-push, a no-op shadow on middle cells) does not hold: box-shadow does not combine across rules, so
+   without `--edge` all three rules repeat the top and bottom lines; a zero inset draws nothing. */
 .taskTable > tbody > tr.picked > td { --edge: 0 0; background: color-mix(in srgb, var(--lime) 14%, var(--raised));
   box-shadow: inset 0 1px var(--lime), inset 0 -1px var(--lime), inset var(--edge) var(--lime); }
 .taskTable > tbody > tr.picked > td:first-child { --edge: 1px 0; }
