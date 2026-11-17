@@ -9,6 +9,7 @@ import re
 import time
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,9 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from google.auth import compute_engine
 from google.auth import credentials as auth_credentials
+from google.auth.compute_engine import _metadata
 from google.auth.exceptions import RefreshError
 
 from ge_api.db import cloud_sql, session
@@ -169,6 +172,51 @@ def real_connector(monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace) 
     monkeypatch.setattr(cloud_sql, "create_async_connector", pointed)
 
 
+@pytest.fixture
+async def metadata_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> AsyncIterator[SimpleNamespace]:
+    """A local GCE metadata server that `google.auth.default()` finds, as on the VM,
+    issuing the attached account's tokens and recording each token request."""
+    issued: list[tuple[str | None, str]] = []
+    flavors: list[str | None] = []
+    google = {"Metadata-Flavor": "Google"}
+
+    async def handle(request: web.Request) -> web.Response:
+        """Answer the ping, the project id, the account info and token requests."""
+        flavors.append(request.headers.get("Metadata-Flavor"))
+        if request.path == "/":
+            return web.Response(headers=google)
+        if request.path == "/computeMetadata/v1/project/project-id":
+            return web.Response(text="general-envs-poc-20260824", headers=google)
+        if request.path.endswith("/token"):
+            token = f"metadata-token-{len(issued)}"
+            issued.append((request.query.get("scopes"), token))
+            reply = {"access_token": token, "expires_in": 3599, "token_type": "Bearer"}
+            return web.json_response(reply, headers=google)
+        if request.path.startswith("/computeMetadata/v1/instance/service-accounts/"):
+            account = {"email": RUNTIME_SA, "scopes": [cloud_sql._SCOPES[1]]}
+            return web.json_response(account, headers=google)
+        return web.Response(status=404, headers=google)
+
+    app = web.Application()
+    app.router.add_route("GET", "/{tail:.*}", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    host, port = runner.addresses[0][:2]
+    # The host is read when google-auth is imported, the ping address on each call.
+    monkeypatch.setattr(_metadata, "_GCE_METADATA_HOST", f"{host}:{port}")
+    monkeypatch.setenv("GCE_METADATA_IP", f"{host}:{port}")
+    # No key file and no gcloud login, so ADC falls through to the metadata server.
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))
+    try:
+        yield SimpleNamespace(issued=issued, flavors=flavors)
+    finally:
+        await runner.cleanup()
+
+
 def _creator(
     monkeypatch: pytest.MonkeyPatch, service: _TokenService
 ) -> cloud_sql.CloudSqlCreator:
@@ -233,6 +281,33 @@ async def test_the_installed_connector_signs_in_with_the_tokens_fetched_off_the_
     ]
     (body,) = [body for _, _, body in admin_api.seen if body]
     assert body["access_token"] == login
+
+
+async def test_the_vms_metadata_credentials_sign_in_through_the_installed_connector(
+    metadata_server: SimpleNamespace, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """With no impersonation, as on the VM, ADC is Compute Engine credentials; their
+    tokens, fetched in a thread, sign the real connector in, once for two opens."""
+    creator = cloud_sql.CloudSqlCreator(INSTANCE, RUNTIME_URL, "", "public")
+    try:
+        for _ in range(2):
+            with pytest.raises(ConnectionRefusedError):
+                await creator()
+        assert isinstance(creator._admin, compute_engine.Credentials)
+    finally:
+        await creator.close()
+    (admin_scopes, admin), (login_scopes, login) = metadata_server.issued
+    assert admin_scopes == ",".join(cloud_sql._SCOPES) and login_scopes == _LOGIN
+    assert set(metadata_server.flavors) == {"Google"}
+    # The connector refreshes again after each failed dial, with the same tokens.
+    assert sorted((call, auth) for call, auth, _ in admin_api.seen) == [
+        ("connectSettings", f"Bearer {admin}"),
+        ("connectSettings", f"Bearer {admin}"),
+        ("generateEphemeralCert", f"Bearer {admin}"),
+        ("generateEphemeralCert", f"Bearer {admin}"),
+    ]
+    bodies = [body for _, _, body in admin_api.seen if body]
+    assert [body["access_token"] for body in bodies] == [login, login]
 
 
 async def test_a_burst_of_new_connections_fetches_the_tokens_once(
