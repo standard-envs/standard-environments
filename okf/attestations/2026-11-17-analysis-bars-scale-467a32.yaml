@@ -54,3 +54,31 @@
   status: pass
   method: "Re-read Initial guides (guide order, one block per JSON line, source_refs) against this round's analyze.json change: 'three-quarters' hyphenated in analyze-sectors-scores-p-2, the block still one JSON line with its id and source_refs unchanged."
   details: "One hyphen in an Analyze guide paragraph; the guide format rules stay true."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T21:33:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition card's ring sizing paragraph (lines 1566-1575) against rowFit in board-charts.ts: RING_SHARE 0.28, held to RING_MIN 320 and UPRIGHT_HEIGHT 472, stacked at the row's width or 472. Did not re-read the rest of the note."
+  details: "Removed the dated aside naming who asked for the fixed ring; the sizing rule is unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T21:33:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis sizing paragraph (lines 557-565) against analysisLayout, fadeFrame and markFrame in analysis.ts: RING_SHARE 0.28 held to 300-460px, slots 64 down to 40px, the fade host and markFrame's --bar. Did not re-read the rest of the note."
+  details: "Removed the dated aside naming who asked for the fixed ring; the sizing rule is unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T21:34:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the se-landing paragraph (Worker, deploy-landing.yml on landing/**, Astro build into landing/dist, the served routes) against this round's landing diff: test-only changes (a new See more fade-marks test in public-analysis-more.test.mjs and docstrings on the layout tests' callbacks). Did not re-read the rest of the runbook."
+  details: "Review round 3 of PR 2192 changed only landing tests; the paragraph stays true."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T21:34:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/architectures/analyze-board.md changed again (a dated aside removed from the ring sizing paragraph). Searched it for ring, rowFit, composition, bars and analyze-board: the only hit is its resource line; its campaign paragraphs never describe the composition card's layout. Did not read the rest."
+  details: "The Analyze board note lost a dated aside; campaigns are unchanged."

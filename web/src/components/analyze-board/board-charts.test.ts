@@ -1414,7 +1414,7 @@ it("grows the upright chart for a name too long for the row, so the plot keeps i
   expect(named("x".repeat(80)).h).toBe(Math.ceil(26 + 200 + 10 + Math.cos(lean) * (80 * 7 + 6 + 9) + Math.sin(lean) * 7));
 });
 
-it("sizes the card's row by run group count and width: the ring 28% of the row at any count, the bars thinning beside it", () => {
+it("sizes the card's row by run group count and width: the ring 28% of the row at any count, the bars thinning beside it", /** Fails if the ring beside the bars is not 28% of the row held to 320 to 472 px, or a row's slot, bar or scroll differs from the table. */ () => {
   // [groups, row width, beside, slot, bar, gap, ring, scrolls]; widths are the row's own, not the page's.
   const table = [
     [1, 390, 0, 64, 48, 16, 390, 0], [5, 390, 0, 64, 48, 16, 390, 0], [11, 390, 0, 40, 30, 10, 390, 1],
@@ -1447,7 +1447,7 @@ it("sizes the card's row by run group count and width: the ring 28% of the row a
   expect(rowFit(0, 390)).toMatchObject({ beside: false, ring: 390 });
 });
 
-it("gives the bars the widest slot whose bars and lean fit their room in every layout, scrolling only at 40 px slots", () => {
+it("gives the bars the widest slot whose bars and lean fit their room in every layout, scrolling only at 40 px slots", /** Fails if bars scroll above 40 px slots, or take a slot under 64 px while a slot 1 px wider would still fit. */ () => {
   /** *n* names of 10 characters, but one of *long* characters at *at*, left to right. */
   const names = (n: number, at: number, long: number) => Array.from({ length: n }, (_, i) => (i === at ? long : 10));
   /** How far names *chars* long lean past the plot's 8 px left side at *slot* px slots: each reaches left of its tick sin 20 deg
@@ -1470,7 +1470,7 @@ it("gives the bars the widest slot whose bars and lean fit their room in every l
   expect(stacked).toBeGreaterThan(100);
 });
 
-it("reserves a leaning name's reach left of the bars out of the bars' room, never out of the ring", () => {
+it("reserves a leaning name's reach left of the bars out of the bars' room, never out of the ring", /** Fails if a leaning name's reach comes out of the ring instead of the bars' room, or neighbouring names touch. */ () => {
   // A 31 character name first reaches sin 20 deg of its 232 px plus cos 20 deg of half its line left of its tick: 86 px,
   // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 57 px at 43 px slots.
   const long = [31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
@@ -1486,8 +1486,7 @@ it("reserves a leaning name's reach left of the bars out of the bars' room, neve
     expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
 });
 
-it("keeps the ring's size beside the bars however far a long name leans, the bars scrolling instead", () => {
-  /** Checks a long first name never shrinks or stacks the ring: its lean comes out of the bars' room, which then scrolls. */
+it("keeps the ring's size beside the bars however far a long name leans, the bars scrolling instead", /** Fails if a long first name shrinks or stacks the ring: its lean must come out of the bars' room, which then scrolls. */ () => {
   for (const n of [8, 10]) for (const width of [680, 800, 1024]) for (const first of [60, 80, 150, 200]) {
     const f = rowFit(n, width, { chars: [first, ...Array(n - 1).fill(20)] });
     expect([n, width, first, f.beside, f.ring, f.bars, f.scrolls]).toEqual([n, width, first, true, 320, Math.min(f.chart, width - 360), f.chart > width - 360]);

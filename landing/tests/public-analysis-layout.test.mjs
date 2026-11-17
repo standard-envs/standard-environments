@@ -7,8 +7,7 @@ import { ROW } from "./analysis-page.mjs";
 /** The names' lean off upright, in radians. */
 const LEAN = 20 * Math.PI / 180;
 
-// A test's callback has no docstring of its own: the title passed with it says what it checks, as for every test here.
-test("the row's sizing: every slot is 40 to 64px, a bar three-quarters of it, and the bars frame fits the row beside the ring", () => {
+test("the row's sizing: every slot is 40 to 64px, a bar three-quarters of it, and the bars frame fits the row beside the ring", /** Fails if a slot falls outside 40 to 64px, a bar is not three-quarters of its slot, unscrolled bars overflow their frame, or more rows resize the ring. */ () => {
   for (const [page, width] of Object.entries(ROW)) {
     let last = null;
     for (const rows of [1, 5, 11, 13, 20, 30]) {
@@ -30,7 +29,7 @@ test("the row's sizing: every slot is 40 to 64px, a bar three-quarters of it, an
   }
 });
 
-test("the ring beside the bars keeps one size at any number of bars, 28% of the row from 300 to 460px, and the bars thin instead", () => {
+test("the ring beside the bars keeps one size at any number of bars, 28% of the row from 300 to 460px, and the bars thin instead", /** Fails if the ring beside the bars changes size with the bar count, or is not 28% of the row held to 300 to 460px. */ () => {
   for (const width of [700, 880, 1000, 1254, 1500, 1700, 2000]) {
     const rings = new Set([1, 2, 5, 11, 13, 20, 30, 60].map(/** The ring beside *rows* bars. */ rows => analysisLayout(width, rows).ring));
     assert.deepEqual([...rings], [Math.min(460, Math.max(300, Math.round(width * 0.28)))], `${width}px`);
@@ -42,7 +41,7 @@ test("the ring beside the bars keeps one size at any number of bars, 28% of the 
   }), [[64, false], [42, false], [40, true]]);
 });
 
-test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no scroll, a phone stacks and scrolls 11 rows", () => {
+test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no scroll, a phone stacks and scrolls 11 rows", /** Fails if the row at the 390, 1024 or 1440px page changes its stacking, ring, slot, bar or frame widths from the figures below. */ () => {
   /** The parts of a layout a reader sees. */
   const seen = (width, rows) => { const { stacked, ring, slot, bar, barsWidth, frameWidth } = analysisLayout(width, rows); return { stacked, ring, slot, bar, barsWidth, frameWidth }; };
   assert.deepEqual(seen(ROW[1440], 20), { stacked: false, ring: 351, slot: 42, bar: 32, barsWidth: 856, frameWidth: 856 });
@@ -72,7 +71,7 @@ test("the bars take the widest slot whose bars and first name's lean fit their r
   assert.ok(checked > 40, `${checked} layouts checked`);
 });
 
-test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", () => {
+test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", /** Fails if a notice does not take the bars' room beside the ring, or the ring does not stand alone when there is no notice. */ () => {
   /** The parts of a layout the empty states change. */
   const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, { notice }); return { stacked, ring, frameWidth }; };
   assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 351, frameWidth: 863 });
@@ -80,7 +79,7 @@ test("the row's sizing with no bars: a notice takes the room the bars would have
   assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
 });
 
-test("the row's heights: the bars column is the ring's height, its plot never under 240px, and a shorter ring centred against it", () => {
+test("the row's heights: the bars column is the ring's height, its plot never under 240px, and a shorter ring centred against it", /** Fails if the bars column is not the ring's height, its plot drops under 240px, or a shorter ring is not centred against it. */ () => {
   /** The heights of a layout at *width* with *rows* bars whose longest name line runs 153px, as the live part's does. */
   const seen = (width, rows) => { const { ring, height, plot, ringTop } = analysisLayout(width, rows, { longest: 153 }); return { ring, height, plot, ringTop }; };
   // A 1700px row's 460px ring is taller than the 425px column, which grows to it at any number of bars.
@@ -91,7 +90,7 @@ test("the row's heights: the bars column is the ring's height, its plot never un
   assert.deepEqual(seen(ROW[390], 11), { ring: 316, height: 425, plot: 240, ringTop: 0 });
 });
 
-test("a leaning name: its band is cos(20°) of the longest name, and the bars block keeps its sin(20°) reach on the left, inside the bars' room and never under the 40px slot", () => {
+test("a leaning name: its band is cos(20°) of the longest name, and the bars block keeps its sin(20°) reach on the left, inside the bars' room and never under the 40px slot", /** Fails if a leaning name's band or reach is miscounted, or a name runs under the ring or touches its neighbour. */ () => {
   const longest = 153;
   // The first name's far corner: its run's sin(20°) left of its bar, and half its two 13px lines across it.
   const reach = longest * Math.sin(LEAN) + 13 * Math.cos(LEAN);

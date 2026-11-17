@@ -1567,8 +1567,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
   twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring is
   28% of the row (`RING_SHARE`), held to 320 to 472 px (`UPRIGHT_HEIGHT`, the row's height), at any
-  run group count (2026-11-17: the owner asked to keep the pie one size and let the bars thin, then scroll,
-  on this card and the public page's Analysis tile). Stacked, it is the row's width or 472 px. A run group's slot is the
+  run group count. Stacked, it is the row's width or 472 px. A run group's slot is the
   room for bars (the row less the ring and the gap when side by side, the whole row
   when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
   to 64 px; each bar is three-quarters of its slot, rounded, and the gap the rest. The bars

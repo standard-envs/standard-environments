@@ -232,7 +232,7 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
   expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual([`${fit.ring}px`, `${fit.ring}px`]);
 });
 
-it("stands the ring alone at its largest when no term has a score to draw beside it, as the public page does", () => {
+it("stands the ring alone at its largest when no term has a score to draw beside it, as the public page does", /** Fails if a board with no scores draws the ring at 28% of the row, or beside bars, instead of alone at 472 px. */ () => {
   rowWidth(1376);
   render(<SectorMix v={view({ scores: false })} scope="all" draw={draw} />);
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
