@@ -29,3 +29,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because okf/architectures/zero-display-sync.md, which this PR edits, lists it. Searched the body for the same terms: no hits. It compares Zero with other sync options, not how a display read keys its snapshot. The rest of the note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-followup-a-viewer-key"
+  at: "2026-11-17T13:05:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded pair sentence in the fallback-reasons paragraph (line 155), the deadline table row (line 252) and the Tests sentence (line 263) against page-reads dedupe by read and reason, useZeroDisplay and useDeadlineKey in web/src/lib/zero-reads.tsx, row 22 of the deadline table in web/src/lib/zero-reads-deadline.test.tsx (it goes red for all three producers when the connection drop is removed), and the identity test in web/src/lib/zero-reads.test.tsx. The 5 to 10 s ping timeout is stated only as the 2026-11-17 walk's observation, not as code. The rest of the note was not re-read."
+  details: "The pair sentence now rests on the per-page-view, per-reason logging and row 22; the table count is 22; the Tests sentence names the viewer-once test for list, display and analysis-files reads."

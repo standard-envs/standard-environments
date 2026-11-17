@@ -65,15 +65,17 @@ it.each(["task", "trial"])("retains a %s revocation marker when the sync connect
   }
 });
 
-it("asks for the viewer once per display read", () => {
+it("asks for the viewer once per read", () => {
   const asked: number[] = [];
-  /** Count the identity reads each display hook makes in one render. */
+  /** Count the identity reads each read hook makes in one render; the leaderboard page's hook has a key of its own and is not counted. */
   function Probe() {
-    const before = sync.identityReads;
-    useZeroTaskDisplay("task", true);
-    const afterTask = sync.identityReads;
-    useZeroTrialDisplay("trial", "agent/trajectory.json", true);
-    asked.push(afterTask - before, sync.identityReads - afterTask);
+    let seen = sync.identityReads;
+    /** Record the reads made since the last call. */
+    const record = () => { asked.push(sync.identityReads - seen); seen = sync.identityReads; };
+    useZeroTaskDisplay("task", true); record();
+    useZeroTrialDisplay("trial", "agent/trajectory.json", true); record();
+    useZeroRows("rows", openRows, pickRow, true); record();
+    useZeroAnalysisFiles("analysis", true); record();
     return null;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);

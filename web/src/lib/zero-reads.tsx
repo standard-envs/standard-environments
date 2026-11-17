@@ -134,6 +134,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
+// Review (viewer-key follow-up), shown invalid: the key is only compared with itself, and a read with no id is disabled before it keys a snapshot,
+// so neither its name nor the old `null` against `""` changes what a read does; renaming it would touch every caller for no difference.
 /** The key for one read: the viewer and the read id, so a viewer switch waits afresh while a viewer's first client does not; a display read's snapshot goes by it too. */
 function useDeadlineKey(id: string | undefined): string {
   return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
