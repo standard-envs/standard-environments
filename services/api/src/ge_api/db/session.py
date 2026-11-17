@@ -199,6 +199,8 @@ def _wake_runs_after_commit(session: Session) -> None:
     # A released savepoint also fires after_commit: the signal waits for the outermost.
     if session.get_nested_transaction() is not None:
         return
+    # No waker, no signal: only the API route deletes a benchmark, its lifespan sets the
+    # waker, and the CLI and worker commit no delete that names a run.
     waker = _run_waker
     for workflow_id in sorted(session.info.pop(_RUNS_KEY, ())):
         if waker is not None:

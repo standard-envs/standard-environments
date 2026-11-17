@@ -169,7 +169,12 @@ async def lifecycle(monkeypatch, tmp_path):
         monkeypatch.setattr(
             main,
             name,
-            lambda *_args, **_kwargs: SimpleNamespace(all=lambda: [], wake=Mock()),
+            lambda *_args, **_kwargs: SimpleNamespace(
+                all=lambda: [],
+                wake=Mock(),
+                stop_lost_access=AsyncMock(),
+                wake_deleted_rows=AsyncMock(),
+            ),
         )
     monkeypatch.setattr(main, "github_app_config", lambda *_: None)
     monkeypatch.setattr(main, "run_reads", lambda *_: None)

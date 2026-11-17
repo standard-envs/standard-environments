@@ -20,16 +20,21 @@ from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
+#: The start pass that wakes workflows whose row a delete removed, in logs and as the
+#: key of its one retry, in the API and in the worker.
+DELETED_ROWS_PASS = "deleted rows start pass"
+
 
 async def wake_sessions_going(session: AsyncSession, benchmark_id: UUID) -> None:
     """Wake *benchmark_id*'s live sessions after this commit, which cascades them away;
     each workflow then reads its row gone and stops its run."""
-    # No other delete reaches a live run: saved or queued analyses refuse it first.
+    # No other delete reaches a live run: benchmark (`_refuse_pinned_reports`) and task
+    # (`task_deletion`) deletes refuse while an analysis exists, and an analysis delete
+    # refuses a queued one (`may_delete`). A session still launching has no `execution`.
     live = await session.execute(
         sa.select(TaskQaSession.session_id, TaskQaSession.generation).where(
             TaskQaSession.benchmark_id == benchmark_id,
             TaskQaSession.status.in_(("starting", "running")),
-            TaskQaSession.execution.is_not(None),
         )
     )
     wake_runs_on_commit(

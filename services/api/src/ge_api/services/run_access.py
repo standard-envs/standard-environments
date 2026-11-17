@@ -36,6 +36,8 @@ async def mark_lost_access(
 ) -> tuple[list[UUID], list[UUID]]:
     """Set `look_at` on the launched runs and live sessions that lost access, within
     *scope* and *deployment* (all with none); returns run ids, then session ids."""
+    # Each write names what it touched, since the rule needs the account, credential or
+    # plugin that changed; a write nobody marked is found by a starting worker's pass.
     runs = await _lost_runs(session, deployment, scope)
     conversations = await _lost_sessions(session, deployment, scope)
     for model, key, ids in (
@@ -74,8 +76,9 @@ async def _lost_runs(
                 Analysis.analysis_id.in_(_payers_among(scope.users)),
             )
         )
-    # Review note: one access check per candidate row. Production has held 86 plugin
-    # runs and 15 Task QA sessions ever (read 2026-10-30), so batching saves nothing.
+    # Review note: one access check per candidate row, and *scope* limits the rows to
+    # those touching the write's subject. Production has held 86 plugin runs and 15 Task
+    # QA sessions ever (read 2026-10-30), so batching saves nothing.
     launched = await session.execute(
         sa.select(Analysis.analysis_id, Analysis.submitted_by, UserCredential.user_id)
         .outerjoin(
@@ -131,6 +134,7 @@ async def _lost_sessions(
         if not touches:
             return []
         where.append(sa.or_(*touches))
+    # One check per candidate row, as `_lost_runs` explains in its review note.
     live = await session.scalars(
         sa.select(TaskQaSession)
         .outerjoin(

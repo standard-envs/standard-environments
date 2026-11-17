@@ -27,6 +27,7 @@ import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from itertools import count
 from typing import Any, cast
 from uuid import UUID
@@ -44,6 +45,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.background import retry_beside
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
@@ -1036,9 +1038,6 @@ async def _persist_revocation(
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         return
-    # Local import: `run_access` reaches this module through `task_qa`.
-    from ge_api.services.run_access import Scope, mark_lost_access
-
     async with AsyncSession(bind) as own:
         try:
             await own.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
@@ -1050,9 +1049,6 @@ async def _persist_revocation(
                 )
                 .values(revoked_at=moment)
             )
-            await mark_lost_access(
-                own, scope=Scope(credentials=frozenset({credential_id}))
-            )
             await own.commit()
         except sa.exc.DBAPIError as exc:
             await own.rollback()
@@ -1061,6 +1057,30 @@ async def _persist_revocation(
                 credential_id,
                 type(exc).__name__,
             )
+            return
+    try:
+        await _mark_credential_sessions(bind, credential_id)
+    except sa.exc.DBAPIError as exc:
+        logger.warning(
+            "look on the sessions of %s not set: %s", credential_id, type(exc).__name__
+        )
+        retry_beside(
+            partial(_mark_credential_sessions, bind, credential_id),
+            "credential lost access",
+            credential_id,
+        )
+
+
+async def _mark_credential_sessions(bind: AsyncEngine, credential_id: UUID) -> None:
+    """Look at the sessions on a revoked credential in a transaction of their own, so
+    a lock wait here never undoes the revocation, which is already committed."""
+    # Local import: `run_access` reaches this module through `task_qa`.
+    from ge_api.services.run_access import Scope, mark_lost_access
+
+    async with AsyncSession(bind) as own:
+        await own.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+        await mark_lost_access(own, scope=Scope(credentials=frozenset({credential_id})))
+        await own.commit()
 
 
 class CredentialPreflight:

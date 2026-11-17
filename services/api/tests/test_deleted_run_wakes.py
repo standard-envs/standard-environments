@@ -33,8 +33,14 @@ def woken(monkeypatch) -> list[str]:
     return ids
 
 
-def _chat(benchmark: CustomBenchmark, *, status: str, generation: int) -> TaskQaSession:
-    """A Task QA session of *benchmark* as the worker leaves one with its execution."""
+def _chat(
+    benchmark: CustomBenchmark,
+    *,
+    status: str,
+    generation: int,
+    execution: str | None = EXECUTION,
+) -> TaskQaSession:
+    """A Task QA session of *benchmark*, with its execution as the worker leaves one."""
     return TaskQaSession(
         owner_id=OWNER,
         benchmark_id=benchmark.benchmark_id,
@@ -43,7 +49,7 @@ def _chat(benchmark: CustomBenchmark, *, status: str, generation: int) -> TaskQa
         model="gpt-6-luna",
         status=status,
         generation=generation,
-        execution=EXECUTION,
+        execution=execution,
         context={},
     )
 
@@ -81,6 +87,23 @@ async def test_deleting_a_benchmark_wakes_its_live_sessions_after_the_commit(
     assert done.status_code == 200, done.text
     assert await _stored(session, live) is None
     assert woken == [f"task-qa/{live.session_id}/2"]
+
+
+async def test_a_session_still_launching_is_told_when_its_benchmark_is_deleted(
+    client, session, users, woken
+) -> None:
+    """A starting session has no `execution` yet, and its open workflow still has to
+    learn the row is gone."""
+    benchmark, _, _ = await benchmarks._seeded(session)
+    launching = _chat(benchmark, status="starting", generation=1, execution=None)
+    session.add(launching)
+    await session.commit()
+
+    done = await _delete(client, benchmark)
+    await asyncio.sleep(0)
+
+    assert done.status_code == 200, done.text
+    assert woken == [f"task-qa/{launching.session_id}/1"]
 
 
 async def test_a_benchmark_kept_for_a_run_still_going_keeps_its_sessions(

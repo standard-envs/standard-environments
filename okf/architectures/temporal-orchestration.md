@@ -590,8 +590,10 @@ is running. Since PR 35b (2026-11-17) it reads nothing for revoked access or del
 
 A write that takes access away marks the plugin runs and Task QA sessions it stops in its own
 commit and asks for a dispatcher pass: `run_access.mark_lost_access`, called by the account
-tombstone (`IdentityLifecycle._page`), `revoke_credential` and the probe's `_persist_revocation`,
-`set_role` (the one role writer) and `save_settings`. A run or session the write marks is woken by
+tombstone (`IdentityLifecycle._page`), `revoke_credential` and the probe's `_persist_revocation`
+(which marks in a second transaction after the revocation commits, and retries a failed mark on a
+doubling wait, so a lock wait never undoes the revocation), `set_role` (the one role writer) and
+`save_settings`. A run or session the write marks is woken by
 the dispatcher's due-look pass; a nudge lost to Temporal or a dead API leaves the look set, and the
 `dispatcher-wake` row's 30 s nudge runs that pass. `harbor_checks` revokes a plugin that holds no
 Task QA session, so it marks nothing. A worker's start makes one unscoped pass,

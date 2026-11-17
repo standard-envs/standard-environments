@@ -312,3 +312,38 @@ def _job_activities(service: Any, client: Any) -> JobActivities:
 def _hours_ago(hours: int) -> datetime:
     """A moment *hours* before now."""
     return datetime.now(UTC) - timedelta(hours=hours)
+
+
+async def test_a_mark_that_fails_leaves_the_probe_revocation_and_is_tried_again(
+    sessions, store, wakes, monkeypatch
+) -> None:
+    """A lock timeout on the sessions' look must not undo the revocation the live probe
+    committed; the look is retried on a doubling wait."""
+    from ge_api.db import background
+    from ge_api.services import credentials, run_access
+
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    analysis_id, session_id = await _pair(sessions, store, wakes)
+    real = run_access.mark_lost_access
+    tries: list[int] = []
+
+    async def flaky(db: Any, **kwargs: Any) -> Any:
+        """Time out the first mark, as a lock held by a worker does."""
+        tries.append(1)
+        if len(tries) == 1:
+            raise sa.exc.OperationalError("UPDATE", {}, Exception("lock timeout"))
+        return await real(db, **kwargs)
+
+    monkeypatch.setattr(run_access, "mark_lost_access", flaky)
+    async with sessions() as db:
+        credential_id = await db.scalar(sa.select(UserCredential.credential_id))
+        await credentials._persist_revocation(db, credential_id, datetime.now(UTC))
+
+    async with sessions() as db:
+        assert (await db.get(UserCredential, credential_id)).revoked_at is not None
+    # The first drain ends the failed mark, which starts the retry the second ends.
+    await background.drain_beside()
+    await background.drain_beside()
+
+    assert len(tries) == 2
+    assert await _looks(sessions, analysis_id, session_id) == (False, True)

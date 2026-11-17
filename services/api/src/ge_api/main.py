@@ -144,6 +144,7 @@ from ge_api.services.model_catalogs import (
     schedule_platform_catalog_warm,
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
+from ge_api.services.run_wakes import DELETED_ROWS_PASS
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
 from ge_api.services.site_counts import (
@@ -367,7 +368,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # signal; a worker that kept running is told here.
         run_beside_retrying(
             partial(run_client.wake_deleted_rows, app.state.sessionmaker),
-            "deleted rows start pass",
+            DELETED_ROWS_PASS,
         )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
