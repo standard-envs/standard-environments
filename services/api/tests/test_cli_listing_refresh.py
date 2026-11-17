@@ -10,9 +10,9 @@ from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import LISTING, RebuildPass, start_rebuilds
 
 
-def _command_asking(monkeypatch, *owners: tuple) -> list[tuple]:
+def _command_asking(monkeypatch, *owners: tuple, raises: bool = False) -> list[tuple]:
     """Run `controlled-taxonomy-status` as a command whose commit asks *owners*, with
-    each board pass recorded in place of the database; returns the calls."""
+    each board pass recorded (raising when *raises*) in place of the database."""
     calls: list[tuple] = []
 
     async def command(_args) -> int:
@@ -27,6 +27,8 @@ def _command_asking(monkeypatch, *owners: tuple) -> list[tuple]:
         if kind == LISTING:
             return await real(sessions, kind, owner_id)
         calls.append(("rebuild", kind, owner_id))
+        if raises:
+            raise RuntimeError("the board pass failed")
         return RebuildPass()
 
     async def refresh(_sessions, benchmark_id) -> None:
@@ -63,6 +65,19 @@ async def test_a_command_refreshes_the_listing_after_its_board_passes(
     listing's refresh after every board pass, whatever order the asks came in."""
     owner = uuid4()
     calls = _command_asking(monkeypatch, (LISTING, owner), ("benchmark", owner))
+    assert await api_cli._main(["controlled-taxonomy-status"]) == 0
+    assert calls == [("rebuild", "benchmark", owner), ("refresh", LISTING, owner)]
+
+
+async def test_a_board_pass_that_raises_still_lets_the_listing_refresh(
+    monkeypatch,
+) -> None:
+    """Each asked pass fails alone, so a benchmark pass that raises still leaves its
+    listing's refresh to run after it, and the command's own commits stand."""
+    owner = uuid4()
+    calls = _command_asking(
+        monkeypatch, ("benchmark", owner), (LISTING, owner), raises=True
+    )
     assert await api_cli._main(["controlled-taxonomy-status"]) == 0
     assert calls == [("rebuild", "benchmark", owner), ("refresh", LISTING, owner)]
 

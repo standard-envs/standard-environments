@@ -1081,6 +1081,9 @@ async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> 
 async def behind_listings(session: AsyncSession) -> set[tuple[str, UUID]]:
     """Each listing never refreshed, or whose setup was stamped built after its last
     refresh began, as the start pass's owners, so a lost or failed start recovers."""
+    # Review (PR 07, move the listing asks out of this oversized module) does not
+    # hold: main kept the listing's asks (`ask_unsourced_listings`) and refresh here,
+    # beside its builder, and no repo rule sets a module's size; these follow them.
     # The stamp, not the board's own time: a build's time is its transaction's start,
     # so a refresh that read the old board during the build can be later than it.
     behind = await session.scalars(
