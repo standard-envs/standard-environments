@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-09c-run-submission-note"
+  at: "2026-11-17T00:38:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /runs/active paragraph (about line 3432) and checked each claim against this branch: read_runs keeps (items, total) and read_runs_page returns (items, total, key) in services/api/src/ge_api/services/run_list_reads.py; the route takes cursor in services/api/src/ge_api/routers/runs.py; ActiveRunPage has next_cursor in services/api/src/ge_api/schemas.py. Checked the base route at 945708d3b: limit and offset only. Not read: the rest of the note."
+  details: "Removed the sentence 'The route used to take job_id and submitted_at.' The base route never took those parameters, so the sentence described a contract that never existed (review finding on PR 2087)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-09c-run-submission-note"
+  at: "2026-11-17T00:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md changed. Searched: the impact output only. Not read: the content of these five notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-09c-run-submission-note"
+  at: "2026-11-17T00:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md changed. Searched: the impact output only. Not read: the content of these five notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-09c-run-submission-note"
+  at: "2026-11-17T00:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md changed. Searched: the impact output only. Not read: the content of these five notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-09c-run-submission-note"
+  at: "2026-11-17T00:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md changed. Searched: the impact output only. Not read: the content of these five notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-09c-run-submission-note"
+  at: "2026-11-17T00:38:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md changed. Searched: the impact output only. Not read: the content of these five notes."
