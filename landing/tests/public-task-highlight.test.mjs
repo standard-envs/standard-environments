@@ -1,7 +1,8 @@
 // The public Benchmarks page's task list lights the tasks of the term picked in the Analysis tile, on every page.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { analysisPart, axisButton, chip, fixture, page, parts, pressedChip, settle } from "./analysis-page.mjs";
+import { analysisPart, axisButton, chartOf, chip, fixture, page, parts, pressedChip, section, settle } from "./analysis-page.mjs";
 
 const content = fixture("public-analysis-part.json");
 /** Each term's key once per task it counts, most tasks first, as the part lists them. */
@@ -150,7 +151,41 @@ test("a rebuild that moves a task out of the picked term unlights it and keeps t
   assert.deepEqual(lit(root), kept);
 });
 
-test("a listing whose analysis part goes away unlights its tasks", /** Fails if rows stay lit with no part. */ async () => {
+test("a part the tile cannot draw after a pick hides the section and unlights its tasks", /** Fails if the catch path leaves the old pick's rows lit. */ async () => {
+  const { root, view, charts } = await loaded();
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  assert.equal(lit(root).length, 26);
+  const errors = [];
+  const kept = console.error;
+  console.error = /** Keep each report's first argument. */ (...args) => errors.push(args[0]);
+  try {
+    chartOf(charts, "bar").setOption = /** Fail to draw. */ () => { throw new Error("draw failed"); };
+    const rebuilt = counted();
+    rebuilt.domains[0].tasks += 1;
+    view.setParts(listing(tasks(), rebuilt), true);
+  } finally {
+    console.error = kept;
+  }
+  assert.deepEqual(errors, ["The Analysis section cannot draw this part"]);
+  assert.equal(section(root).hidden, true);
+  assert.deepEqual(lit(root), []);
+});
+
+test("the stylesheet's lit-row rule matches every cell of the lit rows and tints and edges them in lime", /** Fails if the rule stops matching the rows the page lights, or loses its tint or edge. */ async () => {
+  const { root } = await loaded();
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
+  const [, selector, body] = css.match(/([^{}\n]*tr\.picked > td) \{([^}]*)\}/);
+  const rows = [...new Set([...root.querySelectorAll(selector)].map(/** *cell*'s row. */ cell => cell.parentElement))];
+  assert.deepEqual(rows.map(/** *row*'s name. */ row => row.querySelector(".taskName").textContent), lit(root));
+  assert.ok(rows.every(/** Whether every cell of *row* matches. */ row => [...row.children].every(/** Whether *cell* matches. */ cell => cell.matches(selector))));
+  assert.match(body, /background:[^;]*var\(--lime\)/);
+  assert.match(body, /box-shadow:[^;]*inset[^;]*var\(--lime\)/);
+});
+
+test("a listing whose analysis part goes away unlights its tasks",/** Fails if rows stay lit with no part. */ async () => {
   const { root, view } = await loaded();
   perPage(root, 500);
   chip(root, "Finance & Accounting").click();
