@@ -295,13 +295,36 @@ On 2026-11-16, 6 of the 56 trials with the notice carried one of these two event
 fallback event: 4 `model_refusal_no_fallback` and 2 informational stops. The pass below keeps
 its soft-refusal name and flag and repairs all three kinds of stop.
 
+A provider's safety stop can end a run on any harness. OpenAI sends one sentence for every
+category ("This content was flagged for possible <category> risk"), and before
+harbor-patches#101 Harbor matched only the cybersecurity one. On 2026-11-17 two Codex runs
+of gpt-6.1-sol (trials 43f664db and a7913d2c) hit the biology stop. Both were filed as
+retryable `agent_environment_error`, and a7913d2c kept the verifier's 1.0. Three trials typed
+`AgentSafetyRefusalError` by Harbor before #99 were also never relabelled: 0bbc2018 (Codex)
+and 2718bcd6 and 0b023f03 (Claude Code). Since #101 Harbor holds the stop sentences once
+(`SAFETY_STOP_PATTERN`, OpenAI's written for any category). Each installed agent can name
+the part of its teed output its harness wrote (`harness_error_events`), and
+`refusal_in_output` reads only that part. Today Codex and Claude Code name one; every other
+harness's output mixes harness errors with model text, so its stored output is not read.
+
 `attempt-outcome-backfill --include-soft-refusals` repairs them. It runs alone and pages
-with `--job-id`, `--limit` and `--after`. Its candidates are Claude Code trials
-(`ClaudeCode.name()`) with no recorded `AgentSafetyRefusalError` and no `_ge_refusal_repair`.
-For each candidate it reads the retained `agent/claude-code.txt` through the admin resolver
-(local tree or bucket) and applies Harbor's own `safety_stop_event`. The refusal message it
-records is the one Harbor's `safety_stop_error` builds. The database rows hold only the notice, not the event. A stepped trial is not read: its streams sit under each
-step, and none of the 344 stored stepped Claude Code trials held the notice on 2026-11-16.
+with `--job-id`, `--limit` and `--after`. Its candidates are trials of every harness in
+`refusal_readers()` (each pinned Harbor agent with an output file and a
+`harness_error_events` filter) that carry no `_ge_refusal_repair`, are not labelled
+`refusal`, and hold no top-level `AgentSafetyRefusalError`. A split run's top-level record
+holds no agent exception, so the label is checked as well as the exception type. A trial
+Harbor already typed a refusal needs nothing from this pass, even when its evidence does not
+count and ingest gave it no label. A candidate whose stored attempt failure already names
+`AgentSafetyRefusalError` (read by `stored_failure`, the `<type>: <message>` that
+`_graded_failure_record` also reads) is repaired with that message, and its files are not
+opened. This is a stop Harbor typed itself before GE recorded refusals: 0bbc2018
+(2026-11-11) kept no retained files, so its stop could only be read this way. For every
+other candidate it reads the harness's retained output file (`agent/codex.txt`,
+`agent/claude-code.txt`) through the admin resolver (local tree or bucket) and asks that
+agent class's `refusal_in_output`. The refusal and its message
+are the ones Harbor records for the same output. A stepped trial is not read: its output
+sits under each step, and on 2026-11-17 none of the 2,104 stored trials with steps had a
+stop in its recorded errors.
 A trial in a run whose public evidence is a projection (`protected_projection`, such as
 `numeric-grading-v1`) is skipped before its tree is opened, as both retained-evidence
 backfills skip it. That tree is the private original, so no public 0 is derived from it. On
@@ -316,14 +339,19 @@ the new pin:
 - An empty `exception_type` column.
 - `resolved_model_name` set to the requested `model_name`, and the evaluation settings
   re-derived for that trial by `backfill_evaluation_configs`.
+- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when every trial in it now
+  counts and the job's stored errors repeat only failures of its repaired attempts (this
+  one's, and each earlier repair's from its `_ge_refusal_repair` audit), because boards
+  count only succeeded jobs. On 2026-11-17 all five stored stops sat in one-trial jobs
+  that had failed that way.
 
 The replaced exception, verdict, rows, model and settings are kept under
 `_ge_refusal_repair`, and a trial carrying that key is never picked again. The trial and
 reward writes fire the score queue's triggers, so the boards rebuild as for any score change.
 A dry run applies each repair in a savepoint and rolls it back, printing the model each trial
 was filed under before and after, and its old reward. The command exits 1 when a candidate
-could not be read or repaired. A candidate with no tree, or with no `agent/claude-code.txt`
-in it, counts as unread, and a repair counts as done only once its commit succeeds; until
+could not be read or repaired. A candidate with no tree, or with no output file in it,
+counts as unread, and a repair counts as done only once its commit succeeds; until
 then it is listed as failed. It never writes to the bucket. The retained files keep the
 original record, and ingest upserts a trial row on conflict, so an ingest replay of one of
 these jobs from its files would undo the repair.
