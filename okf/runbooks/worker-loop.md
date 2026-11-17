@@ -1515,7 +1515,10 @@ to drop. Each one's source is a data row, so the next harness is a row:
   with the rule on its first read. A usage that has no step yet counts as pending
   (`has_pending`), so the live tail does not commit past its event, and `flush_idle` gives
   it its step at the end of the file once nothing is outstanding. The step does not change
-  the message an antigravity `result.response` replay is trimmed against.
+  the message an antigravity `result.response` replay is trimmed against. The web viewer
+  (`transcriptFromAtifView`) builds rows from message, reasoning, calls and results, and
+  skips a step with none when it picks the last agent step, so a closing usage step does
+  not turn the answer before it into a `think` row.
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete

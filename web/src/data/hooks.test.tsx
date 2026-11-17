@@ -3644,6 +3644,71 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
   });
 
+  /**
+   * cline's tail as the projector writes it: the answer step, then the closing
+   * `run_result` as a step carrying only usage (cline-cli-stream.jsonl).
+   */
+  const clineAnswer = {
+    step_id: 19,
+    source: "agent",
+    message: "Submission recorded (verified): Created /app/summary.csv.",
+  } as const;
+  const clineUsageStep = {
+    step_id: 22,
+    source: "agent",
+    message: "",
+    llm_call_count: 1,
+    metrics: {
+      prompt_tokens: 32_760,
+      completion_tokens: 954,
+      cached_tokens: 14_499,
+      total_tokens: 33_714,
+    },
+  } as const;
+
+  it("keeps the answer the final row when a usage-only step closes the run", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "cline-cli" },
+        steps: [
+          {
+            step_id: 18,
+            source: "agent",
+            message: "Created the file and verified it.",
+            tool_calls: [{ tool_call_id: "c1", function_name: "submit_and_exit", arguments: {} }],
+            observation: { results: [{ source_call_id: "c1", content: "recorded" }] },
+          },
+          clineAnswer,
+          clineUsageStep,
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool", "final"]);
+    expect(transcript.steps.at(-1)?.detail).toBe(clineAnswer.message);
+  });
+
+  it("still lets a closing step that only reasons demote the answer before it", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "cline-cli" },
+        steps: [
+          clineAnswer,
+          { step_id: 20, source: "agent", reasoning_content: "checking once more" },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "reasoning"]);
+    expect(transcript.finalAnswer).toBe(clineAnswer.message);
+  });
+
   it("promotes nothing while the trial is still running", () => {
     const transcript = transcriptFromAtif(
       liveRef,

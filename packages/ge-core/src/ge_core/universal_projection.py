@@ -667,8 +667,9 @@ class UniversalProjector:
             )
         elif (metrics := _metrics(self.pending_usage)) is not None:
             # Review finding shown invalid: the viewer builds rows from message,
-            # reasoning and calls, so this step adds no blank row; it counts as a turn
-            # by design, and stored traces keep their sums until they are re-extracted.
+            # reasoning and calls and skips a step with none when it picks the final
+            # row, so this step adds no row; it counts as a turn by design, and stored
+            # traces keep their sums until they are re-extracted.
             said = self.last_agent_message
             self._emit(steps, source="agent", message="", metrics=metrics)
             self.last_agent_message = said  # a replay trims against what was said

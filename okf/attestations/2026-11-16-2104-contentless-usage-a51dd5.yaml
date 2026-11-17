@@ -5,3 +5,31 @@
   status: pass
   method: "Re-read the trace-projection bullets on reasoning and cache-write tokens, and the new 'A usage with no content' bullet, against UniversalProjector._flush and _metrics, compact_trajectory (turns count agent steps, llm_call_count), the stored fold in trial_artifacts (feed, then finalize) and live/native_tail (where it commits on has_pending and calls flush_idle at the end of the file); ran the live-tail path on the cline fixture with and without its trailing prose line, and the two review-round tests (replay after a usage-only step, pending usage). Did not re-read the rest of the note against the code."
   details: "Added the bullet saying a usage that reaches a flush with no content is an agent step of its own for every harness row and the heuristic lift, that the step counts as a turn, that EXTRACTOR_VERSION stays 7 so stored traces keep their sums until re-extraction, that a usage with no step yet is pending (has_pending) and flush_idle gives it its step, and that the step leaves the message an antigravity replay is trimmed against."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:48:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new viewer sentence in the 'A usage with no content' bullet against transcriptFromAtifView and agentStepShowsRow in web/src/data/hooks.ts (a step becomes lastAgent only when it has a message, reasoning, a call or a result; message, reasoning and calls are the rows built) and the two tests in hooks.test.tsx. The rest of the note was not re-read against the code in this round."
+  details: "Added a sentence to the 'A usage with no content' bullet saying the web viewer skips a step that shows no row when it picks the last agent step, so a closing usage step does not turn the answer into a think row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:48:48Z"
+  kind: reread
+  status: pass
+  method: "Attestation only: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer; the only transcript text is the workbench tab selection and trajectory availability in run-outcome-classification.md, which this does not touch. The rest of each note was not read."
+  details: "Attestation only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:48:48Z"
+  kind: reread
+  status: pass
+  method: "Attestation only: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer; the only transcript text is the workbench tab selection and trajectory availability in run-outcome-classification.md, which this does not touch. The rest of each note was not read."
+  details: "Attestation only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:48:48Z"
+  kind: reread
+  status: pass
+  method: "Attestation only: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer; the only transcript text is the workbench tab selection and trajectory availability in run-outcome-classification.md, which this does not touch. The rest of each note was not read."
+  details: "Attestation only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step; nothing these notes describe changed."
