@@ -461,11 +461,8 @@ async def _chain(client, workflow_id: str) -> list[str]:
 async def test_no_run_of_the_loop_outgrows_the_default_history_bound() -> None:
     """2026-11-16: 180 ticks reached 3,041 events, and a cold replay held the loop
     past Temporal's 2 s check. Default ticks over several runs keep each under 1,000."""
-    request = ReconcileInput(
-        tick_seconds=1.0,
-        deployment="prod",
-        rows=[ReconcileRow("every", 1, "every")],
-    )
+    request = reconcile_input(ALL_ROWS, "prod", 120.0)
+    assert request.iterations_per_run == 40
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -479,7 +476,8 @@ async def test_no_run_of_the_loop_outgrows_the_default_history_bound() -> None:
                 id=f"reconcile.{uuid4()}",
                 task_queue=QUEUE,
             )
-            await env.sleep(timedelta(seconds=5 * request.iterations_per_run))
+            ticks = 5 * request.iterations_per_run
+            await env.sleep(timedelta(seconds=ticks * request.tick_seconds))
             await handle.terminate()
         histories = await _chain(env.client, handle.id)
     lengths = [len(json.loads(text)["events"]) for text in histories]

@@ -484,14 +484,15 @@ running refuses its second start and is skipped, so a slow row never delays anot
 `wake_every_ticks` (30 s) it also signals the dispatcher directly; a signal that finds no
 dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts the
 `wake_dispatcher` row, which starts one. The loop reads no database. It continues as new every
-`iterations_per_run` (50, about 8 minutes at 10 s) iterations or when the server suggests it,
+`iterations_per_run` (40, about 7 minutes at 10 s) iterations or when the server suggests it,
 carrying the last tick in its input. The default was 180 until 2026-11-16: at 22:50 UTC that
 day a run reached event 3,041 and 438,595 bytes (about 17 events per iteration at the production
 rows), and a worker restart replayed that whole history on a cold cache past Temporal's 2 s
-deadlock check. At 50 the chain stays near 1,000 events per run; `test_reconcile_workflow.py`
-checks that no run in a chain outgrows 1,000 events. A run already open keeps the value it was
-started with until its next continue-as-new, so the lower default reaches it at that point, not
-at the worker start. Startup signal-with-starts it with
+deadlock check. At 40 the chain stays near 1,000 events per run; `test_reconcile_workflow.py`
+checks that no run in a chain outgrows 1,000 events, with the production registry (50 measured
+1,044 events). The loop's count is read once when a run starts (`range(iterations_per_run)`), so
+a `configure` signal does not shorten an open run: the new default reaches a run already open only
+at its next continue-as-new. Startup signal-with-starts it with
 id conflict policy use-existing: the first start creates it, a later one only delivers a
 `configure` signal with the current registry and tick, so a deploy that adds a row reaches the
 running loop without restarting it and a second start is a no-op. A worker restart changes
