@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Re-read the cursor paragraph after narrowing the retry to invalid_response. Did not re-read the rest of the note."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/cursor-listing-auth"
+  at: "2026-11-17T17:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The impact check names this note because pinned_clis.toml is in its covers list. Searched the body for cursor, signin_refusal, agent models, and auth.json. The only auth.json sentence is Codex. Did not read the note."
