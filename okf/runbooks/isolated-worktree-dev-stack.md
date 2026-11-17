@@ -255,8 +255,9 @@ The script runs `services/zero`'s start script under `.nvmrc`'s Node itself, wit
 `npm` or `/bin/sh` between them. Production's image does the same, and a `/bin/sh` that
 keeps its child would take the TERM and leave the launcher running. On a checkout's
 first start the script runs `npm ci` in `services/zero` before it, without the Zero
-values: only the start script gets the database URL and the admin password, so a
-package's install script never sees them. Install scripts still run, as they do in
+values or a `GE_API_DATABASE_URL` the shell exported (in any letter case): only the
+start script gets the database URL and the admin password, so a package's install
+script never sees them. Install scripts still run, as they do in
 production's image. A TERM during the
 install stops the install, and Zero does not start; a failed install also stops the
 start, with its exit code. The script passes the TERM to whichever is running, waits,

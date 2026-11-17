@@ -799,6 +799,29 @@ def test_the_install_never_sees_the_zero_database_url_or_admin_password(
     assert {name: launcher_env[name] for name in zero_env} == zero_env
 
 
+@pytest.mark.parametrize("name", ["GE_API_DATABASE_URL", "ge_api_database_url"])
+def test_the_install_never_sees_the_database_url_the_shell_exported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    """Review finding (2026-11-17): the settings read the stack's database URL from
+    the shell in either case, and `npm ci` got it under that name."""
+    dev_zero = _load_dev_zero()
+    zero, node = tmp_path / "zero", tmp_path / "bin" / "node"
+    zero.mkdir()
+    (zero / "package.json").write_text('{"scripts": {"start": "node launcher.js"}}')
+    monkeypatch.setattr(dev_zero, "ZERO", zero)
+    monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
+    monkeypatch.setattr(_Child, "started", [])
+    monkeypatch.setattr(dev_zero.subprocess, "Popen", _Child)
+    monkeypatch.setenv(name, UPSTREAM)
+
+    assert dev_zero.launch_zero({"ZERO_UPSTREAM_DB": UPSTREAM}) == 0
+
+    (install, install_env), _ = _Child.started
+    assert install == [str(node.parent / "npm"), "ci"]
+    assert name not in install_env
+
+
 @pytest.mark.parametrize(
     ("environment", "web_port", "api_url"),
     [

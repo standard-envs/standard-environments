@@ -45,6 +45,8 @@ ZERO = ROOT / "services" / "zero"
 ZERO_PORT = 4848
 #: The API the web's `/api/ge` bridge reads when GE_API_INTERNAL_URL is unset.
 DEFAULT_API_URL = "http://localhost:8001"
+#: Where the settings read the stack's database URL, in any letter case.
+DATABASE_URL_NAME = "GE_API_DATABASE_URL"
 
 
 @dataclass(frozen=True)
@@ -275,10 +277,15 @@ def run_until_stopped(commands: Sequence[tuple[list[str], dict[str, str]]]) -> i
 
 def launch_zero(zero_env: dict[str, str]) -> int:
     """Run `npm ci` where it never ran, then the start script under `.nvmrc`'s Node
-    directly; `npm ci` and its install scripts never get the Zero values."""
+    directly; `npm ci` never gets the Zero values or the database URL they came from."""
     node = pinned_node()
+    hidden = {name.upper() for name in (*zero_env, DATABASE_URL_NAME)}
     env = {
-        **{name: value for name, value in os.environ.items() if name not in zero_env},
+        **{
+            name: value
+            for name, value in os.environ.items()
+            if name.upper() not in hidden
+        },
         "PATH": f"{node.parent}{os.pathsep}{os.environ.get('PATH', '')}",
     }
     start = json.loads((ZERO / "package.json").read_text())["scripts"]["start"]
