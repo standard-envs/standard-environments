@@ -163,7 +163,7 @@ type Layout = ReturnType<typeof analysisLayout>;
 /** Wraps *frame* in the leaderboard's fade host, which fades the right edge while bars sit past it, and marks its edges
  *  on each scroll. The code that sizes the bars calls `markFrame` after each layout. */
 export function fadeFrame(doc: Document, frame: HTMLElement): HTMLDivElement {
-  frame.addEventListener("scroll", () => markEdges(frame), { passive: true });
+  frame.addEventListener("scroll", /** Re-mark the frame's edges as it scrolls. */ () => markEdges(frame), { passive: true });
   return el(doc, "div", "tableFade barFade", frame);
 }
 
