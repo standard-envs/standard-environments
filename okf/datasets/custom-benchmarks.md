@@ -424,7 +424,9 @@ carry different labels, and while the owner has runs a stranger cannot see, or r
 read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
-going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
+going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. Since 2026-11-17 a
+going run's scores ask no pass, so the `leaderboard` part also waits for the run's end, unless a pass another event
+asks (another run's end, a removal, a save) refreshes the listing meanwhile. When the part's
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
 failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
@@ -447,7 +449,8 @@ start-up and lands on a listing's next pass for any reason, since every pass reb
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording), and the
-`measures` part its figures, while the Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+`measures` part its figures, and the Leaderboard above them keeps its own (until 2026-11-17 it moved with each scored
+job's pass), moving only with a pass another event asks, and a gate-failed listing stays absent until the run ends. The `status` part does not say
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
 a mark), which can be false through most of a run.
 

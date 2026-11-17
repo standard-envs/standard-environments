@@ -20,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.analyze_parts import (
     DATA,
     HELD,
+    SCORE,
     SCORED,
     CountedBy,
     clear_mark,
@@ -106,19 +107,21 @@ async def mark_setups(
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
-    """Mark these setups for their owner's rebuild, and their boards stale (a
-    definition mark when the saved groups changed)."""
+    """Mark these setups for their owner's rebuild and their boards stale (a definition
+    mark when the groups changed); a going run's score marks only the boards, held."""
     ids = list(settings_ids)
-    await session.execute(
-        sa.update(LeaderboardModelSettings)
-        .where(LeaderboardModelSettings.id.in_(ids))
-        .values(dirty=True, updated_at=sa.func.clock_timestamp())
-    )
-    # The database's stamp expires a held row's `updated_at`: reload it, as async
-    # access cannot lazy-load.
-    for held in list(session.identity_map.values()):
-        if isinstance(held, LeaderboardModelSettings) and held.id in ids:
-            await session.refresh(held, ["dirty", "updated_at"])
+    # The run's end marks `data`, which makes the setup owe its pass then.
+    if why != SCORE:
+        await session.execute(
+            sa.update(LeaderboardModelSettings)
+            .where(LeaderboardModelSettings.id.in_(ids))
+            .values(dirty=True, updated_at=sa.func.clock_timestamp())
+        )
+        # The database's stamp expires a held row's `updated_at`: reload it, as async
+        # access cannot lazy-load.
+        for held in list(session.identity_map.values()):
+            if isinstance(held, LeaderboardModelSettings) and held.id in ids:
+                await session.refresh(held, ["dirty", "updated_at"])
     await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 

@@ -245,7 +245,7 @@ it("tells a viewer Zero does not serve to reload once the run finishes, and sets
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true, run_in_progress: true });
   mount([row(A)]);
-  const notice = await screen.findByText(/A run is in progress\. The leaderboard updates as scores arrive/);
+  const notice = await screen.findByText(/A run is in progress\. These statistics are calculated once, when the run finishes/);
   expect(notice.textContent).toContain("reload when it finishes to see them");
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
   const before = urls(fetchMock).length;

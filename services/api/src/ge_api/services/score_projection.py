@@ -957,8 +957,8 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                         closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
                     if holds and going and not marks_family:
-                        # A run still going: its boards recalculate only this change,
-                        # and compare again when the run ends.
+                        # A run still going asks for nothing: its score mark is written
+                        # held, and the run's end marks the boards and asks once.
                         scored = sorted(digests.get((org, name), ()))
                         # Review (#1830, a private job's digests ride a shared mark)
                         # does not hold: `changes` is outside Zero's publication, and
@@ -968,13 +968,14 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                         # not hold: a board files a fork's trial under the fork's own
                         # family (843 of 843 on the 2026-11-10 copy), and those are
                         # the cells this recalculates.
-                        owners = await mark_family_boards(
+                        await mark_family_boards(
                             session,
                             {(org, name)},
                             SCORE,
                             [(org, name, scored)],
                             jobs=jobs,
                         )
+                        owners = []
                     elif holds or closed:
                         # A run's last job marks every board the run touched that may
                         # count it; a removal or task change marks every board.

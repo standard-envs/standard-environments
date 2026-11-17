@@ -290,8 +290,8 @@ async def _build_pending(
     table: Any,
     rows: Sequence[sa.ColumnElement[bool]],
 ) -> bool:
-    """Whether a build will store this page: a board of *rows* is marked, as a save's
-    placeholder is, and its write asked for the build; no row means none is coming."""
+    """Whether a build will store this page: a board of *rows* is marked (a save's
+    placeholder is), asked by the mark's write or its run's end; else none is coming."""
     boards = list(await session.scalars(sa.select(table.board_id).where(*rows)))
     return bool(boards) and bool(await marks_of(session, boards))
 

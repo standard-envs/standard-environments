@@ -394,7 +394,7 @@ async def mark_boards(
     changes: Iterable[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
     """Mark these boards stale; a mark is never weakened (definition, data, score), and
-    a score mark adds its *changes* to those there and moves only a score digest."""
+    a score mark is written held, as only a going run writes one and its end asks."""
     # Zero publishes `value` to the board's readers and never `changes`, whose digests
     # can name a run those readers may not see.
     scored = [[org, name, sorted(found)] for org, name, found in changes]
@@ -403,7 +403,7 @@ async def mark_boards(
             "board_id": board_id,
             "part": MARK,
             "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
-            "value": {"why": why},
+            "value": {"why": why, "held": True} if why == SCORE else {"why": why},
             "changes": scored if why == SCORE else sa.null(),
         }
         for board_id in sorted(set(board_ids))
@@ -414,10 +414,13 @@ async def mark_boards(
     table = statement.table
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
     held = _gathered(table.c.changes, table.c.value)
-    # A new score drops `held`, so the board's next pass is asked for again.
+    # A stronger mark keeps its `why`, minus `changes` an older release stored in it.
     plain = table.c.value.op("-")(sa.literal_column("'changes'")).op("-")(
         sa.literal_column("'held'")
     )
+    # A score over a score mark keeps it held, its changes one per task family as
+    # `hold_mark` cuts them: the mark lasts its run, so it must not grow per score.
+    rescored = sa.and_(given == SCORE, kept == SCORE)
     # A score under a stronger mark keeps its digest, so the whole build that mark asks
     # for can still clear it (2026-11-12: two busy boards never left whole builds).
     under_stronger = sa.and_(given == SCORE, kept != SCORE)
@@ -429,10 +432,12 @@ async def mark_boards(
                     (under_stronger, table.c.digest), else_=statement.excluded.digest
                 ),
                 "value": sa.case(
+                    (rescored, statement.excluded.value),
                     (sa.or_(given == SCORE, kept == DEFINITION), plain),
                     else_=statement.excluded.value,
                 ),
                 "changes": sa.case(
+                    (rescored, _families(held.op("||")(statement.excluded.changes))),
                     (given == SCORE, held.op("||")(statement.excluded.changes)),
                     (kept == DEFINITION, held),
                     else_=sa.null(),
@@ -443,15 +448,17 @@ async def mark_boards(
 
 
 async def marks_of(
-    session: AsyncSession, board_ids: Sequence[UUID]
+    session: AsyncSession, board_ids: Sequence[UUID], owed: bool = False
 ) -> dict[UUID, tuple[str, str]]:
-    """Each marked board's mark as (digest, why); an unmarked board is left out."""
+    """Each marked board's mark as (digest, why); *owed* keeps only marks owing a pass,
+    and an unmarked board is left out."""
     rows = await session.execute(
         sa.select(
             AnalyzeBoardPart.board_id, AnalyzeBoardPart.digest, AnalyzeBoardPart.content
         ).where(
             AnalyzeBoardPart.board_id.in_(list(board_ids)),
             AnalyzeBoardPart.part == MARK,
+            OWED if owed else sa.true(),
         )
     )
     return {b: (digest, (value or {}).get("why", DATA)) for b, digest, value in rows}
@@ -515,13 +522,13 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
     return False
 
 
-#: A mark that owes a pass: a held one waits for the next score or run's end.
+#: A mark that owes a pass: a held one waits for its run's end to mark it again.
 OWED = AnalyzeBoardPart.content["held"].astext.is_(None)
 
 
 async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
-    """Record that a pass held this board under the score mark it saw; a score that
-    landed meanwhile moved the digest, so its mark stays owed."""
+    """Record that a pass held the board under the score mark it saw, one `clear_mark`
+    wrote from a stronger mark's scores; a going run's own is written held."""
     await session.execute(
         sa.update(AnalyzeBoardPart)
         .where(

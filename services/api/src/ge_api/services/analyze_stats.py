@@ -2017,18 +2017,20 @@ async def mark_member_boards(
 
 
 async def _owner_marks(
-    session: AsyncSession, boards: sa.Select[Any]
+    session: AsyncSession, boards: sa.Select[Any], owed: bool = False
 ) -> tuple[list[Any], dict[UUID, tuple[str, str]]]:
-    """The (group, board) rows *boards* selects and the marks those boards carry."""
+    """The (group, board) rows *boards* selects and their marks; *owed* keeps only the
+    marks owing a pass."""
     rows = list((await session.execute(boards)).all())
-    return rows, await marks_of(session, [row.board_id for row in rows])
+    return rows, await marks_of(session, [row.board_id for row in rows], owed)
 
 
 async def _remarked(
     session: AsyncSession, boards: sa.Select[Any], seen: Mapping[UUID, tuple[str, str]]
 ) -> bool:
-    """Whether a board of this owner carries a mark newer than the digest *seen*."""
-    rows, marks = await _owner_marks(session, boards)
+    """Whether a board of this owner carries an owed mark newer than the digest *seen*;
+    a going run's held score waits for its run's end, which marks the board owed."""
+    rows, marks = await _owner_marks(session, boards, owed=True)
     return any(
         marks[row.board_id][0] != seen.get(row.board_id, (None,))[0]
         for row in rows

@@ -1,0 +1,26 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parts this diff changes against the branch's code: the score-mark list (watched_groups.ask_after_retry_decisions, run_groups.request_group_cancel), the hold section from 'A board under a score mark keeps its statistics' through the run-end marks (score_projection._drain, analyze_parts.mark_boards, hold_mark, marks_of, OWED, analyze_stats._remarked, leaderboard_model_refresh.mark_setups, stored_leaderboard._build_pending), the setup stamp and ask paragraphs (_stamp_built, request_rebuilds, ask_owed_rebuilds, REBUILD_GAP), and the new rule under 'Rules that hide or relabel results'. The rest of the note was not re-read."
+  details: "PR 05: a going run's score mark is written held and asks nothing; the run's end asks once (its last job's drain, a retry decision, or a cancel that ends it); a going run's score leaves the setup clean; _remarked counts owed marks only; the stored page, its page columns and the public listing wait for the run's end, stated as a hide rule for every lane."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the held-part paragraph of 'The public site's listing' against ge_worker/analyze_rebuild.py (refresh_listed runs only in the pass's finally), cli.py's _run_asked_passes and score_projection._drain on this branch. The rest of the note was not re-read."
+  details: "Two sentences: since 2026-11-17 a going run's scores ask no pass, so the public leaderboard part keeps its figures until the run ends, unless another event's pass refreshes the listing."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched it for rebuild, pass, score mark, held, stored page, live and Zero: the campaign board follows runs through the score drain (campaign_cells._attempts) and its 'leaderboard can count' is trial eligibility, neither moved by this diff. The rest was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because two guide files changed. The diff edits prose inside three existing blocks (analyze-metrics-note, analyze-metrics-run, custom-benchmarks-public-page-reading); no block id, target, source_refs entry or seed format moved; test_docs_seed.py (27) and test_docs_seed_content.py (15) pass. The note itself was not read beyond its sources list."
