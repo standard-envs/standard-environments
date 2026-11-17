@@ -665,6 +665,9 @@ def reject_wrong_antigravity_token(secret: str) -> None:
 
 def reject_wrong_cursor_login(secret: str) -> None:
     """Refuse anything but the JSON `agent login` writes, which carries accessToken."""
+    # Review (2026-11-17), shown invalid: a refresh token is not required. The platform
+    # does not rotate this login, unlike grok, so a file with only accessToken is usable
+    # until that token dies and the owner uploads again.
     try:
         document = json.loads(secret)
     except (json.JSONDecodeError, TypeError, ValueError):

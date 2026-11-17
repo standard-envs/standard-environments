@@ -262,6 +262,9 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             ),
             digests_kwarg="version_digests",
         ),
+        # Review (2026-11-17), shown invalid: cursor-cli is not in this table. Harbor's
+        # installer ignores a version, so a picker would name a release the trial does
+        # not install. The gap is named in harbor-harness-matrix.md.
         HarnessRelease(
             harness="grok-build",
             version_kwarg="version",

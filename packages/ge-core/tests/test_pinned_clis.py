@@ -118,12 +118,16 @@ def test_a_tree_installs_the_package_and_links_the_command(tmp_path: Path) -> No
     with tarfile.open(fileobj=blob, mode="w:gz") as tar:
         for name, data in (
             ("dist-package/cursor-agent", script),
-            ("dist-package/node", b"node"),
+            ("dist-package/node_modules/node-gyp-build/bin.js", b"nested"),
         ):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             info.mode = 0o755
             tar.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("dist-package/node")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "cursor-agent"
+        tar.addfile(link)
     archive = blob.getvalue()
     digest = hashlib.sha256(archive).hexdigest()
     rows = tmp_path / "rows.toml"
@@ -146,8 +150,10 @@ def test_a_tree_installs_the_package_and_links_the_command(tmp_path: Path) -> No
 
     link = dest / "cursor"
     assert link.is_symlink()
-    assert link.resolve() == (dest / ".cursor.pkg" / "cursor-agent").resolve()
-    assert (dest / ".cursor.pkg" / "node").read_bytes() == b"node"
+    assert os.readlink(link) == ".cursor.pkg/cursor-agent"
+    nested = dest / ".cursor.pkg" / "node_modules" / "node-gyp-build" / "bin.js"
+    assert nested.read_bytes() == b"nested"
+    assert (dest / ".cursor.pkg" / "node").is_symlink()
     assert pinned_clis.pinned_cli("cursor-cli") is pinned_clis.pinned_cli("cursor")
 
 

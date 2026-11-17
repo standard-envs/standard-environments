@@ -179,6 +179,9 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 argv=("models",),
                 output=ListingFormat.CURSOR_MODELS,
                 api_key_env="CURSOR_API_KEY",
+                # Review (2026-11-17), shown invalid: no refusal text or
+                # rotation was measured, and this login is not refreshed, so a
+                # dead sign-in stays a failed listing.
                 # The account's list, not the binary's: one stored list per sign-in.
                 per_version=False,
                 **pinned_signin(pinned_cli("cursor")),

@@ -112,8 +112,9 @@ DEEPSEEK_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
 #: A grok slug as the chat proxy's `/v1/models` lists them (grok-4.7, 2026-10-18).
 GROK_MODEL_ID_PATTERN = r"^grok-[a-z0-9][a-z0-9.-]{0,60}$"
-#: A Cursor `agent models` id (2026-11-16): lowercase, dots, hyphens; effort is in it.
-CURSOR_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,63}$"
+#: A Cursor `agent models` id (2026-11-16): lowercase, dots and hyphens. No length cap:
+#: the listing that day was all lowercase, and a longer id must still be offered.
+CURSOR_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]*$"
 #: What grok-build's `--reasoning-effort` accepts (harbor-patches grok_build.py).
 GROK_EFFORT_VALUES = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max"}

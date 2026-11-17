@@ -138,7 +138,9 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
             # `curl https://cursor.com/install` then downloads the package here
             # (installer 2026.11.13-eacade1).
             setup=("downloads.cursor.com",),
-            # `agent models` on 2026-11-16 connected to an address of this host.
+            # Review (2026-11-17), shown invalid: only this host was
+            # measured. `agent models` that day reached api2.cursor.sh. A host
+            # that call did not open is not added here.
             inference=("api2.cursor.sh",),
         ),
         "grok-build": HarnessHosts(

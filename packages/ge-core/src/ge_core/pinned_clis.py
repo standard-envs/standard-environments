@@ -635,18 +635,26 @@ def _extract_tree(
     package.mkdir(mode=0o755)
     with tarfile.open(archive, "r:gz") as tar:
         for item in tar.getmembers():
-            if not item.name.startswith(prefix) or not item.isfile():
+            if not item.name.startswith(prefix) or item.isdir():
                 continue
             relative = PurePosixPath(item.name[len(prefix) :])
             if not relative.parts or relative.is_absolute() or ".." in relative.parts:
                 raise DigestMismatch(f"{item.name} escapes {tree}")
-            _extract(tar, item.name, package / relative)
+            path = package / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if item.issym():
+                # This package has no links; a later archive must not drop one.
+                path.symlink_to(item.linkname)
+                continue
+            if not item.isfile():
+                raise DigestMismatch(f"{item.name} is not a file or symlink in {tree}")
+            _extract(tar, item.name, path)
     target = package / member
     if not target.is_file():
         raise DigestMismatch(f"{member} is not a file in {tree}")
     if binary.exists() or binary.is_symlink():
         binary.unlink()
-    binary.symlink_to(target)
+    binary.symlink_to(Path(os.path.relpath(target, binary.parent)))
 
 
 def _extract(tar: tarfile.TarFile, name: str, path: Path) -> None:

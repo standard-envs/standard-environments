@@ -770,6 +770,8 @@ def test_cursor_models_keep_the_printed_id_and_skip_the_header() -> None:
         "grok-4.7-high-fast",
         "composer-2.5-fast",
     ]
+    long_id = "a" + "b" * 80
+    assert MODEL_PROVIDERS["cursor"].admits_model(long_id)
     assert models[1].harbor_model_name == "cursor/grok-4.7-high-fast"
     assert models[1].display_name == "Grok 4.7  High Fast"
     assert models[0].efforts == ()
