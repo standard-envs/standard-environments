@@ -13,8 +13,8 @@ with workflow.unsafe.imports_passed_through():
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
-#: Gates the ask and the wait after a failed pass, so a run begun before them replays
-#: its old path; with `/<pass>` appended, such a run adopts both at its next live pass.
+#: Gates the ask, the failed-pass wait and the suggested hand-over: a run begun before
+#: them replays its old path, and with `/<pass>` adopts them at its next live pass.
 ASKS_AND_FAILED_PASS_WAIT = "score-drain-asks-and-failed-pass-wait"
 
 
@@ -48,8 +48,8 @@ class ScoreDrainWorkflow:
         adopted = workflow.patched(ASKS_AND_FAILED_PASS_WAIT)
 
         def adopt(passes: int) -> bool:
-            """Whether this run takes the asks and the wait; a run begun before them
-            takes them from this pass on."""
+            """Whether this run takes the asks, the wait and the hand-over; a run begun
+            before them takes them from this pass on."""
             nonlocal adopted
             adopted = adopted or workflow.patched(
                 f"{ASKS_AND_FAILED_PASS_WAIT}/{passes}"
@@ -58,6 +58,10 @@ class ScoreDrainWorkflow:
 
         failed = request.failed_passes
         for passes in range(PASSES_PER_EXECUTION):
+            # Asks grow the history without spending passes, so the server's suggestion
+            # hands over too; the next execution opens with a pass that answers them.
+            if workflow.info().is_continue_as_new_suggested() and adopt(passes):
+                break
             self.asked = False
             try:
                 again = await workflow.execute_activity(

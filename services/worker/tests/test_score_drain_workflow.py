@@ -15,6 +15,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
+import test_analyze_rebuild as rebuild_tests
 from temporalio import activity, workflow
 from temporalio.client import (
     Client,
@@ -388,6 +389,43 @@ async def test_a_long_drain_continues_as_new() -> None:
         drain = await _ask(client)
         await _result(drain)
     assert passes.calls == PASSES_PER_EXECUTION + 2
+
+
+async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() -> None:
+    """Every start's ask fills the run's history without spending a pass, so the
+    server's suggestion has to end the run, and the next run's first pass answers it."""
+    passes = Passes([])
+    passes.gate.clear()
+    async with (
+        rebuild_tests._suggesting_server(rebuild_tests.SUGGEST_AT) as env,
+        Worker(
+            env.client,
+            task_queue=SETTINGS.score_task_queue,
+            workflows=[ScoreDrainWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        drain = await _ask(env.client)
+        for opened in range(1, 7):
+            await _passes_reach(passes, opened)
+            for _ in range(15):
+                await _ask(env.client)
+            passes.gate.set()
+            passes.gate.clear()
+        await _passes_reach(passes, 7)
+        runs = list(dict.fromkeys(passes.runs))
+        histories = [
+            await env.client.get_workflow_handle(drain.id, run_id=run).fetch_history()
+            for run in runs
+        ]
+        await env.client.get_workflow_handle(drain.id).terminate()
+        passes.gate.set()
+    # As in the rebuild's test: a run ends at its first pass after 40 events, and 15
+    # asks add at most 60.
+    assert len(runs) > 1
+    lengths = [len(history.events) for history in histories]
+    assert max(lengths) < 3 * rebuild_tests.SUGGEST_AT, lengths
+    await Replayer(workflows=[ScoreDrainWorkflow]).replay_workflow(histories[0])
 
 
 async def test_the_score_worker_runs_a_drain_from_a_commits_ask(monkeypatch) -> None:

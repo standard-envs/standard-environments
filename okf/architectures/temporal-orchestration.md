@@ -533,8 +533,9 @@ runs `register_completed_rounds` to give each complete community round a stored 
 5 minutes), which runs `wake_compute_usage_asks` to send `queue:compute-usage` while any ask
 waits, since that consumer's failure backoff has no ceiling. The score drain has no row since PR 04a
 (2026-11-17): a start signals a running drain for one more pass, a failed start retries the
-process's start pass, each process asks once at start while a change waits, and a failed
-pass waits and runs again (`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+process's start pass, each process asks once at start while a change waits, a failed
+pass waits and runs again, and the run continues as new when the server suggests it, since
+an ask adds history without a pass (`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`

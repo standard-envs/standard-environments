@@ -1387,6 +1387,10 @@ when it serves scores. A pass out of its three tries no longer fails the drain: 
 with the Analyze rebuild), with the count carried through continue-as-new
 (`failed_passes`, behind the `score-drain-asks-and-failed-pass-wait` patch, adopted per
 pass by a run open across the release). A cancel during a pass ends the drain instead.
+Each ask adds history events and spends no pass, so the drain also continues as new at the
+first pass after the server suggests it (`is_continue_as_new_suggested`, behind the same
+patch), as the Analyze rebuild does; the next run opens with a pass, which answers an ask
+pending at the hand-over.
 
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.

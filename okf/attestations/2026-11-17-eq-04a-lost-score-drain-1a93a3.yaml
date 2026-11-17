@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed. Searched it for score drain, score-drain, start pass, wait_after_failure, REBUILD_GAP, failed pass and drain: its matches are a scored run finishing its tile and the campaign-reconcile sweep, neither touched here. Not re-read."
   details: "No text in this note describes the Analyze rebuild's failure wait or the score drain this PR changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:56:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score drain paragraph of worker-loop.md and temporal-orchestration.md's score drain sentence and AnalyzeBoardRebuildWorkflow paragraph against ge_worker/workflows/score_drain.py after the hand-over fix (is_continue_as_new_suggested read before each pass, behind the score-drain-asks-and-failed-pass-wait patch); the rest of each note was not re-read."
+  details: "The score drain continues as new when the server suggests it, since each start's ask adds history without a pass; the next run opens with a pass that answers an ask pending at the hand-over."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:56:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score drain paragraph of worker-loop.md and temporal-orchestration.md's score drain sentence and AnalyzeBoardRebuildWorkflow paragraph against ge_worker/workflows/score_drain.py after the hand-over fix (is_continue_as_new_suggested read before each pass, behind the score-drain-asks-and-failed-pass-wait patch); the rest of each note was not re-read."
+  details: "The score drain continues as new when the server suggests it, since each start's ask adds history without a pass; the next run opens with a pass that answers an ask pending at the hand-over."
