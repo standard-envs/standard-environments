@@ -138,6 +138,7 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
+from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.plugin_runs import (
     extra_role_payers,
     freeze_judge_route,
@@ -1226,31 +1227,36 @@ class JobService:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
-            active = list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id).where(
-                        JobSubmission.environment == environment,
-                        *([JobSubmission.kind == kind] if kind else []),
-                        JobSubmission.status.in_(
-                            (RunStatus.PENDING, RunStatus.RUNNING)
-                        ),
+            with pass_lap("lane_rows"):
+                active = list(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.environment == environment,
+                            *([JobSubmission.kind == kind] if kind else []),
+                            JobSubmission.status.in_(
+                                (RunStatus.PENDING, RunStatus.RUNNING)
+                            ),
+                        )
                     )
                 )
-            )
-            # Deliberately every deployment's rows: stacks sharing a database share
-            # one Batch estate, and `reconcile` deletes jobs, hosts and secrets no
-            # known row names, so a deployment-scoped set would let one stack reap
-            # the other's live VMs.
-            known = list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id).where(
-                        JobSubmission.environment == environment,
-                        *([JobSubmission.kind == kind] if kind else []),
+                # Deliberately every deployment's rows: stacks sharing a database
+                # share one Batch estate, and `reconcile` deletes jobs, hosts and
+                # secrets no known row names, so a deployment-scoped set would let
+                # one stack reap the other's live VMs.
+                known = list(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.environment == environment,
+                            *([JobSubmission.kind == kind] if kind else []),
+                        )
                     )
                 )
-            )
+            pass_count("lanes")
+            pass_count("active", len(active))
+            pass_count("known", len(known))
             try:
-                report = await reconcile(active, known)
+                with pass_lap("lane_reconcile"):
+                    report = await reconcile(active, known)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
@@ -6208,25 +6214,32 @@ class JobService:
         if not isinstance(runner, GcpBatchRunner):
             return []
         batch_look = runner.batch_look
-        async with self._sessionmaker() as session:
-            rows = (
-                await session.execute(
-                    sa.select(
-                        JobSubmission.job_id,
-                        JobSubmission.external_ref,
-                        JobSubmission.look_at,
-                    ).where(
-                        JobSubmission.deployment == self.deployment,
-                        JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
-                        JobSubmission.kind.not_in(list(self._services.kind_runners)),
-                        JobSubmission.status == RunStatus.RUNNING,
-                        JobSubmission.workflow_run_id.is_not(None),
-                        JobSubmission.external_ref.is_not(None),
+        with pass_lap("batch_rows"):
+            async with self._sessionmaker() as session:
+                rows = (
+                    await session.execute(
+                        sa.select(
+                            JobSubmission.job_id,
+                            JobSubmission.external_ref,
+                            JobSubmission.look_at,
+                        ).where(
+                            JobSubmission.deployment == self.deployment,
+                            JobSubmission.environment
+                            == RunnerEnvironment.GCPBATCH.value,
+                            JobSubmission.kind.not_in(
+                                list(self._services.kind_runners)
+                            ),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.workflow_run_id.is_not(None),
+                            JobSubmission.external_ref.is_not(None),
+                        )
                     )
-                )
-            ).all()
+                ).all()
+        pass_count("live", len(rows))
         # Listing every retained job takes seconds, and no running row needs it.
-        views = await runner.batch_views(live_only=not settled) if rows else {}
+        with pass_lap("batch_list"):
+            views = await runner.batch_views(live_only=not settled) if rows else {}
+        pass_count("listed", len(views))
         now = datetime.now(UTC)
         previous = now - timedelta(seconds=self._settings.reconcile_interval_seconds)
         subscription = self._settings.batch_events_subscription
@@ -6246,30 +6259,34 @@ class JobService:
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
             due.append(job_id)
-        async with self._sessionmaker() as session:
-            if settled and self._services.kind_runners:
-                # Creation runners keep handles of their own shape: the reconcile
-                # looks at each of their running rows once per pass instead.
-                due.extend(
-                    await session.scalars(
-                        sa.select(JobSubmission.job_id).where(
-                            JobSubmission.deployment == self.deployment,
-                            JobSubmission.environment
-                            == RunnerEnvironment.GCPBATCH.value,
-                            JobSubmission.kind.in_(list(self._services.kind_runners)),
-                            JobSubmission.status == RunStatus.RUNNING,
-                            JobSubmission.workflow_run_id.is_not(None),
-                            JobSubmission.look_at.is_(None),
+        with pass_lap("batch_marks"):
+            async with self._sessionmaker() as session:
+                if settled and self._services.kind_runners:
+                    # Creation runners keep handles of their own shape: the reconcile
+                    # looks at each of their running rows once per pass instead.
+                    due.extend(
+                        await session.scalars(
+                            sa.select(JobSubmission.job_id).where(
+                                JobSubmission.deployment == self.deployment,
+                                JobSubmission.environment
+                                == RunnerEnvironment.GCPBATCH.value,
+                                JobSubmission.kind.in_(
+                                    list(self._services.kind_runners)
+                                ),
+                                JobSubmission.status == RunStatus.RUNNING,
+                                JobSubmission.workflow_run_id.is_not(None),
+                                JobSubmission.look_at.is_(None),
+                            )
                         )
                     )
-                )
-            if due:
-                await session.execute(
-                    sa.update(JobSubmission)
-                    .where(JobSubmission.job_id.in_(due))
-                    .values(look_at=sa.func.now())
-                )
-                await session.commit()
+                if due:
+                    await session.execute(
+                        sa.update(JobSubmission)
+                        .where(JobSubmission.job_id.in_(due))
+                        .values(look_at=sa.func.now())
+                    )
+                    await session.commit()
+        pass_count("due", len(due))
         return due
 
     @staticmethod
@@ -6732,10 +6749,11 @@ class JobService:
         from ge_worker.runner_build_events import publish_build_reconcile
 
         try:
-            await publish_build_reconcile(
-                self._settings.build_events_recovery_topic,
-                self._services.settings,
-            )
+            with pass_lap("publish"):
+                await publish_build_reconcile(
+                    self._settings.build_events_recovery_topic,
+                    self._services.settings,
+                )
         except Exception:  # noqa: BLE001 -- publishing cannot block the other repairs
             logger.exception("runner build event reconcile failed")
         async with self._sessionmaker() as session:
@@ -6750,11 +6768,13 @@ class JobService:
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("batch event reconcile failed")
             try:
-                await self.mark_cloud_run_looks()
+                with pass_lap("cloud_run"):
+                    await self.mark_cloud_run_looks()
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("cloud run event reconcile failed")
             try:
-                await self.collect_refinements()
+                with pass_lap("refinements"):
+                    await self.collect_refinements()
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("refinement collection reconcile failed")
 
