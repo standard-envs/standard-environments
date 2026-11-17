@@ -5318,6 +5318,130 @@ def downgrade_refusal_database(database_url: str) -> Iterator[str]:
         yield url
 
 
+def test_draft_source_downgrade_refuses_once_a_saved_version_was_repointed(
+    downgrade_refusal_database: str,
+) -> None:
+    """A version saved from a draft whose manifest a fork update moved cannot meet the
+    restored FK on the manifest, so the downgrade refuses and keeps the row."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    user_id = f"draft-source-downgrade-{uuid4()}"
+    draft_id, revision_id, task_id = uuid4(), uuid4(), uuid4()
+    digest, saved, repointed = ("sha256:" + uuid4().hex * 2 for _ in range(3))
+    name = f"repointed-{task_id.hex}"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO task_drafts "
+                    "(draft_id, contributor_id, org, name, current_revision_id) "
+                    "VALUES (:draft, :user, 'migration', :name, :revision)"
+                ),
+                {
+                    "draft": draft_id,
+                    "user": user_id,
+                    "name": name,
+                    "revision": revision_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO draft_revisions "
+                    "(revision_id, draft_id, sequence, manifest_digest, harbor_digest, "
+                    "created_by) "
+                    "VALUES (:revision, :draft, 1, :manifest, :digest, :user)"
+                ),
+                {
+                    "revision": revision_id,
+                    "draft": draft_id,
+                    "manifest": saved,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, archive_digest, "
+                    "source_draft_revision_id, state, contributor_id, title, domain) "
+                    "VALUES (:task, 'migration', :name, 1, :digest, :manifest, "
+                    ":revision, 'accepted', :user, 'repointed', 'test')"
+                ),
+                {
+                    "task": task_id,
+                    "digest": digest,
+                    "manifest": repointed,
+                    "name": name,
+                    "revision": revision_id,
+                    "user": user_id,
+                },
+            )
+
+        with pytest.raises(
+            sa.exc.DBAPIError, match="a draft-saved version was re-pointed"
+        ):
+            command.downgrade(config, "c8e4a1d7b2f6")
+
+        with engine.connect() as connection:
+            kept = connection.scalar(
+                sa.text("SELECT archive_digest FROM tasks WHERE task_id = :task"),
+                {"task": task_id},
+            )
+        assert kept == repointed
+    finally:
+        command.upgrade(config, "head")
+
+
+def test_draft_source_fk_swap_resumes_after_a_failed_validate(
+    downgrade_refusal_database: str,
+) -> None:
+    """The upgrade commits its FK swap before VALIDATE, so a rerun after a failed scan
+    finds the swap made, skips it and validates."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    exact = "fk_tasks_source_draft_revision_exact"
+    content = "fk_tasks_source_draft_revision_digest"
+    try:
+        command.downgrade(config, "c8e4a1d7b2f6")
+        # What the autocommitted swap leaves when its VALIDATE then fails.
+        with engine.begin() as connection:
+            connection.execute(sa.text(f"ALTER TABLE tasks DROP CONSTRAINT {exact}"))
+            connection.execute(
+                sa.text(
+                    f"ALTER TABLE tasks ADD CONSTRAINT {content} FOREIGN KEY "
+                    "(source_draft_revision_id, digest) REFERENCES draft_revisions "
+                    "(revision_id, harbor_digest) ON DELETE RESTRICT NOT VALID"
+                )
+            )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            found = {
+                row.conname: row.convalidated
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT conname, convalidated FROM pg_constraint "
+                        "WHERE conrelid = 'tasks'::regclass AND conname = ANY(:names)"
+                    ),
+                    {"names": [exact, content]},
+                )
+            }
+        assert found == {content: True}
+    finally:
+        command.upgrade(config, "head")
+
+
 def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
     downgrade_refusal_database: str,
 ) -> None:

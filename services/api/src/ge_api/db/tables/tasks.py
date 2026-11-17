@@ -84,14 +84,12 @@ class Task(Base):
             "runtime_verifier_environment_mode IN ('separate', 'shared')",
             name="runtime_verifier_environment_mode",
         ),
+        # A version saved from a draft holds that revision's Harbor content; a fork
+        # update may write the origin's entries (modes) onto its stored manifest.
         sa.ForeignKeyConstraint(
-            ("source_draft_revision_id", "digest", "archive_digest"),
-            (
-                "draft_revisions.revision_id",
-                "draft_revisions.harbor_digest",
-                "draft_revisions.manifest_digest",
-            ),
-            name="fk_tasks_source_draft_revision_exact",
+            ("source_draft_revision_id", "digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_tasks_source_draft_revision_digest",
             ondelete="RESTRICT",
         ),
         digest_check("digest"),

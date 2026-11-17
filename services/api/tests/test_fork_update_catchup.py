@@ -1,14 +1,18 @@
 """Updating a fork whose merge is already its own files: it catches up without a new
-version, unless the merge differs in a way no version can hold."""
+version, taking the origin's modes onto that version where only they differ."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
-from test_fork_origin import FORKER, _fork_into_benchmark
+from test_fork_origin import ADMIN, FORKER, _fork_into_benchmark
 from test_fork_update import (
+    DOCKERFILE,
+    FIXED_DOCKERFILE,
     _edit,
     _files,
     _line_versions,
@@ -18,15 +22,25 @@ from test_fork_update import (
     _update,
 )
 
-from ge_api.db.tables import CustomBenchmarkTask, ForkCatchup, Task, TaskDraft
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    ForkCatchup,
+    Task,
+    TaskDraft,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
-from ge_core.bundle import bundle_entries
+from ge_core.bundle import bundle_entries, read_bundle_files
 from ge_core.layer_manifest import CONTENT_TYPE, LEGACY_VERSION, _encode
 from ge_core.ports.identity import Principal, Role
 
 TEST_SH = "tests/test.sh"
 FIXED_TEST_SH = (SHARED_TASK_BUNDLE_DIR / TEST_SH).read_text() + "true\n"
+SOLVE_SH = "solution/solve.sh"
+TASK_TOML = "task.toml"
+NOTES = "NOTES.md"
+SCRIPTS = (TEST_SH, SOLVE_SH)
 
 
 async def test_keeping_every_conflict_records_the_fork_current_without_a_version(
@@ -340,6 +354,7 @@ async def test_a_fork_stored_with_a_version_2_manifest_catches_up_without_a_vers
         fork.qualified_name,
         {TEST_SH: FIXED_TEST_SH, "instruction.md": "The fork's own wording.\n"},
     )
+    assert caught.archive_digest is not None
     entries = await bundle_entries(bundle_storage, caught.archive_digest)
     legacy = await bundle_storage.put_bytes(
         _encode(entries, version=LEGACY_VERSION), content_type=CONTENT_TYPE
@@ -365,11 +380,37 @@ async def test_a_fork_stored_with_a_version_2_manifest_catches_up_without_a_vers
     }
 
 
-async def test_a_merge_that_differs_only_in_a_kept_files_mode_is_refused(
+async def _modes(storage, task: Task) -> dict[str, int | None]:
+    """Each file's stored mode in *task*'s manifest, by path."""
+    assert task.archive_digest is not None
+    return {
+        entry.path: entry.mode
+        for entry in await bundle_entries(storage, task.archive_digest)
+        if not entry.directory
+    }
+
+
+async def _current(session, client, task_id: str, versions: int = 2) -> Task:
+    """The version *task_id* as stored now, checked to follow origin v2 with its line
+    still holding *versions* versions."""
+    read = await client.get(f"/tasks/{task_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 2,
+        "latest_version": None,
+        "can_update": False,
+    }
+    assert await _line_versions(session, task_id) == versions
+    task = await session.get(Task, UUID(task_id))
+    assert task is not None
+    await session.refresh(task)
+    return task
+
+
+async def test_a_kept_copy_differing_from_the_origin_only_in_mode_keeps_its_mode(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """The task digest ignores modes, so a merge whose only difference from the fork is
-    the origin's executable bit is no catch-up; keeping the fork's copy follows it."""
+    """A saved edit with the origin's later bytes but not its executable bit: keeping
+    that copy keeps its own mode, and the same version now follows the origin."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, _ = await _fork_into_benchmark(client, origin)
     edited_id = await _save(
@@ -385,24 +426,19 @@ async def test_a_merge_that_differs_only_in_a_kept_files_mode_is_refused(
     plan = await client.get(_path(edited_id), headers=as_user(FORKER))
     assert {"path": TEST_SH, "source": "conflict"} in plan.json()["files"]
 
-    refused = await _update(client, edited_id)
-
-    assert refused.status_code == 409, refused.text
-    assert TEST_SH in refused.json()["detail"]
-    assert "keep your copy" in refused.json()["detail"]
-    assert await _line_versions(session, edited_id) == 2
-    read = await client.get(f"/tasks/{edited_id}", headers=as_user(FORKER))
-    assert read.json()["fork_origin"]["latest_version"] == 2
     kept = await _update(client, edited_id, keep_fork=[TEST_SH])
+
     assert kept.status_code == 200, kept.text
     assert kept.json()["task_id"] == edited_id
+    edited = await _current(session, client, edited_id)
+    assert (await _modes(bundle_storage, edited))[TEST_SH] == 0o644
 
 
-async def test_a_merge_that_differs_only_in_an_origin_mode_change_is_refused(
+async def test_an_origin_only_mode_change_reaches_the_forks_own_version(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """An origin-only executable bit on a file the fork never touched is refused too,
-    with no keep to offer, since only a file both sides changed can keep its copy."""
+    """An executable bit the origin set on a file the fork never touched reaches the
+    fork's head without a new version, which then follows the newer origin version."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, _ = await _fork_into_benchmark(client, origin)
     edited_id = await _save(
@@ -416,12 +452,253 @@ async def test_a_merge_that_differs_only_in_an_origin_mode_change_is_refused(
         executable=(TEST_SH,),
     )
 
-    refused = await _update(client, edited_id)
+    applied = await _update(client, edited_id)
 
-    assert refused.status_code == 409, refused.text
-    assert TEST_SH in refused.json()["detail"]
-    assert "keep your copy" not in refused.json()["detail"]
-    assert await _line_versions(session, edited_id) == 2
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == edited_id
+    edited = await _current(session, client, edited_id)
+    assert (await _modes(bundle_storage, edited))[TEST_SH] == 0o755
+
+
+async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """NOTES.md lies outside the hashed files, so the merge keeps the task digest; the
+    update still writes the origin's new NOTES.md onto the fork's own version."""
+    origin = await _origin(
+        session, bundle_storage, tmp_path / "v1", {NOTES: "First notes.\n"}
+    )
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    edited_id = await _save(
+        client, await _edit(client, fork_id, "instruction.md", "Shared wording.\n")
+    )
+    edited = await session.get(Task, UUID(edited_id))
+    assert edited is not None
+    await session.refresh(edited)
+    before = (edited.digest, edited.archive_digest)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "Shared wording.\n", NOTES: "Revised notes.\n"},
+    )
+
+    applied = await _update(client, edited_id)
+
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == edited_id
+    head = await _current(session, client, edited_id)
+    assert head.digest == before[0] and head.archive_digest != before[1]
+    assert head.archive_digest is not None
+    notes = await read_bundle_files(bundle_storage, head.archive_digest, [NOTES])
+    assert notes == {NOTES: b"Revised notes.\n"}
+
+
+@pytest.mark.parametrize(
+    ("owner", "archived"), [(FORKER, False), (FORKER, True), (ADMIN, False)]
+)
+async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin(
+    session, client, users, bundle_storage, tmp_path: Path, owner: str, archived: bool
+) -> None:
+    """A published benchmark, archived or not, keeps the version it was published with,
+    so only an admin owner's update writes the origin's mode onto that version."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin, user=owner)
+    draft = await _edit(client, fork_id, "instruction.md", "Shared wording.\n", owner)
+    edited_id = await _save(client, draft, user=owner)
+    assert await _member_ids(session, benchmark_id) == [UUID(edited_id)]
+    benchmark = await session.get(CustomBenchmark, UUID(benchmark_id))
+    assert benchmark is not None
+    benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
+    benchmark.archived_at = datetime.now(UTC) if archived else None
+    await session.commit()
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "Shared wording.\n"},
+        executable=(TEST_SH,),
+    )
+
+    applied = await _update(client, edited_id, user=owner)
+
+    edited = await session.get(Task, UUID(edited_id))
+    assert edited is not None
+    await session.refresh(edited)
+    mode = (await _modes(bundle_storage, edited))[TEST_SH]
+    if owner == FORKER:
+        assert applied.status_code == 409, applied.text
+        assert applied.json()["detail"].startswith(
+            'the published benchmark "Tuning set" pins this version'
+        )
+        assert mode == 0o644
+    else:
+        assert applied.status_code == 200, applied.text
+        assert applied.json()["task_id"] == edited_id
+        assert mode == 0o755
+
+
+async def _pushed_at_0644(session, client, storage, root: Path) -> Task:
+    """A fork of an origin whose scripts are 0755, pushed with origin v2's test.sh fix
+    and every file at 0644, as the forks in production were; returns that version."""
+    origin = await _origin(session, storage, root / "v1", executable=SCRIPTS)
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    pushed = await _push(
+        session, storage, root / "push", fork.qualified_name, {TEST_SH: FIXED_TEST_SH}
+    )
+    assert set((await _modes(storage, pushed)).values()) == {0o644}
+    return pushed
+
+
+async def test_a_pushed_fork_that_dropped_its_scripts_modes_takes_the_origins(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Both the both-changed test.sh and the fork-only solve.sh take the origin's 0755
+    on the same version, and a clean draft moves with it so its next edit saves."""
+    pushed = await _pushed_at_0644(session, client, bundle_storage, tmp_path)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH},
+        executable=SCRIPTS,
+    )
+    pushed_id = str(pushed.task_id)
+    plan = await client.get(_path(pushed_id), headers=as_user(FORKER))
+    assert {"path": TEST_SH, "source": "conflict"} in plan.json()["files"]
+    assert {"path": SOLVE_SH, "source": "fork"} in plan.json()["files"]
+    opened = await client.post(f"/tasks/{pushed_id}/drafts", headers=as_user(FORKER))
+    assert opened.status_code == 200, opened.text
+
+    applied = await _update(client, pushed_id)
+
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == pushed_id
+    head = await _current(session, client, pushed_id)
+    modes = await _modes(bundle_storage, head)
+    assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o755, 0o755)
+    draft = await _edit(client, pushed_id, "instruction.md", "Next.\n")
+    assert draft["draft_id"] == opened.json()["draft_id"]
+    saved = await session.get(Task, UUID(await _save(client, draft)))
+    assert saved is not None and saved.version == 3
+    assert (await _modes(bundle_storage, saved))[SOLVE_SH] == 0o755
+
+
+async def test_a_version_saved_from_a_draft_over_a_0644_push_takes_the_origins_modes(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A version saved from a draft keeps its revision's Harbor content, so the update
+    writes the origin's 0755 onto it with no new version, as for a pushed one."""
+    pushed = await _pushed_at_0644(session, client, bundle_storage, tmp_path)
+    saved_id = await _save(
+        client,
+        await _edit(
+            client, str(pushed.task_id), "instruction.md", "The fork's own wording.\n"
+        ),
+    )
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH},
+        executable=SCRIPTS,
+    )
+
+    applied = await _update(client, saved_id)
+
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == saved_id
+    head = await _current(session, client, saved_id, versions=3)
+    assert head.source_draft_revision_id is not None
+    modes = await _modes(bundle_storage, head)
+    assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o755, 0o755)
+
+
+async def test_a_new_version_takes_the_origins_mode_where_it_has_the_origins_bytes(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """When the update makes a version, solve.sh with the origin's bytes takes its mode
+    as well, leaving no file of the owner's, so the version takes the origin's state."""
+    pushed = await _pushed_at_0644(session, client, bundle_storage, tmp_path)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH, DOCKERFILE: FIXED_DOCKERFILE},
+        executable=SCRIPTS,
+    )
+
+    applied = await _update(client, str(pushed.task_id))
+
+    assert applied.status_code == 201, applied.text
+    new = await session.get(Task, UUID(applied.json()["task_id"]))
+    assert new is not None and new.version == 3
+    modes = await _modes(bundle_storage, new)
+    assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o755, 0o755)
+    assert applied.json()["state"] == "accepted"
+
+
+async def test_a_kept_mode_only_conflict_keeps_the_forks_mode_and_makes_a_draft(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Keeping test.sh, which differs from the origin's only in mode, keeps 0644 and is
+    the owner's edit, so the version is a draft; the unkept solve.sh takes 0755."""
+    pushed = await _pushed_at_0644(session, client, bundle_storage, tmp_path)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH, DOCKERFILE: FIXED_DOCKERFILE},
+        executable=SCRIPTS,
+    )
+
+    applied = await _update(client, str(pushed.task_id), keep_fork=[TEST_SH])
+
+    assert applied.status_code == 201, applied.text
+    new = await session.get(Task, UUID(applied.json()["task_id"]))
+    assert new is not None and new.version == 3
+    modes = await _modes(bundle_storage, new)
+    assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o644, 0o755)
+    assert applied.json()["state"] == "draft"
+
+
+async def test_a_renamed_task_toml_differing_only_in_mode_takes_the_origins_mode(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """task.toml is compared as it reads under the fork's name, so a 0644 copy of the
+    origin's executable one takes 0755 and counts as no edit of the owner's."""
+    executable = (*SCRIPTS, TASK_TOML)
+    origin = await _origin(
+        session, bundle_storage, tmp_path / "v1", executable=executable
+    )
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    pushed = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "push",
+        fork.qualified_name,
+        {TEST_SH: FIXED_TEST_SH},
+    )
+    assert (await _modes(bundle_storage, pushed))[TASK_TOML] == 0o644
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH, DOCKERFILE: FIXED_DOCKERFILE},
+        executable=executable,
+    )
+
+    applied = await _update(client, str(pushed.task_id))
+
+    assert applied.status_code == 201, applied.text
+    new = await session.get(Task, UUID(applied.json()["task_id"]))
+    assert new is not None
+    assert (await _modes(bundle_storage, new))[TASK_TOML] == 0o755
+    assert applied.json()["state"] == "accepted"
 
 
 async def _member_ids(session, benchmark_id: str) -> list[UUID]:

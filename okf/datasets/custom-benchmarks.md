@@ -65,6 +65,7 @@ sources:
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
   - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
+  - "services/api/migrations/versions/20261117_draft_source_harbor_content.py"
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - "services/api/src/ge_api/services/run_group_membership.py"
   - "services/api/src/ge_api/services/run_groups.py"
@@ -791,7 +792,15 @@ owner's benchmarks sorted by id whatever the query plan. The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
-refused for review (409), since its approval could not mint it again. The mint resolves the bundle's declared domain and category
+refused for review (409), since its approval could not mint it again. A version saved
+from a draft names its revision in `source_draft_revision_id`, and
+`fk_tasks_source_draft_revision_digest` (2026-11-17) ties it to that revision's Harbor content
+(`harbor_digest`), not its stored manifest: a fork Update may re-point the version's stored
+bundle (`archive_digest`) to the origin's entries where only modes or files outside Harbor's
+digest differ (below). Before that, the link also covered the manifest, and Update refused such
+a version; the migration's downgrade refuses while any re-pointed one exists. Its upgrade drops
+the old link only when present and adds the new one only when missing, so a rerun after a failed
+validation resumes. The mint resolves the bundle's declared domain and category
 through the taxonomy registry, as ingest does, so the version stores labels. The mint then copies the controlled taxonomy of its base over them, or of the parent on a fork draft's first save, so a saved or approved edit keeps its row's labels even though its bytes changed. It inherits the base's image bindings for the references
 it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
@@ -1122,9 +1131,14 @@ of each other's origins through reciprocal Edit grants run one after the other i
 deadlocking (`test_fork_update_locks.py`).
 Then it locks the draft and writes the fork line's next version directly, with no draft step:
 `index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
-row with a lineage digest take an identity that already has versions, which forking refuses. State
-is `draft` when the new version holds any file the owner edited (a `fork` path or a kept conflict);
-otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
+row with a lineage digest take an identity that already has versions, which forking refuses.
+`_prepare` writes the target's entry, mode included, at every path whose chosen entry has the
+target's bytes there (all but the mode equal; task.toml compared under the fork's name, as `_merge`
+compares it), so a `fork` path that differs from
+the target only in its mode takes the target's mode. A path the owner kept (in `keep_fork`, or under a
+kept file/folder clash) keeps the fork's entry, mode included, and so counts as the owner's edit. The preview's sources and conflicts and the
+shared unedited check do not change. State is `draft` when the new version holds any file the owner
+edited (a `fork` path or a kept conflict) that is not the target's entry; otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
 target unless the trigger copied a Skill2Env origin). Image bindings come from the target where it
 binds a reference and from the old version otherwise. Labels come through `inherit_task_taxonomy`
 from the target, as a fork takes its parent's, and from the old version when the target has none.
@@ -1133,16 +1147,29 @@ draft of the old version (its current revision's `manifest_digest` is the fork's
 follows the update as after a save: it gets a revision holding the new version's manifest and its
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
-every conflict kept the fork's copy) and so are its stored entries, the save writes no version.
+every conflict kept the fork's copy), the save writes no version.
 Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
-manifests differ, `_unsaved_paths` compares the decoded entries (content, size, mode) path by path.
+manifests differ, `_differs_from_fork` compares the decoded entries (content, size, mode) path by path, stopping at the first difference.
 A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
-as its version-3 merge, so it catches up. An equal digest with any entry that differs is refused
-instead (`_unsavable`): no version can hold it, the reason names the differing paths, and it adds
-"keep your copy to follow origin vN" when every one is a conflict. Otherwise it records a `fork_catchups` row
+as its version-3 merge, so it catches up unchanged. When any entry differs, no new version could
+hold the merge, since `tasks.digest` is unique, so the fork's own row takes it, a version saved
+from a draft included, as its link to that revision covers only the Harbor digest (Private
+saves, above): its `archive_digest`
+moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
+index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
+through `_follow_draft` as after a save. While a published benchmark, archived or not
+(`published_benchmark()`, the SQL form of `is_published`, which its lock follows) holds that version, `_refuse_published` refuses this with 409 unless the caller is an admin, the
+rule `repoint_members` applies to a save: the published benchmark keeps the version it was
+published with. The reason names the benchmark when the caller can read it (`benchmark_access`),
+else "a published benchmark pins this version"; the lookup takes no lock. Runs already launched keep the manifest their run group
+pinned, and a grading retry that named the earlier manifest still binds its grader to this
+version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
+`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
+the update materialises the manifest its job config pins (`gate.prepare_gate_run`), and its
+quality check the one its oracle rung pinned (`draft_quality._quality_subject`). In both cases it then records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
-unchanged with 200 (files, version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
-"now follows origin vN (content unchanged)". Lineage stays fixed: trigger
+with 200 (version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
+"now follows origin vN (no new version)". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent Update waits on the identity
 lock, reads the origin the first recorded and is refused as "current with its origin", as a repeat after it is
 (`test_fork_update_locks.py`). A later save or push copies the lineage, so
@@ -1165,8 +1192,9 @@ The preview refuses it too, so the dialog shows that reason instead of a plan th
 refusals: the target moved past `to_version` since the preview; an earlier version of the fork
 already holds the merged digest exactly ("already has exactly this content"), since `tasks.digest`
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
-version holds); the merge differs from the fork only outside Harbor's digest, such as a file mode
-(above); the fork is superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
+version holds); a non-admin's in-place update of a version a published benchmark holds (above;
+`test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin`); the fork is
+superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
 the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
@@ -1174,8 +1202,8 @@ opens the same dialog instead (third slice, below), so a row never shows both, a
 keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. When the save returns the fork's own id, the dialog stays open and says "The update
-leaves this fork's files as they are, so it now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
+after the save. When the save returns the fork's own id, the dialog stays open and says "This version
+now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on

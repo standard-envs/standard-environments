@@ -57,9 +57,9 @@ async def _origin_version(
 
 
 async def _fork_into_benchmark(
-    client, origin: Task, name: str = "Tuning set"
+    client, origin: Task, name: str = "Tuning set", user: str = FORKER
 ) -> tuple[str, str]:
-    """FORKER forks *origin* into a new benchmark *name*; returns the fork's and the
+    """*user* forks *origin* into a new benchmark *name*; returns the fork's and the
     benchmark's ids."""
     response = await client.post(
         "/forks",
@@ -67,7 +67,7 @@ async def _fork_into_benchmark(
             "task_ids": [str(origin.task_id)],
             "new_benchmark": {**NEW_BENCHMARK, "name": name},
         },
-        headers=as_user(FORKER),
+        headers=as_user(user),
     )
     assert response.status_code == 201, response.text
     body = response.json()

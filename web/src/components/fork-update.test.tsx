@@ -233,7 +233,7 @@ it("says the fork now follows the origin when the server kept its version", asyn
   fireEvent.click(await within(dialog).findByRole("button", { name: "Update to v2" }));
 
   expect(await within(dialog).findByRole("status")).toHaveTextContent(
-    "The update leaves this fork's files as they are, so it now follows origin v2 without a new version.",
+    "This version now follows origin v2 without a new version.",
   );
   expect(within(dialog).queryByRole("button", { name: "Update to v2" })).toBeNull();
   expect(saved).not.toHaveBeenCalled();

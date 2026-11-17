@@ -52,7 +52,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.quality import assemble_quality_check_task, load_quality_definition
-from ge_core.bundle import resolve_task_path, wrapper_reference
+from ge_core.bundle import resolve_task_path, task_reference_digest, wrapper_reference
 from ge_core.models.credential import CredentialRole
 from ge_core.models.task import GateError, GateRung
 from ge_core.ports.meter import CostMeter, enforce_ceiling
@@ -93,10 +93,16 @@ async def _quality_subject(
         task = await session.get(Task, quality.task_id)
         if task is None or task.digest != quality.digest or not task.archive_digest:
             raise GateRunRefused("quality check task identity changed")
+        # A fork Update may since have stored the task's modes onto another manifest;
+        # the check reads the one its oracle rung pinned.
+        oracle = await session.get(JobSubmission, quality.predecessor_oracle_job_id)
+        pinned = oracle and task_reference_digest(
+            oracle.harbor_job_config["tasks"][0]["path"]
+        )
         return _QualitySubject(
             task_id=task.task_id,
             revision_id=None,
-            storage_digest=task.archive_digest,
+            storage_digest=pinned or task.archive_digest,
             org=task.org,
             name=task.name,
         )

@@ -4042,7 +4042,42 @@ async def test_grading_retry_targets_another_version_of_the_task(
     # Batch ingest binds the grader's task to exactly the version this job names.
     from ge_api.services.results import _configured_task_digests
 
-    assert await _configured_task_digests(session, retry.job_id) == {newer.digest}
+    assert await _configured_task_digests(session, retry.job_id, bundle_storage) == {
+        newer.digest
+    }
+
+
+async def test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """A fork Update may store a version's modes onto another manifest after a regrade
+    named the first; Batch ingest still binds the grader to that version."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="moved-manifest"
+    )
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(newer.task_id)},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    named = newer.archive_digest
+    # The Update's re-point: the same files, stored again with a script's mode flipped.
+    script = tmp_path / "bundle-v2" / "tests" / "test.sh"
+    script.chmod(0o644 if script.stat().st_mode & 0o111 else 0o755)
+    moved = await bundle_storage.put_dir_layered(tmp_path / "bundle-v2")
+    newer.archive_digest = moved.digest
+    await session.flush()
+    assert retry.harbor_job_config["tasks"] == [{"path": f"cas:{named}"}]
+    assert moved.digest != named
+    from ge_api.services.results import _configured_task_digests
+
+    assert await _configured_task_digests(session, retry.job_id, bundle_storage) == {
+        newer.digest
+    }
 
 
 async def test_a_newer_version_takes_over_from_a_shared_own_version(
