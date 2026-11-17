@@ -131,3 +131,10 @@
   status: unknown
   method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
   details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T13:49:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rows table and the cursor-cli paragraph against HARNESS_RELEASES cursor-cli (embeds_version, channel package, version shape) and newest_releases (published_at then first_seen_at). The rest of the note was not re-read."
+  details: "Cursor channel row, same-day order, and embeds_version."
