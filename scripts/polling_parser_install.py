@@ -20,10 +20,10 @@ def _complete(package: Path, declared: dict[str, str]) -> bool:
         return False
     for name, version in declared.items():
         manifest = package / "node_modules" / name / "package.json"
-        if (
-            not manifest.is_file()
-            or json.loads(manifest.read_text())["version"] != version
-        ):
+        try:
+            if json.loads(manifest.read_text())["version"] != version:
+                return False
+        except (OSError, ValueError, KeyError, TypeError):
             return False
     return True
 

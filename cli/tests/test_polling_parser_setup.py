@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -197,6 +198,27 @@ def test_a_lockfile_only_change_starts_one_install(
     assert started == [["sh", str(package / "setup.sh")]]
 
 
+@pytest.mark.parametrize("damage", ['{"vers', "{}", "[]"])
+def test_a_damaged_manifest_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    """A manifest that is cut short or names no version counts as not installed."""
+    package = _package_copy(tmp_path)
+    declared = _declared(package)
+    _install_dependencies(package, declared)
+    (package / "node_modules" / next(iter(declared)) / "package.json").write_text(
+        damage
+    )
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
 def test_the_gate_waits_for_an_install_in_progress_and_does_not_repeat_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -255,7 +277,7 @@ def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_packa
 
 
 def _requests_parser_setup(source: str) -> bool:
-    """Whether a module imports the shared fixture and marks every test to use it."""
+    """Whether a module imports the shared fixture and asks for it by mark or arg."""
     tree = ast.parse(source)
     imported = any(
         isinstance(node, ast.ImportFrom)
@@ -263,18 +285,34 @@ def _requests_parser_setup(source: str) -> bool:
         and any(alias.name == "parser_setup" for alias in node.names)
         for node in ast.walk(tree)
     )
-    marked = any(
+
+    def marks(node: ast.AST) -> bool:
+        """Whether an expression is a usefixtures mark naming the shared fixture."""
+        text = ast.unparse(node)
+        return "usefixtures" in text and "parser_setup" in text
+
+    module_marked = any(
         isinstance(node, ast.Assign)
         and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)
-        and "usefixtures" in ast.unparse(node.value)
-        and "parser_setup" in ast.unparse(node.value)
+        and marks(node.value)
         for node in tree.body
     )
-    return imported and marked
+    test_marked = any(
+        isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and (
+            any(marks(d) for d in node.decorator_list)
+            or any(a.arg == "parser_setup" for a in node.args.args)
+        )
+        for node in ast.walk(tree)
+    )
+    return imported and (module_marked or test_marked)
 
 
 IMPORT = "from parser_install import parser_setup\n"
 MARK = 'pytestmark = pytest.mark.usefixtures("parser_setup")\n'
+MARKED_TEST = '@pytest.mark.usefixtures("parser_setup")\ndef test_x():\n    pass\n'
+ARGUMENT_TEST = "def test_x(parser_setup):\n    pass\n"
+OTHER_MARKED_TEST = '@pytest.mark.usefixtures("other")\ndef test_x():\n    pass\n'
 
 
 @pytest.mark.parametrize(
@@ -284,13 +322,40 @@ MARK = 'pytestmark = pytest.mark.usefixtures("parser_setup")\n'
         (IMPORT, False),
         (MARK, False),
         (IMPORT + 'pytestmark = pytest.mark.usefixtures("other")\n', False),
+        (IMPORT + MARKED_TEST, True),
+        (IMPORT + ARGUMENT_TEST, True),
+        (IMPORT + OTHER_MARKED_TEST, False),
     ],
 )
-def test_a_module_requests_the_fixture_only_when_it_imports_and_marks_it(
+def test_a_module_requests_the_fixture_only_when_it_imports_and_asks_for_it(
     source: str, requested: bool
 ) -> None:
-    """Importing a fixture that is not autouse starts nothing; the mark is what asks."""
+    """Importing a fixture that is not autouse starts nothing; a mark or arg asks."""
     assert _requests_parser_setup(source) is requested
+
+
+@pytest.mark.parametrize(
+    ("name", "sets_up"),
+    [
+        ("test_added_loop_is_refused", False),
+        ("test_template_literal_shell_and_timers_are_composed", True),
+        ("test_nested_templates_keep_the_walk_in_step", True),
+        ("test_launcher_runs_one_pinned_node_whatever_path_carries", True),
+    ],
+)
+def test_only_the_policy_tests_that_parse_javascript_set_the_parser_up(
+    name: str, sets_up: bool
+) -> None:
+    """A policy test that never starts Node does not ask for the parser."""
+    plan = subprocess.run(
+        [sys.executable, "-m", "pytest", "--setup-plan", "-q", "-p", "no:cacheprovider"]
+        + [f"cli/tests/test_polling_policy.py::{name}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert ("parser_setup" in plan.stdout) is sets_up
 
 
 def test_every_test_that_reads_the_parser_uses_the_one_shared_fixture(
