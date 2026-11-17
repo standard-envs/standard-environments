@@ -72,7 +72,7 @@ LaneStep = Literal[
 #: Every label a tally counts, and every label it laps.
 Counted = Count | SweepCount | RoundCount | LaneCount
 Lapped = Phase | Step | SweepStep | RoundStep | LaneStep
-#: The housekeeping methods whose line goes on after `result=`: counts, then steps.
+#: The housekeeping methods whose line adds fields after `result=`: counts, then steps.
 ROW_FIELDS: dict[str, tuple[tuple[Counted, ...], tuple[Lapped, ...]]] = {
     "sweep_batch_status": (get_args(SweepCount), get_args(SweepStep)),
     "register_completed_rounds": (get_args(RoundCount), get_args(RoundStep)),
@@ -112,7 +112,7 @@ PASS: ContextVar[PassTally | None] = ContextVar("rebuild_pass", default=None)
 
 @contextmanager
 def pass_lap(step: Lapped) -> Iterator[None]:
-    """Add the time spent inside to the current tally's *step*; none outside one."""
+    """Add the time spent inside to the current tally's *step*; none outside a tally."""
     tally = PASS.get()
     if tally is None:
         yield
@@ -122,7 +122,7 @@ def pass_lap(step: Lapped) -> Iterator[None]:
 
 
 def pass_count(name: Counted, n: int = 1) -> None:
-    """Add *n* to the current tally's count *name*; nothing outside one."""
+    """Add *n* to the current tally's count *name*; nothing outside a tally."""
     tally = PASS.get()
     if tally is not None:
         tally.counts[name] += n
@@ -130,8 +130,8 @@ def pass_count(name: Counted, n: int = 1) -> None:
 
 @contextmanager
 def timed_row(method: str) -> Iterator[Callable[[], str]]:
-    """Tally a run of housekeeping *method* for the block; the call it yields writes the
-    ` name=value` fields its line adds after `result=`, none for an untimed method."""
+    """Tally a run of housekeeping *method* in the block; yield a call that returns the
+    ` name=value` fields its line adds after `result=`, empty for an untimed method."""
     fields = ROW_FIELDS.get(method)
     if fields is None:
         yield lambda: ""

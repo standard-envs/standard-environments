@@ -1,0 +1,26 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-step-timings"
+  at: "2026-11-17T18:37:50Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping-line paragraph, its three row bullets and the paragraph after them against activities.py (housekeeping, sweep_batch_status, _signal), service.py (mark_batch_looks, held_heads, _maybe_reconcile_remote_lanes, reconcile_remote_lanes), completed_rounds.py, pass_timing.py (timed_row, ROW_FIELDS), schedules.py (the three rows) and workflows/reconcile.py (_start_row); the rest of the note was not re-read."
+  details: "The housekeeping line of sweep_batch_status, register_completed_rounds and reconcile_remote_lanes keeps its row= ms= result= prefix and adds what scales the row, then each step's milliseconds, from timed_row and ROW_FIELDS; every other row's line is unchanged. The reconcile tick starts no row whose last run is still going and queues nothing."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-step-timings"
+  at: "2026-11-17T18:37:51Z"
+  kind: reread
+  status: pass
+  method: "Read the section on the pass's timing line against pass_timing.py (PassTally, PASS, pass_lap, pass_count, the Literal labels, Counted, timed_row); the rest of the note was not re-read."
+  details: "The tally's counter is keyed by Counted, Count plus the housekeeping rows' count labels, and timed_row opens the same kind of tally in PASS for three housekeeping rows."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-step-timings"
+  at: "2026-11-17T18:37:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md (campaigns.md) or temporal-orchestration.md (capacity-model.md) changed. Searched each whole note for housekeeping row, pass_timing, timed_pass, timed_row, pass_lap, pass_count, ROW_FIELDS, sweep_batch_status, register_completed_rounds, reconcile_remote_lanes, round registry, batch status sweep, remote lane reconcile, mark_batch_looks, held_heads, _start_row, timing line and ms=; nothing matched, and neither note was read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-step-timings"
+  at: "2026-11-17T18:37:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md (campaigns.md) or temporal-orchestration.md (capacity-model.md) changed. Searched each whole note for housekeeping row, pass_timing, timed_pass, timed_row, pass_lap, pass_count, ROW_FIELDS, sweep_batch_status, register_completed_rounds, reconcile_remote_lanes, round registry, batch status sweep, remote lane reconcile, mark_batch_looks, held_heads, _start_row, timing line and ms=; nothing matched, and neither note was read."

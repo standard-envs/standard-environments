@@ -306,8 +306,8 @@ def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _timed(row: str, result: str, counts: str, steps: tuple[str, ...]) -> str:
-    """The whole line of a run of *row*: 35a's three fields unchanged, then *counts*
-    as written and each of *steps* above 0 ms."""
+    """A pattern for the whole line of a run of *row*: the unchanged `row= ms= result=`
+    prefix, then *counts* as written and each of *steps* above 0 ms."""
     ran = "".join(rf" {step}_ms=[1-9]\d*" for step in steps)
     return rf"housekeeping row={row} ms=\d+ result={result} {counts}{ran}"
 
@@ -333,8 +333,8 @@ async def test_a_sweep_run_logs_each_step_and_what_it_read(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The 10 s row's line adds what each step read and took, so the step that slows
-    the pass while trials run can be read from the log."""
+    """The batch sweep's line adds its counts and each step's milliseconds, so the log
+    shows which step slows the sweep while trials run."""
     await batch.h.launch(batch.h.spec())  # listed, though no row here runs it
     service = _service(session, {"gcpbatch": batch.runner})
     # No local lane, as on a stack that runs only Batch.
@@ -362,8 +362,8 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The lane reconcile's line counts the rows each lane is handed and the Batch jobs
-    listed, so a growing estate shows as the cost of a slower pass."""
+    """The remote-lane reconcile's line adds the rows each lane is handed and the Batch
+    jobs listed, so the log shows when a growing estate is what slows the pass."""
     from ge_worker import runner_build_events
 
     for _ in range(3):

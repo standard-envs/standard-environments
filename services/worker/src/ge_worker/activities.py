@@ -670,7 +670,7 @@ class JobActivities:
     @boundary
     async def housekeeping(self, name: str) -> None:
         """One named sweep from `schedules.housekeeping`, run by its Schedule; every run
-        logs one INFO line: the sweep, its ms, what it returned and any `ROW_FIELDS`."""
+        logs one INFO line: the sweep, its ms, its result and `ROW_FIELDS` fields."""
         owner = self if name in _ACTIVITY_SWEEPS else self._service
         started = time.monotonic()
         result: object = "cancelled"
