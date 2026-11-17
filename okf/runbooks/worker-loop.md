@@ -1564,11 +1564,12 @@ to drop. Each one's source is a data row, so the next harness is a row:
   the live trace has steps the stored view lacks.
   A live poll that is not final shows a last line with no end yet only when
   `_final_record_complete` counts it as complete. A prose or banner line, which can never
-  be a JSON record in flight, counts unless it ends inside a character. A line cut inside a character waits for the agent's next
-  write, so the poll publishes what it would without that line and the stream stays
-  RUNNING; any other byte that is not UTF-8 still marks the stream DEGRADED. Until
-  2026-11-17 such a poll raised `TailLimitError`, published nothing and marked the
-  stream DEGRADED (#2154).
+  be a JSON record in flight, counts unless it is valid UTF-8 that ends inside a character.
+  Such a line waits for the agent's next write, so the poll publishes what it would without
+  that line and the stream stays RUNNING. A byte that is not UTF-8 anywhere in the line
+  still marks the stream DEGRADED on that poll. Until 2026-11-17 a poll ending inside a
+  character raised `TailLimitError`, published nothing and marked the stream DEGRADED
+  (#2154).
   Until 2026-11-17 `flush_idle` gave that usage its own step at once, so a poll ending
   between a Cline call's usage and its call showed one more step and call than the stored
   fold, and the hand-off dropped whatever the tail still held. A turn with content can

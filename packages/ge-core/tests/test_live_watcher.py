@@ -353,12 +353,13 @@ def test_a_poll_ending_on_a_whole_character_of_a_prose_line_shows_it(
     assert "Warning \u2014ok" in steps[-1]["message"]
 
 
-def test_a_poll_ending_on_an_invalid_byte_of_a_prose_line_still_degrades(
-    tmp_path: Path,
+@pytest.mark.parametrize("line", [b"Warning \xff", b"Warning \xff more \xe2\x80"])
+def test_a_prose_line_with_an_invalid_byte_still_degrades_the_poll(
+    tmp_path: Path, line: bytes
 ) -> None:
-    """Only an unfinished character is held: a byte that can never be UTF-8 still fails
-    the strict decode, so the poll marks the stream DEGRADED and publishes nothing."""
-    steps, state = _poll_cline(tmp_path / "bad", _CLINE_HEAD + b"Warning \xff")
+    """A byte that can never be UTF-8 fails the strict decode even before an unfinished
+    character, so the poll marks the stream DEGRADED and publishes nothing."""
+    steps, state = _poll_cline(tmp_path / "bad", _CLINE_HEAD + line)
     assert (steps, state) == ([], LiveStreamState.DEGRADED)
 
 

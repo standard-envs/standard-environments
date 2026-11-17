@@ -1190,10 +1190,13 @@ def _final_record_complete(tail: bytes) -> bool:
 
 
 def _ends_mid_character(data: bytes | bytearray) -> bool:
-    """Whether the last 4 bytes of *data* end inside an unfinished UTF-8 character.
-    An invalid byte does not count, so its line still fails the strict decode."""
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    decoder.decode(bytes(data[-4:]), final=False)
+    """Whether *data* is valid UTF-8 that stops inside its last character. An invalid
+    byte anywhere gives False, so the line is taken and its strict decode fails."""
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data, final=False)
+    except UnicodeDecodeError:
+        return False
     return bool(decoder.getstate()[0])
 
 

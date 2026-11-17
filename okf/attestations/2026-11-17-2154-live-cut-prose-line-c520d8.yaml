@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the VM live publication paragraph's end-of-file sentences against VmLivePublication.tick (watch_job with final only from finish), RawTextNativeTailer._feed_structured, _final_record_complete and _ends_mid_character. The hold is in the shared tail, so the VM tick gets it with the worker loop; checked by the new test_live_watcher.py cases, which drive the same tail. Did not re-read the rest of the note."
   details: "Added that a tick before phase exit holds an unfinished prose line ending inside a character until the agent's next write, publishing what it would without that line."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2154-live-cut-prose-line"
+  at: "2026-11-17T10:08:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's end-of-file sentences against RawTextNativeTailer._feed_structured (a partial line is taken at the end of the file when final or _final_record_complete), _final_record_complete (a tail that does not start with '{' counts as complete unless _ends_mid_character) and _ends_mid_character (a strict incremental UTF-8 decode of the whole tail with final=False; any invalid byte returns False, and bytes still buffered mean an unfinished last character), and LiveTrialPublisher.publish (TailLimitError evicts the tail and writes a DEGRADED meta). Checked by the test_live_watcher.py cases: a cut 3-byte and 4-byte character, a whole last character, a lone 0xff, and 0xff before an unfinished character. Did not re-read the rest of the note against the code."
+  details: "A non-final poll holds an unfinished prose or banner line only when it is valid UTF-8 ending inside a character; the poll publishes what it would without that line and stays RUNNING, a byte that is not UTF-8 anywhere in the line still marks the stream DEGRADED on that poll, and the earlier behavior is recorded."
