@@ -450,7 +450,15 @@ def pinned_cli(name: str) -> PinnedCli | None:
     """Resolve a native command or its catalog harness to the same pinned row."""
     if found := next((row for row in PINNED_CLIS if row.name == name), None):
         return found
-    return next((row for row in PINNED_CLIS if row.harbor_agent == name), None)
+    return next(
+        (
+            row
+            for row in PINNED_CLIS
+            if row.harbor_agent == name
+            or (row.run is not None and row.run.harbor_agent == name)
+        ),
+        None,
+    )
 
 
 #: Env the runner adds to every verifier, never an agent: litellm's drop-params switch
