@@ -14,22 +14,29 @@
   details: "Added a sentence to the 'A usage with no content' bullet saying the web viewer skips a step that shows no row when it picks the last agent step, so a closing usage step does not turn the answer into a think row."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/2104-contentless-usage"
-  at: "2026-11-17T00:48:48Z"
-  kind: reread
-  status: pass
-  method: "Attestation only: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer; the only transcript text is the workbench tab selection and trajectory availability in run-outcome-classification.md, which this does not touch. The rest of each note was not read."
-  details: "Attestation only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step; nothing these notes describe changed."
+  at: "2026-11-17T00:58:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row, and the notes list hooks.ts among their sources. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer and found no text on the final row; the passages those searches hit (the workbench tab selection and trajectory availability in run-outcome-classification.md) were not read against the code. The rest of each note was not read."
+  details: "Dependency only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/2104-contentless-usage"
-  at: "2026-11-17T00:48:48Z"
-  kind: reread
-  status: pass
-  method: "Attestation only: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer; the only transcript text is the workbench tab selection and trajectory availability in run-outcome-classification.md, which this does not touch. The rest of each note was not read."
-  details: "Attestation only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step; nothing these notes describe changed."
+  at: "2026-11-17T00:58:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row, and the notes list hooks.ts among their sources. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer and found no text on the final row; the passages those searches hit (the workbench tab selection and trajectory availability in run-outcome-classification.md) were not read against the code. The rest of each note was not read."
+  details: "Dependency only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/2104-contentless-usage"
-  at: "2026-11-17T00:48:48Z"
+  at: "2026-11-17T00:58:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row, and the notes list hooks.ts among their sources. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer and found no text on the final row; the passages those searches hit (the workbench tab selection and trajectory availability in run-outcome-classification.md) were not read against the code. The rest of each note was not read."
+  details: "Dependency only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T01:05:19Z"
   kind: reread
   status: pass
-  method: "Attestation only: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer; the only transcript text is the workbench tab selection and trajectory availability in run-outcome-classification.md, which this does not touch. The rest of each note was not read."
-  details: "Attestation only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step; nothing these notes describe changed."
+  method: "Re-read the 'A usage with no content' bullet's new sentences against UniversalProjector._add_usage, _calls_only and _counts in universal_projection.py, the cline-cli rows in harness_shapes.py (agent_event.usage is read as a call, run_result as the sum), the retained cline-cli-stream.jsonl (five usage events, run_result iterations 5, totalInputTokens equal to the sum of inputTokens so far) and test_universal_projection.py and test_live_native_tail.py; projected every retained stream fixture before and after and diffed the sums. Did not re-read the rest of the note against the code."
+  details: "The bullet says a usage repeated unchanged after a single call is dropped as the sum of that call, that cline's five usage events are its calls and run_result is their sum, and that a total field is a running total only when it equals the sum so far of the count beside it (_calls_only), replacing the key-name rule."

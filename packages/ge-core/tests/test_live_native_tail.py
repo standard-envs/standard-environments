@@ -1274,6 +1274,60 @@ def test_tail_reads_the_log_file_the_row_names(tmp_path: Path) -> None:
     assert result.cursor.source == "agent/cline.txt"
 
 
+def test_a_usage_only_record_holds_the_cursor_until_the_file_is_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A usage with no step yet keeps the cursor before its record while input is still
+    unread; at the end of the file it gets its step, and a restart re-derives it."""
+    trial = tmp_path / "task__trial"
+    (trial / "agent").mkdir(parents=True)
+    run_result = next(
+        line
+        for line in (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()
+        if '"run_result"' in line
+    )
+
+    def record(event: dict) -> str:
+        """One cline log line in the agent_event envelope."""
+        return json.dumps({"ts": "t", "type": "agent_event", "event": event}) + "\n"
+
+    head = record(
+        {"type": "content_end", "contentType": "text", "text": "hi"}
+    ) + record({"type": "iteration_end", "iteration": 1})
+    log = trial / "agent" / "cline.txt"
+    log.write_text(head + run_result + "\n__CLINE_EXIT=0\n")
+    head_bytes = len(head.encode())
+    monkeypatch.setattr(
+        native_tail_module,
+        "MAX_RAW_BYTES_PER_POLL",
+        head_bytes + len(run_result.encode()) + 1,
+    )
+
+    tailer = RawTextNativeTailer()
+    first = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    assert [s["message"] for s in first.projection.steps] == ["hi"]
+    assert first.cursor is not None and first.cursor.offset == head_bytes
+    assert first.has_unread_input
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor, steps=first.projection.steps, last_step_id=1
+        ),
+    )
+
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 1 << 20)
+    for resumed in (tailer, RawTextNativeTailer()):
+        result = resumed.tail(trial, last_step_id=1, agent_name="cline-cli")
+        assert [(s["step_id"], s["message"]) for s in result.projection.steps] == [
+            (2, ""),
+            (3, "__CLINE_EXIT=0"),
+        ]
+        assert result.projection.steps[0]["metrics"]["total_tokens"] == 33_714
+        assert result.cursor is not None
+        assert result.cursor.offset == log.stat().st_size
+        assert not result.has_unread_input
+
+
 def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(
     tmp_path: Path,
 ) -> None:

@@ -1507,10 +1507,18 @@ to drop. Each one's source is a data row, so the next harness is a row:
 - **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage that
   reaches a flush with no text, thinking or call before it on an agent step of its own,
   with an empty message and `llm_call_count` 1, for every harness in `HARNESS_SHAPES` and
-  the heuristic lift: antigravity-cli's first response and Cline's closing `run_result`
-  are the two in the retained fixtures. Every counter summed over the steps then equals
-  the run's `total_tokens`, and such a step counts as a turn. Before 2026-11-16 the usage
-  was dropped from the steps and only the run total kept it. `EXTRACTOR_VERSION` stays 7,
+  the heuristic lift: antigravity-cli's first response is the one in the retained
+  fixtures. Every counter summed over the steps then equals the run's `total_tokens`, and
+  such a step counts as a turn. A usage whose counts equal the running total of the usages
+  before it is their summary, not a call (`_add_usage`): it gets no step and adds no
+  tokens, and a usage repeated unchanged after a single call is one such case. Cline's five
+  `usage` events are its calls (`iterations` 5) and each rides on its iteration's step; its
+  closing `run_result` is their sum, so it is skipped, and it is a step of its own only when
+  no call's usage came before it. A `total…` field is a running total, and read as no count,
+  only when it equals the sum so far of the count beside it (`totalInputTokens` after every
+  `inputTokens`, `_calls_only`); a `total_prompt_tokens` with no such sum behind it counts. Before
+  2026-11-16 a usage with no content was dropped from the steps and only the run total
+  kept it, and Cline's per-call events were not read. `EXTRACTOR_VERSION` stays 7,
   so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
   with the rule on its first read. A usage that has no step yet counts as pending
   (`has_pending`), so the live tail does not commit past its event, and `flush_idle` gives

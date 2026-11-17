@@ -379,6 +379,34 @@ def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
     assert projector.total_usage == {"input": 12, "output": 6}
 
 
+def _usage_lines(*usages: dict[str, int]) -> list[str]:
+    """One `turn_end` line per usage."""
+    return [json.dumps({"type": "turn_end", "usage": usage}) for usage in usages]
+
+
+def test_a_total_key_is_ignored_only_when_it_is_the_sum_of_the_count_beside_it() -> (
+    None
+):
+    """cline's `totalInputTokens` is every `inputTokens` so far, so it is ignored; a
+    `total_prompt_tokens` with no such sum behind it is the only record and counts."""
+    running = UniversalProjector()
+    running.feed(
+        _usage_lines(
+            {"inputTokens": 7, "totalInputTokens": 7},
+            {"inputTokens": 5, "totalInputTokens": 12},
+        ),
+        finalize=True,
+    )
+    assert running.total_usage == {"inputTokens": 12}
+    for usage in (
+        {"total_prompt_tokens": 7, "total_completion_tokens": 2},
+        {"prompt_tokens": 3, "total_prompt_tokens": 10},
+    ):
+        kept = UniversalProjector()
+        kept.feed(_usage_lines(usage), finalize=True)
+        assert kept.total_usage == usage
+
+
 def test_usage_totals_count_cache_tokens_reported_beside_the_input() -> None:
     """cline's run_result reports inputTokens, outputTokens and cacheReadTokens
     apart; the total and prompt count include the cache, as the claude-code
@@ -602,16 +630,63 @@ def test_the_steps_carry_every_usage_the_run_total_counts(harness: str) -> None:
     )
 
 
-def test_a_cline_run_result_usage_is_a_step_of_its_own() -> None:
-    """cline reports its only usage in the closing `run_result`, with no content beside
-    it, so the usage is a step of its own or it is on no step at all."""
-    lines = _lines("cline-cli-stream.jsonl")
-    usage = next(
-        e["usage"]
-        for e in (json.loads(line) for line in lines if line.startswith("{"))
-        if e.get("type") == "run_result"
+def test_cline_reports_each_call_and_its_run_result_is_their_sum() -> None:
+    """Each of cline's `usage` events is one call and the closing `run_result` is their
+    sum, so every call keeps its own step and the sum adds no step and no tokens."""
+    events = [
+        json.loads(line)
+        for line in _lines("cline-cli-stream.jsonl")
+        if line.startswith("{")
+    ]
+    calls = [e["event"] for e in events if e.get("event", {}).get("type") == "usage"]
+    run = next(e for e in events if e.get("type") == "run_result")
+    projection = shaped(HARNESS_SHAPES["cline-cli"])().feed(
+        _lines("cline-cli-stream.jsonl"), finalize=True
     )
-    steps = shaped(HARNESS_SHAPES["cline-cli"])().feed(lines, finalize=True).steps
+    metered = [s["metrics"] for s in projection.steps if s.get("metrics")]
+    assert len(calls) == run["iterations"] == len(metered) == 5
+    assert [m["prompt_tokens"] for m in metered] == [
+        c["inputTokens"] + c.get("cacheReadTokens", 0) for c in calls
+    ]
+    assert [m["completion_tokens"] for m in metered] == [
+        c["outputTokens"] for c in calls
+    ]
+    usage = run["usage"]
+    assert sum(m["total_tokens"] for m in metered) == projection.total_tokens
+    assert projection.total_tokens == (
+        usage["inputTokens"] + usage["outputTokens"] + usage["cacheReadTokens"]
+    )
+
+
+def test_a_usage_equal_to_the_calls_before_it_is_their_sum_not_a_call() -> None:
+    """An event reporting what the earlier calls already add up to is the run's total:
+    it gets no step and its tokens are not counted a second time."""
+    lines = [
+        json.dumps(
+            {"type": "turn_end", "usage": {"input_tokens": 3, "output_tokens": 1}}
+        ),
+        json.dumps(
+            {"type": "turn_end", "usage": {"input_tokens": 5, "output_tokens": 2}}
+        ),
+        json.dumps(
+            {"type": "result", "usage": {"input_tokens": 8, "output_tokens": 3}}
+        ),
+    ]
+    projection = UniversalProjector().feed(lines, finalize=True)
+    assert [s["metrics"]["prompt_tokens"] for s in projection.steps] == [3, 5]
+    assert projection.total_tokens == 11
+
+
+def test_a_cline_run_result_usage_is_a_step_of_its_own() -> None:
+    """With no call's usage before it, cline's closing `run_result` is the only record
+    of the tokens, so it is a step of its own or it is on no step at all."""
+    run_result = next(
+        line for line in _lines("cline-cli-stream.jsonl") if '"run_result"' in line
+    )
+    usage = json.loads(run_result)["usage"]
+    steps = (
+        shaped(HARNESS_SHAPES["cline-cli"])().feed([run_result], finalize=True).steps
+    )
     metered = [s for s in steps if s.get("metrics")]
     assert len(metered) == 1
     step = metered[0]

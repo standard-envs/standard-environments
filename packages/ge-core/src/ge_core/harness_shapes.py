@@ -71,6 +71,7 @@ HARNESS_SHAPES: dict[str, EventShape] = {
             ),
             "agent_event.iteration_end": EventRule(boundary=True),
             "agent_event.done": EventRule(text="event.text", boundary=True),
+            "agent_event.usage": EventRule(role="ignore", usage="event"),
             "run_result": EventRule(role="ignore", usage="usage", model="model.id"),
         },
     ),
