@@ -6,8 +6,8 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 import { ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
-import { startNavigation } from "./page-reads";
-import { fallbacks } from "@/test/beacons";
+import { markContent, startNavigation } from "./page-reads";
+import { fallbacks, loads, visitFresh } from "@/test/beacons";
 import type { LeaderboardReason } from "./zero-fallback.test-support";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
@@ -54,6 +54,14 @@ it("draws a ready row on first open, in rank order, with the time it was calcula
   expect(out().ids).toEqual(groupPage.items.map((row) => row.rank));
   expect(out().computed).toBe(new Date(1000).toISOString());
   expect(out().freshAfter).toBe(false);
+});
+
+it("times a stored page's first rows from the row the replica delivers", () => {
+  visitFresh("/benchmarks/custom/abc?view=leaderboard");
+  synced.zero = pageReplica((args) => pageRow(args));
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  markContent();
+  expect(loads()[0].firstRowsMs).toEqual(expect.any(Number));
 });
 
 it("hands the page the updating flag the stored row carries, so a Zero-served page says so", () => {
@@ -669,10 +677,18 @@ describe("fallback reasons", () => {
     expect(fallbacks()).toEqual([`leaderboards.page: ${reason}`]);
   });
 
-  it("names each owner kind's own query", () => {
-    synced.zero = pageReplica(() => undefined);
-    render(<><Probe input={{ datasetId: DATASET, groupId: DATASET_GROUP }} /><Probe input={{ settingsId: SETUP, owner: "benchmark" }} /><Probe input={{ settingsId: SETUP, owner: "dataset" }} /></>);
-    expect(fallbacks().sort()).toEqual(["leaderboards.datasetModelPage: no-row", "leaderboards.datasetPage: no-row", "leaderboards.modelPage: no-row"]);
+  it("names the query it opened, for each owner kind", () => {
+    const replica = pageReplica(() => undefined);
+    synced.zero = replica;
+    const kinds = [[{ datasetId: DATASET, groupId: DATASET_GROUP }, "leaderboards.datasetPage", "analyze_dataset_stats"],
+      [{ settingsId: SETUP, owner: "benchmark" }, "leaderboards.modelPage", "analyze_model_stats"],
+      [{ settingsId: SETUP, owner: "dataset" }, "leaderboards.datasetModelPage", "analyze_dataset_model_stats"]] as const;
+    for (const [input, name, table] of kinds) {
+      render(<Probe input={input} />);
+      expect(fallbacks().at(-1)).toBe(`${name}: no-row`);
+      expect(replica.requests.at(-1)).toMatchObject({ table });
+      cleanup();
+    }
   });
 
   it("reports a row taken away past the hold as withdrawn, not as no-row", () => {

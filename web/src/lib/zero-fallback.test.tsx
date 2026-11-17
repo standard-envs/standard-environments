@@ -1,9 +1,10 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentType } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { startNavigation, type FallbackReason } from "./page-reads";
+import { markContent, startNavigation, type FallbackReason } from "./page-reads";
 import registry from "./page-reads.json";
-import { fallbacks } from "@/test/beacons";
+import { fallbacks, loads } from "@/test/beacons";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
 
@@ -160,4 +161,35 @@ it("reports nothing while a replica is on its way, or for a read that REST only 
   expect(screen.getByText("true")).toBeTruthy();
   await act(async () => { await Promise.resolve(); });
   expect(fallbacks()).toEqual([]);
+});
+
+/** A benchmark's run groups, read as a list. */
+function ListRead() {
+  return <span>{String(useZeroRunGroupList({ kind: "custom", id: "b1" }, true) === undefined)}</span>;
+}
+
+/** One trial artifact's display row, read as a single row. */
+function DisplayRead() {
+  return <span>{String(useZeroTrialDisplay("t1", "a.md", true))}</span>;
+}
+
+/** One analysis's file walk, read page by page. */
+function FilesRead() {
+  return <span>{String(useZeroAnalysisFiles("a1", true))}</span>;
+}
+
+/** Each kind of Zero read that times a page's first rows, with the rows its replica delivers. */
+const FIRST_ROWS: Record<string, [ComponentType, unknown]> = {
+  list: [ListRead, [{ groupId: "g1", summary: {} }]],
+  row: [DisplayRead, { trialId: "t1", name: "a.md" }],
+  walk: [FilesRead, [{ path: "a.md" }]],
+};
+
+it.each(Object.keys(FIRST_ROWS))("times a page from the first rows a %s read gets, and the token and connection before them", async (kind) => {
+  const [Read, rows] = FIRST_ROWS[kind];
+  render(<ZeroReadProvider><Read /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0](rows, "complete"));
+  markContent();
+  expect(loads()[0]).toMatchObject({ tokenMs: expect.any(Number), connectedMs: expect.any(Number), firstRowsMs: expect.any(Number) });
 });

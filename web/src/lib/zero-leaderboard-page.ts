@@ -52,19 +52,14 @@ function pageScope(input: ZeroPageInput, userId: string) {
   return selection ? JSON.stringify([userId, pageKey(selection)]) : undefined;
 }
 
-/** Open the query naming this page: Standard's, or the model page query of its owner kind's table. */
-function materializePage(zero: NonNullable<ReturnType<typeof useZeroReadClient>>, args: Selection) {
-  if ("datasetId" in args) return zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: 60 });
-  if (!("settingsId" in args)) return zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 });
-  const query = args.owner === "benchmark" ? zeroReadQueries.leaderboards.modelPage : zeroReadQueries.leaderboards.datasetModelPage;
-  return zero.materialize(query({ settingsId: args.settingsId }), { ttl: 60 });
-}
-
-/** The name a fallback reports this page's read by: the named query `materializePage` opens for it. */
-function readOf(args: Selection): string {
-  if ("datasetId" in args) return "leaderboards.datasetPage";
-  if (!("settingsId" in args)) return "leaderboards.page";
-  return args.owner === "benchmark" ? "leaderboards.modelPage" : "leaderboards.datasetModelPage";
+/** The named query holding this page: the name a fallback reports it by, and the call that opens it on a client. */
+function pageRead(args: Selection) {
+  type Client = NonNullable<ReturnType<typeof useZeroReadClient>>;
+  if ("datasetId" in args) return { name: "leaderboards.datasetPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: 60 }) };
+  if (!("settingsId" in args)) return { name: "leaderboards.page", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 }) };
+  const { settingsId } = args;
+  return args.owner === "benchmark" ? { name: "leaderboards.modelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.modelPage({ settingsId }), { ttl: 60 }) }
+    : { name: "leaderboards.datasetModelPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetModelPage({ settingsId }), { ttl: 60 }) };
 }
 
 /** The replicated row when it is the page this read names, else undefined. */
@@ -131,7 +126,7 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;
   const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useReportFallback(selection && uncut ? readOf(selection) : undefined, uncut ? "uncut" : undefined);
+  useReportFallback(selection && uncut ? pageRead(selection).name : undefined, uncut ? "uncut" : undefined);
   return { ...read, page, fallbackReady: read.fallbackReady || uncut };
 }
 
@@ -173,7 +168,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   useEffect(() => {
     if (!enabled || !zero || !connected || !args) return;
     let active = true;
-    const view = materializePage(zero, args);
+    const view = pageRead(args).open(zero);
     const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
       if (!active) return;
       const row = rowFor(args, value);
@@ -220,7 +215,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   else if (!process.env.NEXT_PUBLIC_GE_ZERO_URL) reason = "no-url";
   else if (!wait) reason = zero ? "not-answering" : noClient;
   else reason = freshAfter > 0 ? "withdrawn" : "no-row";
-  useReportFallback(args ? readOf(args) : undefined, reason);
+  useReportFallback(args ? pageRead(args).name : undefined, reason);
   return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }
 
