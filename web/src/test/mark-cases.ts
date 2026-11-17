@@ -4,8 +4,8 @@ export type MarkCase = { page: string; state: string; marks: 0 | 1 };
 /** The four states of a page whose one query decides its view, in the order `queryRows` gives their marks. */
 export const QUERY_STATES = ["read pending", "read answered", "read failed, nothing cached", "read cached with a retained failure"] as const;
 
-/** The rows of a page that reads one query: *marks* for each of `QUERY_STATES`, by position. A reorder fails the rows,
- *  since each asserts what the page really does. */
+/** The rows of a page that reads one query: *marks* for each of `QUERY_STATES`, by position, as `queryMarkStates` pairs its
+ *  arrangements. A position is a case's identity, so reordering `QUERY_STATES` renames cases and fails no row. */
 function queryRows(page: string, marks: readonly [0 | 1, 0 | 1, 0 | 1, 0 | 1]): MarkCase[] {
   return QUERY_STATES.map((state, index) => ({ page, state, marks: marks[index]! }));
 }

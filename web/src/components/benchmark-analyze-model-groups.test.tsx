@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -67,11 +67,16 @@ async function holdSummary() {
   remember("custom", "models");
   withSetup();
   const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
-  let settle!: () => void;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => path.includes("/model-groups/summary")
-    ? new Promise((resolve) => { settle = () => resolve(settings()); }) : answered(path, init));
+  let settle!: () => void, rowsAnswered = false;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (path.includes("/model-groups/summary")) return new Promise((resolve) => { settle = () => resolve(settings()); });
+    const result = await answered(path, init);
+    if (path.includes("/leaderboard?")) rowsAnswered = true;
+    return result;
+  });
   mount("custom");
-  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard?"))).toBe(true));
+  await waitFor(() => expect(rowsAnswered).toBe(true));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   await waitFor(() => expect(settle).toBeTypeOf("function"));
   return settle;
 }
