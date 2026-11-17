@@ -65,7 +65,7 @@ from ge_core.layer_manifest import LayerEntry, LayerManifestError, digest_bytes
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.storage_stream import TooLarge
+from ge_core.storage_stream import CorruptObject, TooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -394,6 +394,27 @@ async def _merge(
         ),
         origin_toml=named[target.task_id],
     )
+
+
+async def holds_origin_files(
+    session: AsyncSession, principal: Principal, storage: ObjectStorage, fork: Task
+) -> bool:
+    """Whether *fork* holds exactly the files of the origin version its lineage names;
+    an origin the caller cannot open or a file that cannot be read counts as no."""
+    base = await session.scalar(
+        sa.select(Task).where(
+            Task.digest == fork.forked_from_digest, visible_to(principal)
+        )
+    )
+    if base is None:
+        return False
+    try:
+        # Review finding shown invalid: _merge reads each manifest once (keyed by task),
+        # so base == target costs one extra task.toml read; Update's own code is kept.
+        plan = await _merge(storage, fork, base, base)
+    except (ForkUpdateRefused, FileNotFoundError, CorruptObject):
+        return False
+    return not any(m.is_file and m.source is not None for m in plan.paths.values())
 
 
 @dataclass(frozen=True, slots=True)

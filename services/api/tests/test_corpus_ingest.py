@@ -56,6 +56,7 @@ from ge_api.db.tables import (
     RegistryComponent,
     Task,
     TaskEnvironmentImage,
+    TaskRunReturn,
     Trial,
     TrialReward,
 )
@@ -1396,6 +1397,48 @@ async def test_images_are_linked_on_a_re_run_for_already_indexed_tasks(
         )
         == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("record_first", "rerun", "voided"),
+    [
+        pytest.param(False, ["alpha"], True, id="parent gains a link"),
+        pytest.param(False, ["beta"], True, id="fork gains a link"),
+        pytest.param(False, ["alpha", "beta"], False, id="both gain the same link"),
+        pytest.param(True, ["alpha", "beta"], False, id="no link added"),
+    ],
+)
+async def test_a_re_run_leaving_fork_and_parent_bound_differently_drops_their_return(
+    session, users, bundle_storage, tmp_path, monkeypatch, record_first, rerun, voided
+) -> None:
+    """A run return holds only while its fork and parent bind the same images."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    first = write_dataset(tmp_path / "ds", ["alpha", "beta"])
+    await ingest_dataset(
+        session, bundle_storage, ADMIN, first, record_images=record_first
+    )
+    parent, fork = [
+        await session.scalar(sa.select(Task).where(Task.name == name))
+        for name in ("alpha", "beta")
+    ]
+    assert parent is not None and fork is not None
+    session.add(
+        TaskRunReturn(
+            fork_task_id=fork.task_id,
+            fork_digest=fork.digest,
+            parent_task_id=parent.task_id,
+            parent_org=parent.org,
+            parent_name=parent.name,
+            parent_version=parent.version,
+        )
+    )
+
+    await ingest_dataset(
+        session, bundle_storage, ADMIN, write_dataset(tmp_path / "again", rerun)
+    )
+
+    returns = (await session.scalars(sa.select(TaskRunReturn))).all()
+    assert (returns == []) is voided
 
 
 async def test_the_same_tag_resolving_to_new_bytes_is_a_new_row(

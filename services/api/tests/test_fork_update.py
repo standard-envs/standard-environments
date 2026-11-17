@@ -201,12 +201,9 @@ async def test_update_reads_both_origin_versions_through_the_read_rule(
         assert await _line_versions(session, fork_id) == 1
 
 
-async def test_a_newer_version_the_owner_may_only_read_is_never_copied(
-    session, client, users, bundle_storage, tmp_path: Path
-) -> None:
-    """Copying needs the access forking needs, so a version opened only through a
-    benchmark View grant is named on the chip but neither offered nor applied."""
-    fork_id, _, _, newer = await _behind(session, client, bundle_storage, tmp_path)
+async def _open_by_view_grant_only(session, client, newer: Task) -> None:
+    """OWNER makes *newer* private and opens it to FORKER only through a benchmark
+    View grant, which lets FORKER read it but not run it."""
     hidden = await client.patch(
         f"/tasks/{newer.task_id}/visibility",
         json={"visibility": "private"},
@@ -236,6 +233,15 @@ async def test_a_newer_version_the_owner_may_only_read_is_never_copied(
         json={"email": "forker@example.com", "can_edit": False},
     )
     assert view.status_code == 204, view.text
+
+
+async def test_a_newer_version_the_owner_may_only_read_is_never_copied(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Copying needs the access forking needs, so a version opened only through a
+    benchmark View grant is named on the chip but neither offered nor applied."""
+    fork_id, _, _, newer = await _behind(session, client, bundle_storage, tmp_path)
+    await _open_by_view_grant_only(session, client, newer)
 
     read = await client.get(f"/tasks/{fork_id}", headers=as_user(FORKER))
     assert read.json()["fork_origin"] == {

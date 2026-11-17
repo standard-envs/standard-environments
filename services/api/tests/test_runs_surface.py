@@ -1540,7 +1540,7 @@ async def _task_version(session: AsyncSession, task: Task, version: int) -> Task
 
 
 async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
-    client, session, users
+    client, session, users, bundle_storage
 ) -> None:
     """A run names the benchmark pinning its task's version or a newer one."""
     dataset = await _publication(session, name="lineage", seed="lineage", task_count=1)
@@ -1587,7 +1587,8 @@ async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
     fork.visibility = TaskVisibility.PRIVATE
     session.add(fork)
     await session.flush()
-    await return_runs(session, Principal(user_id=ADMIN, role=Role.ADMIN), fork.task_id)
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await return_runs(session, admin, bundle_storage, fork.task_id)
     unpinned = await _task(session, name="unpinned", visibility=TaskVisibility.PRIVATE)
     tasks = {
         "older version": first,

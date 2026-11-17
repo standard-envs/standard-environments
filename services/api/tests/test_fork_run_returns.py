@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
@@ -20,17 +22,24 @@ from test_dataset_reads_api import (
     _run,
     _score,
 )
+from test_fork_origin import _fork_into_benchmark
+from test_fork_update import DOCKERFILE, FIXED_DOCKERFILE, _origin, _update
+from test_fork_update_catchup import _push
+from test_fork_updates_edge_cases import _image
 
 from ge_api.db.tables import (
     JobSubmission,
     ScoreRefreshQueue,
     Task,
+    TaskEnvironmentImage,
     TaskRunReturn,
     Trial,
 )
 from ge_api.services import analyze_stats
+from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.services.fork_run_returns import ForkRunReturnRefused, _library_parent
+from ge_api.services.fork_run_returns import revalidate_returns
+from ge_api.services.private_versions import save_private_version
 from ge_api.services.run_visibility import (
     pinned_version_of,
     run_family,
@@ -46,7 +55,12 @@ from ge_core.ports.runner import RunStatus
 
 
 async def _fork(
-    session: AsyncSession, parent: Task, *, seed: str = "fork", version: int = 1
+    session: AsyncSession,
+    parent: Task,
+    *,
+    seed: str = "fork",
+    version: int = 1,
+    digest: str | None = None,
 ) -> Task:
     """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
     with the parent's digest as lineage and the parent's provenance."""
@@ -54,7 +68,7 @@ async def _fork(
         org=CURATOR,
         name=f"{parent.name}-fork",
         version=version,
-        digest=_digest(seed),
+        digest=digest or _digest(seed),
         archive_digest=_digest(f"{seed}-archive"),
         contributor_id=CURATOR,
         title=parent.title,
@@ -386,15 +400,253 @@ async def test_only_an_unedited_fork_of_a_library_task_can_be_returned(
     assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
 
 
-async def test_a_fork_saved_from_a_draft_is_refused(session, library) -> None:
+async def _return(client, task_id) -> httpx.Response:
+    """The admin's request to count *task_id*'s runs on its Library parent."""
+    return await client.post(f"/forks/{task_id}/return-runs", headers=as_user(CURATOR))
+
+
+async def _library_origin(session, storage, root, files=None) -> Task:
+    """A version of the Library task `acme/widget` with *files* over the corpus."""
+    task = await _origin(session, storage, root, files)
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    return task
+
+
+async def test_a_fork_saved_from_a_draft_is_refused(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
     """A fork draft's first save is also version 1, but its files were edited."""
-    saved = SimpleNamespace(
-        forked_from_digest=library.parent.digest,
-        version=1,
-        source_draft_revision_id=uuid4(),
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    forker = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    draft = (
+        await create_or_resume_fork_draft(
+            session, bundle_storage, forker, origin.task_id, name="widget-mine"
+        )
+    ).draft
+    draft = await write_draft_file(
+        session,
+        bundle_storage,
+        forker,
+        draft.draft_id,
+        "instruction.md",
+        "Edited on the page.\n",
+        expected_revision=draft.current_revision_id,
     )
-    with pytest.raises(ForkRunReturnRefused, match="was edited"):
-        await _library_parent(session, saved)  # type: ignore[arg-type]
+    saved = await save_private_version(
+        session,
+        bundle_storage,
+        forker,
+        draft.draft_id,
+        expected_revision_id=draft.current_revision_id,
+    )
+    assert saved.version == 1
+
+    answer = await _return(client, saved.task_id)
+
+    assert answer.status_code == 422, answer.text
+    assert "was edited" in answer.json()["detail"]
+
+
+async def test_a_fork_updated_to_its_origins_files_is_returned_to_that_version(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """An Update that kept no edit leaves a version 2 holding only the newer Library
+    version's files, so its runs count on that version."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    newer = await _library_origin(
+        session, bundle_storage, tmp_path / "v2", {DOCKERFILE: FIXED_DOCKERFILE}
+    )
+    updated = await _update(client, fork_id)
+    assert updated.status_code == 201, updated.text
+    assert updated.json()["version"] == 2
+
+    answer = await _return(client, updated.json()["task_id"])
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["parent_task_id"] == str(newer.task_id)
+
+
+async def test_a_fork_keeping_a_pushed_edit_through_an_update_is_refused(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A push with no draft behind it still edits the files, and an Update that keeps
+    it leaves the line with a repeated lineage."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    pushed = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "push",
+        fork.qualified_name,
+        {"instruction.md": "Pushed from the command line.\n"},
+    )
+    await _library_origin(
+        session, bundle_storage, tmp_path / "v2", {DOCKERFILE: FIXED_DOCKERFILE}
+    )
+    updated = await _update(client, str(pushed.task_id))
+    assert updated.status_code == 201, updated.text
+    assert updated.json()["version"] == 3
+
+    answer = await _return(client, updated.json()["task_id"])
+
+    assert answer.status_code == 422, answer.text
+    assert "was edited" in answer.json()["detail"]
+
+
+async def test_a_fork_caught_up_to_a_newer_version_is_not_returned_onto_its_lineage(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A pushed edit equal to the origin's v2 is caught up to it with no new version;
+    with v1 deleted its files are v2's but its lineage names v1, so it is refused."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    first = await session.get(Task, UUID(fork_id))
+    assert first is not None
+    same = {DOCKERFILE: FIXED_DOCKERFILE}
+    pushed = await _push(
+        session, bundle_storage, tmp_path / "push", first.qualified_name, same
+    )
+    await _library_origin(session, bundle_storage, tmp_path / "v2", same)
+    caught = await _update(client, str(pushed.task_id))
+    assert caught.status_code == 200, caught.text
+    assert caught.json()["task_id"] == str(pushed.task_id)
+    await remove_version(session, first)
+
+    answer = await _return(client, str(pushed.task_id))
+
+    assert answer.status_code == 422, answer.text
+    assert "was edited" in answer.json()["detail"]
+    assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
+
+
+@pytest.mark.parametrize(
+    ("fork_binds", "parent_binds", "lanes", "status"),
+    [
+        pytest.param(("old",), ("old",), (), 200, id="both pin the same digest"),
+        pytest.param((), (), (), 200, id="both follow the newest"),
+        pytest.param(("newest",), (), (), 422, id="fork pins what the parent follows"),
+        pytest.param(("old",), (), (), 422, id="fork pins another digest"),
+        pytest.param(("old", "newest"), (), (), 422, id="fork ref bound twice"),
+        pytest.param(
+            ("newest",), (), ("gcpbatch",), 422, id="pinned fork with only a Batch run"
+        ),
+        pytest.param(
+            (), (), ("gcpbatch", "docker", "gke"), 200, id="no pins, runs on every lane"
+        ),
+    ],
+)
+async def test_an_updated_fork_is_returned_only_when_it_binds_images_as_its_parent(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    fork_binds,
+    parent_binds,
+    lanes,
+    status,
+) -> None:
+    """An Update keeps the fork's own image binding where the newer version binds none;
+    equal digests today are not enough, since a later publication moves only one."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    python = await _image(session, "python:3.12-slim", "1")
+    old = await _image(session, "debian:12-slim", "2")
+    old.resolved_at = datetime(2026, 1, 1, tzinfo=UTC)
+    newest = await _image(session, "debian:12-slim", "3")
+    newest.resolved_at = datetime(2026, 6, 1, tzinfo=UTC)
+    newer = await _library_origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {DOCKERFILE: "FROM python:3.12-slim\nFROM debian:12-slim\n"},
+    )
+    pins = {"old": old, "newest": newest}
+    session.add_all(
+        TaskEnvironmentImage(task_id=task_id, image_id=image.image_id)
+        for task_id, binds in (
+            (UUID(fork_id), fork_binds),
+            (newer.task_id, parent_binds),
+        )
+        for image in [python, *(pins[pin] for pin in binds)]
+    )
+    await session.flush()
+    updated = await _update(client, fork_id)
+    assert updated.status_code == 201, updated.text
+    fork = await session.get(Task, UUID(updated.json()["task_id"]))
+    assert fork is not None
+    for lane in lanes:
+        (await _run(session, fork, status=RunStatus.SUCCEEDED)).environment = lane
+    await session.flush()
+
+    answer = await _return(client, updated.json()["task_id"])
+
+    assert answer.status_code == status, answer.text
+    if status == 200:
+        assert answer.json()["parent_task_id"] == str(newer.task_id)
+    else:
+        assert "images" in answer.json()["detail"]
+        assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
+
+
+@pytest.mark.parametrize("named", ["fork", "parent"])
+@pytest.mark.parametrize(
+    ("parent_links", "fork_links", "kept"),
+    [
+        pytest.param("", "", True, id="neither bound"),
+        pytest.param("a", "a", True, id="the same row"),
+        pytest.param("ab", "ba", True, id="the same rows in another order"),
+        pytest.param("a", "ab", False, id="the fork has another"),
+        pytest.param("ab", "a", False, id="the parent has another"),
+        pytest.param("a", "c", False, id="the same reference on another row"),
+        pytest.param("", "a", False, id="only the fork is bound"),
+        pytest.param("a", "", False, id="only the parent is bound"),
+    ],
+)
+async def test_revalidating_drops_a_return_only_when_its_tasks_bind_different_images(
+    session, users, named, parent_links, fork_links, kept
+) -> None:
+    """A return naming the task goes exactly when its fork and parent are bound to
+    different image rows, and then its family is queued for a rebuild."""
+    dataset = await _publication(session, name="source", seed="source", task_count=1)
+    parent = await _member(session, dataset, ordinal=0, seed="source")
+    fork = await _fork(session, parent)
+    rows = {
+        "a": await _image(session, "python:3.12-slim", "1"),
+        "b": await _image(session, "debian:12-slim", "2"),
+        "c": await _image(session, "python:3.12-slim", "3"),
+    }
+    for task, keys in ((parent, parent_links), (fork, fork_links)):
+        session.add_all(
+            TaskEnvironmentImage(task_id=task.task_id, image_id=rows[key].image_id)
+            for key in keys
+        )
+    session.add(
+        TaskRunReturn(
+            fork_task_id=fork.task_id,
+            fork_digest=fork.digest,
+            parent_task_id=parent.task_id,
+            parent_org=parent.org,
+            parent_name=parent.name,
+            parent_version=parent.version,
+        )
+    )
+    await session.flush()
+    await session.execute(sa.delete(ScoreRefreshQueue))
+
+    assert await revalidate_returns(session, [uuid4()]) == set()
+    named_task = fork if named == "fork" else parent
+    removed = await revalidate_returns(session, [named_task.task_id])
+    await session.flush()
+
+    assert removed == (set() if kept else {fork.task_id})
+    held = await session.scalar(sa.select(sa.func.count()).select_from(TaskRunReturn))
+    assert held == (1 if kept else 0)
+    assert await _queued(session, parent) == (0 if kept else 1)
 
 
 async def test_reading_a_family_stays_on_the_family_indexes(session) -> None:
