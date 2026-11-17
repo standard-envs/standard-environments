@@ -19,6 +19,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from test_plugin_run_workflow import FakeRun
 
+from ge_api.db.background import FAN_OUT
 from ge_api.db.tables import JobSubmission, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.jobs import request_job_cancellation
@@ -425,6 +426,50 @@ async def test_an_open_workflow_whose_row_was_deleted_is_woken(sessions) -> None
 async def test_a_sweep_with_no_open_workflow_reads_no_row(sessions) -> None:
     """Nothing open costs one list call and no database read."""
     assert await _activities(sessions, _Client()).wake_deleted_rows() == 0
+
+
+async def test_a_failed_listing_raises_for_the_start_pass_to_retry(sessions) -> None:
+    """A start pass retries only a failure, so a caught listing error would end
+    deleted-row recovery with no retry."""
+
+    class ListingFails(_Client):
+        """A client whose visibility listing is refused."""
+
+        async def list_workflows(self, query: str) -> AsyncIterator[SimpleNamespace]:
+            """Refuse the listing before it yields."""
+            raise RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
+            yield SimpleNamespace(id="never")
+
+    with pytest.raises(RPCError):
+        await _activities(sessions, ListingFails()).wake_deleted_rows()
+
+
+async def test_the_orphan_wakes_are_signalled_fan_out_at_a_time(sessions) -> None:
+    """A large set of deleted-row workflows keeps the bound the worker's own pass had
+    before the API shared it."""
+
+    class Counting(_Client):
+        """A client that records how many signals are in flight at once."""
+
+        def __init__(self) -> None:
+            """Start with nothing in flight."""
+            super().__init__()
+            self.in_flight = self.peak = 0
+
+        async def on_signal(self, workflow_id: str) -> None:
+            """Hold the signal open one loop turn so concurrent ones overlap."""
+            self.in_flight += 1
+            self.peak = max(self.peak, self.in_flight)
+            await asyncio.sleep(0)
+            self.in_flight -= 1
+
+    bound = FAN_OUT
+    client = Counting()
+    client.listed = [f"plugin-run/{uuid4()}" for _ in range(bound * 2)]
+
+    woken = await _activities(sessions, client).wake_deleted_rows()
+
+    assert (woken, client.peak) == (bound * 2, bound)
 
 
 async def test_the_deleted_row_sweep_ends_a_wait_on_a_real_server(sessions) -> None:

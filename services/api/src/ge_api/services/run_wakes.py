@@ -3,7 +3,6 @@ so the delete names the workflow and its commit signals it."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from uuid import UUID
 
@@ -12,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.db.background import fan_out
 from ge_api.db.session import wake_runs_on_commit
 from ge_api.db.tables import Analysis
 from ge_api.db.tables.task_qa import TaskQaSession
@@ -28,9 +28,9 @@ DELETED_ROWS_PASS = "deleted rows start pass"
 async def wake_sessions_going(session: AsyncSession, benchmark_id: UUID) -> None:
     """Wake *benchmark_id*'s sessions after this commit, which cascades them away; an
     open workflow reads its row gone and stops its run; a closed one is not found."""
-    # Every status: a session that went idle may have a workflow not yet through its
-    # cleanup. No other delete reaches a live run: benchmark (`_refuse_pinned_reports`)
-    # and task (`task_deletion`) deletes refuse while an analysis exists, an analysis
+    # Review note: every status, as an idle session's workflow may not have cleaned up;
+    # no other delete reaches a live run: benchmark and task deletes refuse while an
+    # analysis exists (`_refuse_pinned_reports`, `task_deletion`), and an analysis
     # delete refuses a queued one (`may_delete`).
     sessions = await session.execute(
         sa.select(TaskQaSession.session_id, TaskQaSession.generation).where(
@@ -70,22 +70,20 @@ async def wake_open_runs_without_rows(
             )
         )
     gone = [workflow_id for workflow_id, key in keys.items() if key not in kept]
-    woken = await asyncio.gather(
-        *(_wake_open(client, workflow_id) for workflow_id in gone)
-    )
-    if failed := woken.count(None):
-        raise RuntimeError(f"{failed} of {len(gone)} wakes failed")
-    return woken.count(True)
+    failed: list[str] = []
 
-
-async def _wake_open(client: Client, workflow_id: str) -> bool | None:
-    """Signal one workflow: True when woken, False when it had already closed, and None
-    when Temporal refused."""
-    try:
-        await client.get_workflow_handle(workflow_id).signal("wake")
-    except RPCError as exc:
-        if exc.status is RPCStatusCode.NOT_FOUND:
+    async def wake(workflow_id: str) -> bool:
+        """Signal one workflow: True when woken, False when it had already closed."""
+        try:
+            await client.get_workflow_handle(workflow_id).signal("wake")
+        except RPCError as exc:
+            if exc.status is not RPCStatusCode.NOT_FOUND:
+                logger.warning("wake %s failed: %s", workflow_id, scrub(exc.message))
+                failed.append(workflow_id)
             return False
-        logger.warning("wake %s failed: %s", workflow_id, scrub(exc.message))
-        return None
-    return True
+        return True
+
+    woken = await fan_out(gone, wake)
+    if failed:
+        raise RuntimeError(f"{len(failed)} of {len(gone)} wakes failed")
+    return woken

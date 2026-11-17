@@ -69,9 +69,8 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     user.role = role
     if role in _AUTHORING_ROLES:
         await provision_contributor(session, user_id)
-    # A plugin switch that admits Admins only reads this role, so a session may stop.
-    # The scan reads only this user's live sessions, so a promotion costs a few reads;
-    # skipping it would restate that switch's rule here.
+    # A plugin switch that admits Admins only reads this role, so a session may stop;
+    # the scan reads only this user's live sessions, a few reads per change.
     await mark_lost_access(session, scope=Scope(users=frozenset({user_id})))
     return before
 

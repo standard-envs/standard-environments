@@ -1010,8 +1010,9 @@ async def test_a_wake_sent_before_the_pause_still_ends_it() -> None:
 async def test_a_pass_signals_rows_in_parallel_up_to_its_bound() -> None:
     import asyncio
 
+    from ge_api.db.background import FAN_OUT
     from ge_core.config import TemporalSettings
-    from ge_worker.activities import FAN_OUT, JobActivities
+    from ge_worker.activities import JobActivities
 
     in_flight = peak = 0
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Coroutine, Hashable
+from collections.abc import Awaitable, Callable, Coroutine, Hashable, Sequence
 from functools import partial
 from typing import Any
 
@@ -12,11 +12,24 @@ logger = logging.getLogger(__name__)
 
 #: Seconds before a failure's first retry; each retry after it waits twice as long.
 FIRST_RETRY_WAIT = 1.0
+#: Temporal RPCs one pass keeps in flight at once.
+FAN_OUT = 20
 
 _running: set[asyncio.Task[object]] = set()
 #: Each key's latest retry, and the keys a failure asked again since its attempt began.
 _retries: dict[Hashable, asyncio.Task[object]] = {}
 _asked_again: set[Hashable] = set()
+
+
+async def fan_out[T](items: Sequence[T], act: Callable[[T], Awaitable[bool]]) -> int:
+    """Run `act` over `items`, at most `FAN_OUT` at once; how many returned True."""
+    gate = asyncio.Semaphore(FAN_OUT)
+
+    async def bounded(item: T) -> bool:
+        async with gate:
+            return await act(item)
+
+    return sum(await asyncio.gather(*(bounded(item) for item in items)))
 
 
 def run_beside(start: Callable[[], Awaitable[object]], what: str) -> None:

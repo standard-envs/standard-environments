@@ -617,7 +617,8 @@ a live run: a benchmark or task delete refuses while saved analyses exist, and a
 refuses a queued one. If that process dies between the commit and the signal, its restart is the
 event: the API's start (and each worker's) runs one pass, `wake_open_runs_without_rows`, which
 lists this deployment's open control-queue run workflows once and wakes those with no row,
-retried on a failure with a doubling wait; a worker that kept running is told by the API's start.
+`FAN_OUT` at a time (`db/background.fan_out`, shared with the worker's other passes), retried on
+a failure with a doubling wait; a worker that kept running is told by the API's start.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row

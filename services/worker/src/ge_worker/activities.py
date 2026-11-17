@@ -19,6 +19,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.db.background import fan_out
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.run_access import Scope
@@ -48,20 +49,7 @@ logger = logging.getLogger(__name__)
 
 #: Rows started, signalled or checked per dispatcher or reconcile pass.
 _PASS_LIMIT = 500
-#: Temporal RPCs one pass keeps in flight at once.
-FAN_OUT = 20
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
-
-
-async def _fan_out[T](items: Sequence[T], act: Callable[[T], Awaitable[bool]]) -> int:
-    """Run `act` over `items`, at most `FAN_OUT` at once; how many returned True."""
-    gate = asyncio.Semaphore(FAN_OUT)
-
-    async def bounded(item: T) -> bool:
-        async with gate:
-            return await act(item)
-
-    return sum(await asyncio.gather(*(bounded(item) for item in items)))
 
 
 #: Set when an activity hits a fault only a restart clears (stale schema
@@ -316,7 +304,7 @@ class JobActivities:
                 return False
             return True
 
-        return await _fan_out(rows, start)
+        return await fan_out(rows, start)
 
     @activity.defn(name="dispatch_start_awaiters")
     @boundary
@@ -360,7 +348,7 @@ class JobActivities:
                 return False
             return True
 
-        return await _fan_out(builds, start)
+        return await fan_out(builds, start)
 
     @activity.defn(name="preparation_await")
     @boundary
@@ -548,7 +536,7 @@ class JobActivities:
             delivered.append(row)
             return True
 
-        return delivered, await _fan_out(rows, wake)
+        return delivered, await fan_out(rows, wake)
 
     # -- scheduled housekeeping -------------------------------------------------
 
@@ -586,7 +574,7 @@ class JobActivities:
                 ).all()
             if not owned:
                 return released
-            released += await _fan_out(owned, self._release_orphan)
+            released += await fan_out(owned, self._release_orphan)
             after = owned[-1][0]
 
     async def _release_orphan(self, row: sa.Row[tuple[UUID, str | None]]) -> bool:
@@ -614,6 +602,9 @@ class JobActivities:
     async def sweep_batch_status(self) -> int:
         """Wake what changes with no event: an expired credential, an unwatched local
         exit, Batch events, held heads; writes mark lost access, deletes signal."""
+        # Review note: a delete made through another stack's API, and an account turned
+        # off by hand (no app path writes `is_active`), are reached by a worker's start
+        # pass, as PR 2162 states; a periodic read for them is the polling this PR cut.
         _, conversations = await self._service.mark_revoked_runs(Scope(expired=True))
         woken = await self.wake(conversations, TASK_QA)
         woken += await self._wake(await self._service.mark_exited_supervisors())
