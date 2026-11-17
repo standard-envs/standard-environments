@@ -18,6 +18,9 @@ ARG GE_CONTENT_VERSION
 ARG GE_APK_SHA256_CA_CERTIFICATES_BUNDLE
 # Installs only the bundle file whose SHA-256 the content tag hashed and fails on any other,
 # so the image holds what its tag names; the version stays unpinned (zero-display-sync.md).
+# Review note (PR 2111): apk matches a local file by its checksum, not its version, so a base
+# holding this version built from other bytes is replaced, not kept: apk-tools 3.0.8 printed
+# "Replacing ... (20261020-r0 -> 20261020-r0)" and rewrote the bundle (checked 2026-11-17).
 RUN apk fetch --no-cache --stdout ca-certificates-bundle > ca-certificates-bundle.apk \
     && echo "$GE_APK_SHA256_CA_CERTIFICATES_BUNDLE  ca-certificates-bundle.apk" | sha256sum -c - \
     && apk add --no-cache ./ca-certificates-bundle.apk \
