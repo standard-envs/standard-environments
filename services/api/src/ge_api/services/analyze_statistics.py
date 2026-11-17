@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Collection, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
 from decimal import Decimal
 from itertools import combinations, permutations
 from typing import Any, NamedTuple
@@ -72,12 +72,19 @@ def num(value: Any) -> float | None:
     return None if math.isnan(number) or math.isinf(number) else number
 
 
+# Review finding (PR 13) shown invalid: `_correlation_rows` is the one producer, and its
+# tests (float32 and 64, NaN, infinity, each fixture) hold that it adds only JSON ones.
+class Plain(list[Any]):
+    """A list built to hold only JSON values, so `clean` hands it back unwalked."""
+
+
 def clean(value: Any) -> Any:
-    """Recursively turn NaN, infinities, decimals and numpy scalars into JSON values."""
+    """Recursively turn NaN, infinities, decimals and numpy scalars into JSON values;
+    a `Plain` list is kept as it is."""
     if isinstance(value, Mapping):
         return {str(k): clean(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [clean(v) for v in value]
+        return value if isinstance(value, Plain) else [clean(v) for v in value]
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
     if isinstance(value, (int, np.integer)):
@@ -132,38 +139,80 @@ def _tie_floor(rows: np.ndarray) -> np.ndarray:
     starts = np.ones(rows.shape, dtype=bool)
     starts[:, 1:] = np.diff(ordered, axis=1) > FLAT
     runs = np.cumsum(starts, axis=1) - 1
-    counts = np.zeros(rows.shape, dtype=int)
-    np.add.at(counts, (np.repeat(np.arange(len(rows)), k), runs.ravel()), 1)
+    slot = np.arange(len(rows))[:, None] * k + runs
+    counts = np.bincount(slot.ravel(), minlength=rows.size).reshape(rows.shape)
     kept = np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
     centre = ordered.mean(axis=1, keepdims=True)
     mirrored = np.all(np.abs(ordered + ordered[:, ::-1] - 2 * centre) <= FLAT, axis=1)
     return np.minimum(1.0, kept * np.where(mirrored, 2, 1))
 
 
+# Review finding (PR 13) shown invalid: no production call passes `want_hits=False` here
+# (the seeded count runs `_pair_shares`), but both `shares` take it as one contract, and
+# `test_counting_every_pair_together...` in the parity tests runs this one with it.
 def _ordering_shares(
     zx: np.ndarray,
     zy: np.ndarray,
     observed: np.ndarray,
     order: np.ndarray,
     threshold: float | None,
+    want_hits: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per row, the share of *order*'s orderings of `zy` whose |r| reaches the observed
-    |r|, and the share whose r reaches `threshold`."""
+    |r| (when wanted), and the share whose r reaches `threshold`."""
     k = zx.shape[1]
     hits, reach = np.zeros(len(zx)), np.zeros(len(zx))
     step = max(1, 2_000_000 // (len(order) * k))
     for lo in range(0, len(zx), step):
         r = np.einsum("pk,pok->po", zx[lo : lo + step], zy[lo : lo + step][:, order])
-        hits[lo : lo + step] = (
-            np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
-        ).sum(1)
+        if want_hits:
+            hits[lo : lo + step] = (
+                np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
+            ).sum(1)
         if threshold is not None:
             reach[lo : lo + step] = (r >= threshold - 1e-12).sum(1)
     return hits / len(order), reach / len(order)
 
 
+def _pair_shares(
+    x: np.ndarray,
+    i: np.ndarray,
+    j: np.ndarray,
+    observed: np.ndarray,
+    order: np.ndarray,
+    threshold: float | None,
+    want_hits: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """`_ordering_shares` for the row pairs x[i], x[j]: a matrix product per slab of
+    orderings gives every pair's r at once, with no row gathered per ordering."""
+    used = np.unique(np.concatenate([i, j]))
+    at = np.full(len(x), -1)
+    at[used] = np.arange(len(used))
+    z = _standard(x[used])
+    zt = np.ascontiguousarray(z.T)
+    pi, pj, n = at[i], at[j], len(used)
+    # Review finding (PR 13) shown invalid: peak memory equals the per-pair count's
+    # (429 MB at 1,000 tasks, tracemalloc), as both gather the pair rows, and the
+    # time falls from 4.4 s to 1.2 s.
+    # Pairs not asked for keep an unreachable bar, and are never read back.
+    bar = np.full((n, n), np.inf)
+    bar[pi, pj] = np.abs(observed) - 1e-12
+    hits, reach = np.zeros((n, n), dtype=np.int32), np.zeros((n, n), dtype=np.int32)
+    step = max(1, 600_000 // max(1, n * n))
+    for lo in range(0, len(order), step):
+        r = np.matmul(z, zt[order[lo : lo + step]])
+        if want_hits:
+            hits += (np.abs(r) >= bar).sum(0, dtype=np.int32)
+        if threshold is not None:
+            reach += (r >= threshold - 1e-12).sum(0, dtype=np.int32)
+    return hits[pi, pj] / len(order), reach[pi, pj] / len(order)
+
+
 def _correlation_p(
-    x: np.ndarray, y: np.ndarray, threshold: float | None = None
+    x: np.ndarray,
+    y: np.ndarray,
+    threshold: float | None = None,
+    shares: Callable[..., tuple[np.ndarray, np.ndarray]] = _ordering_shares,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Two-sided p of Pearson r between matched rows of `x` and `y` (rows by groups),
     and each row's chance of reaching `threshold` when group order means nothing."""
@@ -174,7 +223,7 @@ def _correlation_p(
         # Every ordering, counted exactly: a t test reads two five-group rows scored
         # 1, 1, 0, 0, 0 alike as p = 0, where 12 of the 120 orderings give them.
         order = np.array(list(permutations(range(k))))
-        return _ordering_shares(zx, zy, observed, order, threshold)
+        return shares(zx, zy, observed, order, threshold)
     # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
     # the orderings give 1/14, so t is held to that tie floor. Review finding (PR 1437):
     # on the 8-to-17-group stored boards, t sits within 26% of a 100,000-ordering tail,
@@ -184,8 +233,29 @@ def _correlation_p(
         return p, np.zeros(len(x))
     # The chance count is an expectation, so seeded orderings estimate it with ties.
     draws = np.random.default_rng(0).random((SAMPLED_ORDERINGS, k))
-    _, reach = _ordering_shares(zx, zy, observed, np.argsort(draws, axis=1), threshold)
-    return p, reach
+    order = np.argsort(draws, axis=1)
+    return p, shares(zx, zy, observed, order, threshold, want_hits=False)[1]
+
+
+def _pairs_correlation_p(
+    x: np.ndarray, i: np.ndarray, j: np.ndarray, threshold: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """`_correlation_p` of row pairs x[i], x[j], their orderings counted together."""
+    # Review finding (PR 13) shown invalid: the pair rows are gathered and standardised
+    # once here, as before; `_pair_shares` standardises only the n rows the pairs use.
+
+    def shares(
+        _zx: np.ndarray,
+        _zy: np.ndarray,
+        observed: np.ndarray,
+        order: np.ndarray,
+        threshold: float | None,
+        want_hits: bool = True,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """`_ordering_shares` over the same pairs, by `_pair_shares`."""
+        return _pair_shares(x, i, j, observed, order, threshold, want_hits)
+
+    return _correlation_p(x[i], x[j], threshold, shares)
 
 
 def family_p(row: Mapping[str, Any]) -> float:
@@ -497,9 +567,14 @@ def _field(
         "anova_p": num(stats.f.sf(f, dfm, dfe)) if f is not None else None,
         "holm_family": holm_family,
     }
-    draws = np.empty((RESAMPLES, k))
-    for i in range(RESAMPLES):
-        draws[i] = stats.rankdata(-x[rng.integers(0, n, n)].mean(0), method="min")
+    # One array draw gives the stream that one draw per resample gave. Review finding
+    # (PR 13) shown invalid: `_config_record` and `pair` already draw (RESAMPLES, n) at
+    # once, so this array is no larger than theirs.
+    picks = rng.integers(0, n, (RESAMPLES, n))
+    draws, step = np.empty((RESAMPLES, k)), max(1, 2_000_000 // (n * k))
+    for lo in range(0, RESAMPLES, step):
+        boot = x[picks[lo : lo + step]].mean(1)
+        draws[lo : lo + step] = stats.rankdata(-boot, axis=1, method="min")
     point = stats.rankdata(-x.mean(0), method="min")
     ranks = {
         c: {
@@ -569,12 +644,19 @@ def _task_quality(
     # A task every configuration scored alike has no correlation; `num` stores None.
     with np.errstate(invalid="ignore", divide="ignore"):
         corr = np.corrcoef(x)
-    pairs = [
-        {"a": a, "b": b, "r": num(corr[i, j])}
-        for i, a in enumerate(shared)
-        for j, b in enumerate(shared)
-    ]
-    return tasks, pairs, _duplicate_marks(shared, x, corr)
+    return tasks, _correlation_rows(shared, corr), _duplicate_marks(shared, x, corr)
+
+
+def _correlation_rows(shared: Sequence[str], corr: np.ndarray) -> Plain:
+    """Each task pair's r as stored: a Python float, none for NaN or infinity, so the
+    list holds nothing `clean` would change."""
+    held = corr.astype(object)
+    held[~np.isfinite(corr)] = None
+    return Plain(
+        {"a": a, "b": b, "r": r}
+        for a, row in zip(shared, held.tolist(), strict=True)
+        for b, r in zip(shared, row, strict=True)
+    )
 
 
 def _duplicate_marks(
@@ -590,7 +672,7 @@ def _duplicate_marks(
     # Review finding shown invalid (PR 1437, unbounded work): 254 tasks of seven groups,
     # the most the exact path takes, cost 1.07 s on a worker thread; the largest stored
     # board (254 tasks, five groups) costs 0.03 s, so no cap is set (2026-11-03).
-    p, reach = _correlation_p(x[i], x[j], DUPLICATE_R)
+    p, reach = _pairs_correlation_p(x, i, j, DUPLICATE_R)
     q = np.asarray(benjamini_hochberg(p.tolist()))
     high = r >= DUPLICATE_R
     return {
