@@ -18,3 +18,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because it lists okf/architectures/live-events.md as a resource (line 9), which this PR edits. Searched the body for live-events, runs-hooks, job_stage, off the page, off-page, regrade and replica: the only hit is the resource line. The rest of the note was not read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq-followup-b-2147-text"
+  at: "2026-11-17T12:55:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because okf/architectures/run-outcome-classification.md, which this PR edits, lists it as a source. Searched the body for runs-hooks, job_stage, regrade, live event, subscription, useRuns, stage subject, replica, off the page, off-page and orderStageSubjects: no hits. It surveys how graders score reward, not how the Runs page listens for changes. The rest of the note was not read."
