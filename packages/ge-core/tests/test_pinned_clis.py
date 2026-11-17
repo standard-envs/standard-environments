@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import os
 import stat
@@ -374,6 +375,44 @@ def test_a_tampered_cached_archive_is_fetched_again(tmp_path: Path) -> None:
 
     assert len(calls) == 2
     assert (tmp_path / "b" / "fakecli").read_bytes() == b"#!/bin/sh\n"
+
+
+def test_a_download_names_a_generic_client_not_pythons_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """downloads.cursor.com answers 403 to Python's default client name, so every
+    artifact download sends one of its own."""
+    sent: list[object] = []
+
+    def urlopen(request: object, timeout: float) -> io.BytesIO:
+        sent.append(request)
+        return io.BytesIO(b"artifact")
+
+    monkeypatch.setattr(pinned_clis.urllib.request, "urlopen", urlopen)
+    dest = tmp_path / "artifact"
+
+    pinned_clis._https_fetch("https://downloads.cursor.com/a.tar.gz", dest)
+
+    # Review 2026-11-17: urllib's redirect handler copies a request's own headers to the
+    # next hop, so a redirected download keeps this name; the mock covers that too.
+    (request,) = sent
+    assert isinstance(request, pinned_clis.urllib.request.Request), "bare URL"
+    assert request.full_url == "https://downloads.cursor.com/a.tar.gz"
+    agent = request.get_header("User-agent")
+    assert agent and not agent.startswith("Python-urllib")
+    assert dest.read_bytes() == b"artifact"
+
+
+def test_the_verifier_installer_repeats_the_client_name() -> None:
+    """The image installer cannot import ge_core, so its copy of the client name must
+    equal this one; naming its path here makes an edit to either select this test."""
+    path = ROOT / "images" / "verifier" / "install_judge_clis.py"
+    spec = importlib.util.spec_from_file_location("ge_install_judge_clis", path)
+    assert spec is not None and spec.loader is not None
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+
+    assert installer.USER_AGENT == pinned_clis.USER_AGENT
 
 
 def test_a_rows_helpers_install_beside_its_binary(tmp_path: Path) -> None:
