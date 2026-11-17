@@ -38,3 +38,10 @@
   status: pass
   method: "Re-read the rewritten connector paragraph and the api_request paragraph against cloud_sql.py (_due, _expired, _FetchedCredentials) and performance.py on this branch, and against lazy.py:93-97 and client.py:284-290 in cloud-sql-python-connector 1.22.0. The rest of the note was not re-read."
   details: "Connector paragraph rewritten: a fetch is due within the connector's 240 s refresh buffer, only an expired token is refused. api_request paragraph split into plain sentences."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-connector-refresh-off-loop"
+  at: "2026-11-17T21:29:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the connector paragraph's connect-line sentences against CloudSqlCreator.__call__ and _await_fetch in cloud_sql.py on this branch; the rest of the note was read at the earlier stamps and is unchanged."
+  details: "The connect line's token_fetch_ms is now defined: the open's wait for tokens, 0 when none was due, logged for failed and cancelled opens too."

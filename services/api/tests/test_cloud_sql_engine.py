@@ -461,6 +461,42 @@ async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
     assert first[2] == second[2] == "ConnectionRefusedError"
 
 
+async def test_an_open_whose_fetch_failed_or_was_cancelled_logs_its_wait(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed or cancelled open still logs how long it waited for tokens, so a slow
+    Google error shows where the open spent its time (PR 2196 review)."""
+    caplog.set_level(logging.INFO, logger="ge_api.db.cloud_sql")
+    service = _TokenService(delay=0.2)
+    service.failure = RefreshError("iam credentials unavailable")
+    creator = _creator(monkeypatch, service)
+    try:
+        with pytest.raises(RefreshError):
+            await creator()
+        cancelled = asyncio.create_task(creator())
+        await asyncio.sleep(0.1)
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        # The cancelled open's fetch thread finishes before the creator closes.
+        await asyncio.sleep(0.3)
+    finally:
+        await creator.close()
+    lines = [
+        re.fullmatch(
+            r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
+            r"outcome=(\w+)",
+            record.getMessage(),
+        )
+        for record in caplog.records
+        if record.name == "ge_api.db.cloud_sql"
+    ]
+    assert all(lines) and len(lines) == 2
+    failed, gone = (line.groups() for line in lines if line)
+    assert failed[2] == "RefreshError" and float(failed[1]) >= 200
+    assert gone[2] == "CancelledError" and float(gone[1]) >= 50
+
+
 class _FakeConnector:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []

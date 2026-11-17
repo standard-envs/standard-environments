@@ -181,7 +181,8 @@ token in a thread, one fetch for a burst of opens. The connector gets `_FetchedC
 whose `refresh` only copies those tokens and refuses an expired one. A token with minutes
 left is still used, as the connector alone would use it. A failed fetch fails the open with
 Google's own error. Each open logs `cloud_sql_connect connect_ms=… token_fetch_ms=… outcome=…`
-at INFO. The connector still makes its RSA key pair on the loop, once per connector.
+at INFO. `token_fetch_ms` is the time it waited for tokens, 0 when none was due, and a failed
+or cancelled open logs its wait too. The connector still makes its RSA key pair on the loop, once per connector.
 
 ## Migration boundary
 

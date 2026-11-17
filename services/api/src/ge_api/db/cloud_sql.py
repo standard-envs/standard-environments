@@ -152,19 +152,14 @@ class CloudSqlCreator:
         finally:
             self._fetching = None
 
-    async def _fetch_if_due(self) -> float:
-        """Wait for new tokens when they are due, all opens of a burst on one fetch, and
-        return how many milliseconds this open waited (0 when none was due)."""
-        if not _due(self._tokens):
-            return 0.0
-        started = perf_counter()
+    async def _await_fetch(self) -> None:
+        """Wait for new tokens; every open in a burst waits on the same fetch."""
         if self._fetching is None:
             self._fetching = asyncio.ensure_future(self._fetch_tokens())
             # Taken here too: a shield whose open was cancelled drops its own callback.
             self._fetching.add_done_callback(lambda t: t.cancelled() or t.exception())
         # Shielded, so an open cancelled meanwhile leaves the fetch to the next open.
         await asyncio.shield(self._fetching)
-        return (perf_counter() - started) * 1000
 
     async def __call__(self, **kwargs: Any) -> Any:
         """Open one asyncpg connection as the IAM user; `kwargs` go to asyncpg."""
@@ -172,7 +167,13 @@ class CloudSqlCreator:
         fetch_ms = 0.0
         outcome = "ok"
         try:
-            fetch_ms = await self._fetch_if_due()
+            if _due(self._tokens):
+                try:
+                    await self._await_fetch()
+                finally:
+                    # Set on failure and cancellation too, so the line shows how long
+                    # a failing Google call kept the open waiting.
+                    fetch_ms = (perf_counter() - started) * 1000
             if self._connector is None:
                 # Built on first use so it binds to the event loop that connects.
                 self._connector = await create_async_connector(
