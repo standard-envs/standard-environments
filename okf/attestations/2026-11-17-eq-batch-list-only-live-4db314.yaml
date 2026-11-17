@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because gcp_batch/testing.py changed (FakeBatch now records each get_job name). Searched the whole note for batch_views, mark_batch_looks, batch_look, batch_list, listed, list_jobs, get_job, FakeBatch, testing.py, executions, BatchPluginJobs, status sweep, batch status, live_only, state filter, jobs.get and jobs.list; besides the sources list, the one hit is the sentence that the batch status sweep reads only GcpBatchRunner handles, still true, and the rest of the note was not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-batch-list-only-live"
+  at: "2026-11-17T20:16:15Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on the look by name against gcp_batch_runner.py (batch_views, _look_job_name, batch_look, _get_job, _provider_read), gcp_batch/client.py (get_job and list_jobs, each through asyncio.to_thread) and batch_plugin_jobs.py (executions, get, owns); the rest of the note was not re-read."
+  details: "Where the figures come from: PR 2190's housekeeping lines (batch_list_ms, listed) in production on 2026-11-17, 19:27-19:38Z, with 8,439-8,451 kept jobs and 10 live, as the team orchestrator relayed them; this session read nothing in production. The dropped-region sentence is test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missing, red on 44b5c5ff3 and green here."

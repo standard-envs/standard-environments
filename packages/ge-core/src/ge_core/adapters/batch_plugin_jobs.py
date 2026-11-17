@@ -167,6 +167,9 @@ class BatchPluginJobs:
         """The *wanted* jobs, each read by name, concurrently. A job Batch no longer
         has is absent, and any other failed read raises."""
         names = list(dict.fromkeys(wanted))
+        # Review note: LaneJobs, the only caller, sends only names `owns` accepts, so
+        # `_job` refuses none. A failed read fails the look, as a failed list did, since
+        # the poll counts an absent execution as ended and wakes its run.
         views = await asyncio.gather(*(self.get(name) for name in names))
         return {
             name: view

@@ -24,7 +24,7 @@ from ge_api.db.tables import JobSubmission
 from ge_api.services import pass_timing
 from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
-from ge_core.gcp_batch.handle import BatchPhase
+from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle
 from ge_core.gcp_batch.testing import Harness, batch_settings
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
@@ -288,6 +288,27 @@ async def test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missin
     service = _service(session, {"gcpbatch": moved.runner})
     assert await service.mark_batch_looks(settled=True) == []
     assert h.batch.got == [h.job_name(spec.job_id, BatchPhase.AGENT)]
+
+
+async def test_a_job_created_since_the_last_pass_is_not_counted_missing_yet(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """A job Batch created since the last pass gets one more pass before the reconcile
+    counts it missing, so a read just after the create never ends its run."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    agent = typed.agent.model_copy(
+        update={"created_at": datetime.now(UTC) - timedelta(minutes=1)}
+    )
+    ref = typed.model_copy(update={"agent": agent}).model_dump_json()
+    del h.batch.jobs[h.job_name(spec.job_id, BatchPhase.AGENT)]
+    session.add(_ungrouped(job_id=spec.job_id, external_ref=ref))
+    await session.flush()
+    service = _service(session, {"gcpbatch": h.runner})
+    assert await service.mark_batch_looks(settled=True) == []
 
 
 async def test_a_read_that_fails_other_than_missing_fails_the_pass(

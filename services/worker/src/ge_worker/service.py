@@ -6255,7 +6255,9 @@ class JobService:
                 continue
             at = look.changed_at
             if look.missing and at is not None and at > previous:
-                continue  # created since the last pass: the list may lag it
+                # A job Batch created since the last pass waits one more pass before it
+                # counts as missing, so a read just after its create never ends its run.
+                continue
             unseen = settled and not look.missing and look_at is None
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
