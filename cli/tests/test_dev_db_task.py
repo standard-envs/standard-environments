@@ -1,4 +1,4 @@
-"""The `dev:db` task in `mise.toml`, run as bash runs it with `psql` and `uv` stood in."""
+"""The `dev:db` task in `mise.toml`, run by bash with `psql` and `uv` stood in."""
 
 from __future__ import annotations
 

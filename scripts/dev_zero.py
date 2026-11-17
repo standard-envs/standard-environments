@@ -246,8 +246,8 @@ def pinned_node() -> Path:
 
 
 def run_until_stopped(commands: Sequence[tuple[list[str], dict[str, str]]]) -> int:
-    """Run each command with its environment in turn in the service folder until one fails
-    or a TERM comes, passing it on; a group kill would miss zero-cache's workers."""
+    """Run each command with its environment in the service folder until one fails or a
+    TERM comes, passing it on; a group kill ends `tee` first, missing Zero's workers."""
     running: list[subprocess.Popen[bytes]] = []
     stopping: list[bool] = []
 
@@ -272,7 +272,7 @@ def run_until_stopped(commands: Sequence[tuple[list[str], dict[str, str]]]) -> i
 
 def launch_zero(zero_env: dict[str, str]) -> int:
     """Run `npm ci` where it never ran, then the start script under `.nvmrc`'s Node
-    directly; only the start script gets the Zero values, so no install script does."""
+    directly; `npm ci` and its install scripts never get the Zero values."""
     node = pinned_node()
     env = {
         **os.environ,
@@ -348,8 +348,8 @@ def drop(
     database_url: str,
     drop_slots: Callable[[str], list[str]] = drop_replication_slots,
 ) -> int:
-    """Drop the stack's slots, then its replica, refusing while a start runs; a slot left
-    behind makes the local Postgres keep WAL and refuses `DROP DATABASE`."""
+    """Drop the stack's slots, then its replica, refusing while a start runs; a slot
+    left behind makes the local Postgres keep WAL and refuse `DROP DATABASE`."""
     folder = replica_folder(checkout)
     try:
         upstream = upstream_url(database_url)

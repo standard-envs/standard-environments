@@ -1,0 +1,7 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/fix-dev-zero-followups"
+  at: "2026-11-17T01:31:00Z"
+  kind: reread
+  status: pass
+  method: "Read section 2a's Stop and Retire paragraphs against scripts/dev_zero.py (launch_zero, run_until_stopped, holding, start, drop) and cli/tests/test_dev_zero.py; the rest of the runbook was not re-read."
+  details: "PR 2089 follow-up: npm ci now runs without the Zero values, and start and drop share a non-blocking dev-zero.lock in the replica folder that names its holder; both added to section 2a."

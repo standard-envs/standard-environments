@@ -254,7 +254,10 @@ kill -TERM "$(pgrep -f "$PWD/.venv/bin/python scripts/dev_zero.py start")"
 The script runs `services/zero`'s start script under `.nvmrc`'s Node itself, with no
 `npm` or `/bin/sh` between them. Production's image does the same, and a `/bin/sh` that
 keeps its child would take the TERM and leave the launcher running. On a checkout's
-first start the script runs `npm ci` in `services/zero` before it. A TERM during the
+first start the script runs `npm ci` in `services/zero` before it, without the Zero
+values: only the start script gets the database URL and the admin password, so a
+package's install script never sees them. Install scripts still run, as they do in
+production's image. A TERM during the
 install stops the install, and Zero does not start; a failed install also stops the
 start, with its exit code. The script passes the TERM to whichever is running, waits,
 and exits with its code. `tee` then
@@ -269,6 +272,13 @@ slot inactive.
 the database's logical replication slots, refusing while one is in use, and deletes
 the checkout's own folder under `.ge-data/zero/`. A slot left behind makes the local Postgres keep WAL for it, and
 Postgres refuses `DROP DATABASE` while it exists.
+
+A start holds `dev-zero.lock` in that folder for as long as it runs, and a drop takes the
+same lock. Neither waits for it: a drop during a start, or a second start in the same
+checkout, stops at once and prints the holder's action and pid. Without the lock, a drop
+between a start's publication bootstrap and zero-cache's slot found no slot, removed the
+replica and reported success, and zero-cache then made both again. The lock ends with
+the process that holds it, so nothing cleans it up.
 
 ## 3. Dev identity is per browser origin
 

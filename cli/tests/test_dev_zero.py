@@ -254,11 +254,13 @@ def test_zero_runs_its_start_script_under_node_with_no_npm_or_shell_between(
     node = tmp_path / "node"
     ran: list[list[str]] = []
     monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
-    monkeypatch.setattr(
-        dev_zero,
-        "run_until_stopped",
-        lambda commands: ran.extend(command for command, _ in commands) or 0,
-    )
+
+    def run(commands: list[tuple[list[str], dict[str, str]]]) -> int:
+        """Record each command and report it ran."""
+        ran.extend(command for command, _ in commands)
+        return 0
+
+    monkeypatch.setattr(dev_zero, "run_until_stopped", run)
 
     assert dev_zero.launch_zero({}) == 0
 
@@ -388,7 +390,7 @@ class _Connection:
         self.closed = False
 
     async def fetchval(self, *lookup: object) -> bool:
-        """Keep the lookup and its arguments, and answer whether the publication exists."""
+        """Keep the lookup and its arguments; answer whether the publication exists."""
         self.looked_up.append(lookup)
         return self.exists
 
@@ -653,8 +655,8 @@ def test_drop_keeps_the_replica_while_its_slot_is_in_use(
 def test_a_drop_during_a_start_is_refused_and_names_the_start(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Review finding (2026-11-16): a drop after the start's bootstrap, before zero-cache
-    held its slot, found no slot, removed the replica and reported success."""
+    """Review finding (2026-11-16): a drop after the start's bootstrap and before
+    zero-cache held its slot found no slot, removed the replica and reported success."""
     dev_zero = _load_dev_zero()
     replica = _replica(tmp_path)
     calls = _Calls(dev_zero)
@@ -820,7 +822,7 @@ def test_the_server_read_maps_each_catalog_column_and_closes_its_connection(
         return opened[-1]
 
     async def server() -> tuple[str, str, bool, bool, int]:
-        """What the server says, one plain question at a time."""
+        """Read each expected fact from the server with a query of its own."""
         connection = await connect(upstream)
         try:
             user = await connection.fetchval("SELECT current_user")
