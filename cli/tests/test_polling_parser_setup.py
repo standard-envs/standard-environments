@@ -347,6 +347,7 @@ def test_a_module_requests_the_fixture_only_when_it_imports_and_asks_for_it(
 
 
 GUARD_PROBE = """
+import os
 import subprocess
 
 import pytest
@@ -377,6 +378,16 @@ def test_unmarked_tuple():
 def test_unmarked_popen():
     '''Launch the worker through a bare Popen.'''
     subprocess.Popen(["node", WORKER], stdin=subprocess.DEVNULL).wait()
+
+
+def test_unmarked_bytes():
+    '''Launch the worker through a bytes argv.'''
+    subprocess.run((b"node", os.fsencode(WORKER)), **QUIET)
+
+
+def test_unmarked_shell():
+    '''Launch the worker through a shell command string.'''
+    subprocess.run(f"node {WORKER}", shell=True, **QUIET)
 """
 
 
@@ -394,8 +405,9 @@ def test_a_test_that_starts_node_without_the_fixture_fails(tmp_path: Path) -> No
         text=True,
         timeout=120,
     )
-    assert "3 failed, 1 passed" in run.stdout, run.stdout
-    for name in ("test_unmarked", "test_unmarked_tuple", "test_unmarked_popen"):
+    assert "5 failed, 1 passed" in run.stdout, run.stdout
+    unmarked = ("", "_tuple", "_popen", "_bytes", "_shell")
+    for name in (f"test_unmarked{kind}" for kind in unmarked):
         assert f"{name} starts the parser without parser_setup" in run.stdout
 
 

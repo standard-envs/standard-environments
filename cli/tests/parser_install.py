@@ -30,7 +30,12 @@ def parser_launch_guard(
     def guarded(self, args, *rest, **kwargs):
         """Refuse the worker launch of a test that did not request parser_setup."""
         argv = [args] if isinstance(args, str | bytes | os.PathLike) else args
-        starts_worker = str(javascript._WORKER) in map(str, argv)
+        # Each argv part (str, bytes or path, or a whole shell string) is decoded first.
+        starts_worker = any(
+            str(javascript._WORKER) in os.fsdecode(part)
+            for part in argv
+            if isinstance(part, str | bytes | os.PathLike)
+        )
         if starts_worker and "parser_setup" not in request.fixturenames:
             pytest.fail(f"{request.node.name} starts the parser without parser_setup")
         start(self, args, *rest, **kwargs)
