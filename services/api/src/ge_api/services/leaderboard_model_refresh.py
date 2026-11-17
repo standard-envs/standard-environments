@@ -110,6 +110,9 @@ async def mark_setups(
     """Mark these setups for their owner's rebuild and their boards stale (a definition
     mark when the groups changed); a going run's score marks only the boards, held."""
     ids = list(settings_ids)
+    # Review (score means held, said in three places) does not hold: that is `SCORE`'s
+    # own meaning, a job scored in a run still going, which only the drain's going
+    # branch writes; this and `mark_boards` act on that one reason.
     # The run's end marks `data`, which makes the setup owe its pass then.
     if why != SCORE:
         await session.execute(

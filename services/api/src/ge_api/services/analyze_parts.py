@@ -64,8 +64,8 @@ MARK = _name("stale")
 BOARD_PART = _name("board")
 #: Why a board is marked: scores or removals changed, or its group's definition did.
 DATA, DEFINITION = "data", "definition"
-#: The weakest mark: a job was scored in a run still going, so a built board keeps its
-#: statistics. Its changes are (task org, task name, config digests) per scored job.
+#: The weakest mark, a job scored in a run still going: written held, it asks no pass
+#: until that run's end marks `DATA`. Changes: (org, name, config digests) per job.
 SCORE = "score"
 #: The boards a rebuild step found under a score mark, each with its changes: such a
 #: board, once built, is held while a run on those tasks is still going.
@@ -420,6 +420,9 @@ async def mark_boards(
     )
     # A score over a score mark keeps it held, its changes one per task family as
     # `hold_mark` cuts them: the mark lasts its run, so it must not grow per score.
+    # Review (this turns `clear_mark`'s owed score mark held) does not hold: each score
+    # a mark holds came from a run still going, whose end marks the board `data` and
+    # asks, so those scores wait for their own run's end, as a going run's scores do.
     rescored = sa.and_(given == SCORE, kept == SCORE)
     # A score under a stronger mark keeps its digest, so the whole build that mark asks
     # for can still clear it (2026-11-12: two busy boards never left whole builds).
@@ -529,6 +532,9 @@ OWED = AnalyzeBoardPart.content["held"].astext.is_(None)
 async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:
     """Record that a pass held the board under the score mark it saw, one `clear_mark`
     wrote from a stronger mark's scores; a going run's own is written held."""
+    # Review (scores under a stronger mark gather uncut changes) does not hold: that
+    # mark is owed and its write asks, and its pass's `clear_mark` hands the changes to
+    # the owed score mark this cuts, so the uncut list lasts one pass, as before.
     await session.execute(
         sa.update(AnalyzeBoardPart)
         .where(

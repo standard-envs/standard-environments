@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because two guide files changed. The diff edits prose inside three existing blocks (analyze-metrics-note, analyze-metrics-run, custom-benchmarks-public-page-reading); no block id, target, source_refs entry or seed format moved; test_docs_seed.py (27) and test_docs_seed_content.py (15) pass. The note itself was not read beyond its sources list."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:33:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two cancel sentences (the score-mark list and the hold section) against run_groups.request_group_cancel, watched_groups.ask_at_commit and ask_settled_on_commit, and the before_commit and after_rollback listeners in db/session.py; did not re-read the rest of the note, which the earlier stamp covers."
+  details: "Review fix: a cancel that ends a run now asks at its commit (ask_at_commit, a before_commit listener), so a campaign's end or a benchmark's deletion, which cancel group after group, take every job lock before any board mark."

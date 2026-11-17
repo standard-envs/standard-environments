@@ -215,23 +215,61 @@ async def test_a_failure_awaiting_its_automatic_retry_holds_the_board(session, u
     assert not await analyze_parts.marks_of(session, [whole.board_id])
 
 
-async def test_cancelling_a_run_whose_last_job_awaits_its_retry_ends_it(session, users):
+def _starts(monkeypatch):
+    """Record the rebuilds each commit starts, as (owners, those past the gap)."""
+    started = []
+
+    def record(owners, run_finished=()):
+        """Keep one commit's starts."""
+        started.append((set(owners), set(run_finished)))
+
+    monkeypatch.setattr(analyze_rebuild, "start_rebuilds", record)
+    return started
+
+
+async def test_cancelling_a_run_whose_last_job_awaits_its_retry_ends_it(
+    session, users, monkeypatch
+):
     """A cancel settles a failed job still awaiting its automatic retry and changes no
-    status, so the cancel itself ends the run and asks once, past the gap."""
+    status, so the cancel's commit ends the run and asks once, past the gap."""
     benchmark, tasks, launch, _ = await _going_run(session, retrying=True)
     job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
     await _slot(session, launch, tasks[1], job)
     assert await _drained(session) == (set(), set())
+    started = _starts(monkeypatch)
     await request_group_cancel(session, launch)
+    await session.commit()
     owner = ("benchmark", benchmark.benchmark_id)
-    info = session.sync_session.info
-    assert (info.pop(REBUILD_KEY, None), info.pop(RUN_FINISHED_KEY, None)) == (
-        {owner},
-        {owner},
-    )
+    assert started == [({owner}, {owner})]
     # A second cancel of the ended run asks for nothing more.
     await request_group_cancel(session, launch)
-    assert REBUILD_KEY not in info
+    await session.commit()
+    assert started == [({owner}, {owner})]
+
+
+async def test_cancelling_group_after_group_locks_every_job_before_a_mark(
+    session, users, monkeypatch
+):
+    """Cancelling group after group (a campaign's end) locks every job before it marks a
+    board, the order a job's own drain takes, so the two cannot deadlock."""
+    benchmark, tasks, launch, _ = await _going_run(session, retrying=True)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    other = await _launch(session, benchmark, tasks, tasks)
+    going, _ = await _trial(session, other, tasks[2], model="model-z")
+    going.status = RunStatus.RUNNING
+    await _slot(session, other, tasks[2], going)
+    assert await _drained(session) == (set(), set())
+    started = _starts(monkeypatch)
+    with statement_log(session) as statements:
+        for group in (launch, other):
+            await request_group_cancel(session, group)
+        await session.commit()
+    locks = [i for i, s in enumerate(statements) if "FOR NO KEY UPDATE" in s]
+    marks = [i for i, s in enumerate(statements) if "INTO analyze_board_parts" in s]
+    assert len(locks) == 2 and marks and locks[-1] < marks[0]
+    owner = ("benchmark", benchmark.benchmark_id)
+    assert started == [({owner}, {owner})]
 
 
 async def test_a_run_sharing_one_family_holds_the_board_until_that_run_ends(

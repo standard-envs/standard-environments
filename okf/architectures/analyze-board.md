@@ -173,7 +173,7 @@ the commit (see "Marks and the rebuild"). The writers:
   dataset group and a personal setup as their creator (`_dataset_builder`,
   `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
   the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
-  in `ask_after_retry_decisions`, which a cancel that ends the run also calls
+  in `ask_after_retry_decisions`, which a cancel that ends the run also calls at its commit
   (`run_groups.request_group_cancel`). The mark and its reason reach every reader through Zero
   and the stored page's `scores_updating`, so before this another account's owner-only or
   private-task run showed on a public board, or on someone else's benchmark board, when it
@@ -1001,8 +1001,12 @@ for the owner still reads a held board, so a score mark that outlived its run is
 whole by the owner's next pass. The run's end replaces it with a data mark, which the whole
 build clears. A run whose last job fails, is cancelled or times out ends the same way. So
 does a cancel that settles a run whose last open job was a failed one awaiting its
-automatic retry: the cancel changes no status, so `request_group_cancel` asks through
-`ask_after_retry_decisions` when it ended the run (2026-11-17). What a held board
+automatic retry: the cancel changes no status, so `request_group_cancel` records the run's
+jobs (`watched_groups.ask_at_commit`) and a `before_commit` listener asks through
+`ask_after_retry_decisions` (2026-11-17). The ask waits for the commit because a campaign's
+end and a benchmark's deletion cancel group after group: asking inside the loop would hold a
+board's mark while it locked the next group's jobs, the reverse of a job's own drain, which
+locks its job row and then the mark. What a held board
 does not show until then: a run group whose first trial lands mid-run is on the leaderboard
 page and in the statistics at the run's end (until 2026-11-17 the page took it at the next
 pass), and the row's `trial_ids` and `run_group_ids` wait with the document they describe,

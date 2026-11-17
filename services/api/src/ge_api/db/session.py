@@ -151,8 +151,27 @@ def _project_scores(session: Session) -> None:
     project_on_commit(session)
 
 
-# Registered after `_project_scores`, so a pass the projection asks has its listing
-# asked too.
+@event.listens_for(Session, "before_commit")
+def _ask_for_settled_runs(session: Session) -> None:
+    """Ask for the runs this transaction's cancels ended, once it holds every row lock
+    it takes: a loop of cancels then never waits on a job row while holding a mark."""
+    from ge_api.services.watched_groups import ask_settled_on_commit
+
+    ask_settled_on_commit(session)
+
+
+@event.listens_for(Session, "after_rollback")
+def _forget_settled_runs(session: Session) -> None:
+    """A rolled-back transaction settled no job, so it asks for no run."""
+    from ge_api.services.watched_groups import SETTLED_KEY
+
+    # A rolled-back savepoint also fires after_rollback: the outer cancel still stands.
+    if session.get_nested_transaction() is None:
+        session.info.pop(SETTLED_KEY, None)
+
+
+# Registered after `_project_scores` and `_ask_for_settled_runs`, so a pass either asks
+# has its listing asked too.
 @event.listens_for(Session, "before_commit")
 def _ask_listings(session: Session) -> None:
     """Ask the refresh of each listed benchmark this transaction asks a pass for."""

@@ -10,7 +10,9 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
+from sqlalchemy.orm import Session
+from sqlalchemy.util import await_only
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
@@ -207,6 +209,29 @@ async def ask_after_retry_decisions(
         asked = sorted({*asked, *marked})
     if asked:
         request_rebuilds(session, asked, run_finished=True)
+
+
+#: The jobs whose retry a cancel settled in this transaction; its commit asks for them.
+SETTLED_KEY = "ge_watched_settled_jobs"
+
+
+def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
+    """Ask as `ask_after_retry_decisions` does for these *jobs* when this transaction
+    commits, once its caller holds every row lock it takes and no board mark yet."""
+    session.sync_session.info.setdefault(SETTLED_KEY, set()).update(jobs)
+
+
+def ask_settled_on_commit(sync_session: Session) -> None:
+    """`before_commit` listener: ask for the jobs `ask_at_commit` recorded; a savepoint
+    release fires it too and is skipped."""
+    if sync_session.in_nested_transaction():
+        return
+    jobs = sync_session.info.pop(SETTLED_KEY, None)
+    session = async_session(sync_session)
+    if jobs and session is not None:
+        # The commit's own flush comes after this listener: the cancel's stamps first.
+        await_only(session.flush())
+        await_only(ask_after_retry_decisions(session, jobs))
 
 
 async def _covered(

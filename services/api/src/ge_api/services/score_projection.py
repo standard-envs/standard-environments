@@ -956,6 +956,10 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                     with _lap(laps, "run_lock"):
                         closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
+                    # Review (a run end that skips the drain strands a held mark) does
+                    # not hold: a status change drains, a retry decision asks, a cancel
+                    # asks at its commit, a deletion asks as a removal, and a failed
+                    # drain keeps its row for the family's next change or start pass.
                     if holds and going and not marks_family:
                         # A run still going asks for nothing: its score mark is written
                         # held, and the run's end marks the boards and asks once.
@@ -975,6 +979,9 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                             [(org, name, scored)],
                             jobs=jobs,
                         )
+                        # Review (`mark_family_boards`'s owners are dropped) does not
+                        # hold: it lists them in the loop that writes the marks, so
+                        # dropping them skips no read; this branch asks for nothing.
                         owners = []
                     elif holds or closed:
                         # A run's last job marks every board the run touched that may

@@ -1803,7 +1803,7 @@ async def request_group_cancel(
     The caller holds the group lock, authorizes the request and commits."""
     # Imported here: `run_group_reruns`, which both of these load, imports this module.
     from ge_api.services.run_group_reruns import unsettled
-    from ge_api.services.watched_groups import ask_after_retry_decisions
+    from ge_api.services.watched_groups import ask_at_commit
 
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
@@ -1821,6 +1821,9 @@ async def request_group_cancel(
             .with_for_update(key_share=True)
         )
     )
+    # Review (this asks for jobs the cancel did not touch) does not hold: the commit's
+    # ask re-reads the run under its lock, so a cancel and a last job committing
+    # together see it end, and a run still going asks for nothing.
     # Read before the stamps below, which settle a failed job awaiting its retry.
     was_open = await unsettled(session, [group.group_id])
     requested_at = datetime.now(UTC)
@@ -1835,10 +1838,9 @@ async def request_group_cancel(
         if unstarted or failed or (include_running and job.status not in _TERMINAL):
             job.cancel_requested_at = job.cancel_requested_at or requested_at
     if was_open:
-        await session.flush()
         # A run whose last open job awaited its retry ends here with no status change,
-        # so no drain sees it end; it asks as a retry decision does, unless still going.
-        await ask_after_retry_decisions(session, [job.job_id for job in jobs])
+        # so no drain sees it end; its commit asks, after every row its caller locks.
+        ask_at_commit(session, [job.job_id for job in jobs])
 
 
 async def fail_fast_queued_run_group_siblings(
