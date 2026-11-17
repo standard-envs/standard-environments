@@ -162,7 +162,7 @@ test("a part the tile cannot draw after a pick hides the section and unlights it
   assert.deepEqual(lit(root), []);
 });
 
-test("the stylesheet's lit-row rule matches every cell of the lit rows and tints and edges them in lime", /** Fails if the rule stops matching the rows the page lights, or loses its tint or edge. */ async () => {
+test("the stylesheet's lit-row rules match the lit rows' cells, tint them, and edge them in lime on all four sides", /** Fails if a rule stops matching the rows the page lights, or loses its tint or an edge. */ async () => {
   const { root } = await loaded();
   perPage(root, 500);
   chip(root, "Finance & Accounting").click();
@@ -172,7 +172,13 @@ test("the stylesheet's lit-row rule matches every cell of the lit rows and tints
   assert.deepEqual(rows.map(/** *row*'s name. */ row => row.querySelector(".taskName").textContent), lit(root));
   assert.ok(rows.every(/** Whether every cell of *row* matches. */ row => [...row.children].every(/** Whether *cell* matches. */ cell => cell.matches(selector))));
   assert.match(body, /background:[^;]*var\(--lime\)/);
-  assert.match(body, /box-shadow:[^;]*inset[^;]*var\(--lime\)/);
+  assert.match(body, /box-shadow: inset 0 1px var\(--lime\), inset 0 -1px var\(--lime\), inset var\(--edge\) var\(--lime\);/);
+  assert.match(body, /--edge: 0 0;/);
+  for (const [end, edge, cellOf] of [["first-child", "1px 0", /** *row*'s first cell. */ row => row.firstElementChild], ["last-child", "-1px 0", /** *row*'s last cell. */ row => row.lastElementChild]]) {
+    const [, side, sideBody] = css.match(new RegExp(`([^{}\\n]*tr\\.picked > td:${end}) \\{([^}]*)\\}`));
+    assert.deepEqual([...root.querySelectorAll(side)], rows.map(cellOf), `${end} matches each lit row's ${end} cell and no other`);
+    assert.match(sideBody, new RegExp(`--edge: ${edge};`));
+  }
 });
 
 test("a listing whose analysis part goes away unlights its tasks",/** Fails if rows stay lit with no part. */ async () => {
