@@ -52,6 +52,7 @@ from ge_api.db.tables import (
 from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.benchmark_access import launch_access, may_read_shared_group
+from ge_api.services.campaign_cells import LIVE_STATUSES
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -86,6 +87,11 @@ from ge_api.services.regrade import (
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
+)
+from ge_api.services.run_group_settlement import (
+    _RETAINED_SYSTEM_FAILURES,
+    _retained_retryable_clause,
+    awaiting_automatic_retry,
 )
 from ge_api.services.run_groups import (
     RunGroupForbidden,
@@ -156,26 +162,6 @@ def _operator_retry_eligible_clause() -> sa.ColumnElement[bool]:
     """445: the operator may act once the automatic scheduler has decided, whatever
     it decided; an undecided registry failure is still the scheduler's."""
     return RunGroupAttemptExecution.automatic_retry_decision.is_not(None)
-
-
-def _retained_retryable_clause() -> sa.ColumnElement[bool]:
-    return sa.and_(
-        JobSubmission.failure_retryable.is_(True),
-        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
-            tuple(_RETAINED_SYSTEM_FAILURES)
-        ),
-    )
-
-
-def awaiting_automatic_retry() -> sa.ColumnElement[bool]:
-    """A failed, uncancelled current execution with a registry reason the automatic
-    scheduler has not decided on: it may yet be replaced."""
-    return sa.and_(
-        JobSubmission.status == RunStatus.FAILED,
-        JobSubmission.cancel_requested_at.is_(None),
-        _retained_retryable_clause(),
-        RunGroupAttemptExecution.automatic_retry_decision.is_(None),
-    )
 
 
 def _platform_failure_clause() -> sa.ColumnElement[bool]:
@@ -523,12 +509,6 @@ async def newer_version_task_ids(
         )
     )
     if group.campaign_id is not None and wanted:
-        # Review finding shown invalid: campaign_cells imports this module at load, for
-        # `awaiting_automatic_retry`; a local import is how this package breaks such a
-        # cycle (custom_benchmarks.py, dataset_images.py), and a new module for one
-        # constant would be a third home for the campaign status rule.
-        from ge_api.services.campaign_cells import LIVE_STATUSES
-
         wanted = set(
             await session.scalars(
                 sa.select(CampaignTask.task_id)
@@ -1348,16 +1328,6 @@ def _canonical_derived_decimal(value: Decimal) -> str:
     except ValueError as exc:
         raise RunGroupRefused("retry spend must be finite and non-negative") from exc
 
-
-#: 182: derived from the single shared registry (ge_core.retry_policy), never
-#: duplicated -- a (failure_reason, failure_stage) pair the group scheduler
-#: and operator endpoint both treat as retryable.
-_RETAINED_SYSTEM_FAILURES: dict[tuple[str, str], SystemErrorKind] = {
-    (reason, stage): row.kind
-    for reason, row in RETRY_POLICY_REGISTRY.items()
-    for stage in row.stages
-    if row.automatic
-}
 
 #: Registry reasons whose automatic retry may replace a one-slot run's kept trial.
 _AFTER_TRIAL_FAILURES: tuple[tuple[str, str], ...] = tuple(

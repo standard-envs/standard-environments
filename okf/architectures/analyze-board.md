@@ -850,7 +850,7 @@ several runs, one run with nothing left is enough, and a run still going holds o
 because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
 together, and each would read the other as running, so the check takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
-going" is `unsettled` (`run_group_reruns.py`), the check a rerun makes. It reads each slot's current
+going" is `unsettled` (`run_group_settlement.py`), the check a rerun makes. It reads each slot's current
 execution, so a retry's replacement counts and the job it replaced does not, and reads the public
 `status`, because `terminal_status` lands while results still ingest and the score queue fires when
 `status` flips after them. It also holds a failed job whose reason the automatic scheduler has yet
@@ -973,7 +973,7 @@ the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks is unsettled: a job still
 going, or a failed one awaiting its automatic retry, not counting a paused group's queued
-jobs (`run_group_reruns.run_going_on`, beside `unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
+jobs (`run_group_reruns.run_going_on`, which reads `run_group_settlement._unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
 any run that scored one of its families, including a run on another benchmark or model

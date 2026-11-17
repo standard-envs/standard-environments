@@ -12,12 +12,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import in_arrays, text_array, uuid_array
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
     Campaign,
-    JobSubmission,
     RunGroup,
-    RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunGroupTask,
@@ -37,19 +35,16 @@ from ge_api.schemas import (
 from ge_api.services.campaigns import campaign_launch_key, held_claims
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
-    awaiting_automatic_retry,
     newer_version_task_ids,
     stored_launch_runs,
 )
+from ge_api.services.run_group_settlement import _unsettled, unsettled
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
 )
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
-
-_FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 
 @dataclass(frozen=True)
@@ -263,62 +258,6 @@ def _rerun_key(
     it reruns and to its scope, so one key is one launch per source and action."""
     bound = hashlib.sha256(f"{source}:{idempotency_key}".encode()).hexdigest()
     return f"rerun-{bound}" if scope == "all" else f"rerun-latest-{bound}"
-
-
-def _unsettled(
-    of: sa.ColumnElement[bool], *, paused: bool = True
-) -> sa.Select[tuple[bool]]:
-    """One row when a current execution of the run groups *of* names is still going,
-    or failed with its automatic retry undecided; *paused* False skips paused queues."""
-    current = RunGroupAttemptCurrentExecution
-    # The status alone: the runner's terminal status lands before results are ingested.
-    going: sa.ColumnElement[bool] = JobSubmission.status.not_in(_FINAL)
-    if not paused:
-        # A pause holds the queue with no deadline, so a paused group's queued jobs are
-        # not awaited; the jobs admission already claimed still run to their end.
-        going = sa.or_(
-            sa.and_(RunGroup.paused_at.is_(None), going),
-            JobSubmission.status == RunStatus.RUNNING,
-        )
-    # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
-    # trial and runs no agent, so a rerun neither repeats its work nor replaces it.
-    return (
-        sa.select(sa.literal(True))
-        .select_from(RunGroupAttemptSlot)
-        .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
-        .join(
-            RunGroupAttemptExecution,
-            sa.and_(
-                RunGroupAttemptExecution.slot_id == current.slot_id,
-                RunGroupAttemptExecution.attempt_number == current.attempt_number,
-                RunGroupAttemptExecution.job_id == current.job_id,
-            ),
-        )
-        .join(JobSubmission, JobSubmission.job_id == current.job_id)
-        .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
-        .where(
-            of,
-            sa.or_(
-                going,
-                # A cancelled group retries nothing, so nothing of it is awaited.
-                sa.and_(
-                    RunGroup.cancel_requested_at.is_(None),
-                    awaiting_automatic_retry(),
-                ),
-            ),
-        )
-        # One row answers it, so a wide group is never read whole.
-        .limit(1)
-    )
-
-
-async def unsettled(
-    session: AsyncSession, group_ids: list[UUID], *, paused: bool = True
-) -> bool:
-    """Whether any current execution of *group_ids* is unsettled (`_unsettled`)."""
-    # One array bind: a task family's runs can outnumber asyncpg's binds.
-    named = RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids))
-    return bool(await session.scalar(_unsettled(named, paused=paused)))
 
 
 async def run_going_on(

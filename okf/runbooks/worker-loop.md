@@ -715,7 +715,7 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   history in Temporal Web.
 - 182: a runner's `failure_retryable` is narrowed, never trusted verbatim.
   `_record_terminal_failure` consults `ge_core.retry_policy.RETRY_POLICY_REGISTRY`
-  (also consumed by `run_group_retries.py`) keyed by `(failure_reason,
+  (also consumed by `run_group_settlement.py` and `run_group_retries.py`) keyed by `(failure_reason,
   failure_stage)`; `capacity_unavailable` is registered for both the agent
   and grader phases. A grader-stage `capacity_unavailable` retry regrades the
   job's retained agent output only when `retained_output_ref` is present and

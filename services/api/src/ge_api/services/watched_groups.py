@@ -57,8 +57,8 @@ from ge_api.services.plugin_runs import (
     parties_active,
     plugin_launch,
 )
-from ge_api.services.run_group_reruns import unsettled
 from ge_api.services.run_group_retries import owner_principal
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService

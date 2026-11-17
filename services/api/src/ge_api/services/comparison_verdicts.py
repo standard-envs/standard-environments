@@ -40,7 +40,7 @@ from ge_api.services.metric_registry import (
     Direction,
     VerdictMeasure,
 )
-from ge_api.services.run_group_reruns import unsettled
+from ge_api.services.run_group_settlement import unsettled
 from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)

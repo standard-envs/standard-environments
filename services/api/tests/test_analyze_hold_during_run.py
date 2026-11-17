@@ -1174,7 +1174,7 @@ async def test_run_activity_reads_more_runs_than_one_statement_binds(session, us
     pass that asks whether one is going must not fail on their count."""
     from uuid import uuid4
 
-    from ge_api.services.run_group_reruns import unsettled
+    from ge_api.services.run_group_settlement import unsettled
 
     assert not await unsettled(session, [uuid4() for _ in range(40_000)])
 
