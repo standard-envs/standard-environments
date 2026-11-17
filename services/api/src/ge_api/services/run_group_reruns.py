@@ -265,8 +265,8 @@ async def run_going_on(
     families: Iterable[tuple[str, str]],
     counted: sa.ColumnElement[bool],
 ) -> bool:
-    """Whether an unpaused run with a *counted* trial on one of these *families* is
-    unsettled: a job still going, or a failed one awaiting its automatic retry."""
+    """Whether a run with a *counted* trial on one of these *families* is unsettled, a
+    paused run's queue aside: a job still going, or one awaiting its automatic retry."""
     # A run the board cannot count never marks it at its end (#1830), so holding the
     # board for one would leave it held after a lost run end until the next score.
     # Review (a viewer infers another owner's run) does not hold either: the score

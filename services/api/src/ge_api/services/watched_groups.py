@@ -109,8 +109,10 @@ async def _closed_runs(
                 JobSubmission.job_id == sa.any_(uuid_array(jobs)),
                 sa.or_(
                     _job_finished(),
-                    # A launch put back in a paused run's queue waits on the pause, so
-                    # it stops running there as a finished job does.
+                    # Review (a never-launched job reads as stopped too) stands: any
+                    # job queued in a paused run waits on the pause, however it was
+                    # queued, so it stops there as a finished one does; a retry queued
+                    # into a run with nothing launched asks one more pass, by design.
                     sa.and_(
                         RunGroup.paused_at.is_not(None),
                         JobSubmission.status == RunStatus.PENDING,
