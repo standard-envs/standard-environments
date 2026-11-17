@@ -319,6 +319,9 @@ async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
         owner = str(uuid4())
         handle = await _start(client, owner)
         await _passes_reach(passes, 1)
+        # Review (PR 04, this sleep does not sync with the failure wait) does not hold:
+        # an ask in the pass or in the wait ends it through the same `asked`, and with no
+        # time skips only the ask runs pass 2 in 10 s; the history long poll never answers.
         await asyncio.sleep(0.2)
         assert len(passes.calls) == 1
         await _start(client, owner)
