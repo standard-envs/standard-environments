@@ -108,7 +108,8 @@ const attempt = (key: string, overrides = {}) => ({
   ...overrides,
 });
 
-type Route = (init?: RequestInit, path?: string) => Response;
+/** One mocked route: its answer, which may be a promise a test holds back. */
+type Route = (init?: RequestInit, path?: string) => Response | Promise<Response>;
 
 /** Names as `/identity/names` returns them; an id missing here is no account. */
 const NAMES = [
@@ -198,7 +199,7 @@ describe("ComputeUsage", () => {
   it("times the page when the selected month's books arrive, not when the month list does", async () => {
     visitFresh("/settings?section=compute-usage");
     let finish!: () => void;
-    serve({ ...base(), "GET /months/2026-09": () => new Promise<Response>((resolve) => { finish = () => resolve(response(month("2026-09"))); }) as unknown as Response });
+    serve({ ...base(), "GET /months/2026-09": () => new Promise<Response>((resolve) => { finish = () => resolve(response(month("2026-09"))); }) });
     mount();
     await screen.findByRole("option", { name: "2026-09 · Open" });
     expect(loads()).toEqual([]);
@@ -444,7 +445,7 @@ describe("ComputeUsage", () => {
   });
 
   it("keeps Cancel off while a close is in flight, since the server may still close", async () => {
-    serve(base({ "POST /months/2026-09/close": () => new Promise<Response>(() => {}) as unknown as Response }));
+    serve(base({ "POST /months/2026-09/close": () => new Promise<Response>(() => {}) }));
     mount();
 
     await userEvent.click(await screen.findByRole("button", { name: "Close month" }));
@@ -523,7 +524,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     });
   },
   "months read, books pending": async () => {
-    serve({ ...base(), "GET /months/2026-09": () => new Promise<Response>(() => undefined) as unknown as Response });
+    serve({ ...base(), "GET /months/2026-09": () => new Promise<Response>(() => undefined) });
     mount();
     await screen.findByRole("option", { name: "2026-09 · Open" });
   },

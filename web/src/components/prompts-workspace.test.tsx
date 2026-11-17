@@ -1417,7 +1417,9 @@ function serveListing(mode: ReadMode) {
   });
 }
 
-/** How each row of the shared mark table puts the prompt listing in its state; the retained-failure state has no row. */
+/** How each row of the shared mark table puts the prompt listing in its state. No row for a cached failure: on a new view
+ *  `refetchOnMount: "always"` has already cleared the cached error at the first render (traced: status success, fetching,
+ *  no error), so a mark never meets one. */
 const MARK_STATES = Object.fromEntries(Object.entries(queryMarkStates({
   serve: serveListing,
   open: openWorkspace,
