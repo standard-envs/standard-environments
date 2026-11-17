@@ -19,12 +19,14 @@ _PIN = sa.text(
 
 @asynccontextmanager
 async def plan_as(session: AsyncSession, mode: PlanMode) -> AsyncIterator[None]:
-    """Send the block's statements under *mode* and restore the mode in force before it.
+    """Send the block's statements under *mode*, then restore the mode in force before.
 
-    Two statements around the block; a caller that must survive a failed read wraps both
-    in `session.begin_nested()`, whose rollback undoes the setting too.
+    Wrap the `async with` in `session.begin_nested()` to survive a failed read.
     """
     previous = (await session.execute(_PIN, {"mode": mode})).scalar_one()
+    # No try/finally: a failed read aborts the transaction, so nothing runs under the
+    # pin until a rollback discards the local setting; a restore here would raise
+    # InFailedSqlTransaction over the read's own error.
     yield
     await session.execute(
         sa.select(sa.func.set_config("plan_cache_mode", previous, True))

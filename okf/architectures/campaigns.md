@@ -107,11 +107,10 @@ No new topic or per-task timer exists. While a campaign fills, `claim_readiness_
 The comparison's aggregate `means` SELECT uses `plan_cache_mode=force_custom_plan`
 on both dataset and custom-benchmark campaigns (`campaign_comparison.py`), through the
 shared `plan_as` helper (`ge_api/db/plan_mode.py`, 2026-11-17). Only that SELECT is
-forced: the helper sets the transaction-local mode, a savepoint around it holds the
-setting, and the read restores the caller's exact prior mode before fetching
-`observed_efforts`. A query failure rolls the savepoint back and restores the mode
-without ending the caller's transaction. Connections otherwise retain PostgreSQL's
-default `auto` planning.
+forced: the helper sets the transaction-local mode inside a savepoint and restores the
+caller's exact prior mode before `observed_efforts` is fetched. A query failure rolls
+the savepoint back, which restores the mode without ending the caller's transaction.
+Connections otherwise retain PostgreSQL's default `auto` planning.
 The endpoint retains its shared leaderboard admission slots, one read per principal
 and the existing process limit (`routers/campaigns.py`). This scope change removes
 the global override; it makes no new production latency or CPU claim and does not

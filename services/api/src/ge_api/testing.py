@@ -811,10 +811,11 @@ def plan_modes_seen(session: AsyncSession, marker: str) -> Iterator[list[str]]:
     modes: list[str] = []
     engine = session.bind.engine.sync_engine
 
-    def record(conn, _cursor, statement, _params, _context, _many) -> None:
-        """Ask the connection its mode as the marked statement is about to run."""
+    def record(_conn, cursor, statement, _params, _context, _many) -> None:
+        """Ask the driver cursor its mode as the marked statement is about to run."""
         if marker in statement:
-            modes.append(conn.exec_driver_sql("SHOW plan_cache_mode").scalar_one())
+            cursor.execute("SHOW plan_cache_mode")
+            modes.append(cursor.fetchone()[0])
 
     sa.event.listen(engine, "before_cursor_execute", record)
     try:

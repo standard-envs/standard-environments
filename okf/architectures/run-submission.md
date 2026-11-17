@@ -2328,15 +2328,18 @@ nothing, and an asked id resolves to its family only when the caller can see tha
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
 (`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
 
-Two of these statements pin their plan (2026-11-17, `plan_as` in `ge_api/db/plan_mode.py`,
-so a connection's sixth run no longer moves them to a slower plan). The graded-count
-statement of `task_graded_counts` runs under `force_custom_plan`, for every caller: the
-benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads and catalog
-search. The `candidate_runs` page statement of `POST /runs/by-tasks` runs under
-`force_generic_plan`, whose custom plan scans every stored run once per asked task. Each
-pin costs two statements. The live fallback `list_graded_runs_by_tasks` and the other reads
-of `GET /runs` are not pinned: they were not measured. `okf/runbooks/cloud-sql-database-cutover.md`
-holds the production figures and the pins' revert.
+Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
+2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The
+graded-count statement of `task_graded_counts` runs under `force_custom_plan` for every
+caller: the benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads
+and catalog search. The `candidate_runs` page statement of `POST /runs/by-tasks` runs
+under `force_generic_plan`, because its custom plan scans every stored run once per asked
+task. Each pin costs two statements. The live fallback `list_graded_runs_by_tasks` is not
+pinned: on a local 330-task seed it took 85 s as sent and over 120 s as a generic plan
+(2026-11-17), so neither plan helps it. It answers only while no run-list build has
+finished, a shape is stale or a run's ask waits. The other reads of `GET /runs` were not
+measured. `okf/runbooks/cloud-sql-database-cutover.md` holds the production figures and
+the pins' revert.
 
 ## Campaign contributions (2026-10-31)
 

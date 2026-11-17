@@ -177,3 +177,16 @@ async def test_a_pinned_read_returns_to_auto_in_the_next_transaction(
             await held.execute(sa.text("SELECT 1"))
         await held.commit()
         assert await held.scalar(sa.text("SHOW plan_cache_mode")) == DEFAULT
+
+
+async def test_a_failed_pinned_read_raises_its_own_error_then_the_rollback_ends_the_pin(
+    engine: AsyncEngine,
+) -> None:
+    """No restore runs over the read's error; the rollback is what ends the setting."""
+    async with AsyncSession(engine) as held:
+        with pytest.raises(sa.exc.DBAPIError) as error:
+            async with plan_as(held, "force_generic_plan"):
+                await held.execute(sa.text("SELECT 1 / 0"))
+        assert getattr(error.value.orig, "sqlstate", None) == "22012"
+        await held.rollback()
+        assert await held.scalar(sa.text("SHOW plan_cache_mode")) == DEFAULT
