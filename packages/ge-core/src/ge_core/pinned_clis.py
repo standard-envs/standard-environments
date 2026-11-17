@@ -550,11 +550,20 @@ def _matches(path: Path, digest: str) -> bool:
     return path.is_file() and _hexdigest(path, algo) == expected
 
 
+#: The client name every artifact download sends; downloads.cursor.com refuses Python's.
+#: `images/verifier/install_judge_clis.py` repeats it, as it cannot import this module.
+USER_AGENT = "pinned-cli-fetch/1.0"
+
+
 def _https_fetch(url: str, dest: Path) -> None:
     """Download `url` to `dest`; only https is ever fetched."""
     if not url.startswith("https://"):
         raise ValueError("pinned CLI artifacts are fetched over https only")
-    with urllib.request.urlopen(url, timeout=120) as response, dest.open("wb") as out:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with (
+        urllib.request.urlopen(request, timeout=120) as response,
+        dest.open("wb") as out,
+    ):
         shutil.copyfileobj(response, out, 1024 * 1024)
 
 

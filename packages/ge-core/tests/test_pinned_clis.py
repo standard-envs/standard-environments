@@ -376,6 +376,30 @@ def test_a_tampered_cached_archive_is_fetched_again(tmp_path: Path) -> None:
     assert (tmp_path / "b" / "fakecli").read_bytes() == b"#!/bin/sh\n"
 
 
+def test_a_download_names_a_generic_client_not_pythons_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """downloads.cursor.com answers 403 to Python's default client name, so every
+    artifact download sends one of its own."""
+    sent: list[object] = []
+
+    def urlopen(request: object, timeout: float) -> io.BytesIO:
+        sent.append(request)
+        return io.BytesIO(b"artifact")
+
+    monkeypatch.setattr(pinned_clis.urllib.request, "urlopen", urlopen)
+    dest = tmp_path / "artifact"
+
+    pinned_clis._https_fetch("https://downloads.cursor.com/a.tar.gz", dest)
+
+    (request,) = sent
+    assert isinstance(request, pinned_clis.urllib.request.Request), "bare URL"
+    assert request.full_url == "https://downloads.cursor.com/a.tar.gz"
+    agent = request.get_header("User-agent")
+    assert agent and not agent.startswith("Python-urllib")
+    assert dest.read_bytes() == b"artifact"
+
+
 def test_a_rows_helpers_install_beside_its_binary(tmp_path: Path) -> None:
     """codex 0.162 runs its shell tool through `codex-code-mode-host`, which it finds
     next to itself; a row's helpers come from the same archive and land beside it."""

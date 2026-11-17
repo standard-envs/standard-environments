@@ -1,0 +1,13 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-cursor-cli-build"
+  at: "2026-11-17T15:27:36Z"
+  kind: reread
+  status: pass
+  method: "Read the new client-name sentence in the image paragraph against pinned_clis.py (USER_AGENT, _https_fetch), install_judge_clis.py (USER_AGENT, fetch) and test_verifier_parity.py; test_a_download_names_a_generic_client_not_pythons_default and test_the_image_downloads_under_the_client_name_pinned_clis_sends failed before the change and pass after; the cursor row's linux x64 and arm64 artifacts were fetched through pinned_clis.install and matched their pinned sha256. The rest of the runbook was not re-read."
+  details: "Client name on artifact downloads (2026-11-17): one sentence added to the image paragraph."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-cursor-cli-build"
+  at: "2026-11-17T15:27:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (pinned_clis.py): _https_fetch now sends a client name on every artifact download. Searched the body for pinned_clis, download, fetch, User-Agent and client name; the one match (the image installs every pinned row with a download into /opt/ge/conversation-clis) names rows and versions, which do not change. The note was not read in full."
