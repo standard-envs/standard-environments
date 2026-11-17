@@ -93,6 +93,16 @@ async def test_the_cursor_install_script_names_its_embedded_lab_version():
     ]
 
 
+async def test_a_plain_pointer_does_not_scrape_a_version_out_of_a_page():
+    """Grok's pointer is the version itself. One semver in a page is not a release."""
+    grok = harness_release("grok-build")
+    assert grok is not None
+    with pytest.raises(ValueError):
+        stable_channel_releases(
+            {"text": "footer 1.0.62\n", "last_modified": LAST_MODIFIED}, row=grok
+        )
+
+
 async def test_a_longer_token_is_not_read_as_its_prefix():
     """A prerelease or a `-preview` suffix is not the stable version inside it."""
     grok = harness_release("grok-build")

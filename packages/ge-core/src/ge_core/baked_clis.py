@@ -64,6 +64,10 @@ async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
             pinned_row = None if pinned is None else _pinned_listing_row(pinned)
             if pinned_row is not None:
                 rows.append(pinned_row)
+            elif release_row is not None:
+                raise LookupError(
+                    f"{listing.harness} has no pinned package to list with"
+                )
             continue
         newest = newest_release(await fetch_releases(release_row, http))
         # Reviewed (L6 #1): fail closed. A fallback would bake a CLI the catalog does

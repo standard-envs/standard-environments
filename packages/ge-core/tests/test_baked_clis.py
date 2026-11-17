@@ -129,6 +129,21 @@ def test_newest_skips_deprecated_and_buildless_releases() -> None:
     assert newest_release([]) is None
 
 
+async def test_a_channel_cli_without_a_pinned_package_fails_the_build(
+    monkeypatch,
+) -> None:
+    """A catalog CLI with no linux build and no pin stops the image, not the listing."""
+    real = pinned_cli
+
+    def missing_cursor(name: str):
+        """Every pin but Cursor's."""
+        return None if name == "cursor" else real(name)
+
+    monkeypatch.setattr("ge_core.baked_clis.pinned_cli", missing_cursor)
+    with pytest.raises(LookupError, match="cursor-cli"):
+        await _rows()
+
+
 async def test_a_cli_with_no_linux_build_fails_the_build() -> None:
     """A silent skip would ship an image whose sweep has no CLI to run."""
 

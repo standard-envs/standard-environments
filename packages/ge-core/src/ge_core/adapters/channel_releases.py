@@ -10,11 +10,7 @@ from typing import Any
 
 import httpx
 
-from ge_core.harbor.harness_releases import (
-    MAX_VERSION_CHARS,
-    CatalogRelease,
-    HarnessRelease,
-)
+from ge_core.harbor.harness_releases import CatalogRelease, HarnessRelease
 
 __all__ = ["fetch_channel_pointer", "stable_channel_releases"]
 
@@ -46,21 +42,31 @@ def _one_version(text: str, row: HarnessRelease) -> str:
     stripped = text.strip()
     if row.admits(stripped):
         return stripped
-    # A one-line pointer that is not itself a release is refused. A script may
-    # embed the one version it is currently installing.
-    if "\n" not in text and len(stripped) <= MAX_VERSION_CHARS:
+    # Only a script row is searched. A plain pointer that is not the version is
+    # refused whole, so one semver in an error page is not a release.
+    if not row.embeds_version:
         raise ValueError(f"{row.package} names no admissible release")
     shape = row.version_shape.removeprefix("^").removesuffix("$")
     # The match must be a whole token. A suffix such as `-preview` is not a release.
     token = rf"(?<![A-Za-z0-9._+-])(?:{shape})(?![A-Za-z0-9._+-])"
-    found = {item for item in re.findall(token, text) if row.admits(item)}
+    found = {
+        match.group(0)
+        for match in re.finditer(token, text)
+        if row.admits(match.group(0))
+    }
     if len(found) != 1:
         raise ValueError(f"{row.package} names no admissible release")
     return next(iter(found))
 
 
 def _published_at(version: str, modified: object, package: str) -> datetime:
-    """When *version* was published: `Last-Modified`, else its leading date."""
+    """When *version* was published: its leading date, else `Last-Modified`."""
+    match = _CALENDAR_PREFIX.match(version)
+    if match is not None:
+        try:
+            return datetime(int(match[1]), int(match[2]), int(match[3]), tzinfo=UTC)
+        except ValueError:
+            raise ValueError(f"{package} has no valid Last-Modified time") from None
     if isinstance(modified, str):
         try:
             published = parsedate_to_datetime(modified)
@@ -69,13 +75,7 @@ def _published_at(version: str, modified: object, package: str) -> datetime:
         if published.tzinfo is None:
             raise ValueError(f"{package} has no valid Last-Modified time")
         return published
-    match = _CALENDAR_PREFIX.match(version)
-    if match is None:
-        raise ValueError(f"{package} has no valid Last-Modified time")
-    try:
-        return datetime(int(match[1]), int(match[2]), int(match[3]), tzinfo=UTC)
-    except ValueError:
-        raise ValueError(f"{package} has no valid Last-Modified time") from None
+    raise ValueError(f"{package} has no valid Last-Modified time")
 
 
 def stable_channel_releases(

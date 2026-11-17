@@ -141,6 +141,8 @@ class HarnessRelease:
     #: Harbor kwarg carrying the release's per-platform digests, for installers
     #: that verify a pinned download themselves.
     digests_kwarg: str | None = None
+    #: The pointer is a script that embeds one version, not a file that is the version.
+    embeds_version: bool = False
 
     def __post_init__(self) -> None:
         if not self.version_kwarg:
@@ -271,6 +273,7 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             version_shape=r"^\d{4}\.\d{2}\.\d{2}-[0-9a-f]+$",
             # Its trajectory echoes `self.version()`, the request, not the CLI's report.
             self_reports_version=False,
+            embeds_version=True,
         ),
         HarnessRelease(
             harness="grok-build",
