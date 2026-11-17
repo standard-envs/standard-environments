@@ -165,8 +165,10 @@ function movesWithStatus(query: RunQuery) {
   return reorderedBy(query) === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
 }
 
-/** Every listed run's stage subject under a sort a regrade reorders, with or without a replica answering: another viewer hears a regrade only as that job's stage event,
- *  so a run off the page, regraded into it by its new reward, is heard on no subject. */
+// Review (#2172 round 2), shown invalid: saying the replica-answered case is unproven is what this follow-up exists to put at the code;
+// when a real regrade attests it, this clause and the sentence in `okf/architectures/live-events.md` change together.
+/** Every listed run's stage subject under a sort a regrade reorders, while REST reads the page: another viewer hears a regrade only as that job's stage event,
+ *  so a run off the page, regraded into it by its new reward, is heard on no subject. A list the replica answers holds none, and showed one such run at once in one walk: observed, not proven. */
 function orderStageSubjects(query: RunQuery, rest: RunPage | null | undefined) {
   return reorderedBy(query) === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId)) : [];
 }
@@ -272,7 +274,7 @@ export function useRuns(
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
   // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a list keeps each moving run's subject.
-  // A page sorted by reward, search or list, also keeps every listed run's, with or without a replica answering, since a regrade rewrites a finished run's reward.
+  // A page sorted by reward, search or list, also keeps every listed run's, while REST reads the page, since a regrade rewrites a finished run's reward.
   // Review findings (the order subjects follow `rest`, which `placeholderData` keeps from the previous query; they overlap `activeJobSubjects`), shown invalid:
   // the other sets read the same `rest`, and dropping subjects while a page loads reopens the stream twice per change; filtering to finished runs would drop the
   // active runs' stage subjects from a reward-sorted search the replica answers, where `searchStageSubjects` holds none, and `useLiveReads` already de-duplicates.
