@@ -26,7 +26,7 @@ import {
 } from "@/data/prompt-workspaces-hooks";
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn } from "@/lib/utils";
 import { PromptEditor } from "./prompts-workspace-editor";
 import { PromptRebaseRecovery } from "./prompts-workspace-recovery";
@@ -64,7 +64,9 @@ function BenchmarkPromptsWorkspace({
   canPick = true,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
-  useMarkContent(listing.data !== undefined);
+  // The cached listing stays beside a failure notice, so a view kept mounted behind `hidden` marks with one in the cache
+  // (a new view's `refetchOnMount: "always"` clears the error before its first mark).
+  useMarkContent(queryView(listing, { keepsData: true }) === "content");
   const conflict = listing.data?.rebaseConflict;
   const [recoveryDirty, setRecoveryDirty] = useState(false);
   const recovering = Boolean(conflict) || recoveryDirty;

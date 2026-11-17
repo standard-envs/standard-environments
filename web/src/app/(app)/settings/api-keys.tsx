@@ -1,6 +1,6 @@
 "use client";
 
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -29,7 +29,7 @@ export function ApiKeys() {
     reachesModels: boolean;
     gatewayBaseUrl: string | null;
   } | null>(null);
-  useMarkContent(keys.data !== undefined);
+  useMarkContent(queryView(keys, { keepsData: true }) === "content");
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());

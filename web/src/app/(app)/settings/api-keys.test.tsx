@@ -1,11 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buttonVariants } from "@/components/ui/button";
+import { apiKeyKeys } from "@/data/api-keys-hooks";
 import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { ApiKeys } from "./api-keys";
 
@@ -24,16 +28,17 @@ const LAPTOP = {
   revoked_at: null,
 };
 
-/** Renders the page in a fresh query client with retries off. */
-function mount() {
-  const queryClient = new QueryClient({
+/** The page in a fresh query client with retries off, ready to render. */
+function open() {
+  const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <ApiKeys />
-    </QueryClientProvider>,
-  );
+  return { ui: <QueryClientProvider client={client}><ApiKeys /></QueryClientProvider>, client };
+}
+
+/** Renders the page in a fresh query client with retries off. */
+function mount() {
+  render(open().ui);
 }
 
 beforeEach(() => {
@@ -390,4 +395,35 @@ describe("ApiKeys", () => {
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("try again later");
   });
+});
+
+/** Answer the keys list as *mode* says. */
+function serve(mode: ReadMode) {
+  const answered = response([LAPTOP]);
+  const failed = response({ detail: "Server error" }, 500);
+  if (mode === "pending") vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+  else if (mode === "answered") vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answered));
+  else if (mode === "failed") vi.stubGlobal("fetch", vi.fn().mockResolvedValue(failed));
+  else vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answered).mockResolvedValue(failed));
+}
+
+/** How each row of the shared mark table puts the keys list in its state. */
+const MARK_STATES = queryMarkStates({
+  serve,
+  open,
+  key: apiKeyKeys.own(identityStore.PRESETS.contributor.userId),
+  url: "/settings?section=api-keys",
+  loaded: () => screen.findByText("acme-key-0123456789ab…"),
+  failed: () => screen.findByRole("alert"),
+});
+
+it("has an arrangement for every settings-api-keys row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-api-keys").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-api-keys"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=api-keys");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

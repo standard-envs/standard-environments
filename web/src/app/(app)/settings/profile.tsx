@@ -1,6 +1,6 @@
 "use client";
 
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ function ProfileForm({ userId }: { userId: string }) {
   const [edited, setEdited] = useState<Partial<ProfileDraft>>({});
 
   const saved = profile.data;
-  useMarkContent(saved !== undefined);
+  useMarkContent(queryView(profile, { keepsData: true }) === "content");
   const draft = Object.fromEntries(
     PROFILE_FIELDS.map((field) => [field.key, edited[field.key] ?? saved?.[field.key] ?? ""]),
   ) as ProfileDraft;

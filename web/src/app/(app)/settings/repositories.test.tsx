@@ -2,12 +2,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubCallbackQuery } from "@/lib/github-callback";
 import { act } from "@testing-library/react";
 import * as identityStore from "@/lib/identity-store";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { repoImportKeys } from "@/components/repo-imports";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { apiUrl } from "@/data/test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryErrored, queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { Repositories } from "./repositories";
 
@@ -73,16 +77,18 @@ function routes(table: Record<string, () => Response>) {
   return fetchMock;
 }
 
-/** Render Repositories under a fresh QueryClient, returning it. */
-function mount() {
+/** Repositories under a fresh QueryClient, ready to render. */
+function open() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
-    <QueryClientProvider client={client}>
-      <Repositories />
-    </QueryClientProvider>,
-  );
+  return { ui: <QueryClientProvider client={client}><Repositories /></QueryClientProvider>, client };
+}
+
+/** Render Repositories under a fresh QueryClient, returning it. */
+function mount() {
+  const { ui, client } = open();
+  render(ui);
   return client;
 }
 
@@ -1160,4 +1166,43 @@ describe("Repositories", () => {
       queryKey: ["orgs", identityStore.getSnapshot().userId],
     });
   });
+});
+
+/** Answer the sources read as *mode* says; the page draws an alert for a failure only when nothing is cached (#2176). */
+function serveRead(mode: ReadMode) {
+  if (mode === "pending") {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    return;
+  }
+  let answered = false;
+  routes({
+    [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => {
+      const fail = mode === "failed" || (mode === "answered-then-failed" && answered);
+      answered = true;
+      return fail ? response({ detail: "Server error" }, 500) : response([sourceWire]);
+    },
+    [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () => response({ status: "ok", commit: null, reason: null, manifest: null, sets: [], full_name: "davidbzyk/Ollama", default_branch: "main" }),
+  });
+}
+
+/** How each row of the shared mark table puts the sources read in its state. */
+const MARK_STATES = queryMarkStates({
+  serve: serveRead,
+  open,
+  key: repoImportKeys.sources(identityStore.PRESETS.contributor.userId),
+  url: "/settings?section=repositories",
+  loaded: () => screen.findByText("davidbzyk/Ollama"),
+  failed: queryErrored(repoImportKeys.sources(identityStore.PRESETS.contributor.userId)),
+});
+
+it("has an arrangement for every settings-repositories row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-repositories").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-repositories"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  visitFresh("/settings?section=repositories");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

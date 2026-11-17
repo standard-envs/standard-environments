@@ -938,7 +938,8 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
   expect(screen.getAllByText("0.4200")).toHaveLength(4);
 });
 
-/** How each row of the mark table is arranged: the opening answer, the summary and the page answer as the row names. */
+/** How each row of the mark table is arranged: the opening answer, the summary and the page answer as the row names.
+ *  They stay in this file: a split module would copy its mount and fixtures, and no lint rule caps a test file's length. */
 const MARK_STATES: Record<string, () => Promise<void>> = {
   "opening names no setup, summary pending": async () => {
     opening = { audience: "custom", settings_ids: {} };
@@ -969,15 +970,31 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
   },
   "page cached with a retained access failure": async () => {
     modelUrl(); let denied = false;
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      const answer = String(url).endsWith("/default") ? opening : String(url).replace("/summary", "/settings").includes("/settings") ? settings()
-        : denied ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page();
-      return answer instanceof Response ? answer : new Response(JSON.stringify(answer));
-    }));
+    /** Answer one request: the opening, the settings, then the page, which is refused once `denied` is set. */
+    const respond = (url: string): Response => {
+      if (url.endsWith("/default")) return new Response(JSON.stringify(opening));
+      if (url.replace("/summary", "/settings").includes("/settings")) return new Response(JSON.stringify(settings()));
+      if (denied) return new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 });
+      return new Response(JSON.stringify(page()));
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => respond(String(url))));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 60_000 } } });
     const ui = <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind="custom" isAdmin={false} canEdit standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
     await openWithRetainedFailure({ ui, client, key: [...modelGroupKey("custom", "owner", ID, "custom"), "page"], url: `/benchmarks/custom/${ID}?view=leaderboard`,
       loaded: async () => { await screen.findAllByText("0.4200"); denied = true; }, failed: () => screen.findByText(/Could not load model group leaderboard/) });
+  },
+  "page and summary cached, saved tasks unavailable": async () => {
+    modelUrl(); let unavailable = false;
+    const { client } = mount((url) => (url.includes("/settings") ? settings({ unavailable }) : page()));
+    await screen.findAllByText("0.4200");
+    cleanup();
+    unavailable = true;
+    const summaryKey = [...modelGroupKey("custom", "owner", ID, "custom"), "summary"];
+    client.setQueryData(summaryKey, { ...client.getQueryData<object>(summaryKey), unavailable: true });
+    vi.mocked(navigator.sendBeacon).mockClear();
+    visitFresh(`/benchmarks/custom/${ID}?view=leaderboard`);
+    render(<QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind="custom" isAdmin={false} canEdit standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>);
+    await screen.findByText(/includes unavailable tasks/);
   },
 };
 

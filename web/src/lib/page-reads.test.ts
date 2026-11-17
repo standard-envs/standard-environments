@@ -173,6 +173,7 @@ describe("a page that stays mounted", () => {
 describe("queryView", () => {
   const refused = Object.assign(new Error("Not allowed"), { status: 403 });
   const blip = Object.assign(new Error("Server error"), { status: 500 });
+  /** A `keepsData` predicate: a failed read keeps its data unless it was a 403 refusal. */
   const refusal = (error: unknown) => (error as { status?: number }).status !== 403;
 
   it.each([

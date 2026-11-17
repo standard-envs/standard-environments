@@ -158,10 +158,6 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useRestFollowsStoredRow(restKey, live);
   useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
-  // An empty setup is on screen once the summary confirms it; the opening answer may predate a first save.
-  // An unavailable scope needs no term: the effect below clears the REST page, and a stored Zero row still renders
-  // its table beside the alert (`pageReadResult` reports no error for it), so that table is on screen.
-  useMarkContent((query.data !== undefined && !query.data.building) || (noPage && summaryQuery.data !== undefined));
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
   const shownEfforts = useMemo(() => new Map((query.data?.items ?? []).flatMap((row) => ("model_group_id" in row ? [[String(row.model_group_id), effortLabel(row.configuration)] as const] : []))), [query.data]);
@@ -187,6 +183,10 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
   const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
+  // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save), whatever the scope:
+  // `noPage` is the first branch of the render below. An unavailable scope hides the table, so a cached or stored page marks
+  // nothing until the scope is available again.
+  useMarkContent((!scopeUnavailable && query.data !== undefined && !query.data.building) || (noPage && summaryQuery.data !== undefined));
   const ownerScope = JSON.stringify(ownerKey);
   const accessScope = JSON.stringify([ownerScope, canEdit, summary?.editable, summary?.archived, summary?.task_count, settingsQuery.data?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);
   const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
