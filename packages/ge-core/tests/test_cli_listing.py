@@ -788,6 +788,39 @@ def test_a_repeated_cursor_slug_is_refused() -> None:
         )
 
 
+async def test_the_cursor_row_lists_for_ninety_seconds(tmp_path, monkeypatch) -> None:
+    """The Cursor row's list waits 90s; its version probe keeps the shared cap."""
+    from ge_core import cli_listing
+
+    row = listing_row("cursor-cli")
+    assert row is not None
+    seen: list[tuple[str, float]] = []
+    real = cli_listing._run
+
+    async def spy(argv, **kwargs):
+        """Record each invocation's timeout, then run it."""
+        seen.append((argv[1], kwargs["timeout"]))
+        return await real(argv, **kwargs)
+
+    monkeypatch.setattr(cli_listing, "_run", spy)
+    binary = _fake_cli(
+        tmp_path,
+        "cursor",
+        "printf '%s\\n' 'Available models' 'auto - Auto'\n",
+        "2026.11.13-eacade1",
+    )
+
+    result = await _list(
+        row,
+        binary,
+        tmp_path,
+        secret='{"accessToken":"header.payload.sig"}',
+    )
+
+    assert result.reason is None
+    assert seen == [("--version", cli_listing.TIMEOUT_SECONDS), ("models", 90)]
+
+
 async def test_a_row_timeout_stops_a_slow_list(tmp_path) -> None:
     """The list uses the row's timeout, so a short one stops a slow CLI."""
     from dataclasses import replace
