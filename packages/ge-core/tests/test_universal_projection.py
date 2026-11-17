@@ -196,6 +196,51 @@ def test_shaped_projection_is_the_same_fed_line_by_line(harness: str) -> None:
     assert steps == whole.steps
 
 
+_JSON_FIXTURES = [
+    "pi-stream.jsonl",
+    "copilot-cli-stream.jsonl",
+    "kimi-cli-stream.jsonl",
+    "cline-cli-stream.jsonl",
+    "codex-0.150.1-exec-stream.jsonl",
+]
+
+
+@pytest.mark.parametrize(
+    ("harness", "fixture"),
+    [(h, SHAPED[h]["fixture"]) for h in sorted(SHAPED)]
+    + [(None, fixture) for fixture in _JSON_FIXTURES],
+)
+def test_a_poll_ending_at_any_line_never_shows_a_usage_apart_from_its_turn(
+    harness: str | None, fixture: str
+) -> None:
+    """A poll ending at the end of the file after any line shows no step holding only a
+    usage, and one that shows nothing leaves the live steps equal to the stored fold."""
+    lines = _lines(fixture)
+    shape = HARNESS_SHAPES[harness] if harness else None
+    fold = UniversalProjector(shape).feed(lines, finalize=True).steps
+    usage_only, diverged = [], []
+    for cut in range(1, len(lines)):
+        projector = UniversalProjector(shape)
+        steps = [s for line in lines[:cut] for s in projector.feed_line(line)]
+        shown = projector.flush_idle()
+        if any(
+            s.get("metrics")
+            and not (
+                s["message"].strip()
+                or s.get("reasoning_content")
+                or s.get("tool_calls")
+                or s.get("observation")
+            )
+            for s in shown
+        ):
+            usage_only.append(cut)
+        steps += shown + [s for line in lines[cut:] for s in projector.feed_line(line)]
+        steps += projector.feed([], finalize=True).steps
+        if not shown and steps != fold:
+            diverged.append(cut)
+    assert (usage_only, diverged) == ([], [])
+
+
 @pytest.mark.parametrize(
     ("fixture", "tool_calls_min"),
     [

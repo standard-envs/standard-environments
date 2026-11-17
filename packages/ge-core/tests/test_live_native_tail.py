@@ -1544,6 +1544,40 @@ def test_a_saved_total_survives_a_poll_that_holds_the_next_usage(
     assert _metered(resumed) == [u3]
 
 
+def test_a_poll_ending_after_a_cline_usage_keeps_it_with_the_call_that_follows(
+    tmp_path: Path,
+) -> None:
+    """Cline writes an iteration's usage before its reasoning and call; a poll ending
+    between them still puts the usage on that call's step, as the stored fold does."""
+    lines = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()
+    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
+    trial, log = _raw_trial(tmp_path, agent="cline")
+    log.write_text("\n".join(lines[:cut]) + "\n")
+    tailer = RawTextNativeTailer()
+    first = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    last_step_id = len(first.projection.steps)
+    _save_poll(trial, first, last_step_id)
+    with log.open("a") as stream:
+        stream.write("\n".join(lines[cut:]) + "\n")
+    rest = tailer.tail(trial, last_step_id=last_step_id, agent_name="cline-cli")
+    steps = first.projection.steps + rest.projection.steps
+
+    usage_only = [
+        s
+        for s in steps
+        if s.get("metrics")
+        and not (s["message"] or s.get("reasoning_content") or s.get("tool_calls"))
+    ]
+    (editor,) = [
+        s
+        for s in steps
+        for call in s.get("tool_calls") or []
+        if call["tool_call_id"] == "NGqsf2IBQtFbHztex4dkjAdQhVn9Dfxn"
+    ]
+    assert usage_only == []
+    assert editor["metrics"]["total_tokens"] == 3_138 + 162  # line 77's usage
+
+
 def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(
     tmp_path: Path,
 ) -> None:
