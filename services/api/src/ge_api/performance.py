@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from time import perf_counter
+from time import perf_counter, thread_time
 from typing import Any, Literal
 
 from fastapi import FastAPI
@@ -140,6 +140,9 @@ class RequestTimingMiddleware:
         timings = RequestTimings()
         token = _timings.set(timings)
         started = perf_counter()
+        # The loop thread's CPU time while this request is open, counting every task.
+        # A stall with little of it was a wait; near `duration_ms`, the loop was busy.
+        loop_cpu_started = thread_time()
         status = 500
         headers_ms = 0.0
 
@@ -182,6 +185,9 @@ class RequestTimingMiddleware:
                         "db_connect_ms": round(timings.db_connect_ms, 2),
                         "auth_ms": round(timings.auth_ms, 2),
                         "queue_ms": round(timings.queue_ms, 2),
+                        "loop_cpu_ms": round(
+                            (thread_time() - loop_cpu_started) * 1000, 2
+                        ),
                         "user": timings.user_id,
                         "page": _label(scope, b"x-ge-page", PAGE_SHAPE),
                         "view": _label(scope, b"x-ge-view", VIEW_SHAPE),

@@ -171,6 +171,18 @@ use the same in-process connector (`services/api/src/ge_api/db/cloud_sql.py`), s
 compose file sets `GE_API_CLOUD_SQL_INSTANCE`, and dial the private address
 (`GE_API_CLOUD_SQL_IP_TYPE=private`), as Zero does.
 
+Since 2026-11-17 the connector's token calls run in a thread, not on the event loop. With
+lazy refresh, the connector refreshes inside whichever open comes within 240 s of the login
+token's expiry (`_refresh_buffer`). Its own token calls block (`client.py`, `refresh_utils.py`
+in cloud-sql-python-connector 1.22.0), and on 2026-11-17 they stalled every request on the
+process for up to 8.5 s. Before each open, `CloudSqlCreator` now checks whether either token
+is missing or within that same 240 s. If so, it fetches the Admin API token and the IAM login
+token in a thread, one fetch for a burst of opens. The connector gets `_FetchedCredentials`,
+whose `refresh` only copies those tokens and refuses an expired one. A token with minutes
+left is still used, as the connector alone would use it. A failed fetch fails the open with
+Google's own error. Each open logs `cloud_sql_connect connect_ms=… token_fetch_ms=… outcome=…`
+at INFO. The connector still makes its RSA key pair on the loop, once per connector.
+
 ## Migration boundary
 
 The first cutover is deliberately offline because the current database is
@@ -355,7 +367,10 @@ Each completed request logs an `api_request` record through Uvicorn's configured
 error logger at INFO level, with the route template,
 method, status, header and total duration, SQL count and those intervals, and,
 since 2026-11-05, the caller's internal user id as `user` (`null` when the request
-named no known account). SQL text, parameters and actual URLs are not included. Streaming
+named no known account). Since 2026-11-17 it also carries `loop_cpu_ms`, the event loop
+thread's CPU time while the request was open, counting every task on the loop. A value near
+`duration_ms` means the loop was computing. A low value while `db_ms` is high means the
+request waited. SQL text, parameters and actual URLs are not included. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
 Admission tests use a controlled clock to separate principal and process slot

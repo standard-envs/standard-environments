@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import re
+import time
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime, timedelta
+from time import perf_counter
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from aiohttp import web
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from google.auth import credentials as auth_credentials
+from google.auth.exceptions import RefreshError
 
 from ge_api.db import cloud_sql, session
 from ge_api.settings import ApiSettings, get_api_settings
@@ -13,6 +28,338 @@ from ge_api.settings import ApiSettings, get_api_settings
 RUNTIME_URL = "postgresql+asyncpg://ge-dev-runtime%40general-envs-poc-20260824.iam@/ge"
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
 RUNTIME_SA = "ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com"
+#: The scope the connector down-scopes to for an IAM database login.
+_LOGIN = "https://www.googleapis.com/auth/sqlservice.login"
+
+
+class _TokenService:
+    """A fake Google token endpoint; each call blocks its caller for `delay` seconds, as
+    impersonation's synchronous POST does."""
+
+    def __init__(self, delay: float = 0.0, lifetime: timedelta = timedelta(hours=1)):
+        """Issue tokens that last `lifetime`, after `delay` seconds each."""
+        self.delay = delay
+        self.lifetime = lifetime
+        self.failure: Exception | None = None
+        self.issued: list[tuple[tuple[str, ...], str]] = []
+        self.holders: list[_GoogleCredentials] = []
+
+    def issue(self, holder: _GoogleCredentials) -> None:
+        """Block like the real call, then give *holder* a new token for its scopes."""
+        time.sleep(self.delay)
+        if self.failure is not None:
+            raise self.failure
+        holder.token = f"token-{len(self.issued)}"
+        holder.expiry = datetime.now(UTC).replace(tzinfo=None) + self.lifetime
+        self.issued.append((tuple(holder.scopes), holder.token))
+        self.holders.append(holder)
+
+    def token_for(self, *scopes: str) -> str:
+        """The one token issued for exactly *scopes*."""
+        (token,) = [token for held, token in self.issued if held == scopes]
+        return token
+
+    def age(self, by: timedelta) -> None:
+        """Move every issued token's expiry back by *by*, as time passing would."""
+        for holder in self.holders:
+            assert holder.expiry is not None
+            holder.expiry -= by
+
+
+class _GoogleCredentials(auth_credentials.Scoped, auth_credentials.Credentials):
+    """Scoped credentials whose refresh blocks, as `impersonated_credentials` does."""
+
+    def __init__(
+        self, service: _TokenService, scopes: Sequence[str] = cloud_sql._SCOPES
+    ):
+        """Credentials for *scopes* whose refresh asks *service*."""
+        super().__init__()
+        self._service = service
+        self._scopes = list(scopes)
+
+    @property
+    def requires_scopes(self) -> bool:
+        """False, as impersonated credentials are scoped when built."""
+        return False
+
+    def with_scopes(
+        self, scopes: Sequence[str], default_scopes: Sequence[str] | None = None
+    ) -> _GoogleCredentials:
+        """A copy for other scopes, which the connector's down-scope asks for."""
+        return _GoogleCredentials(self._service, scopes)
+
+    def refresh(self, request: Any) -> None:
+        """Fetch a token from the service, blocking the caller."""
+        self._service.issue(self)
+
+
+def _certificate(subject: str, public_key: Any, signer: Any) -> x509.Certificate:
+    """A certificate for *public_key*, valid for an hour, signed by *signer*."""
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)])
+    now = datetime.now(UTC)
+    return (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ge-ca")]))
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(hours=1))
+        .sign(signer, hashes.SHA256())
+    )
+
+
+def _pem(certificate: x509.Certificate) -> str:
+    """*certificate* as the Admin API returns it."""
+    return certificate.public_bytes(serialization.Encoding.PEM).decode()
+
+
+@pytest.fixture
+async def admin_api() -> AsyncIterator[SimpleNamespace]:
+    """A local Cloud SQL Admin API that returns the instance settings and signs the
+    connector's public key, so the real refresh path runs up to the dial."""
+    authority = ec.generate_private_key(ec.SECP256R1())
+    ca = _pem(_certificate("ge-ca", authority.public_key(), authority))
+    seen: list[tuple[str, str | None, dict[str, Any] | None]] = []
+
+    async def handle(request: web.Request) -> web.Response:
+        """Answer the two calls a connector refresh makes."""
+        body = await request.json() if request.method == "POST" else None
+        call = request.path.rsplit(":" if body else "/", 1)[-1]
+        seen.append((call, request.headers.get("Authorization"), body))
+        if call == "connectSettings":
+            return web.json_response(
+                {
+                    "region": "us-east1",
+                    "databaseVersion": "POSTGRES_16",
+                    "ipAddresses": [{"type": "PRIMARY", "ipAddress": "127.0.0.1"}],
+                    "serverCaCert": {"cert": ca},
+                }
+            )
+        assert body is not None
+        client = serialization.load_pem_public_key(body["public_key"].encode())
+        return web.json_response(
+            {"ephemeralCert": {"cert": _pem(_certificate("ge", client, authority))}}
+        )
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    host, port = runner.addresses[0][:2]
+    try:
+        yield SimpleNamespace(endpoint=f"http://{host}:{port}", seen=seen)
+    finally:
+        await runner.cleanup()
+
+
+@pytest.fixture
+def real_connector(monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace) -> None:
+    """Open through the installed connector, pointed at the local Admin API."""
+    create = cloud_sql.create_async_connector
+
+    async def pointed(**kwargs: Any) -> Any:
+        """The real factory with only the Admin API's address changed."""
+        return await create(sqladmin_api_endpoint=admin_api.endpoint, **kwargs)
+
+    monkeypatch.setattr(cloud_sql, "create_async_connector", pointed)
+
+
+def _creator(
+    monkeypatch: pytest.MonkeyPatch, service: _TokenService
+) -> cloud_sql.CloudSqlCreator:
+    """The production creator, signing in with credentials that ask *service*."""
+    monkeypatch.setattr(
+        cloud_sql.CloudSqlCreator,
+        "_credentials",
+        lambda self: _GoogleCredentials(service),
+    )
+    return cloud_sql.CloudSqlCreator(INSTANCE, RUNTIME_URL, RUNTIME_SA, "public")
+
+
+async def _lateness(seconds: float) -> float:
+    """How late a timer of *seconds* fires: the time the event loop could not run it."""
+    started = perf_counter()
+    await asyncio.sleep(seconds)
+    return perf_counter() - started - seconds
+
+
+async def test_opening_a_connection_runs_no_token_call_on_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """A timer due during a refresh fires on time, since token calls run off the loop
+    (production stalled 8.5 s on 2026-11-17)."""
+    service = _TokenService(delay=0.5)
+    creator = _creator(monkeypatch, service)
+    try:
+        # The first open also makes the key pair, so the test times the second.
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+        service.age(timedelta(hours=2))
+        late = asyncio.create_task(_lateness(0.05))
+        await asyncio.sleep(0)
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+        assert await late < 0.2
+    finally:
+        await creator.close()
+    assert len(service.issued) == 4
+
+
+async def test_the_installed_connector_signs_in_with_the_tokens_fetched_off_the_loop(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """The installed connector refreshes against a local Admin API, so a mismatch with
+    the credentials it is given fails here, not at deploy."""
+    service = _TokenService()
+    creator = _creator(monkeypatch, service)
+    try:
+        # Nothing listens on Cloud SQL's port locally, so the open ends at the dial.
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+    finally:
+        await creator.close()
+    admin = f"Bearer {service.token_for(*cloud_sql._SCOPES)}"
+    login = service.token_for("https://www.googleapis.com/auth/sqlservice.login")
+    assert sorted((call, auth) for call, auth, _ in admin_api.seen) == [
+        ("connectSettings", admin),
+        ("generateEphemeralCert", admin),
+    ]
+    (body,) = [body for _, _, body in admin_api.seen if body]
+    assert body["access_token"] == login
+
+
+async def test_a_burst_of_new_connections_fetches_the_tokens_once(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """Twelve opens at once, as when a burst outgrows the pool, share one fetch."""
+    service = _TokenService(delay=0.2)
+    creator = _creator(monkeypatch, service)
+    try:
+        opened = await asyncio.gather(
+            *(creator() for _ in range(12)), return_exceptions=True
+        )
+    finally:
+        await creator.close()
+    assert all(isinstance(result, ConnectionRefusedError) for result in opened)
+    assert len(service.issued) == 2
+
+
+async def test_a_failed_token_fetch_fails_the_open_with_googles_error(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """The open raises Google's `RefreshError`, as before, and the Admin API is never
+    called."""
+    service = _TokenService()
+    service.failure = RefreshError("iam credentials unavailable")
+    creator = _creator(monkeypatch, service)
+    try:
+        with pytest.raises(RefreshError, match="iam credentials unavailable"):
+            await creator()
+    finally:
+        await creator.close()
+    assert admin_api.seen == []
+
+
+async def test_an_expired_token_is_never_handed_to_the_connector(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """A token that comes back already expired fails the open before Cloud SQL sees
+    it."""
+    service = _TokenService(lifetime=-timedelta(minutes=1))
+    creator = _creator(monkeypatch, service)
+    try:
+        with pytest.raises(RefreshError):
+            await creator()
+    finally:
+        await creator.close()
+    assert admin_api.seen == []
+
+
+async def test_a_token_inside_the_connectors_refresh_window_is_replaced_first(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """With 230 s left, inside the 240 s before expiry when the connector refreshes, the
+    tokens are fetched again first, so its new certificate carries the new login."""
+    service = _TokenService()
+    creator = _creator(monkeypatch, service)
+    try:
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+        service.age(timedelta(hours=1, seconds=-230))
+        # The failed dial makes the connector refresh on this open too.
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+    finally:
+        await creator.close()
+    logins = [token for scopes, token in service.issued if scopes == (_LOGIN,)]
+    assert [body["access_token"] for _, _, body in admin_api.seen if body] == logins
+    assert len(set(logins)) == 2
+
+
+async def test_a_valid_token_with_minutes_left_opens_as_it_does_today(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """Google's answer is used while it is unexpired, however soon it expires, as the
+    connector alone would use it; only an expired token fails the open."""
+    service = _TokenService(lifetime=timedelta(seconds=100))
+    creator = _creator(monkeypatch, service)
+    try:
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+    finally:
+        await creator.close()
+    (body,) = [body for _, _, body in admin_api.seen if body]
+    assert body["access_token"] == service.token_for(_LOGIN)
+
+
+def test_the_connectors_credentials_refuse_a_token_that_has_since_expired() -> None:
+    """A fetched token that expires before the connector reads it is refused, not
+    copied."""
+    service = _TokenService()
+    admin, login = _GoogleCredentials(service), _GoogleCredentials(service)
+    admin.refresh(None)
+    login.refresh(None)
+    given = cloud_sql._FetchedCredentials(lambda: (admin, login))
+    given.with_scopes(["https://www.googleapis.com/auth/sqlservice.login"]).refresh(
+        None
+    )
+    service.age(timedelta(hours=2))
+    with pytest.raises(RefreshError):
+        given.refresh(None)
+    assert given.token is None
+
+
+async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+    admin_api: SimpleNamespace,
+    real_connector: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One line per opened connection; only an open that fetched shows a fetch time."""
+    caplog.set_level(logging.INFO, logger="ge_api.db.cloud_sql")
+    creator = _creator(monkeypatch, _TokenService(delay=0.05))
+    try:
+        for _ in range(2):
+            with pytest.raises(ConnectionRefusedError):
+                await creator()
+    finally:
+        await creator.close()
+    lines = [
+        re.fullmatch(
+            r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
+            r"outcome=(\w+)",
+            record.getMessage(),
+        )
+        for record in caplog.records
+        if record.name == "ge_api.db.cloud_sql"
+    ]
+    assert all(lines) and len(lines) == 2
+    first, second = (line.groups() for line in lines if line)
+    assert float(first[1]) >= 100 and float(second[1]) == 0
+    assert float(first[0]) >= float(first[1])
+    assert first[2] == second[2] == "ConnectionRefusedError"
 
 
 class _FakeConnector:
@@ -33,13 +380,18 @@ async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
 ) -> None:
     fake = _FakeConnector()
     made: dict[str, Any] = {}
+    service = _TokenService()
 
     async def create(**kwargs: Any) -> _FakeConnector:
         made.update(kwargs)
         return fake
 
     monkeypatch.setattr(cloud_sql, "create_async_connector", create)
-    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    monkeypatch.setattr(
+        cloud_sql.CloudSqlCreator,
+        "_credentials",
+        lambda self: _GoogleCredentials(service),
+    )
     await session.dispose_engine()
     settings = ApiSettings(
         database_url=RUNTIME_URL,
@@ -62,11 +414,10 @@ async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
                 },
             )
         ]
-        assert made == {
-            "credentials": "creds",
-            "refresh_strategy": "lazy",
-            "ip_type": "public",
-        }
+        credentials = made.pop("credentials")
+        assert made == {"refresh_strategy": "lazy", "ip_type": "public"}
+        credentials.refresh(None)
+        assert credentials.token == service.token_for(*cloud_sql._SCOPES)
         assert engine.url.database == "ge"
     finally:
         await session.dispose_engine()
@@ -85,7 +436,11 @@ async def test_every_connection_dials_the_address_type_env_names(
         return _FakeConnector()
 
     monkeypatch.setattr(cloud_sql, "create_async_connector", create)
-    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    monkeypatch.setattr(
+        cloud_sql.CloudSqlCreator,
+        "_credentials",
+        lambda self: _GoogleCredentials(_TokenService()),
+    )
     monkeypatch.setenv("GE_API_CLOUD_SQL_IP_TYPE", "private")
     get_api_settings.cache_clear()
     try:
@@ -108,7 +463,11 @@ async def test_the_engine_dials_the_address_type_of_the_settings_it_was_given(
         return _FakeConnector()
 
     monkeypatch.setattr(cloud_sql, "create_async_connector", create)
-    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    monkeypatch.setattr(
+        cloud_sql.CloudSqlCreator,
+        "_credentials",
+        lambda self: _GoogleCredentials(_TokenService()),
+    )
     await session.dispose_engine()
     session.get_engine(
         ApiSettings(
@@ -159,7 +518,11 @@ async def test_connect_one_opens_the_instance_in_process_and_stops_its_refresh(
         return fake
 
     monkeypatch.setattr(cloud_sql, "create_async_connector", create)
-    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    monkeypatch.setattr(
+        cloud_sql.CloudSqlCreator,
+        "_credentials",
+        lambda self: _GoogleCredentials(_TokenService()),
+    )
 
     connection = await cloud_sql.connect_one(
         RUNTIME_URL,

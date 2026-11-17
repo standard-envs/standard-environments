@@ -5,6 +5,7 @@ import json
 import logging
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -214,6 +215,42 @@ async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):
     assert "never-log" not in caplog.text
     for messages in responses:
         assert b"server-timing" in dict(messages[0]["headers"])
+
+
+async def test_the_request_line_counts_the_cpu_the_event_loop_spent(caplog):
+    """`loop_cpu_ms` counts the loop thread's CPU while a request is open, so computing
+    shows in it and waiting on a timer or the database does not."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def app(scope, receive, send):
+        """Spin the CPU for 50 ms, or wait 50 ms on a timer."""
+        if scope["path"] == "/busy":
+            until = time.thread_time() + 0.05
+            while time.thread_time() < until:
+                pass
+        else:
+            await asyncio.sleep(0.05)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        """Supply an empty request body."""
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        """Discard the response; only the log line matters here."""
+
+    middleware = RequestTimingMiddleware(app)
+    for path in ("/busy", "/waiting"):
+        scope = {"type": "http", "method": "GET", "path": path, "query_string": b""}
+        await middleware(scope, receive, send)
+    busy, waiting = (
+        json.loads(record.message.removeprefix("api_request "))["loop_cpu_ms"]
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    )
+    assert busy >= 45
+    assert waiting < 20
 
 
 async def test_timing_forwards_stream_chunks_before_completion():
