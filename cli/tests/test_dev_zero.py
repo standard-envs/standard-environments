@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib.util
 import os
@@ -9,8 +10,12 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import asyncpg
 import pytest
+
+from ge_api import testing
 
 LOCAL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_eq_03"
 LOGIN = "ge-dev-zero@example.iam"
@@ -250,7 +255,9 @@ def test_zero_runs_its_start_script_under_node_with_no_npm_or_shell_between(
     ran: list[list[str]] = []
     monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
     monkeypatch.setattr(
-        dev_zero, "run_until_stopped", lambda commands, env: ran.extend(commands) or 0
+        dev_zero,
+        "run_until_stopped",
+        lambda commands: ran.extend(command for command, _ in commands) or 0,
     )
 
     assert dev_zero.launch_zero({}) == 0
@@ -376,11 +383,13 @@ class _Connection:
         self.exists = exists
         self.slots = slots or []
         self.queries: list[str] = []
+        self.looked_up: list[tuple[object, ...]] = []
         self.executed: list[tuple[object, ...]] = []
         self.closed = False
 
-    async def fetchval(self, *_: object) -> bool:
-        """Whether the publication exists."""
+    async def fetchval(self, *lookup: object) -> bool:
+        """Keep the lookup and its arguments, and answer whether the publication exists."""
+        self.looked_up.append(lookup)
         return self.exists
 
     async def fetch(self, query: str) -> list[dict]:
@@ -420,6 +429,9 @@ def test_the_publication_is_created_only_where_absent_and_alters_no_role(
     dev_zero.bootstrap_publication(UPSTREAM)
 
     assert connection.closed
+    [(lookup, name)] = connection.looked_up
+    assert "FROM pg_publication WHERE pubname = $1" in str(lookup)
+    assert name == dev_zero.zero_publication.load_document()["publication"]
     if exists:
         assert connection.executed == []
         return
@@ -484,7 +496,7 @@ spec = importlib.util.spec_from_file_location("ge_test_dev_zero_harness", sys.ar
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
-sys.exit(module.run_until_stopped([[sys.executable, "-c", sys.argv[2]]], {}))
+sys.exit(module.run_until_stopped([([sys.executable, "-c", sys.argv[2]], {})]))
 """
 #: HARNESS with a TERM sent to the script once CHILD is ready, before `Popen` returns.
 EARLY_TERM = """
@@ -500,7 +512,7 @@ def popen(*args, **kwargs):
     os.kill(os.getpid(), signal.SIGTERM)
     return child
 module.subprocess.Popen = popen
-sys.exit(module.run_until_stopped([[sys.executable, "-c", sys.argv[2]]], {}))
+sys.exit(module.run_until_stopped([([sys.executable, "-c", sys.argv[2]], {})]))
 """
 #: Stands in for npm: says it is ready, then exits 7 on TERM.
 CHILD = """
@@ -636,3 +648,210 @@ def test_drop_keeps_the_replica_while_its_slot_is_in_use(
 
     assert "stop `mise run dev:zero` first" in capsys.readouterr().out
     assert replica.exists()
+
+
+def test_a_drop_during_a_start_is_refused_and_names_the_start(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review finding (2026-11-16): a drop after the start's bootstrap, before zero-cache
+    held its slot, found no slot, removed the replica and reported success."""
+    dev_zero = _load_dev_zero()
+    replica = _replica(tmp_path)
+    calls = _Calls(dev_zero)
+    dropped: list[str] = []
+    codes: list[int] = []
+
+    def bootstrap(upstream: str) -> None:
+        """Bootstrap, then run a drop in the window the finding names."""
+        calls.bootstrap(upstream)
+        drop_slots = _dropping(dropped, [])
+        codes.append(dev_zero.drop(tmp_path, database_url=LOCAL, drop_slots=drop_slots))
+
+    code = dev_zero.start(
+        tmp_path,
+        database_url=LOCAL,
+        web_port=3090,
+        api_url="http://localhost:8020",
+        read_server=calls.read_server,
+        bootstrap=bootstrap,
+        launch=calls.launch,
+    )
+
+    assert code == 0 and codes == [1]
+    assert dropped == [] and replica.exists()
+    assert f"start pid {os.getpid()}" in capsys.readouterr().out
+
+
+def test_a_second_start_is_refused_at_once_while_the_first_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The start's lock is taken without waiting: a second start in the checkout stops
+    with the first one's pid instead of queuing behind it."""
+    dev_zero = _load_dev_zero()
+    calls = _Calls(dev_zero)
+    codes: list[int] = []
+
+    def launch(env: dict[str, str]) -> int:
+        """Start again while the first start runs Zero."""
+        codes.append(_start(dev_zero, _Calls(dev_zero), tmp_path))
+        return calls.launch(env)
+
+    code = dev_zero.start(
+        tmp_path,
+        database_url=LOCAL,
+        web_port=3090,
+        api_url="http://localhost:8020",
+        read_server=calls.read_server,
+        bootstrap=calls.bootstrap,
+        launch=launch,
+    )
+
+    assert code == 0 and codes == [1]
+    assert f"start pid {os.getpid()}" in capsys.readouterr().out
+
+
+class _Child:
+    """Stands in for `subprocess.Popen`: records each command and its environment, and
+    exits 0 at once."""
+
+    started: list[tuple[list[str], dict[str, str]]] = []
+
+    def __init__(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+        """Record *command* and the environment it was given."""
+        self.started.append((command, env))
+
+    def __enter__(self) -> _Child:
+        """Use the stand-in as `with Popen(...)` does."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Leave the `with` block."""
+
+    def wait(self) -> int:
+        """Exit 0."""
+        return 0
+
+    def send_signal(self, _: int) -> None:
+        """Ignore a TERM; the command has already exited."""
+
+
+def test_the_install_never_sees_the_zero_database_url_or_admin_password(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review finding (2026-11-16): `npm ci` ran with the Zero values, so a package's
+    install script could read them; only the start script gets them now."""
+    dev_zero = _load_dev_zero()
+    zero, node = tmp_path / "zero", tmp_path / "bin" / "node"
+    zero.mkdir()
+    (zero / "package.json").write_text('{"scripts": {"start": "node launcher.js"}}')
+    monkeypatch.setattr(dev_zero, "ZERO", zero)
+    monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
+    monkeypatch.setattr(_Child, "started", [])
+    monkeypatch.setattr(dev_zero.subprocess, "Popen", _Child)
+    zero_env = {"ZERO_UPSTREAM_DB": UPSTREAM, "ZERO_ADMIN_PASSWORD": "f" * 64}
+
+    assert dev_zero.launch_zero(zero_env) == 0
+
+    (install, install_env), (launcher, launcher_env) = _Child.started
+    assert install == [str(node.parent / "npm"), "ci"]
+    assert not zero_env.keys() & install_env.keys()
+    assert install_env["PATH"].startswith(str(node.parent))
+    assert launcher[0] == str(node)
+    assert {name: launcher_env[name] for name in zero_env} == zero_env
+
+
+@pytest.mark.parametrize(
+    ("environment", "web_port", "api_url"),
+    [
+        (
+            {"PORT": "3090", "GE_API_INTERNAL_URL": "http://localhost:8020"},
+            3090,
+            "http://localhost:8020",
+        ),
+        ({}, None, "http://localhost:8001"),
+    ],
+    ids=["worktree", "root"],
+)
+def test_the_start_command_hands_start_the_stacks_port_and_api(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: dict[str, str],
+    web_port: int | None,
+    api_url: str,
+) -> None:
+    """Review finding (2026-11-16): the tests called `start` directly, so `main` reading
+    PORT or GE_API_INTERNAL_URL wrongly would stay green."""
+    dev_zero = _load_dev_zero()
+    seen: list[tuple[Path, dict[str, object]]] = []
+    monkeypatch.setattr(
+        dev_zero, "start", lambda checkout, **values: seen.append((checkout, values))
+    )
+    monkeypatch.setattr(
+        dev_zero,
+        "get_api_settings",
+        lambda: SimpleNamespace(required_database_url=lambda: LOCAL),
+    )
+    for name in ("PORT", "GE_API_INTERNAL_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    dev_zero.main(["start"])
+
+    values = {"database_url": LOCAL, "web_port": web_port, "api_url": api_url}
+    assert seen == [(dev_zero.ROOT, values)]
+
+
+@pytest.mark.parametrize("login_is_the_user", [True, False], ids=["exists", "missing"])
+def test_the_server_read_maps_each_catalog_column_and_closes_its_connection(
+    monkeypatch: pytest.MonkeyPatch, login_is_the_user: bool
+) -> None:
+    """Review finding (2026-11-16): every start test injects `read_server`, so its
+    catalog query never ran; this reads a loopback `ge_test` database."""
+    dev_zero = _load_dev_zero()
+    url = testing.test_database_url()
+    testing.ensure_database(url)
+    upstream = dev_zero.upstream_url(url)
+    connect = dev_zero.asyncpg.connect
+    opened: list[asyncpg.Connection] = []
+
+    async def recording(dsn: str) -> asyncpg.Connection:
+        """Open the real connection and keep it."""
+        opened.append(await connect(dsn))
+        return opened[-1]
+
+    async def server() -> tuple[str, str, bool, bool, int]:
+        """What the server says, one plain question at a time."""
+        connection = await connect(upstream)
+        try:
+            user = await connection.fetchval("SELECT current_user")
+            role = await connection.fetchrow(
+                "SELECT rolreplication, rolsuper FROM pg_roles WHERE rolname = $1", user
+            )
+            wal_level = await connection.fetchval("SHOW wal_level")
+            version = int(await connection.fetchval("SHOW server_version_num"))
+        finally:
+            await connection.close()
+        return wal_level, user, role["rolreplication"], role["rolsuper"], version
+
+    wal_level, user, replicates, superuser, version = asyncio.run(server())
+    login = user if login_is_the_user else f"ge-no-such-login-{os.getpid()}"
+    monkeypatch.setattr(
+        dev_zero.zero_publication,
+        "load_document",
+        lambda: {"zero_server_db_login": login},
+    )
+    monkeypatch.setattr(dev_zero.asyncpg, "connect", recording)
+
+    facts = dev_zero.read_server(upstream)
+
+    assert facts == dev_zero.ServerFacts(
+        wal_level=wal_level,
+        user=user,
+        user_replicates=replicates,
+        superuser=superuser,
+        login=login,
+        login_exists=login_is_the_user,
+        major=version // 10000,
+    )
+    [connection] = opened
+    assert connection.is_closed()
