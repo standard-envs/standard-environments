@@ -1,0 +1,14 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-facade-pin"
+  at: "2026-11-17T00:35:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because infra/litellm/gcp/variables.tf changed. This PR changes only runtime_proxy_image's default digest and the facade source sha256 on its comment line. Searched both notes for runtime_proxy_image, gateway-runtime, the old digest 67d64307, the old source sha f9338fda, build_gateway_runtime_image and test_gateway_runtime_pin: neither states the facade image digest or source hash, so no text changed. The notes' other claims were not re-read."
+  details: "The facade image pin moves to gateway-runtime@sha256:3448f855, built on beast from 0eaaa212b, whose facade source is sha256:6df5786f after #2108's Hatchling build-system pins."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/fix-facade-pin"
+  at: "2026-11-17T00:35:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because infra/litellm/gcp/variables.tf changed. This PR changes only runtime_proxy_image's default digest and the facade source sha256 on its comment line. Searched both notes for runtime_proxy_image, gateway-runtime, the old digest 67d64307, the old source sha f9338fda, build_gateway_runtime_image and test_gateway_runtime_pin: neither states the facade image digest or source hash, so no text changed. The notes' other claims were not re-read."
+  details: "The facade image pin moves to gateway-runtime@sha256:3448f855, built on beast from 0eaaa212b, whose facade source is sha256:6df5786f after #2108's Hatchling build-system pins."
