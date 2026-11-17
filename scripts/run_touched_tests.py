@@ -50,6 +50,9 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
+#: The module every polling-guard test reaches the Node parser through, and its setup.
+PARSER_MODULE = "scripts/polling_guard/javascript.py"
+PARSER_SETUP = "scripts/polling_guard/parser/setup.sh"
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 #: Tests that compare the installed Harbor with what GE records about it.
@@ -1369,6 +1372,15 @@ def ensure_web_dependencies() -> None:
     link_zero_packages()
 
 
+def install_polling_parser(targets: list[str]) -> None:
+    """Install the polling parser once before the lanes if a selected test reads it."""
+    if not Path(PARSER_MODULE).is_file():
+        return
+    readers = set(import_readers(PARSER_MODULE))
+    if readers.intersection(file for target in targets for file in test_files(target)):
+        run(["sh", PARSER_SETUP])
+
+
 def _tree_is_represented(sha: str) -> bool:
     head = _git_output(["git", "rev-parse", "HEAD"]).decode().strip()
     if head != sha:
@@ -1471,6 +1483,7 @@ def execute(
             f"{', '.join(pytest_targets)}",
             flush=True,
         )
+        install_polling_parser(pytest_targets)
         # The hook's own runner and lock, so an older pushed tree gets the same bounds;
         # the clone lock goes with it, so the runner can yield it between chunks.
         clone_args, clone_fds = clone_handoff()

@@ -24,7 +24,9 @@ TOML tasks, workflow and Compose commands, Terraform scheduler cadences, systemd
 timers, and Docker/Compose health probes. It composes YAML nodes without object
 construction and uses the pinned JavaScript parser for JavaScript, TypeScript and
 Astro configuration. Terraform uses its own bounded comment, string and heredoc
-masking; it is not parsed as JavaScript.
+masking; it is not parsed as JavaScript. Its tests request the shared `parser_setup`
+fixture (`cli/tests/parser_install.py`), which installs the parser's packages only
+when a declared dependency is missing.
 
 Literal workflow job and composite-action steps use the supported shell or Python
 scanner selected by their configuration. Other interpreters require manual review. Compose

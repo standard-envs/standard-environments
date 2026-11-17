@@ -9,11 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from parser_install import parser_setup  # noqa: F401 -- the one shared fixture
 
 from scripts import polling_policy
 from scripts.polling_guard import inventory
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.javascript import ParserError
+
+pytestmark = pytest.mark.usefixtures("parser_setup")
 
 LOOP = "import time\n\n\ndef drain():\n    while True:\n        time.sleep(1)\n"
 PLAIN = "def drain():\n    return 1\n"
@@ -136,16 +139,6 @@ def test_parser_failure_refuses_with_the_setup_command(
     assert "setup.sh" in capsys.readouterr().err
 
 
-@pytest.fixture(scope="module")
-def parser_setup() -> None:
-    """Provision the parser package from its frozen lock for these tests."""
-    root = Path(__file__).resolve().parents[2]
-    subprocess.run(
-        ["sh", str(root / "scripts/polling_guard/parser/setup.sh")], check=True
-    )
-
-
-@pytest.mark.usefixtures("parser_setup")
 def test_template_literal_shell_and_timers_are_composed() -> None:
     """JavaScript timers and shell loops in template literals both count."""
     source = (
@@ -221,7 +214,6 @@ def test_parser_failure_names_the_setup_script_beside_the_worker(
     assert str(javascript._WORKER.parents[1] / "setup.sh") in str(raised.value)
 
 
-@pytest.mark.usefixtures("parser_setup")
 def test_nested_templates_keep_the_walk_in_step() -> None:
     """A template nested in an interpolation keeps later loops and code apart."""
     from scripts.polling_guard.javascript import SourceDocument, analyze_batch

@@ -1,0 +1,27 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Polling check section and the bounded-runner paragraph of the note against install_polling_parser and execute in scripts/run_touched_tests.py and cli/tests/parser_install.py, and checked the new paragraph's claims by running cli/tests/test_polling_parser_setup.py (gate order, no install when whole, two concurrent starters install once) and a race of a parse loop against 15 reinstalls and one first install. The rest of the note was not re-read."
+  details: "The note now says the hook installs the polling parser once before its lanes when a selected test reaches scripts/polling_guard/javascript.py, why, what the measurements were, and that the reader tests install only when missing, under a lock; two test files are listed as sources."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read the JavaScript parser paragraph of the note against scripts/polling_guard/parser/setup.sh, scripts/polling_guard/javascript.py, scripts/run_touched_tests.py and cli/tests/parser_install.py. The rest of the note was not re-read."
+  details: "The note now says the pre-push gate runs the parser setup once before its test lanes and the reader tests run it only when a declared dependency is missing."
+- note: "okf/architectures/polling-config-guard.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:34:28Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against cli/tests/test_polling_guard_config.py and cli/tests/parser_install.py; ran test_polling_guard_config.py alone on a tree with no parser packages (187 passed, the fixture installed them). The config scanners' behaviour claims were not re-checked against scripts/polling_guard/config.py."
+  details: "The note now says its tests request the shared parser_setup fixture, which installs the parser's packages only when a declared dependency is missing."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:34:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/live-events.md, its source, changed. Searched the note for live-events, parser and polling and found no mention of the polling parser's setup. Its other sections were not read."

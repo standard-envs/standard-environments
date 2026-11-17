@@ -4,9 +4,12 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from parser_install import parser_setup  # noqa: F401 -- the one shared fixture
 
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.config import configuration_sites
+
+pytestmark = pytest.mark.usefixtures("parser_setup")
 
 
 def test_hidden_polling_configuration_is_counted() -> None:
