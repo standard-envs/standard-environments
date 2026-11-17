@@ -592,23 +592,41 @@ async def test_a_stop_harbor_typed_scores_0_without_its_output(
     assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
 
 
+async def _opencode_trial(session, root: Path, failure: str) -> Trial:
+    """The Codex split run stored as opencode wrote one (agent_info, config and version
+    as on the stored opencode trials), holding *failure* and no retained output."""
+    trial = await _codex_trial(session, root)
+    model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    trial.agent_name, trial.agent_version, trial.model_name = (
+        "opencode",
+        "1.19.5",
+        model,
+    )
+    payload = trial.harbor_payload
+    trial.harbor_payload = {
+        **payload,
+        "config": {"agent": {"name": "opencode", "model_name": f"openai/{model}"}},
+        "agent_info": {
+            "name": "opencode",
+            "version": "1.19.5",
+            "model_info": {"name": model, "provider": "openai"},
+        },
+        "_ge_attempt_failure": {**payload["_ge_attempt_failure"], "message": failure},
+    }
+    job = await session.get(JobSubmission, trial.job_id)
+    job.last_error = job.terminal_error = failure
+    await session.flush()
+    agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
+    (agent / "codex.txt").unlink()
+    return trial
+
+
 async def test_a_stop_harbor_typed_scores_0_for_a_harness_without_a_reader(
     session, users, tmp_path
 ) -> None:
     """Review (4b48e20d9, Code rule 8): only reader harnesses were candidates, so an
     opencode stop Harbor had typed stayed failed though repairing it reads no file."""
-    trial = await _codex_trial(session, tmp_path)
-    trial.agent_name = "opencode"
-    trial.harbor_payload = {
-        **trial.harbor_payload,
-        "_ge_attempt_failure": {
-            **trial.harbor_payload["_ge_attempt_failure"],
-            "message": _TYPED_STOP,
-        },
-    }
-    job = await session.get(JobSubmission, trial.job_id)
-    job.last_error = job.terminal_error = _TYPED_STOP
-    await session.flush()
+    trial = await _opencode_trial(session, tmp_path, _TYPED_STOP)
     trial_id = trial.trial_id
     assert "opencode" not in refusal_readers()
 
@@ -622,6 +640,11 @@ async def test_a_stop_harbor_typed_scores_0_for_a_harness_without_a_reader(
     await session.refresh(trial)
     assert trial.harbor_payload["_ge_score_reason"] == "refusal"
     assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
+    config = trial.evaluation_config or {}
+    assert (config.get("harness"), config.get("harness_version")) == (
+        "opencode",
+        "1.19.5",
+    )
 
 
 async def test_an_untyped_failure_on_a_harness_without_a_reader_is_not_a_candidate(
@@ -629,10 +652,7 @@ async def test_an_untyped_failure_on_a_harness_without_a_reader_is_not_a_candida
 ) -> None:
     """Review (10e3fa381): an opencode trial whose stored failure is no refusal is not
     read, so it is neither repaired nor listed as a trial the pass could not read."""
-    trial = await _codex_trial(session, tmp_path)
-    trial.agent_name = "opencode"
-    await session.flush()
-    assert trial.harbor_payload["_ge_attempt_failure"]["message"] == _CODEX_FAILURE
+    await _opencode_trial(session, tmp_path, _CODEX_FAILURE)
 
     async def unread(_trial_id: UUID) -> None:
         """Nothing is retained, so a candidate here would be reported unread."""
