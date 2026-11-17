@@ -127,12 +127,19 @@ def test_the_public_shape_digest_is_pinned():
 
 
 def test_the_landing_analysis_fixture_is_a_part_the_writer_stores():
-    """The landing tests draw the page from this fixture, so it must validate as the
-    stored `analysis` part, or they test a shape production no longer writes."""
+    """The landing tests draw the page from this fixture, so it must be a part the
+    writer could store: its shape, and no pair counting more than its terms share."""
     fixture = (
         Path(__file__).parents[3] / "landing/tests/fixtures/public-analysis-part.json"
     )
-    PublicAnalysis.model_validate_json(fixture.read_text())
+    part = PublicAnalysis.model_validate_json(fixture.read_text())
+    keys = {s.key: set(s.task_keys) for s in [*part.domains, *part.capabilities]}
+    over = {
+        (p.domain, p.capability): (p.tasks, len(keys[p.domain] & keys[p.capability]))
+        for p in part.pairs
+        if p.tasks > len(keys[p.domain] & keys[p.capability])
+    }
+    assert over == {}
 
 
 def test_the_shape_strips_metadata_but_keeps_value_data():
