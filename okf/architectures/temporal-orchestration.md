@@ -607,8 +607,12 @@ names each one's workflow, whatever its status, since an idle session's workflow
 finished its cleanup (`run_wakes.wake_sessions_going`), and the commit signals it, in the API
 process that committed (`set_run_waker`), retried there on a doubling wait, each under its own
 key and dropped from the retry registry when it ends. The signal goes through that API's Temporal
-server, so a session another deployment owns (a localhost sharing the database) is not reached
-until that stack's start passes run. No other delete reaches
+server, so a Task QA session another deployment owns (a localhost sharing the database) is not
+reached; before the 10 s sweep dropped its deleted-rows read, that stack's own sweep woke it within
+about 10 s. Now its workflow waits on `wake` with no timeout, so a running execution keeps running
+on that stack's host, and its generation secret stays, until the execution ends on its own or that
+stack's worker starts and runs the pass below. The delete is not refused for it: a laptop must not
+block production. Lane affected: Task QA sessions, the only run a benchmark delete removes. No other delete reaches
 a live run: a benchmark or task delete refuses while saved analyses exist, and an analysis delete
 refuses a queued one. If that process dies between the commit and the signal, its restart is the
 event: the API's start (and each worker's) runs one pass, `wake_open_runs_without_rows`, which
