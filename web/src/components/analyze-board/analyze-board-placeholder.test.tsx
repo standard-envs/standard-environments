@@ -82,7 +82,7 @@ it("says a run is in progress, and not that scores are recalculated, under a sco
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...STATUS, scores_updating: false, building: false }), { status: 200, headers: { "content-type": "application/json" } })));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
-  expect(await screen.findByText(/A run is in progress\. The leaderboard updates as scores arrive/)).toBeTruthy();
+  expect(await screen.findByText(/A run is in progress\. These statistics are calculated once, when the run finishes/)).toBeTruthy();
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
 });
 

@@ -10,11 +10,15 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
+from sqlalchemy.orm import Session
+from sqlalchemy.util import await_only
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
+from ge_api.db.session import PAUSED_KEY, SETTLED_KEY
 from ge_api.db.tables import (
+    CustomBenchmark,
     JobSubmission,
     LeaderboardGroup,
     PluginSettings,
@@ -38,6 +42,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
     load_owned,
+    refresh_listings,
     require_live,
 )
 from ge_api.services.dataset_groups import (
@@ -108,7 +113,8 @@ async def _closed_runs(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
             {"scope": f"watched-run:{run}"},
         )
-    open_runs = {run for run in runs if await unsettled(session, [run])}
+    # A paused run has ended for its boards: its queued jobs wait with no deadline.
+    open_runs = {run for run in runs if await unsettled(session, [run], paused=False)}
     return {run for _, run in finished} - open_runs
 
 
@@ -207,6 +213,37 @@ async def ask_after_retry_decisions(
         asked = sorted({*asked, *marked})
     if asked:
         request_rebuilds(session, asked, run_finished=True)
+
+
+async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
+    """Ask at once for the boards and setups these paused *runs* may count that a score
+    mark holds, and ask each listing of their benchmarks to refresh after its gap."""
+    families = await run_families(session, runs)
+    jobs = await run_jobs(session, runs)
+    if held := await mark_family_boards(session, families, jobs=jobs, held_only=True):
+        request_rebuilds(session, held, run_finished=True)
+    # A listing holds its parts in its refresh, with no mark to read, so a pause asks
+    # it alone, as a rename does; `_ask_listings` asks it with a held board's pass.
+    owners = await family_owners(session, families)
+    benchmarks = [owner for kind, owner in owners if kind == "benchmark"]
+    await refresh_listings(session, CustomBenchmark.benchmark_id.in_(benchmarks))
+
+
+def ask_settled_on_commit(sync_session: Session) -> None:
+    """`before_commit` listener: ask for the jobs `ask_at_commit` recorded, then build
+    what the runs `release_at_commit` recorded held; a savepoint release is skipped."""
+    if sync_session.in_nested_transaction():
+        return
+    jobs = sync_session.info.pop(SETTLED_KEY, None)
+    paused = sync_session.info.pop(PAUSED_KEY, None)
+    session = async_session(sync_session)
+    if (jobs or paused) and session is not None:
+        # The commit's own flush comes after this listener: the cancel's stamps first.
+        await_only(session.flush())
+        if jobs:
+            await_only(ask_after_retry_decisions(session, jobs))
+        if paused:
+            await_only(release_paused(session, paused))
 
 
 async def _covered(

@@ -173,7 +173,9 @@ the commit (see "Marks and the rebuild"). The writers:
   dataset group and a personal setup as their creator (`_dataset_builder`,
   `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
   the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
-  in `ask_after_retry_decisions`. The mark and its reason reach every reader through Zero
+  in `ask_after_retry_decisions`, which a cancel that ends the run also calls at its commit
+  (`run_groups.request_group_cancel`); a pause marks only the boards a score mark holds
+  ("A pause ends a run for its boards" below). The mark and its reason reach every reader through Zero
   and the stored page's `scores_updating`, so before this another account's owner-only or
   private-task run showed on a public board, or on someone else's benchmark board, when it
   was scored and when its run ended, though the rebuild counted nothing of it. A removal or
@@ -630,7 +632,7 @@ The board build adds three sections to the document, and the status read adds on
   (`test_the_part_is_the_apps_sector_section_over_the_strangers_pool`). `_group_windows` gives
   both builds the task versions each saved group admits. The refresh holds the part by the
   same `run_going_on` rule that holds this board, so a run does no public sector work until
-  it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+  it ends or is paused ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 
   The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
   measures in `public_benchmarks.MEASURED`, over the same stranger pool: the listing pass takes
@@ -944,23 +946,29 @@ rebuild pass builds. While the trial's run still has a job going, the mark is a 
 mark, whose value gathers what each job changed as (task org, task name, digests); the
 digests are the new projection's and those of the outcomes it replaced, so a trial re-keyed
 to another digest (`completed_rounds._rekey_recent_trials`) names its old configuration
-too. The pass hands each board its changes (`analyze_parts.SCORED`), and `_document` then
-holds the board, for Standard, dataset and model boards alike.
+too. That mark asks for no pass (2026-11-17): it is written held, and the run's end asks
+once. A pass that runs anyway hands each board its changes (`analyze_parts.SCORED`), and
+`_document` then holds the board, for Standard, dataset and model boards alike.
 
-**A board under a score mark keeps its statistics until the run ends (2026-11-13).** The
-pass still computes the leaderboard page and the selection and stores the page, so every
-leaderboard read stays current as scores arrive; `_document` returns no document for a built
-board and `_store_board` leaves its parts, trial ids and `computed_at` alone. The run's last
-job sets a data mark (above), and that pass builds the statistics once. The Analyze page
-says so while the mark is a score mark: "A run is in progress. The leaderboard updates as
-scores arrive; these statistics are calculated once, when the run finishes." This holds on
-every execution lane, since it reads only stored trials and the run's job states. A board
-not yet built still builds whole. The reason: on a 166-job run a score landed during every
+**A board under a score mark keeps its statistics until the run ends (2026-11-13), and
+since 2026-11-17 its stored leaderboard page too.** No pass runs for the run's scores, so
+the stored page, the row's page columns and the public listing's parts wait for the run's
+end or pause, and a board not yet built shows as building until then (`_build_pending` counts a held
+mark). A pass another event starts during the run (another run's end, a removal, a save)
+still computes a held board's leaderboard page and selection and stores the page;
+`_document` returns no document for a built board and `_store_board` leaves its parts,
+trial ids and `computed_at` alone. The run's last job sets a data mark (above), and that
+pass builds the statistics once. The Analyze page says so while the mark is a score mark:
+"A run is in progress. These statistics are calculated once, when the run finishes." This
+holds on every execution lane, since it reads only stored trials and the run's job states.
+Until 2026-11-17 each scored job asked for a pass that rebuilt the held board's page, and a
+board with no build yet was built whole at its first score: one 147-task run on RandomBench
+made 16 passes in 42 minutes. The hold's reason: on a 166-job run a score landed during every
 pass, the mark never cleared, its list of changes grew (38, 39, 40 across three reads) and
 the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks is unsettled: a job still
-going, or a failed one awaiting its automatic retry
+going, or a failed one awaiting its automatic retry, in a group that is not paused
 (`run_group_reruns.run_going_on`, beside `unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
@@ -974,27 +982,39 @@ When two runs overlap on a task, the end of either builds the board with the oth
 so far and removes the notice, and the other's next score holds the board again. A board
 many owners run on is therefore never held from one run into the next. This applies to every
 lane, because the hold reads job status only.
-The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
-so the notice stays up between scores; a model setup is still stamped built. That pass
-writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the one it saw),
-and a process's start pass leaves such a mark out (`OWED`); until 2026-11-16 the reads
-that asked (the Zero permission pass, every 5 seconds per open page, the stored-page reads
-and the status read) left it out too, where before each ask rebuilt its page again. The
-next score takes `held` off (`mark_boards`) and asks in its commit, so its pass is owed as
-any other. The hold also cuts
-the mark's `changes` to one entry per task family with no digests (2026-11-13): a hold
-reads only the families, and a held mark lives as long as its run, so kept whole the
-list grew with every score and was rewritten at each one. A pass that runs for
-the owner still reads a held board, so a score mark that outlived its run is built whole
-by the owner's next pass, no longer by a reader's ask. The run's
-end replaces it with a data mark, which the whole build clears, and a run whose last job
-fails or is cancelled ends the same way. What a held board does not show until then: a
-run group whose first trial lands mid-run is on the leaderboard page at once and in the
-statistics at the run's end, and the row's `trial_ids` and `run_group_ids` wait with the
-document they describe, so the "Worth analyzing" count does too. The row's page columns
-(`page_trial_ids`, `named_run_group_ids`, `task_ids`, `page_id`) do move with each held
-pass, so during a run the page covers trials the document does not: a leaderboard read
-is checked against the page's set, a board read against the document's. The status read
+A going run's score mark is written `held` (`mark_boards`, 2026-11-17), so a process's
+start pass leaves it out (`OWED`), and a later score keeps it held and asks nothing. Until
+then the pass that held a board wrote `held` (`analyze_parts.hold_mark`), and the next
+score took it off and asked in its commit; until 2026-11-16 the reads that asked (the Zero
+permission pass, every 5 seconds per open page, the stored-page reads and the status read)
+left a held mark out too. `hold_mark` now holds only the owed score mark that `clear_mark`
+(below) writes from a stronger mark's gathered scores, and only if its digest is the one
+the pass saw. A pass
+that holds a board does not clear its score mark (`analyze_parts.HELD`), so the notice
+stays up between scores; a model setup is still stamped built, and a going run's score
+leaves the setup's `dirty` and `updated_at` alone (`mark_setups`), so only the run's end
+makes the setup owe a pass. A pass looks for a newer mark among owed ones only
+(`_remarked`), so a held score landing during a pass another event started does not make
+that pass run again. A score over a score mark cuts the mark's `changes` to one entry per
+task family with no digests, as `hold_mark` has since 2026-11-13: a held mark lives as long as its run, so
+kept whole the list grew with every score and was rewritten at each one. A pass that runs
+for the owner still reads a held board, so a score mark that outlived its run is built
+whole by the owner's next pass. The run's end replaces it with a data mark, which the whole
+build clears. A run whose last job fails, is cancelled or times out ends the same way. So
+does a cancel that settles a run whose last open job was a failed one awaiting its
+automatic retry: the cancel changes no status, so `request_group_cancel` records the run's
+jobs (`db.session.ask_at_commit`) and a `before_commit` listener asks through
+`ask_after_retry_decisions` (2026-11-17). The ask waits for the commit because a campaign's
+end and a benchmark's deletion cancel group after group: asking inside the loop would hold a
+board's mark while it locked the next group's jobs, the reverse of a job's own drain, which
+locks its job row and then the mark. What a held board
+does not show until then: a run group whose first trial lands mid-run is on the leaderboard
+page and in the statistics at the run's end (until 2026-11-17 the page took it at the next
+pass), and the row's `trial_ids` and `run_group_ids` wait with the document they describe,
+so the "Worth analyzing" count does too. The row's page columns (`page_trial_ids`,
+`named_run_group_ids`, `task_ids`, `page_id`) move only with a pass another event starts
+during the run, which can leave the page covering trials the document does not: a
+leaderboard read is checked against the page's set, a board read against the document's. The status read
 says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
 notice, which also tells that viewer to reload when the run finishes: nothing reads their
 status again then, as the page sets no timer. Where the replica has delivered the board's
@@ -1007,6 +1027,45 @@ some board task is unsettled; it names no run, owner or task. The status read
 asks for no rebuild; a watched group's launch waits on a score mark where
 any other mark fails it.
 
+**A pause ends a run for its boards (2026-11-17, PR 2149 review).** A paused group's queued
+jobs and retries stay unclaimed with no deadline (`store.held_from_admission`), so a board
+held for the run would stay held until someone resumed or cancelled it, and the run's own
+scores would stay off the board's stored page as long. `_unsettled` therefore skips a
+paused group in the two checks the boards use: `runs_ended` (through
+`watched_groups._closed_runs`) and `run_going_on`, which decides whether the statistics and
+the public listing's `analysis` and `measures` parts wait. `pause_run_group` locks the
+group's current jobs after its row, as a cancel does, and when one of them was still open
+it names the run to its commit (`db.session.release_at_commit`); a pause of a settled run
+asks nothing. The commit (`watched_groups.release_paused`) builds only what the run's boards
+held: `mark_family_boards(held_only=True)` marks `data` the boards and model setups the run
+may count that carry a score mark, and asks their owners' passes at once (`run_finished`).
+It names the run itself, where `_closed_runs` names a run only through a finished job,
+because a pause can come before any job has finished: when every current job is a queued
+retry, or when a trial landed in a job that still runs. A pause with nothing scored since
+the run's last build marks nothing, so pausing and resuming in a loop rebuilds no board
+(Codex security review, 2026-11-17). A public listing holds its parts in its own refresh
+and keeps no mark, so the commit also asks the refresh of each listed benchmark holding one
+of the run's families (`custom_benchmarks.refresh_listings`, owner kind `listing`). As
+with a rename, that refresh comes after the listing's 30-second gap, and no board's pass
+runs for it. When the pause also asks a held board's pass at once, the `_ask_listings`
+listener asks that benchmark's listing at once too. That listener is registered after
+`_ask_for_settled_runs`, which makes the pause's asks, so it reads them ("Marks and the
+rebuild"). Each pause asks the refresh once per listed benchmark, and the listing's
+workflow (`AnalyzeBoardRebuildWorkflow`) merges every ask that lands during a refresh or
+its gap into one more refresh, so pausing and resuming in a loop refreshes the listing at
+most once per pause, with no cap. A job the run launched before the pause
+still finishes, and its end asks as a run's end does, so the boards are built at most once
+more per job running at the pause. A resume asks nothing and makes the run going again:
+its next score is held, and its end or the next pause builds it. A cancel of a paused run
+takes its locks in the same order and asks as any cancel does. The
+rerun refusal, `_lock_for_run_end`'s check for an open job, a watched group's launch
+(`_launch_group`) and `measure_comparison` still count a paused run as unsettled
+(`unsettled`'s default), since each asks whether work is left that a resume would run. On
+every lane alike (the pause belongs to the run group, whichever lane runs its jobs), a
+paused run's scores so far now enter the board's statistics and the public listing's
+`analysis` and `measures` parts at the pause; until 2026-11-17 a paused run held them
+until it ended.
+
 From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
 `store_light`, `store_inputs(whole=False)`), which recalculated the touched run group's
 rows from stored cells and left the comparing sections for the run's end. On the
@@ -1015,7 +1074,8 @@ of it the page and the selection, which a held pass still computes. It is remove
 
 A run's last job marks `data` on every board holding a family of that run
 (`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
-per finished run; a run that ends on a retry decision marks in `ask_after_retry_decisions`.
+per finished run; a run that ends on a retry decision marks in `ask_after_retry_decisions`,
+and so does a cancel that ends a run whose last open job awaited that decision.
 A job in no run has no such end and marks `data`, as a removal and a task's own change do.
 Until 2026-11-12 a second workflow (`AnalyzeBoardFollowWorkflow`) recalculated the stored
 inputs beside a whole rebuild per job; both took the group's advisory lock, and production
@@ -1052,30 +1112,33 @@ never hold the setup's row. A save takes no setup lock (2026-11-16): it takes it
 save lock and the row (`routers/leaderboard_model_groups.py`), writes the definition, marks
 the setup and returns, so it never waits out a build's `store_model_group_settings`. Its
 board marks can wait on a build only between that build's `clear_mark` and its commit, a few
-statements later. The save holds the setup row meanwhile, so a scoring commit that marks it
+statements later. The save holds the setup row meanwhile, so a commit that marks it
 waits that same window. A build reads the setup and its groups in one statement
 (`model_group_context`, `populate_existing`) and builds both its page and its board's
 failure windows (`store_model_setup`'s `windows`) from that read. It stamps that
 statement's `updated_at`, so a save during a build leaves the setup dirty for the next pass
-and never mixes into the board it stores (2026-11-16). Every scoring commit marks
-that row, and while a build held it `FOR UPDATE` those commits waited for the build to end
+and never mixes into the board it stores (2026-11-16). Until 2026-11-17 every scoring
+commit marked that row (a going run's score now leaves it alone, `mark_setups`), and while
+a build held it `FOR UPDATE` those commits waited for the build to end
 (production, 2026-11-12, 5:15 to 6:15 PM ET: 363 marks at a mean of 1,154 ms, 419 s of lock
 wait). The build stores the page and board without writing the row; after it commits,
 `_stamp_built` sets `computed_at` in its own one-statement transaction and clears `dirty`
 only when no mark is left on the setup's boards and the row's `updated_at` is the one the
-build read, so a score or a save landing meanwhile is taken by the pass after. A stamp that
+build read, so a run's end or a save landing meanwhile is taken by the pass after. A stamp that
 fails is logged as a failed build and leaves the setup dirty. It is excluded from the split and assembled document, from
 the store's delete of vanished parts and from `read_documents`, and a delete trigger removes
 it with its board. Zero already publishes the table, so the open page sees the mark appear
 and clear.
 
-A job end that marks a board asks for its owner's rebuild after the commit (`drain`,
-`request_rebuilds`), so a board moves with nobody viewing it, and a job with no trial asks
-nothing. Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
+A job end that ends its run, a removal or a task change asks for its owner's rebuild after
+the commit (`drain`, `request_rebuilds`), so a board moves with nobody viewing it; a job of
+a run still going marks its boards held and asks nothing (2026-11-17), and one with no
+trial marks nothing. Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
 model-groups page, the stored leaderboard page and its groups summary) and the Zero
 permission pass (`/sync/authorize`) answer at once with what is stored and start nothing.
-The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand:
-each is written in the change's own commit, and only the start after it can be lost. A
+An owed mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable
+demand: each is written in the change's own commit, and only the start after it can be
+lost. A held mark owes nothing itself: its run's end writes an owed data mark. A
 start that fails is logged and arms the process's one retry of its start pass
 (`retry_beside`, key `START_PASS`): after 1 s, then after twice the last wait with no
 ceiling, the process reads `marked_owners(owed=True)` again and starts each owner, until a
@@ -1090,7 +1153,7 @@ A start lost with its process is made by the next process's start pass:
 the API, the job worker, the score worker and the dataset orchestrator each run
 `ask_owed_rebuilds` once beside their start, after the start-up score projection where one
 runs, which starts every owner that still owes a pass (`marked_owners(owed=True)`): one
-holding a board mark, or one with a dirty `LeaderboardModelSettings` row and no mark (a
+holding an owed board mark, or one with a dirty `LeaderboardModelSettings` row and no mark (a
 setup a build has not yet cleared). At shutdown each of those processes cancels its start
 pass, its retry and every start still running, then disposes its engine (`stop_beside`);
 the marks keep that work for the next process's start pass. The CLI, a short process, runs
@@ -1103,8 +1166,8 @@ which the 5-minute pass below then recovered. From
 (`analyze-rebuild-ask`), and every read above asked as well. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
-(30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
-by then runs it. Each ask is one history event and adds no pass, so the run continues as new
+(30 s), so asks arriving together (runs' ends, a removal) share the next pass, and an owed
+mark or an ask that arrived by then runs it. Each ask is one history event and adds no pass, so the run continues as new
 when Temporal suggests it (checked before each pass) or after `PASSES_PER_EXECUTION` (100)
 passes, and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
@@ -1113,7 +1176,7 @@ end of the job's commit: a job's own commit projects it, so without the lock two
 jobs committing together each read the other as running, both would mark `score`, and
 the run's comparing sections would never be built. The drain reads a run's end once and
 hands it to the watched-groups ask. Passes for one owner never overlap: 207 production passes on RandomBench took a median
-36 s and at most 272 s (2026-11-06), so a trial landing just after a pass starts reaches its page
+36 s and at most 272 s (2026-11-06), so a run ending just after a pass starts reaches its page
 in about 100 s there, and a median owner's in under 60 s.
 
 The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
@@ -1148,7 +1211,9 @@ kinds of event ask for it:
 
 - a commit that asks a listed benchmark's pass: a `before_commit` listener
   (`ask_listings_on_commit`) reads which of the commit's benchmarks are listed and asks
-  their refreshes, with the run's end passed on;
+  their refreshes, with the run's end passed on. It is registered after the listeners that
+  ask passes in the same commit, `_project_scores` and `_ask_for_settled_runs` (a cancel or
+  a pause that ends a run), so it reads their asks too;
 - the start of each benchmark pass (`ask_pass_listing`, from the worker's activity), so a
   pass no commit asked, such as one the start pass starts, a rerun or an activity retry,
   still refreshes the page as each pass did before. That refresh reads the boards as they
@@ -1159,7 +1224,9 @@ kinds of event ask for it:
   run's last job does, so the refresh follows the stored board at once; a stamp that
   leaves a mark asks with the gap, since another build follows;
 - a change only the listing shows, such as a rename, labels or a publication. These ask for
-  the listing alone and run no board's pass (`refresh_listings`, `set_listed`).
+  the listing alone and run no board's pass (`refresh_listings`, `set_listed`). A pause asks
+  the same way, so the refresh builds the parts its run held ("A pause ends a run for its
+  boards").
 
 The start pass also starts each listing whose setup's stamp (`LeaderboardModelSettings.computed_at`)
 is after its `refreshed_at` (`behind_listings`), so a lost start is recovered as a lost rebuild
@@ -1448,6 +1515,14 @@ as the stored frontier row holds it: the median across tasks of each task's mean
 
 These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
 neither `visible_run_scope` nor the trial-set rule has a lane condition.
+
+- **A run's scores reach a saved group's stored leaderboard page, its statistics and the
+  public listing when the run ends (2026-11-17).** The run's scores ask no pass while a job
+  of the run is pending, running or failed and awaiting its automatic retry, so the stored
+  page keeps its last figures, unless a pass another event asks runs meanwhile, and a group
+  with none shows as building; a viewer the stored page does not serve reads the leaderboard
+  live and sees each score as it lands. This holds on every lane, for custom benchmark and
+  dataset groups, their model setups and the public listing.
 
 - **A judge criterion id worded differently on two tasks is not stored (2026-11-04).** A
   rubric's criterion ids are local to its task: RandomBench's `r003` names eight criteria on

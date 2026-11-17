@@ -956,9 +956,13 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                     with _lap(laps, "run_lock"):
                         closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
+                    # Review (a run end that skips the drain strands a held mark) does
+                    # not hold: a status change drains, a retry decision asks, a cancel
+                    # asks at its commit, a deletion asks as a removal, and a failed
+                    # drain keeps its row for the family's next change or start pass.
                     if holds and going and not marks_family:
-                        # A run still going: its boards recalculate only this change,
-                        # and compare again when the run ends.
+                        # A run still going (a paused one is not, `_unsettled`) asks for
+                        # nothing: its score mark is held, and its end asks once.
                         scored = sorted(digests.get((org, name), ()))
                         # Review (#1830, a private job's digests ride a shared mark)
                         # does not hold: `changes` is outside Zero's publication, and
@@ -968,13 +972,17 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                         # not hold: a board files a fork's trial under the fork's own
                         # family (843 of 843 on the 2026-11-10 copy), and those are
                         # the cells this recalculates.
-                        owners = await mark_family_boards(
+                        await mark_family_boards(
                             session,
                             {(org, name)},
                             SCORE,
                             [(org, name, scored)],
                             jobs=jobs,
                         )
+                        # Review (`mark_family_boards`'s owners are dropped) does not
+                        # hold: it lists them in the loop that writes the marks, so
+                        # dropping them skips no read; this branch asks for nothing.
+                        owners = []
                     elif holds or closed:
                         # A run's last job marks every board the run touched that may
                         # count it; a removal or task change marks every board.

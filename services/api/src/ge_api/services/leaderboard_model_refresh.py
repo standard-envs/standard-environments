@@ -20,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.analyze_parts import (
     DATA,
     HELD,
+    SCORE,
     SCORED,
     CountedBy,
     clear_mark,
@@ -106,19 +107,24 @@ async def mark_setups(
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
-    """Mark these setups for their owner's rebuild, and their boards stale (a
-    definition mark when the saved groups changed)."""
+    """Mark these setups for their owner's rebuild and their boards stale (a definition
+    mark when the groups changed); a going run's score marks only the boards, held."""
     ids = list(settings_ids)
-    await session.execute(
-        sa.update(LeaderboardModelSettings)
-        .where(LeaderboardModelSettings.id.in_(ids))
-        .values(dirty=True, updated_at=sa.func.clock_timestamp())
-    )
-    # The database's stamp expires a held row's `updated_at`: reload it, as async
-    # access cannot lazy-load.
-    for held in list(session.identity_map.values()):
-        if isinstance(held, LeaderboardModelSettings) and held.id in ids:
-            await session.refresh(held, ["dirty", "updated_at"])
+    # Review (score means held, said in three places) does not hold: that is `SCORE`'s
+    # own meaning, a job scored in a run still going, which only the drain's going
+    # branch writes; this and `mark_boards` act on that one reason.
+    # The run's end marks `data`, which makes the setup owe its pass then.
+    if why != SCORE:
+        await session.execute(
+            sa.update(LeaderboardModelSettings)
+            .where(LeaderboardModelSettings.id.in_(ids))
+            .values(dirty=True, updated_at=sa.func.clock_timestamp())
+        )
+        # The database's stamp expires a held row's `updated_at`: reload it, as async
+        # access cannot lazy-load.
+        for held in list(session.identity_map.values()):
+            if isinstance(held, LeaderboardModelSettings) and held.id in ids:
+                await session.refresh(held, ["dirty", "updated_at"])
     await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 
@@ -146,6 +152,7 @@ async def mark_model_group_settings(
     *,
     families: Collection[tuple[str, str]] | None = None,
     counted: CountedBy | None = None,
+    held_only: bool = False,
 ) -> bool:
     """Mark an owner's setups for its rebuild: with *families* those that saved one or
     read tasks live, with *counted* those whose builder counts its jobs; True if one."""
@@ -192,6 +199,17 @@ async def mark_model_group_settings(
         sees = counted if counted is None or held is None else counted.on(held)
         if sees is None or settings_id in stored or await sees(session, builder):
             ids.append(settings_id)
+    if held_only and ids:
+        # A score mark holds a setup's board, never its row (`mark_setups`).
+        boards = await session.execute(
+            sa.select(setup.table.settings_id, setup.table.board_id).where(
+                setup.table.settings_id.in_(ids)
+            )
+        )
+        pairs = boards.tuples().all()
+        marks = await marks_of(session, [board for _, board in pairs])
+        scored = {s for s, b in pairs if b in marks and marks[b][1] == SCORE}
+        ids = [settings_id for settings_id in ids if settings_id in scored]
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)

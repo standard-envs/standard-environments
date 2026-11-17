@@ -118,8 +118,8 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     from ge_api.services.analyze_stats import marked_owners
     from ge_api.services.public_benchmarks import behind_listings
 
-    # A build clears a held board's setup `dirty`, so a setup is dirty only while it
-    # owes a pass, and model setups need no `owed` filter of their own.
+    # A going run's score leaves a setup clean and every build, held or whole, clears
+    # its `dirty`, so a dirty setup owes a pass and needs no `owed` filter.
     try:
         async with sessions() as session:
             owners = await marked_owners(session, owed=True)

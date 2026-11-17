@@ -424,12 +424,18 @@ carry different labels, and while the owner has runs a stranger cannot see, or r
 read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
-going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
+going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. Since 2026-11-17 a
+going run's scores ask no pass, so the `leaderboard` part also waits for the run's end, unless a pass another event
+asks (another run's end, a removal, a save) refreshes the listing meanwhile. When the part's
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
-failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
+failed one awaiting its automatic retry, in a group that is not paused), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
-marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
+marks every board holding a family it ran, and the pass that mark asks for builds the part once. A pause does the same
+(2026-11-17). A paused group's queued jobs wait with no deadline, so it no longer counts as going. When a job was still
+open, its pause asks the refresh of each listed benchmark holding one of its families, after the listing's gap as a
+rename does, or at once when a score mark held a board, since that board's pass asks the listing too. Each job it had
+launched asks again as it ends, and a resume holds the parts again until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
@@ -447,7 +453,8 @@ start-up and lands on a listing's next pass for any reason, since every pass reb
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording), and the
-`measures` part its figures, while the Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+`measures` part its figures, and the Leaderboard above them keeps its own (until 2026-11-17 it moved with each scored
+job's pass), moving only with a pass another event asks, and a gate-failed listing stays absent until the run ends. The `status` part does not say
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
 a mark), which can be false through most of a run.
 
