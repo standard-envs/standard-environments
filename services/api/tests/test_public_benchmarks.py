@@ -7,6 +7,7 @@ import asyncio
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -44,7 +45,7 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
-from ge_api.public_benchmark_schemas import PublicLeaderboard
+from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import REBUILD_KEY
@@ -123,6 +124,15 @@ def test_the_public_shape_digest_is_pinned():
     assert public_benchmarks._SHAPE_DIGEST == (
         "1b833750f44914ae49ce8a374a227113f84e7db852b693a84db8986266695295"
     )
+
+
+def test_the_landing_analysis_fixture_is_a_part_the_writer_stores():
+    """The landing tests draw the page from this fixture, so it must validate as the
+    stored `analysis` part, or they test a shape production no longer writes."""
+    fixture = (
+        Path(__file__).parents[3] / "landing/tests/fixtures/public-analysis-part.json"
+    )
+    PublicAnalysis.model_validate_json(fixture.read_text())
 
 
 def test_the_shape_strips_metadata_but_keeps_value_data():

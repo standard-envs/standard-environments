@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/public-task-highlight-tests"
+  at: "2026-11-17T02:53:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the landing paragraph of the Cloudflare tunnel section (Worker se-landing, deploy-landing.yml on landing/**, the Astro build into landing/dist, /benchmarks/ over a signed-out socket to ZERO_ORIGIN) against this diff: it changes only tests, a test fixture and comments. corepack pnpm build in landing/ built 22 pages and exited 0, and astro check reported 0 errors. The rest of the runbook was not re-read."
+  details: "Follow-up to PR 2123 (round 5 and pre-push review): two landing tests, task_keys added to landing/tests/fixtures/public-analysis-part.json, an API test validating that fixture as PublicAnalysis, and three review notes in analysis.ts, render.ts and benchmarks.css. No route, var, binding or build step changes."
