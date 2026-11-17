@@ -177,6 +177,7 @@ from ge_api.services.docker_output_backfill import (
     remove_shipped_docker_run_outputs,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
@@ -1901,7 +1902,13 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             # Not a stack trace: the message *is* the finding, and it is the
             # one thing about this run anybody needs to read.
             print(f"\nSTOPPED -- digest verification failed\n\n{exc}", file=sys.stderr)
+            if not args.commit_every:
+                await session.rollback()  # one transaction: a stopped run saves nothing
             return 2
+        if not args.commit_every and report.repaired_task_ids:
+            # One transaction, committed by this block: revalidate once it is durable.
+            await session.commit()
+            await revalidate_returns(session, report.repaired_task_ids)
     _print_dataset_report(report)
     return 1 if report.failed else 0
 

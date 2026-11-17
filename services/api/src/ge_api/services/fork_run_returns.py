@@ -110,13 +110,14 @@ async def return_runs(
     if inserted is not None:
         _refresh_family(session, parent.org, parent.name)
     # Commit, then revalidate: whichever of this and an image re-import commits second
-    # removes the return the other's write made stale, and neither waits for the other.
+    # removes the other's stale return, so a row gone by the read below is refused.
     await session.commit()
-    removed = await revalidate_returns(session, [fork_task_id])
+    await revalidate_returns(session, [fork_task_id])
     await session.commit()
-    if fork_task_id in removed:
+    row = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
+    if row is None:
         raise ForkRunReturnRefused(_IMAGES_DIFFER)
-    return await session.get_one(TaskRunReturn, fork_task_id, populate_existing=True)
+    return row
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:

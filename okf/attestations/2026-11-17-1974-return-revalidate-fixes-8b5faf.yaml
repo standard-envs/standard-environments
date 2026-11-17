@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T07:34:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph's revalidate sentences (per-import revalidation, the abort path, the caller-owned hand-back, the CLI caller and its single transaction, the crash gap, the test list and the two ingest.py line citations) against ingest.ingest_dataset and _revalidate_repaired, cli._run_dataset, fork_run_returns.return_runs and revalidate_returns, and test_fork_run_return_race.py and test_corpus_ingest.py; the rest of the note was not re-read."
+  details: "An import that commits its own batches revalidates the returns of every task it repaired once after its last commit, or after rolling back the failed batch when an error stops it, so a fork and parent that gain the same link in different batches keep their return; a single-transaction CLI run commits, revalidates, and rolls back whole on a digest mismatch."
