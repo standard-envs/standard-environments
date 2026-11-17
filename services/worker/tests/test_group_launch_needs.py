@@ -69,7 +69,7 @@ class NeedsRunner(PlacementFakeRunner):
         capacity: FakeCapacity,
         needs: dict[UUID, dict[str, Any] | Exception | None],
         handle_disks: dict[UUID, int] | None = None,
-        handle_types: dict[UUID, tuple[str, bool]] | None = None,
+        handle_types: dict[UUID, tuple[str, bool] | Exception] | None = None,
     ):
         """Quota from *capacity*; each job's need, or the exception it raises, from
         *needs*; each launched job's handle disk and agent type from the last two."""
@@ -94,8 +94,11 @@ class NeedsRunner(PlacementFakeRunner):
 
     async def handle_launch_type(self, job_id: UUID) -> tuple[str, bool] | None:
         """The agent type *job_id*'s stored handle launches and whether its task sized
-        it; None before it has one."""
-        return self.handle_types.get(job_id)
+        it; None before it has one, and an exception in the table is raised."""
+        launched = self.handle_types.get(job_id)
+        if isinstance(launched, Exception):
+            raise launched
+        return launched
 
 
 class TrialsRunner(NeedsRunner):
@@ -630,6 +633,33 @@ async def test_a_resized_launch_whose_type_note_failed_follows_its_own_type(
     needs = await _sibling_needs(session, group_id, runner)
     [(need, siblings)] = needs.items()
     assert siblings == 1 and launched_on(need, "e2-standard-4") == "e2-standard-8"
+
+
+async def test_a_launch_whose_note_and_handle_read_fail_keeps_its_need(
+    session, users, monkeypatch
+) -> None:
+    """A launch that lost its `submitted_on` note and whose handle read raises still
+    counts once, at its kept need."""
+    group_id, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    need: dict[str, Any] = {
+        "cpus": 4,
+        "memory_mib": 8192,
+        "declared": True,
+        "boot_disk_gb": 50,
+    }
+    runner = NeedsRunner(
+        capacity=FakeCapacity({"us-east1": {"CPUS": 64.0}}),
+        needs={job.job_id: need},
+        handle_types={job.job_id: ConnectionError("handle store unreachable")},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    _lose_type_notes(monkeypatch)
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    kept = await session.get(JobLaunchNeed, job.job_id)
+    assert kept is not None and kept.submitted_on is None and job.external_ref
+    assert await _sibling_needs(session, group_id, runner) == {LaunchNeed(**need): 1}
 
 
 async def _add_target(session, group_id: UUID, jobs: list[JobSubmission]) -> None:

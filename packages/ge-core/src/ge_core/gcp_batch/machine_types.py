@@ -164,6 +164,9 @@ def launched_on(need: LaunchNeed, machine_type: str) -> str | None:
         # A launched job counts as its follow launches: a resized one fits its own type
         # (`_SizedSiblingObserver`), one that kept the group's type takes each type.
         if derived is not None and derived != need.submitted_on:
+            # Review finding shown invalid: a follow keeps a type `fit_to` cannot size.
+            # `_SizedSiblingObserver._fitted` answers the group's type, and `_requeue`
+            # passes it as `also` to `_positions`, so the sibling launches on it.
             return fit_to(machine_type, derived) or machine_type
         return machine_type
     if need.floor is None:
