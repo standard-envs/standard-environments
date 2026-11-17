@@ -23,6 +23,7 @@ from ge_core.live_trajectory import (
     append_step_batch,
     write_tail_cursor,
 )
+from ge_core.native_projection_registry import agent_log_name
 
 RAW_AGENT = "terminus-2"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1361,6 +1362,93 @@ def test_a_cline_tail_restarted_before_its_run_result_counts_the_run_once(
 
     assert resumed.projection.total_tokens == 33_714
     assert not [s for s in resumed.projection.steps if s.get("metrics")]
+
+
+_Case = tuple[str, str, str, str, int, list[int]]
+
+
+def _usage_beyond_the_cursor_cases() -> dict[str, _Case]:
+    """Logs whose bounded first poll ends right after a usage the cursor has not passed:
+    agent, lines before, its record, lines after, its tokens and metered step totals."""
+    kimi = (FIXTURES / "kimi-cli-stream.jsonl").read_text().splitlines(keepends=True)
+    cline = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines(keepends=True)
+    cline_usage = next(line for line in cline if '"type":"usage"' in line)
+    return {
+        "kimi-usage-only": ("kimi-cli", kimi[1], kimi[73], kimi[75], 11_944, [11_944]),
+        "kimi-turn-then-usage": (
+            "kimi-cli",
+            kimi[1],
+            kimi[2] + kimi[73],
+            kimi[75],
+            11_944,
+            [11_944],
+        ),
+        # The total counts both usages; the step keeps the later one.
+        "kimi-two-usages-in-a-turn": (
+            "kimi-cli",
+            kimi[1],
+            kimi[2] + kimi[73] + kimi[73],
+            kimi[75],
+            23_888,
+            [11_944],
+        ),
+        "cline-usage-only": (
+            "cline-cli",
+            cline[0],
+            cline_usage,
+            cline[-1],
+            3_300,
+            [3_300],
+        ),
+    }
+
+
+_USAGE_BEYOND_THE_CURSOR = _usage_beyond_the_cursor_cases()
+
+
+@pytest.mark.parametrize(
+    "case", _USAGE_BEYOND_THE_CURSOR.values(), ids=list(_USAGE_BEYOND_THE_CURSOR)
+)
+def test_a_restart_counts_a_usage_its_cursor_replays_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: _Case,
+) -> None:
+    """A poll can end right after a usage its cursor has not passed; the total saved
+    with that cursor leaves it out, so the restart that replays it counts it once."""
+    agent, head, record, rest, tokens, steps = case
+    trial, log = _raw_trial(tmp_path, agent=agent_log_name(agent).removesuffix(".txt"))
+    log.write_text(head + record + rest)
+    monkeypatch.setattr(
+        native_tail_module, "MAX_RAW_BYTES_PER_POLL", len((head + record).encode())
+    )
+    first = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=agent)
+    assert first.has_unread_input
+    assert first.cursor is not None and first.cursor.offset == len(head.encode())
+    last_step_id = (
+        first.projection.steps[-1]["step_id"] if first.projection.steps else 0
+    )
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=last_step_id,
+            total_tokens=first.projection.total_tokens,
+        ),
+    )
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 1 << 20)
+
+    resumed = RawTextNativeTailer().tail(
+        trial, last_step_id=last_step_id, agent_name=agent
+    )
+
+    assert resumed.projection.total_tokens == tokens
+    assert first.projection.total_tokens == 0  # the saved total omits the usage
+    metered = [
+        s["metrics"]["total_tokens"] for s in resumed.projection.steps if "metrics" in s
+    ]
+    assert metered == steps
 
 
 def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(

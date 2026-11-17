@@ -47,6 +47,7 @@ SHAPED = {
         model="openrouter/nex-agi/nex-n2.5-pro:free",
         total_tokens="message_end.usage",
         metrics_steps_min=4,
+        usage_tokens=80_766,  # message.usage.totalTokens, summed over message_end
     ),
     "copilot-cli": dict(
         fixture="copilot-cli-stream.jsonl",
@@ -56,6 +57,7 @@ SHAPED = {
         model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
         final_prefix="Done",
         thinking_steps_min=1,
+        usage_tokens=0,  # its one usage object counts premium requests only
     ),
     "cline-cli": dict(
         fixture="cline-cli-stream.jsonl",
@@ -64,6 +66,7 @@ SHAPED = {
         thinking_steps_min=1,
         any_contains="Submission recorded",
         model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",  # model.id
+        usage_tokens=33_714,  # input, output and cacheRead tokens of each usage
     ),
     "kimi-cli": dict(
         fixture="kimi-cli-stream.jsonl",
@@ -71,6 +74,7 @@ SHAPED = {
         results=2,
         first_tool="WriteFile",
         final_contains="Created",
+        usage_tokens=36_164,  # every token_usage field of each StatusUpdate
     ),
     "kimi-code": dict(
         fixture="kimi-code-0.43.1-stream.jsonl",
@@ -78,6 +82,7 @@ SHAPED = {
         results=2,
         first_tool="Write",
         final_prefix="Created",
+        usage_tokens=0,  # the log carries no usage
     ),
     "mimo": dict(
         fixture="mimo-stream.jsonl",
@@ -86,6 +91,7 @@ SHAPED = {
         tools=["write", "bash"],
         any_prefix="Created",
         total_tokens="step_finish",  # the sum of part.tokens.total, counted below
+        usage_tokens=82_664,  # part.tokens.total of its three step_finish events
     ),
     "opencode": dict(
         fixture="opencode-stream.jsonl",
@@ -94,6 +100,7 @@ SHAPED = {
         tools=["bash", "write", "read"],
         any_prefix="Created",
         total_tokens="step_finish",
+        usage_tokens=29_738,  # part.tokens.total, summed over step_finish
     ),
     "antigravity-cli": dict(
         fixture="antigravity-cli-stream.jsonl",
@@ -102,6 +109,7 @@ SHAPED = {
         error_results=11,
         model="gemini-3.7-flash-medium",
         any_contains="Legal Evaluation",
+        usage_tokens=252_580,  # step_update.usage.total_tokens, summed
     ),
 }
 
@@ -596,15 +604,16 @@ def test_antigravity_step_sums_equal_the_stream_sums_for_every_counter() -> None
 
 @pytest.mark.parametrize("harness", sorted(SHAPED))
 def test_the_steps_carry_every_usage_the_run_total_counts(harness: str) -> None:
-    """Every usage the projector adds to the run total lands on a step, for each
-    harness row, so the step sums equal the snapshot total."""
+    """Every usage in a fixture lands on a step and in the run total, for each harness
+    row, counted from its raw log; a row whose log has none carries no metrics."""
     projector = shaped(HARNESS_SHAPES[harness])()
     lines = _lines(str(SHAPED[harness]["fixture"]))
-    steps = projector.feed(lines, finalize=True).steps
+    projection = projector.feed(lines, finalize=True)
+    metered = _sum_metrics([s["metrics"] for s in projection.steps if s.get("metrics")])
     run = universal_projection._metrics(projector.total_usage)
-    assert _sum_metrics([s["metrics"] for s in steps if s.get("metrics")]) == (
-        _sum_metrics([run]) if run else {}
-    )
+    assert metered == (_sum_metrics([run]) if run else {})
+    assert metered.get("total_tokens", 0) == SHAPED[harness]["usage_tokens"]
+    assert (projection.total_tokens or 0) == SHAPED[harness]["usage_tokens"]
 
 
 def test_cline_reports_each_call_and_its_run_result_is_their_sum() -> None:

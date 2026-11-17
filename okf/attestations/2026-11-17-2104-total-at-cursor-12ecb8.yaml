@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-total-at-cursor"
+  at: "2026-11-17T03:02:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's changed sentences against UniversalProjector.committed_tokens, snapshot, _add_usage and _flush (universal_projection.py), RawTextNativeTailer._feed_structured (the cursor is committed past a line only when nothing is pending, or before a line whose flush left the next turn pending), _restore_raw_state (seeds total_tokens from the saved batch), LiveTrialPublisher.publish (saves projection.total_tokens in the batch and the meta), and trial_artifacts._fold_stream (a fresh projector fed with finalize=True, so its total is the whole run's). Not read: the rest of the note outside that bullet, and the Codex tailer's own restore path, which does not use UniversalProjector."
+  details: "The bullet no longer says a restart that restores only total_tokens cannot count a run twice; it now says snapshot publishes committed_tokens (the run total less the usage counted since the last flush), so the total saved beside a cursor held before a pending turn or usage leaves that usage out and a restart replaying it counts it once, and a finished fold flushes everything first so its total counts every usage."
