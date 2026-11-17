@@ -92,6 +92,7 @@ async def _stale_return(pair: SimpleNamespace) -> None:
                 parent_org=parent.org,
                 parent_name=parent.name,
                 parent_version=parent.version,
+                returned_by=ADMIN.user_id,
             )
         )
         await seed.commit()
@@ -352,10 +353,17 @@ def cli_database(pair, bundle_storage, monkeypatch) -> None:
     monkeypatch.setattr(cli, "build_object_storage", lambda settings: bundle_storage)
 
 
-async def _cli_import(path: Path) -> int:
-    """Run `dataset PATH --commit-every 0` as the admin and return its exit code."""
+async def _cli_import(path: Path, commit_every: str = "0") -> int:
+    """Run `dataset PATH --commit-every N` as the admin and return its exit code."""
     args = cli.build_parser().parse_args(
-        ["dataset", str(path), "--as-user", ADMIN.user_id, "--commit-every", "0"]
+        [
+            "dataset",
+            str(path),
+            "--as-user",
+            ADMIN.user_id,
+            "--commit-every",
+            commit_every,
+        ]
     )
     return await cli._run_dataset(args)
 
@@ -399,3 +407,42 @@ async def test_a_single_transaction_cli_import_that_stops_saves_nothing(
 
     assert await _cli_import(root) == 2
     assert await _settled(pair) == ([pair.fork_id], False)
+
+
+async def _task_names(pair: SimpleNamespace) -> set[str]:
+    """The names of the tasks committed now."""
+    async with pair.factory() as reader:
+        return set(await reader.scalars(sa.select(Task.name)))
+
+
+async def test_a_digest_mismatch_abort_drops_the_batch_the_import_was_building(
+    pair, bundle_storage, tmp_path
+) -> None:
+    """A valid new task shares its batch with the mismatches that stop the run, and
+    the commit a session scope makes on exit then saves none of that batch."""
+    root = write_dataset(
+        tmp_path / "abort", ["n1", "c1", "c2", "c3"], corrupt={"c1", "c2", "c3"}
+    )
+    before = await _task_names(pair)
+    async with pair.factory() as importing:
+        with pytest.raises(DigestMismatchError):
+            await ingest_dataset(
+                importing, bundle_storage, ADMIN, root, commit_every=10
+            )
+        await importing.commit()
+
+    assert await _task_names(pair) == before
+
+
+async def test_a_batch_mode_cli_import_that_stops_saves_nothing_from_its_batch(
+    pair, cli_database, tmp_path
+) -> None:
+    """A digest mismatch ends a `--commit-every 10` run with exit code 2, and the task
+    its pending batch held never reaches the index."""
+    root = write_dataset(
+        tmp_path / "abort", ["n1", "c1", "c2", "c3"], corrupt={"c1", "c2", "c3"}
+    )
+    before = await _task_names(pair)
+
+    assert await _cli_import(root, "10") == 2
+    assert await _task_names(pair) == before
