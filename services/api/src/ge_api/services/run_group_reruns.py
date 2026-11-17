@@ -269,10 +269,17 @@ def _unsettled(
     of: sa.ColumnElement[bool], *, paused: bool = True
 ) -> sa.Select[tuple[bool]]:
     """One row when a current execution of the run groups *of* names is still going,
-    or failed with its automatic retry undecided; *paused* False skips paused groups."""
+    or failed with its automatic retry undecided; *paused* False skips paused queues."""
     current = RunGroupAttemptCurrentExecution
     # The status alone: the runner's terminal status lands before results are ingested.
-    going = JobSubmission.status.not_in(_FINAL)
+    going: sa.ColumnElement[bool] = JobSubmission.status.not_in(_FINAL)
+    if not paused:
+        # A pause holds the queue with no deadline, so a paused group's queued jobs are
+        # not awaited; the jobs admission already claimed still run to their end.
+        going = sa.or_(
+            sa.and_(RunGroup.paused_at.is_(None), going),
+            JobSubmission.status == RunStatus.RUNNING,
+        )
     # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
     # trial and runs no agent, so a rerun neither repeats its work nor replaces it.
     return (
@@ -291,9 +298,6 @@ def _unsettled(
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
         .where(
             of,
-            # A pause has no deadline, so a board that waited for a paused run's end
-            # would wait without bound.
-            *(() if paused else (RunGroup.paused_at.is_(None),)),
             sa.or_(
                 going,
                 # A cancelled group retries nothing, so nothing of it is awaited.

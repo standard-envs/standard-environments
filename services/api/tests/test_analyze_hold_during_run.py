@@ -1,7 +1,7 @@
 """A job scored in a run still going asks for no pass, so a board's statistics and its
 stored leaderboard page stay as they were; the run's end asks once and builds them."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -51,6 +51,7 @@ from ge_api.services.run_groups import (
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+from ge_worker.store import defer_unstarted_launch, nack, requeue_interrupted_launch
 
 #: The model whose run group is still filling in.
 LATE = "model-d"
@@ -337,17 +338,68 @@ async def test_a_pause_locks_every_job_and_asks_once(session, users, monkeypatch
     assert started == [({owner}, {owner})]
 
 
-async def test_each_job_a_paused_run_launched_asks_as_it_ends(
+async def test_a_paused_run_ends_once_with_its_last_launched_job(
     session, users, monkeypatch
 ):
-    """A paused run no longer holds its boards: the pause asks though a job it launched
-    still runs, and that job's end asks again though a queued job still waits."""
-    benchmark, _, run, running = await _paused_run(session, running=True)
+    """A pause holds only queued jobs, so a run's launched jobs keep it going: the pause
+    and the first job's end ask nothing; the last one's end asks once, past the gap."""
+    benchmark, tasks, _ = await _scored(
+        session, {model: (*rewards, 0.5) for model, rewards in THREE.items()}
+    )
+    await drain_score_queue(session)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _job(session, run, tasks[3], RunStatus.PENDING)
+    first = await _job(session, run, tasks[1], RunStatus.RUNNING)
+    last = await _job(session, run, tasks[2], RunStatus.RUNNING)
+    scored, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    await _slot(session, run, tasks[0], scored)
+    assert await _drained(session) == (set(), set())
+    [board] = await _boards(session, benchmark)
     started = _starts(monkeypatch)
     await _pause(session, run)
+    first.status = RunStatus.FAILED
+    assert await _drained(session, rebuild=False) == (set(), set())
+    assert started == []
+    marks = await analyze_parts.marks_of(session, [board.board_id])
+    assert [why for _, why in marks.values()] == ["score"]
+    last.status = RunStatus.SUCCEEDED
     owner = ("benchmark", benchmark.benchmark_id)
-    assert started == [({owner}, {owner})]
-    running.status = RunStatus.FAILED
+    assert await _drained(session, rebuild=False) == ({owner}, {owner})
+    marks = await analyze_parts.marks_of(session, [board.board_id])
+    assert [why for _, why in marks.values()] == [analyze_parts.DATA]
+
+
+async def _interrupted(session, job):
+    """The worker's requeue of a launch that never recorded its handle."""
+    requeue_interrupted_launch(job)
+
+
+async def _stopped_by_the_pause(session, job):
+    """The worker's requeue of a claim the pause stopped before its launch."""
+    await defer_unstarted_launch(session, job, error=None, retry_in_seconds=0)
+
+
+async def _launch_failed(session, job):
+    """The worker's requeue of a launch that failed with attempts to spare."""
+    await nack(session, job, error="launch failed")
+
+
+@pytest.mark.parametrize(
+    "requeue", [_interrupted, _stopped_by_the_pause, _launch_failed]
+)
+async def test_a_paused_run_ends_when_its_last_launched_job_is_requeued(
+    session, users, monkeypatch, requeue
+):
+    """A launch the worker returns to the queue waits on the pause like a queued job, so
+    its run has nothing launched left and ends for its boards."""
+    benchmark, _, run, running = await _paused_run(session, running=True)
+    # As admission's claim leaves a job: one attempt charged and a start time.
+    running.attempts, running.started_at = 1, datetime.now(UTC)
+    started = _starts(monkeypatch)
+    await _pause(session, run)
+    assert started == []
+    await requeue(session, running)
+    owner = ("benchmark", benchmark.benchmark_id)
     assert await _drained(session) == ({owner}, {owner})
 
 
@@ -459,20 +511,20 @@ async def _ended(session, owner, run, tasks):
 
 async def _paused_before(session, owner, run, tasks):
     """Paused once over a held score, built, and resumed with nothing scored since."""
-    await _running(session, owner, run, tasks)
+    await _retrying(session, owner, run, tasks)
     await _pause(session, run)
     await rebuild_owner(worker_sessions(session), *owner)
     await resume_run_group(session, run.group_id, _submitter(run))
 
 
 @pytest.mark.parametrize(
-    ("state", "held", "asked"),
+    ("state", "mark", "asked"),
     [
-        (_queued, False, True),
-        (_retrying, True, True),
-        (_running, True, True),
-        (_ended, False, False),
-        (_paused_before, False, True),
+        (_queued, None, True),
+        (_retrying, analyze_parts.DATA, True),
+        (_running, analyze_parts.SCORE, False),
+        (_ended, None, False),
+        (_paused_before, None, True),
     ],
     ids=[
         "no finished job",
@@ -483,9 +535,9 @@ async def _paused_before(session, owner, run, tasks):
     ],
 )
 async def test_a_pause_builds_only_what_its_run_held(
-    session, users, monkeypatch, state, held, asked
+    session, users, monkeypatch, state, mark, asked
 ):
-    """A pause names its run itself and marks data only the boards and setups a score
+    """Once no launched job runs, a pause marks data only the boards and setups a score
     mark holds, asked at once; it asks its listing with them, or alone after its gap."""
     _, benchmark, tasks, _ = await _listed(session)
     owner = ("benchmark", benchmark.benchmark_id)
@@ -499,8 +551,9 @@ async def test_a_pause_builds_only_what_its_run_held(
     await _pause(session, run)
     boards = [board.board_id for board in await _boards(session, benchmark)]
     marks = await analyze_parts.marks_of(session, boards)
-    built = [analyze_parts.DATA] * len(boards) if held else []
+    built = [mark] * len(boards) if mark else []
     assert [why for _, why in marks.values()] == built
+    held = mark == analyze_parts.DATA
     assert (owner in await marked_model_group_owners(session)) is held
     ask = ({owner, listing}, {owner, listing}) if held else ({listing}, set())
     assert started == ([ask] if asked else [])
@@ -870,14 +923,14 @@ async def _held_parts(session, listing):
 async def test_a_pause_refreshes_the_listings_held_parts_and_a_resume_holds_them(
     session, users, monkeypatch
 ):
-    """A going run holds the listing's analysis and measures parts; its pause asks the
-    listing to refresh with the scores so far, and after a resume they hold again."""
+    """A run going on a queued job holds the listing's analysis and measures parts, its
+    pause refreshes them with the scores so far, and a resume holds them again."""
     listing, benchmark, tasks = await _labelled(session)
     before = await _held_parts(session, listing)
-    run = await _group(session, benchmark, [tasks[0]])
-    going, _ = await _trial(session, run, tasks[0], model="model-g", reward=None)
-    going.status = RunStatus.RUNNING
-    await _slot(session, run, tasks[0], going)
+    run = await _group(session, benchmark, tasks[:2])
+    done, _ = await _trial(session, run, tasks[0], model="model-g", reward=None)
+    await _slot(session, run, tasks[0], done)
+    going = await _job(session, run, tasks[1], RunStatus.PENDING)
     await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
     assert await _held_parts(session, listing) == before
     started = _starts(monkeypatch)

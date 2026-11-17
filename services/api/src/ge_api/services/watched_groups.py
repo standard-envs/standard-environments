@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
     PluginSettings,
+    RunGroup,
     RunGroupAttemptExecution,
     Task,
     Trial,
@@ -94,8 +95,8 @@ async def _watched_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
 async def _closed_runs(
     session: AsyncSession, jobs: Collection[UUID], *, take_turns: bool
 ) -> set[UUID | None]:
-    """The runs of these *jobs*' finished ones with nothing left going, and None for a
-    finished job in no run; *take_turns* makes two last jobs read each other."""
+    """The runs of these *jobs* that stopped running with nothing left going, and None
+    for a finished job in no run; *take_turns* makes two last jobs read each other."""
     finished = (
         await session.execute(
             sa.select(JobSubmission.job_id, RunGroupAttemptExecution.group_id)
@@ -103,7 +104,19 @@ async def _closed_runs(
                 RunGroupAttemptExecution,
                 RunGroupAttemptExecution.job_id == JobSubmission.job_id,
             )
-            .where(JobSubmission.job_id == sa.any_(uuid_array(jobs)), _job_finished())
+            .outerjoin(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
+            .where(
+                JobSubmission.job_id == sa.any_(uuid_array(jobs)),
+                sa.or_(
+                    _job_finished(),
+                    # A launch put back in a paused run's queue waits on the pause, so
+                    # it stops running there as a finished job does.
+                    sa.and_(
+                        RunGroup.paused_at.is_not(None),
+                        JobSubmission.status == RunStatus.PENDING,
+                    ),
+                ),
+            )
         )
     ).all()
     runs = sorted({run for _, run in finished if run is not None})
@@ -113,7 +126,7 @@ async def _closed_runs(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
             {"scope": f"watched-run:{run}"},
         )
-    # A paused run has ended for its boards: its queued jobs wait with no deadline.
+    # A paused run stays open only while a job it launched is unsettled (`_unsettled`).
     open_runs = {run for run in runs if await unsettled(session, [run], paused=False)}
     return {run for _, run in finished} - open_runs
 

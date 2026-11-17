@@ -428,14 +428,15 @@ going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part fo
 going run's scores ask no pass, so the `leaderboard` part also waits for the run's end, unless a pass another event
 asks (another run's end, a removal, a save) refreshes the listing meanwhile. When the part's
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
-failed one awaiting its automatic retry, in a group that is not paused), the pass keeps the stored part and its remembered source. It counts only runs
+failed one awaiting its automatic retry, not counting a paused group's queued jobs), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A pause does the same
-(2026-11-17). A paused group's queued jobs wait with no deadline, so it no longer counts as going. When a job was still
-open, its pause asks the refresh of each listed benchmark holding one of its families, after the listing's gap as a
-rename does, or at once when a score mark held a board, since that board's pass asks the listing too. Each job it had
-launched asks again as it ends, and a resume holds the parts again until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
+(2026-11-17). A paused group's queued jobs wait with no deadline, so only a job it launched keeps it going. When a job
+was still open and nothing it launched is still going, its pause asks the refresh of each listed benchmark holding one of
+its families, after the listing's gap as a rename does, or at once when a score mark held a board, since that board's
+pass asks the listing too. Otherwise the last launched job's end asks once, as a run's end does. A resume holds the parts
+again until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one

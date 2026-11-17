@@ -1764,12 +1764,18 @@ async def pause_run_group(
     # queued behind a `max_concurrency` of 1, which admission already rules out each
     # pass, so a pause adds no new growth and gets no per-user quota.
     if group.paused_at is None:
+        from ge_api.services.run_group_reruns import unsettled
+
         _, was_open = await _lock_for_run_end(session, group)
         group.paused_at = datetime.now(UTC)
-        # A pause has no deadline, so its boards stop waiting on the run (`_unsettled`):
-        # the commit builds what they held for an open run, and nothing else.
+        # A pause holds only the queue, so with no launched job unsettled the run has
+        # ended for its boards (`_unsettled`); its commit builds only what they held.
         if was_open:
-            release_at_commit(session, group.group_id)
+            # Production's session does not autoflush, and `unsettled` reads the
+            # pause's `paused_at` from the database.
+            await session.flush()
+            if not await unsettled(session, [group.group_id], paused=False):
+                release_at_commit(session, group.group_id)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
