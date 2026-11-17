@@ -1329,11 +1329,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
   after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
-  is no timed resume. Since a pause has no deadline, a paused group no longer counts as going
-  for Analyze boards and the public listing (2026-11-17): the pause locks the group's
-  current jobs after its row, as a cancel does, its commit builds what the boards held for
-  the run and asks each listed benchmark's listing pass when a job was still open, and a
-  resume holds them again until the run ends ("A pause ends a run for
+  is no timed resume. Since a pause has no deadline, a paused group's queued jobs no longer
+  count as going for Analyze boards and the public listing (2026-11-17), so only a job it
+  launched keeps it going. The pause locks the group's current jobs after its row, as a
+  cancel does. When a job was still open and nothing it launched is still going, the
+  pause's commit builds what the boards held for the run and asks each listed benchmark's
+  listing pass. Otherwise one later event asks once, as a run's end does: the last launched
+  job's end or return to the queue, or the automatic retry decision on a failed one. A resume holds them again until the run ends ("A pause ends a run for
   its boards" in `okf/architectures/analyze-board.md`). A held row keeps its runner-image proof while paused: the
   admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
   `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a

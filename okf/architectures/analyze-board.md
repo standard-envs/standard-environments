@@ -174,8 +174,8 @@ the commit (see "Marks and the rebuild"). The writers:
   `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
   the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
   in `ask_after_retry_decisions`, which a cancel that ends the run also calls at its commit
-  (`run_groups.request_group_cancel`); a pause marks only the boards a score mark holds
-  ("A pause ends a run for its boards" below). The mark and its reason reach every reader through Zero
+  (`run_groups.request_group_cancel`); a pause that leaves nothing launched still going
+  marks only the boards a score mark holds ("A pause ends a run for its boards" below). The mark and its reason reach every reader through Zero
   and the stored page's `scores_updating`, so before this another account's owner-only or
   private-task run showed on a public board, or on someone else's benchmark board, when it
   was scored and when its run ended, though the rebuild counted nothing of it. A removal or
@@ -632,7 +632,8 @@ The board build adds three sections to the document, and the status read adds on
   (`test_the_part_is_the_apps_sector_section_over_the_strangers_pool`). `_group_windows` gives
   both builds the task versions each saved group admits. The refresh holds the part by the
   same `run_going_on` rule that holds this board, so a run does no public sector work until
-  it ends or is paused ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+  it ends, or is paused with nothing it launched still going ("The public site's
+  listing" in `okf/datasets/custom-benchmarks.md`).
 
   The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
   measures in `public_benchmarks.MEASURED`, over the same stranger pool: the listing pass takes
@@ -849,7 +850,7 @@ several runs, one run with nothing left is enough, and a run still going holds o
 because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
 together, and each would read the other as running, so the check takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
-going" is `unsettled` (`run_group_reruns.py`), the check a rerun makes. It reads each slot's current
+going" is `unsettled` (`run_group_settlement.py`), the check a rerun makes. It reads each slot's current
 execution, so a retry's replacement counts and the job it replaced does not, and reads the public
 `status`, because `terminal_status` lands while results still ingest and the score queue fires when
 `status` flips after them. It also holds a failed job whose reason the automatic scheduler has yet
@@ -953,11 +954,14 @@ once. A pass that runs anyway hands each board its changes (`analyze_parts.SCORE
 **A board under a score mark keeps its statistics until the run ends (2026-11-13), and
 since 2026-11-17 its stored leaderboard page too.** No pass runs for the run's scores, so
 the stored page, the row's page columns and the public listing's parts wait for the run's
-end or pause, and a board not yet built shows as building until then (`_build_pending` counts a held
-mark). A pass another event starts during the run (another run's end, a removal, a save)
-still computes a held board's leaderboard page and selection and stores the page;
-`_document` returns no document for a built board and `_store_board` leaves its parts,
-trial ids and `computed_at` alone. The run's last job sets a data mark (above), and that
+end, or its pause once nothing it launched is still going, and a board not yet built shows as building until then (`_build_pending` counts a held
+mark). A pass that an event elsewhere starts during the run (another run's end or a
+removal on tasks the board does not hold, or a save of another group) still computes a
+held board's leaderboard page and selection and stores the page; `_document` returns no
+document for a built board and `_store_board` leaves its parts, trial ids and
+`computed_at` alone. The same events on the board itself build it whole: a run's end or a
+removal on one of its families marks it `data`, and a save of its own group marks it
+`definition`, either of which outranks the held `score` mark. The run's last job sets a data mark (above), and that
 pass builds the statistics once. The Analyze page says so while the mark is a score mark:
 "A run is in progress. These statistics are calculated once, when the run finishes." This
 holds on every execution lane, since it reads only stored trials and the run's job states.
@@ -968,8 +972,8 @@ pass, the mark never cleared, its list of changes grew (38, 39, 40 across three 
 the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks is unsettled: a job still
-going, or a failed one awaiting its automatic retry, in a group that is not paused
-(`run_group_reruns.run_going_on`, beside `unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
+going, or a failed one awaiting its automatic retry, not counting a paused group's queued
+jobs (`run_group_reruns.run_going_on`, which reads `run_group_settlement._unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
 any run that scored one of its families, including a run on another benchmark or model
@@ -1031,17 +1035,33 @@ any other mark fails it.
 jobs and retries stay unclaimed with no deadline (`store.held_from_admission`), so a board
 held for the run would stay held until someone resumed or cancelled it, and the run's own
 scores would stay off the board's stored page as long. `_unsettled` therefore skips a
-paused group in the two checks the boards use: `runs_ended` (through
+paused group's queued jobs in the two checks the boards use: `runs_ended` (through
 `watched_groups._closed_runs`) and `run_going_on`, which decides whether the statistics and
-the public listing's `analysis` and `measures` parts wait. `pause_run_group` locks the
-group's current jobs after its row, as a cancel does, and when one of them was still open
-it names the run to its commit (`db.session.release_at_commit`); a pause of a settled run
-asks nothing. The commit (`watched_groups.release_paused`) builds only what the run's boards
-held: `mark_family_boards(held_only=True)` marks `data` the boards and model setups the run
-may count that carry a score mark, and asks their owners' passes at once (`run_finished`).
-It names the run itself, where `_closed_runs` names a run only through a finished job,
-because a pause can come before any job has finished: when every current job is a queued
-retry, or when a trial landed in a job that still runs. A pause with nothing scored since
+the public listing's `analysis` and `measures` parts wait. A paused run stays going while a
+job admission already claimed still runs (`status` `running`), or a failed one awaits its
+automatic retry decision. The event that settles the last of them asks once, as a run's
+end does: a running job's end or return to the queue, or a failed one's retry decision.
+Until this follow-up to PR 2149, each launched job's end counted as the run's end: it
+marked `data` every board of the run and asked past the gap, so two jobs running at a
+pause asked two whole passes (Codex review, 2026-11-17). The worker returns a claimed job
+to the queue three ways: `store.requeue_interrupted_launch`, `store.defer_unstarted_launch`
+(which `_stopped_before_launch` calls for a claim the pause caught) and `store.nack` (a
+retryable launch failure). In a paused group that job waits on the pause like any queued
+one, so `_closed_runs` reads a job queued in a paused group as stopped, as it reads a
+finished one. A replacement queued into a paused run with nothing launched counts the
+same way. An automatic retry's replacement is queued in the commit that records its
+decision, which asks anyway, so the two asks start one pass; an operator's retry into such
+a run asks one more pass. `pause_run_group` locks the group's current jobs after its row,
+as a cancel does. When one of them was still open and nothing it launched is still going
+(`unsettled(paused=False)`, read after a flush because production's session does not
+autoflush), it names the run to its commit (`db.session.release_at_commit`). A pause of a
+settled run, or of one with a launched job still going, asks nothing. The commit (`watched_groups.release_paused`) builds only what the
+run's boards held: `mark_family_boards(held_only=True)` marks `data` the boards and model
+setups the run may count that carry a score mark, and asks their owners' passes at once
+(`run_finished`). It names the run itself, where `_closed_runs` names a run only through a
+job that stopped running, because at such a pause no job is left to stop: every current
+job is queued, such as a retry the scheduler queued after a scored attempt failed. A pause
+with nothing scored since
 the run's last build marks nothing, so pausing and resuming in a loop rebuilds no board
 (Codex security review, 2026-11-17). A public listing holds its parts in its own refresh
 and keeps no mark, so the commit also asks the refresh of each listed benchmark holding one
@@ -1053,18 +1073,17 @@ listener asks that benchmark's listing at once too. That listener is registered 
 rebuild"). Each pause asks the refresh once per listed benchmark, and the listing's
 workflow (`AnalyzeBoardRebuildWorkflow`) merges every ask that lands during a refresh or
 its gap into one more refresh, so pausing and resuming in a loop refreshes the listing at
-most once per pause, with no cap. A job the run launched before the pause
-still finishes, and its end asks as a run's end does, so the boards are built at most once
-more per job running at the pause. A resume asks nothing and makes the run going again:
-its next score is held, and its end or the next pause builds it. A cancel of a paused run
+most once per pause, with no cap. A resume asks nothing and makes the run going again: its
+next score is held, and its end, or the next pause once nothing it launched is still
+going, builds it. A cancel of a paused run
 takes its locks in the same order and asks as any cancel does. The
 rerun refusal, `_lock_for_run_end`'s check for an open job, a watched group's launch
 (`_launch_group`) and `measure_comparison` still count a paused run as unsettled
 (`unsettled`'s default), since each asks whether work is left that a resume would run. On
 every lane alike (the pause belongs to the run group, whichever lane runs its jobs), a
 paused run's scores so far now enter the board's statistics and the public listing's
-`analysis` and `measures` parts at the pause; until 2026-11-17 a paused run held them
-until it ended.
+`analysis` and `measures` parts at the pause, or at the end of the last job it launched;
+until 2026-11-17 a paused run held them until it ended.
 
 From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
 `store_light`, `store_inputs(whole=False)`), which recalculated the touched run group's
@@ -1224,8 +1243,8 @@ kinds of event ask for it:
   run's last job does, so the refresh follows the stored board at once; a stamp that
   leaves a mark asks with the gap, since another build follows;
 - a change only the listing shows, such as a rename, labels or a publication. These ask for
-  the listing alone and run no board's pass (`refresh_listings`, `set_listed`). A pause asks
-  the same way, so the refresh builds the parts its run held ("A pause ends a run for its
+  the listing alone and run no board's pass (`refresh_listings`, `set_listed`). A pause that
+  leaves nothing launched still going asks the same way, so the refresh builds the parts its run held ("A pause ends a run for its
   boards").
 
 The start pass also starts each listing whose setup's stamp (`LeaderboardModelSettings.computed_at`)

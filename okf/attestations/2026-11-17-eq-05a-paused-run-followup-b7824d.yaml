@@ -1,0 +1,46 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:52:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A scored run always finishes its task' bullet against _attempts in campaign_cells.py, where awaiting_automatic_retry() keeps a failed attempt active. The diff only moves that rule's import from run_group_retries.py to run_group_settlement.py, with its body unchanged, and test_campaign_cells.py passed after the move. For the analyze-board.md change, searched the note for pause, unsettled, run_going_on, awaiting and 'still going'. Its one pause sentence, that a contributor who pauses keeps their pledged tasks, still holds. Did not re-read the rest of the note."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:52:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Measured verdicts paragraph's settle rule (verdict rows only once every job of the comparison has settled) against comparison_verdicts.py, which returns early while unsettled(session, groups) holds. The unsettled check moved to run_group_settlement.py with its body and its paused=True default unchanged, so a paused group's queued jobs still hold the verdicts back. test_comparison_verdicts.py passed after the move. Did not re-read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:52:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs this PR rewrote (a pause ending a run for its boards, the held-pass sentence, and the unsettled and run_going_on references) against _unsettled and unsettled in run_group_settlement.py, _closed_runs in watched_groups.py, pause_run_group and _lock_for_run_end in run_groups.py, release_paused, the session's _ask_for_settled_runs and _forget_settled_runs, and the worker store's requeue_interrupted_launch, defer_unstarted_launch and nack. Did not re-read the rest of the note."
+  details: "A paused run now ends for its boards when the last job it launched stops, by finishing or by a requeue that puts it back in the paused queue. Two jobs running at a pause now ask one pass at the end instead of two (Codex review of #2149). The held-pass sentence names the events that leave a held board's statistics alone (another run's end, a removal on tasks the board does not hold, another group's save) and says the same events on the board itself build it whole. The note now names run_group_settlement.py as unsettled's module."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:52:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing paragraph on the held analysis and measures parts against run_going_on (which reads _unsettled with paused=False), pause_run_group and release_paused. Did not re-read the rest of the note."
+  details: "A paused run's queued jobs no longer keep it going, and only a job it launched does. Its pause asks for the listing at once when nothing it launched is still going. Otherwise the last launched job's end asks once, as a run's end does."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:52:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pause bullet against pause_run_group in run_groups.py, _closed_runs in watched_groups.py and the worker store's requeue_interrupted_launch, defer_unstarted_launch and nack. Did not re-read the rest of the note."
+  details: "The pause bullet says only a job a paused run launched keeps it going. When such a job is still going at the pause, the last launched job's end, or its return to the queue, asks once as a run's end does."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:52:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read bullet 182's list of registry readers against the API's readers: _RETAINED_SYSTEM_FAILURES in run_group_settlement.py and _AFTER_TRIAL_FAILURES in run_group_retries.py. Did not re-read _record_terminal_failure or the rest of the note."
+  details: "Bullet 182 now names run_group_settlement.py beside run_group_retries.py as a reader of RETRY_POLICY_REGISTRY, since _RETAINED_SYSTEM_FAILURES moved there."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq/05a-paused-run-followup"
+  at: "2026-11-17T12:54:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Initial guides section against the three blocks the diff edits: analyze-metrics-note and analyze-metrics-run in docs_seed/analyze.json, and custom-benchmarks-public-page-reading in docs_seed/custom-benchmarks.json. The diff changes sentences inside those blocks only, with no block ids, targets, parents or source_refs changed, and the note states nothing about their text. test_docs_seed.py, test_docs_seed_content.py and test_owner_keys_copy.py pass. Did not re-read the rest of the note."

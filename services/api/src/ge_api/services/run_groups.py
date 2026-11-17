@@ -108,6 +108,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.runs import (
     retained_trial_cost_totals,
     skill_overlay_read,
@@ -1766,10 +1767,14 @@ async def pause_run_group(
     if group.paused_at is None:
         _, was_open = await _lock_for_run_end(session, group)
         group.paused_at = datetime.now(UTC)
-        # A pause has no deadline, so its boards stop waiting on the run (`_unsettled`):
-        # the commit builds what they held for an open run, and nothing else.
+        # A pause holds only the queue, so with no launched job unsettled the run has
+        # ended for its boards (`_unsettled`); its commit builds only what they held.
         if was_open:
-            release_at_commit(session, group.group_id)
+            # Production's session does not autoflush, and `unsettled` reads the
+            # pause's `paused_at` from the database.
+            await session.flush()
+            if not await unsettled(session, [group.group_id], paused=False):
+                release_at_commit(session, group.group_id)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
@@ -1838,11 +1843,6 @@ async def _lock_for_run_end(
 ) -> tuple[tuple[JobSubmission, ...], bool]:
     """Lock the group's current jobs, after its row and before any board mark, as a
     job's drain takes its row then the mark; returns them and whether one was open."""
-    # Review (#2149, run_groups and run_group_reruns import each other) holds for the
-    # ask alone, which moved to `db.session`: `unsettled` needs run_group_retries'
-    # retry rules, which import this module, so it stays a call-site import.
-    from ge_api.services.run_group_reruns import unsettled
-
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
         .join(
