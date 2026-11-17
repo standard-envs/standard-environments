@@ -441,9 +441,13 @@ line tags, the page and view shapes, and every fallback reason.
   groups, the custom benchmark's Tasks, the runs table and the Standard leaderboard hold the rule by an explicit
   condition, since one query cannot decide their view. The Harbor checks view of Settings Plugins times its saved
   pick, not the plugin list. A model group leaderboard whose setup holds no groups marks once the summary confirms it, not on the
-  opening answer. The Analyze view marks when its rows page is read (its run list on the Analysis workspace),
-  once the Model groups choice has settled, and Compute usage when the selected month's books arrive; the other
-  Settings sections and Prompts hold the rule by their own conditions.
+  opening answer. The Community index, the Prompts workspace and the Settings API keys, Activity, People,
+  Organizations, Profile, Repositories and Compute usage sections (its month list when no month shows, else the
+  selected month's books) mark by `queryView` with `keepsData: true`, so a failed refetch keeps their cached data
+  and they still mark. The Analyze view (its rows page, or its run list on the Analysis workspace, once the Model
+  groups choice has settled), Settings Credentials, Settings Failed runs and the Task QA workspace's own panels
+  hold the rule by an explicit condition, since no one query decides their view; the Failed runs form and a Task QA
+  start panel mark at once.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
   `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,

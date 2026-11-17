@@ -1,10 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { orgKeys } from "@/data/orgs-hooks";
 import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { Organizations } from "./organizations";
 
@@ -27,16 +31,17 @@ function org(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** Renders the section in a fresh query client with retries off. */
-function mount() {
-  const queryClient = new QueryClient({
+/** The section in a fresh query client with retries off, ready to render. */
+function open() {
+  const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <Organizations />
-    </QueryClientProvider>,
-  );
+  return { ui: <QueryClientProvider client={client}><Organizations /></QueryClientProvider>, client };
+}
+
+/** Renders the section in a fresh query client with retries off. */
+function mount() {
+  render(open().ui);
 }
 
 beforeEach(() => {
@@ -201,4 +206,35 @@ describe("Organizations", () => {
     await screen.findByRole("article", { name: "Org acme-inc" });
     expect(screen.queryByRole("button", { name: "Create org from Acme-Inc" })).toBeNull();
   });
+});
+
+/** Answer the orgs read as *mode* says. */
+function serve(mode: ReadMode) {
+  const answered = response({ orgs: [org()], github_organizations: [] });
+  const failed = response({ detail: "Server error" }, 500);
+  if (mode === "pending") vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+  else if (mode === "answered") vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answered));
+  else if (mode === "failed") vi.stubGlobal("fetch", vi.fn().mockResolvedValue(failed));
+  else vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answered).mockResolvedValue(failed));
+}
+
+/** How each row of the shared mark table puts the orgs read in its state. */
+const MARK_STATES = queryMarkStates({
+  serve,
+  open,
+  key: orgKeys.own(ME),
+  url: "/settings?section=organizations",
+  loaded: () => screen.findByRole("article", { name: "Org general-environments" }),
+  failed: () => screen.findByRole("alert"),
+});
+
+it("has an arrangement for every settings-organizations row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-organizations").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-organizations"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=organizations");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

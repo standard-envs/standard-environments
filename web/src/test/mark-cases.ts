@@ -1,6 +1,14 @@
 /** One state a page can be in when it asks for its content mark, and how many `page_load` it sends there. */
 export type MarkCase = { page: string; state: string; marks: 0 | 1 };
 
+/** The four states of a page whose one query decides its view, in the order `queryRows` gives their marks. */
+export const QUERY_STATES = ["read pending", "read answered", "read failed, nothing cached", "read cached with a retained failure"] as const;
+
+/** The rows of a page that reads one query: *marks* for each of `QUERY_STATES`. */
+function queryRows(page: string, marks: readonly [0 | 1, 0 | 1, 0 | 1, 0 | 1]): MarkCase[] {
+  return QUERY_STATES.map((state, index) => ({ page, state, marks: marks[index]! }));
+}
+
 /** The rule: a page marks when the view rendered for this viewer is on screen, meaning its main branch's data
  *  is present and no loading or failure branch is showing. Each page's own test runs its rows. */
 export const MARK_CASES: MarkCase[] = [
@@ -50,8 +58,10 @@ export const MARK_CASES: MarkCase[] = [
   { page: "custom-benchmark-rounds", state: "rounds cached with a retained failure", marks: 0 },
   { page: "custom-benchmark-rounds", state: "rounds read", marks: 1 },
   { page: "custom-benchmark-rounds", state: "no scored rounds", marks: 1 },
+  { page: "task-qa-conversation", state: "restored conversation history pending", marks: 0 },
   { page: "task-qa-conversation", state: "restored conversation read failed", marks: 0 },
   { page: "task-qa-conversation", state: "restored conversation read", marks: 1 },
+  { page: "task-qa-conversation", state: "no conversation saved, start panel", marks: 1 },
   { page: "settings-plugins", state: "plugin list pending", marks: 0 },
   { page: "settings-plugins", state: "plugin list failed", marks: 0 },
   { page: "settings-plugins", state: "plugin list read", marks: 1 },
@@ -66,6 +76,33 @@ export const MARK_CASES: MarkCase[] = [
   { page: "leaderboard-model-groups", state: "page data read", marks: 1 },
   { page: "leaderboard-model-groups", state: "page data read, still building", marks: 0 },
   { page: "leaderboard-model-groups", state: "page cached with a retained access failure", marks: 0 },
+  ...queryRows("settings-api-keys", [0, 1, 0, 1]),
+  ...queryRows("settings-activity", [0, 1, 0, 1]),
+  ...queryRows("settings-people", [0, 1, 0, 1]),
+  ...queryRows("settings-organizations", [0, 1, 0, 1]),
+  ...queryRows("settings-profile", [0, 1, 0, 1]),
+  ...queryRows("settings-repositories", [0, 1, 0, 1]),
+  ...queryRows("community-index", [0, 1, 0, 1]),
+  // No retained-failure row: `refetchOnMount: "always"` clears a cached error before the first render marks.
+  ...queryRows("prompts-workspace", [0, 1, 0, 1]).slice(0, 3),
+  { page: "settings-failed-runs", state: "form shown, no read made", marks: 1 },
+  { page: "settings-credentials", state: "credentials read failed", marks: 0 },
+  { page: "settings-credentials", state: "credentials loading", marks: 0 },
+  { page: "settings-credentials", state: "self-hosted servers loading", marks: 0 },
+  { page: "settings-credentials", state: "credentials and servers read", marks: 1 },
+  { page: "benchmark-analyze", state: "public rows pending", marks: 0 },
+  { page: "benchmark-analyze", state: "public rows read", marks: 1 },
+  { page: "benchmark-analyze", state: "run list read, rows pending", marks: 1 },
+  { page: "benchmark-analyze-model-groups", state: "Model groups choice not settled, Standard rows read", marks: 0 },
+  { page: "benchmark-analyze-model-groups", state: "Model groups choice settled", marks: 1 },
+  { page: "settings-compute-usage", state: "months pending", marks: 0 },
+  { page: "settings-compute-usage", state: "months read failed", marks: 0 },
+  { page: "settings-compute-usage", state: "no months recorded", marks: 1 },
+  { page: "settings-compute-usage", state: "no months cached with a retained failure", marks: 1 },
+  { page: "settings-compute-usage", state: "months read, books pending", marks: 0 },
+  { page: "settings-compute-usage", state: "months read, books failed", marks: 0 },
+  { page: "settings-compute-usage", state: "months and books read", marks: 1 },
+  { page: "settings-compute-usage", state: "books cached with a retained failure", marks: 1 },
 ];
 
 /** The rows for *page*, which its test file runs with an arrangement of its own for each `state`. */

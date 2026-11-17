@@ -15,6 +15,9 @@ import {
 
 import { fetchPromptListing, type PromptListing } from "@/data/prompt-workspaces-client";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases, QUERY_STATES } from "@/test/mark-cases";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { PromptsWorkspace } from "./prompts-workspace";
 import {
@@ -1389,4 +1392,48 @@ it("reads prompts but offers no edit, run, pick or push when the benchmark is re
   }
   expect(screen.queryByRole("region", { name: "Bulk instruction edit" })).not.toBeInTheDocument();
   expect(screen.getByText(/read-only/)).toBeInTheDocument();
+});
+
+/** The workspace and its query client, ready to render. */
+function openWorkspace() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  return { ui, client };
+}
+
+/** Answer the prompt listing as *mode* says; every other request keeps the fixture's answer. */
+function serveListing(mode: ReadMode) {
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  let answered = false;
+  fixture.stubListing(async () => {
+    if (mode === "pending") return new Promise<Response>(() => undefined);
+    const fail = mode === "failed" || (mode === "answered-then-failed" && answered);
+    answered = true;
+    return fail ? Response.json({ detail: "Server error" }, { status: 500 }) : base("/benchmarks/prompts");
+  });
+}
+
+/** How each row of the shared mark table puts the prompt listing in its state; the retained-failure state has no row. */
+const MARK_STATES = Object.fromEntries(Object.entries(queryMarkStates({
+  serve: serveListing,
+  open: openWorkspace,
+  key: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+  url: `/benchmarks/custom/${BENCHMARK}`,
+  loaded: () => screen.findByRole("checkbox", { name: SKILL }),
+  failed: () => screen.findByRole("alert"),
+})).filter(([state]) => state !== QUERY_STATES[3]));
+
+it("has an arrangement for every prompts-workspace row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("prompts-workspace").map((row) => row.state).sort());
+});
+
+it.each(markCases("prompts-workspace"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/custom/${BENCHMARK}`);
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

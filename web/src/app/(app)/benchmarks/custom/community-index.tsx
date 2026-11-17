@@ -10,7 +10,7 @@ import type { CommunityFilters } from "@/data/custom-benchmarks-client";
 import { useCommunityBenchmarks, useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 
 import { CampaignStart, startableBenchmarks } from "../campaign-start";
 
@@ -31,7 +31,7 @@ export function CommunityIndex() {
   const terms = (axis: string) => registry.data?.axes.find((entry) => entry.axis === axis)?.terms ?? [];
   const filtered = Boolean(filters.q?.trim() || filters.domain || filters.capability);
   const rows = benchmarks.data;
-  useMarkContent(rows !== undefined);
+  useMarkContent(queryView(benchmarks, { keepsData: true }) === "content");
   const [startFor, setStartFor] = useState<string | null>(null);
   const [startLaunching, setStartLaunching] = useState(false);
 

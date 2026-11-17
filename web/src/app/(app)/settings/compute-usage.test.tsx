@@ -3,8 +3,11 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { computeUsageKeys } from "@/data/compute-usage-hooks";
 import { apiUrl } from "@/data/test-support";
 import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 const url = { search: new URLSearchParams("section=compute-usage") };
 const replace = vi.fn((href: string) => {
@@ -161,14 +164,15 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
   ...overrides,
 });
 
+/** The page under a fresh query client, ready to render. */
+function open() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return { ui: <QueryClientProvider client={client}><ComputeUsage /></QueryClientProvider>, client };
+}
+
 /** Render the page under a fresh query client. */
 function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <ComputeUsage />
-    </QueryClientProvider>,
-  );
+  return render(open().ui);
 }
 
 beforeEach(() => {
@@ -475,4 +479,85 @@ describe("ComputeUsage", () => {
     expect(await within(close).findByText("David")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close month" })).toBeNull();
   });
+});
+
+/** Fail *path*'s read the second time it is asked and answer it as *answer* the first. */
+function failAfterFirst(path: string, answer: () => Response): Record<string, Route> {
+  let answered = false;
+  return {
+    ...base(),
+    [path]: () => {
+      if (answered) return response({ detail: "Server error" }, 500);
+      answered = true;
+      return answer();
+    },
+  };
+}
+
+/** How each row of the shared mark table puts the months list and the selected month's books in their states. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "months pending": async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    mount();
+  },
+  "months read failed": async () => {
+    serve({ ...base(), "GET /months": () => response({ detail: "Server error" }, 500) });
+    mount();
+    await screen.findByRole("alert");
+  },
+  "no months recorded": async () => {
+    serve({ ...base(), "GET /months": () => response({ months: [], markup: MARKUP }) });
+    mount();
+    await screen.findByText("No compute is recorded yet.");
+  },
+  "no months cached with a retained failure": async () => {
+    serve(failAfterFirst("GET /months", () => response({ months: [], markup: MARKUP })));
+    const { ui, client } = open();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: computeUsageKeys.months,
+      url: "/settings?section=compute-usage",
+      loaded: () => screen.findByText("No compute is recorded yet."),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "months read, books pending": async () => {
+    serve({ ...base(), "GET /months/2026-09": () => new Promise<Response>(() => undefined) as unknown as Response });
+    mount();
+    await screen.findByRole("option", { name: "2026-09 · Open" });
+  },
+  "months read, books failed": async () => {
+    serve({ ...base(), "GET /months/2026-09": () => response({ detail: "Server error" }, 500) });
+    mount();
+    await screen.findByRole("alert");
+  },
+  "months and books read": async () => {
+    serve(base());
+    mount();
+    await screen.findByRole("button", { name: /^Amy/ });
+  },
+  "books cached with a retained failure": async () => {
+    serve(failAfterFirst("GET /months/2026-09", () => response(month("2026-09"))));
+    const { ui, client } = open();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: computeUsageKeys.month("2026-09"),
+      url: "/settings?section=compute-usage",
+      loaded: () => screen.findByRole("button", { name: /^Amy/ }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+};
+
+it("has an arrangement for every settings-compute-usage row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-compute-usage").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-compute-usage"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=compute-usage");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

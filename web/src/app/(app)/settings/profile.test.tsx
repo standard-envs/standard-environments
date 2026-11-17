@@ -3,8 +3,12 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { profileKeys } from "@/data/profile-hooks";
 import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { Profile } from "./profile";
 
@@ -56,16 +60,19 @@ function stubApi(routes: Record<string, Answer>) {
   return calls;
 }
 
-function mount() {
-  const queryClient = new QueryClient({
+/** The page in a fresh query client with retries off, ready to render. */
+function open() {
+  const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <Profile />
-    </QueryClientProvider>,
-  );
-  return queryClient;
+  return { ui: <QueryClientProvider client={client}><Profile /></QueryClientProvider>, client };
+}
+
+/** Renders the page in a fresh query client and returns that client. */
+function mount() {
+  const { ui, client } = open();
+  render(ui);
+  return client;
 }
 
 beforeEach(() => {
@@ -241,4 +248,41 @@ it("requires first and last name before submitting the profile, and only them", 
     // Count only attempted writes, excluding the initial profile read.
     return call.key.startsWith("PUT");
   })).toHaveLength(0);
+});
+
+/** Answer the profile read as *mode* says. */
+function serveRead(mode: ReadMode) {
+  if (mode === "pending") {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    return;
+  }
+  let answered = false;
+  stubApi({
+    "GET /settings/profile": () => {
+      const fail = mode === "failed" || (mode === "answered-then-failed" && answered);
+      answered = true;
+      return fail ? response({ detail: "Server error" }, 500) : response(SAVED);
+    },
+  });
+}
+
+/** How each row of the shared mark table puts the profile read in its state. */
+const MARK_STATES = queryMarkStates({
+  serve: serveRead,
+  open,
+  key: profileKeys.own(identityStore.PRESETS.contributor.userId),
+  url: "/settings?section=profile",
+  loaded: () => screen.findByDisplayValue("Ada"),
+  failed: () => screen.findByRole("alert"),
+});
+
+it("has an arrangement for every settings-profile row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-profile").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-profile"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=profile");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

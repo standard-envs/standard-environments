@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { emptyQaSession, mount, setupTaskQaTest } from "./test-setup";
 import * as qa from "@/data/task-qa-client";
@@ -9,31 +9,22 @@ let row: qa.QaSession;
 
 setupTaskQaTest(() => row, (value) => { row = value; });
 
-it("times a restored conversation when its history arrives, not when the panel mounts", async () => {
-  visitFresh("/tasks/build");
-  let finish!: () => void;
-  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
-    if (path === "/sessions/session") await new Promise<void>((resolve) => { finish = resolve; });
-    return previous(path, ...args);
-  });
-  mount(undefined, undefined, { inline: true });
-  expect(await screen.findByText("Loading conversation…")).toBeInTheDocument();
-  expect(loads()).toEqual([]);
-  await act(async () => { finish(); });
-  await waitFor(() => expect(loads()).toHaveLength(1));
-});
-
-it("times the start panel at once when no conversation was saved", async () => {
-  visitFresh("/tasks/build");
-  localStorage.removeItem("ge.task-qa:admin:my-tasks");
-  row = emptyQaSession();
-  mount(undefined, undefined, { inline: true });
-  await waitFor(() => expect(loads()).toHaveLength(1));
-});
-
 /** How each row of the mark table is arranged: the saved session's history answers as the row names. */
 const MARK_STATES: Record<string, () => Promise<void>> = {
+  "restored conversation history pending": async () => {
+    const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+    vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+      if (path === "/sessions/session") await new Promise<void>(() => undefined);
+      return previous(path, ...args);
+    });
+    mount(undefined, undefined, { inline: true });
+    await screen.findByText("Loading conversation…");
+  },
+  "no conversation saved, start panel": async () => {
+    localStorage.removeItem("ge.task-qa:admin:my-tasks");
+    row = emptyQaSession();
+    mount(undefined, undefined, { inline: true });
+  },
   "restored conversation read failed": async () => {
     const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
     vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {

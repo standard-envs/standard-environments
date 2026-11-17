@@ -16,6 +16,7 @@ import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.js
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { labelFor } from "@/components/analyze-board/board-model";
 import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 /** Loaded parent submitters authorize model rows without extra ownership reads. */
 it("uses the parent run list for model-row ownership without fetching each full run", async () => {
@@ -685,11 +686,40 @@ it("shows a public benchmark's stored board on Metrics and exports its lineup by
   expect(vi.mocked(buildExport).mock.lastCall![0].flatMap((report) => report.executions.map((e) => e.lineage))).toEqual(xhigh.trial_ids.map(() => undefined));
 });
 
-it("times a public benchmark's Metrics view once the rows its board is built from are read", async () => {
+/** Answer a public benchmark's group page as *held* says, never or normally; every other path keeps its recorded answer. */
+function holdRows(held: boolean) {
+  const rows = /^\/datasets\/[^/]+\/leaderboard\/groups\/[^/]+\/leaderboard/;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => held && rows.test(path) ? new Promise(() => undefined) : groupsResponse(path));
+}
+
+/** How each row of the shared mark table puts a public benchmark's Analyze page in its state. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "public rows pending": async () => {
+    holdRows(true);
+    mount("dataset");
+    await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard/groups/"))).toBe(true));
+  },
+  "public rows read": async () => {
+    mount("dataset");
+    await screen.findByRole("heading", { name: "Outcome and quality" });
+  },
+  "run list read, rows pending": async () => {
+    holdRows(true);
+    mount("dataset");
+    await openAnalyze();
+    await screen.findByText(/Choose runs and baseline/);
+  },
+};
+
+it("has an arrangement for every benchmark-analyze row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("benchmark-analyze").map((row) => row.state).sort());
+});
+
+it.each(markCases("benchmark-analyze"))("sends $marks page_load with $state", async ({ state, marks }) => {
   visitFresh(`/?view=analyze&compare=${FIRST}`);
-  mount("dataset");
-  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
-  expect(loads()).toHaveLength(1);
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });
 
 it("shows a public benchmark with no saved group a create prompt and reads no page or board", async () => {

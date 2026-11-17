@@ -1,6 +1,6 @@
 "use client";
 
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useState } from "react";
 
 import { UNNAMED } from "@/components/person-name";
@@ -24,7 +24,7 @@ export function Organizations() {
   const { canWrite } = capabilitiesFor(identity);
   const orgs = useOrgs(identity.userId);
   const changes = useOrgChanges(identity.userId);
-  useMarkContent(orgs.data !== undefined);
+  useMarkContent(queryView(orgs, { keepsData: true }) === "content");
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const linked = new Set((orgs.data?.orgs ?? []).map((org) => org.githubLogin?.toLowerCase()));
