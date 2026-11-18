@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the added live-preview paragraph and the removed row mention against ge_worker.service._schedule_live_preview, _retire_when_not_live, _job_is_live, the retire task's wait cancel, schedules.housekeeping (live-preview-sweep removed) and the live_change_job_submissions triggers on the migrated test database; did not read the docker and gke runner adapters beyond their lane names."
   details: "35c1 live preview: the 30 s sweep row is gone; a worker holding a host-lane preview waits on the job's job:<id> notice (ge_live_changes) and retires the watcher when the row is not running or is gone; gcpbatch keeps no entry, task or wait."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T12:08:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added human-review-repair sentence against schedules.housekeeping (Kind.OUTSIDE_SYSTEM) and human_review_preparation's artifacts_pending handling (lines the spec names); did not run the preparation against a real storage outage."
+  details: "35c1: human-review-repair is reclassified from OWN_EVENT to OUTSIDE_SYSTEM; its wait ends on files landing in storage, which sends no message."

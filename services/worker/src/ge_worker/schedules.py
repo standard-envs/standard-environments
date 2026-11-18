@@ -106,8 +106,8 @@ def housekeeping(
             "human-review-repair",
             timedelta(minutes=1),
             "prepare_human_reviews",
-            Kind.OWN_EVENT,
-            "A job's finish prepares its reviews; this repairs one it missed.",
+            Kind.OUTSIDE_SYSTEM,
+            "Files landing in storage send no message; this prepares the reviews waiting.",
         ),
         Sweep(
             "round-registry",

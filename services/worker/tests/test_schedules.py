@@ -578,7 +578,6 @@ OWN_EVENT_ROWS = frozenset(
         "campaign-reconcile",
         "gateway-route-sweep",
         "gateway-sync-asks",
-        "human-review-repair",
         "image-build-progress",
         "log-context-purge",
         "round-registry",
@@ -639,6 +638,13 @@ def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> N
         "sends a message for every event, so a clock over it needs a decision: see "
         "okf/architectures/temporal-orchestration.md, the paragraph on row kinds."
     )
+
+
+def test_the_human_review_repair_row_waits_on_storage_not_on_our_own_event() -> None:
+    """Files landing in storage send no message, and the row's wait ends on them."""
+    rows = {row.schedule_id: row for row in _every_row()}
+
+    assert rows["human-review-repair"].kind == Kind.OUTSIDE_SYSTEM
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:

@@ -614,7 +614,10 @@ remains callable for existing housekeeping histories. The dispatcher's periodic 
 is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
 The `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
 pending display preparation in bounded batches; it does not change a job outcome.
-It takes only tasks with a job finished after their `review_prepared_at`, a retry
+Since ticket 35c1 (2026-11-18) its kind is `OUTSIDE_SYSTEM`, not `OWN_EVENT`: an
+`artifacts_pending` round ends when the trial files land in storage or storage recovers, and
+neither sends a message, so the row keeps its clock (a failure-only backoff per collection is a
+later change). It takes only tasks with a job finished after their `review_prepared_at`, a retry
 decision settled after it, a launch joining a scope that already has a
 round, or a newest round whose outputs are still publishing. A running job is taken at
 most once, when its launch joins a round, and otherwise waits for its finish event, so
