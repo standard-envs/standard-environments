@@ -604,6 +604,7 @@ async def test_a_retry_sweep_prepares_the_reviews_of_the_sources_it_settled():
             side_effect=lambda *, job_id: calls.append(job_id)
         ),
     )
+    worker.automatic_retry_batch = partial(JobService.automatic_retry_batch, worker)
     assert await JobService.sweep_automatic_retries(worker) == 1
     assert calls == ["commit", source]
 

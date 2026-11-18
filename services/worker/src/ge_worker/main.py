@@ -151,6 +151,53 @@ async def _ask_unsourced_listings(
         return
 
 
+async def _drain_automatic_retries(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Drain stranded decisions, waiting only when a batch fails or holds a lock."""
+    attempt = 0
+    while True:
+        try:
+            result = await service.automatic_retry_batch()
+            if result.held:
+                raise RuntimeError(f"{len(result.held)} retry sources held")
+        except Exception as exc:  # noqa: BLE001 -- retry failed batches
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "automatic retry drain failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        attempt = 0
+        if not result.evaluated:
+            return
+
+
+async def _supervise_automatic_retry_drain(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Restart a drain that exits unexpectedly, with failure-only backoff."""
+    attempt = 0
+    while True:
+        try:
+            await _drain_automatic_retries(service)
+            return
+        except Exception as exc:  # noqa: BLE001 -- restart the failed drain
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "automatic retry drain stopped type=%s; restarting in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+
+
 async def serve(settings: WorkerSettings) -> None:
     """Start the worker: take the queue locks, check the schema and serve its queues; a
     control worker also asks, once per start, each listing pass a part or shape owes."""
@@ -453,10 +500,9 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
-            # One pass per start: a failed source no finish decided, from before the
-            # move or a workflow that ended first, is decided here.
+            # Drain undecided failed sources once at start, retrying failed batches.
             retry_decisions = (
-                asyncio.create_task(service.sweep_automatic_retries())
+                asyncio.create_task(_supervise_automatic_retry_drain(service))
                 if "control" in queues
                 else None
             )

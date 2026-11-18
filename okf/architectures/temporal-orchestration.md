@@ -453,7 +453,7 @@ The control holder publishes `runner_preparation_policies` before serving activi
 `Settings.deployment` (`GE_DEPLOYMENT_NAME`, else `environment_name`; revision
 `471a1b2c3d4e` backfills `local`). The start pass, cancellation delivery, orphan
 reconcile, admission claims, the host-lane running count, the gateway-route sweep,
-the start-time retry pass and image-build recovery act only on their own deployment's rows,
+the start-time retry drain and image-build recovery act only on their own deployment's rows,
 so a localhost that shares the production database never starts, releases or
 claims a hosted row. A job workflow that reaches another deployment's worker
 ends `stale` at `bind` without acting. A retry or run-group replacement keeps
@@ -584,8 +584,10 @@ when a lock on its run group, its current-execution rows or its own row skipped 
 (`AutomaticRetryBatchResult.held`) the step raises `RetryDecisionHeld` after the earlier steps and
 the decision's commit and before the trial copies and reviews. The activity's retry, which has no
 attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copies and reviews wait
-while the lock is held. A control worker also decides the failed sources no finish decided, from before
-the move or a workflow that ended first, once at start (`sweep_automatic_retries`). The live-preview
+while the lock is held. A control worker drains failed sources no finish decided, from before
+the move or a workflow that ended first, at start. It commits batches until empty; held sources
+and failed batches retry after failure-only backoff, and a supervisor restarts a failed drain.
+A restart resumes any unfinished work. The live-preview
 sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
 (`docker`, `gke`; `gcpbatch` ships its output to its bucket, so its worker keeps no entry, task or
 wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status

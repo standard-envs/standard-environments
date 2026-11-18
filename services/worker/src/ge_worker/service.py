@@ -386,6 +386,8 @@ logger = logging.getLogger(__name__)
 _SHIP_DEADLINE_SECONDS = 600.0
 #: At most one bundle cache sweep per this many seconds; each walks the whole cache.
 _BUNDLE_SWEEP_SECONDS = 60.0
+#: First wait before a preview retirement that raised is tried again, doubling.
+_PREVIEW_RETIRE_RETRY_SECONDS = 1.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 #: Marks a transaction as the owning workflow's, so `mark_look_at` sets no look.
 _MARK_LOOK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
@@ -5262,6 +5264,7 @@ class JobService:
         task.add_done_callback(discard)
 
     def _schedule_live_preview(self, job: JobSubmission) -> None:
+        """Start preview refresh and wait for the job to stop being live."""
         if not job.output_dir or job.environment in REMOTE_PHASE_LANES:
             # 445: a batch VM publishes to its bucket and the API reads it there, so
             # this worker keeps no entry, task or wait for the job.
@@ -5272,7 +5275,8 @@ class JobService:
         if len(self._preview_tasks) >= self._settings.max_running_jobs:
             return
         self._preview_outputs[job.job_id] = Path(job.output_dir)
-        if job.job_id not in self._preview_waits:
+        listed = self._preview_waits.get(job.job_id)
+        if listed is None or listed.done() or listed.cancelling():
             wait = asyncio.create_task(self._retire_when_not_live(job.job_id))
             self._track_preview_wait(job.job_id, wait)
         task = asyncio.create_task(self._refresh_live_previews(job))
@@ -5281,6 +5285,7 @@ class JobService:
     async def _retire_when_not_live(self, job_id: UUID) -> None:
         """Retire this worker's preview of a job once its row stops being live; each
         notice on the row, and a reconnected listener, reads it again."""
+        retry = _PREVIEW_RETIRE_RETRY_SECONDS
         # Not `wait_until`: it raises while the listener is down, which would end this
         # best-effort wait; a reconnect wakes this one to read the row again.
         with worker_wakes.subscription([f"job:{job_id}"]) as changed:
@@ -5296,11 +5301,19 @@ class JobService:
                     )
                     await changed.wait()
                     continue
-                if not live:
-                    if (output_dir := self._preview_outputs.get(job_id)) is not None:
-                        self._schedule_live_retirement_for(job_id, output_dir)
+                if live:
+                    await changed.wait()
+                    continue
+                if (output_dir := self._preview_outputs.get(job_id)) is None:
                     return
-                await changed.wait()
+                self._schedule_live_retirement_for(job_id, output_dir)
+                if (retirement := self._preview_tasks.get(job_id)) is not None:
+                    await asyncio.wait({retirement})
+                if job_id not in self._preview_outputs:
+                    return
+                # A retirement that raised kept its entry: try again, doubling.
+                await asyncio.sleep(retry)
+                retry *= 2
 
     async def _job_is_live(self, job_id: UUID) -> bool:
         """Whether the row is still running with no terminal status; a deleted row is
@@ -5330,12 +5343,14 @@ class JobService:
     def _schedule_live_retirement_for(
         self, job_id: UUID, output_dir: Path | None
     ) -> None:
+        """Release the job's watcher in a tracked task, once at a time per job."""
         if output_dir is None or job_id in self._retiring_previews:
             return
         previous = self._preview_tasks.get(job_id)
         self._retiring_previews.add(job_id)
 
         async def retire() -> None:
+            """Wait for refresh, retire the watcher, and drop its entry and wait."""
             retired = False
             try:
                 if previous is not None:
@@ -6925,6 +6940,10 @@ class JobService:
     async def sweep_automatic_retries(self) -> int:
         """Once per worker start: decide the failed sources no `finish` decided, rows
         from before the move or a run whose workflow ended first."""
+        return (await self.automatic_retry_batch()).evaluated
+
+    async def automatic_retry_batch(self) -> AutomaticRetryBatchResult:
+        """Commit one batch and prepare reviews for the sources it decided."""
         async with self._sessionmaker() as session:
             result = await self._schedule_automatic_retries(session)
             await session.commit()
@@ -6932,7 +6951,7 @@ class JobService:
         # once the decision has committed, as a finish step does for its own job.
         for job_id in result.sources:
             await self.prepare_human_reviews(job_id=job_id)
-        return result.evaluated
+        return result
 
     async def _schedule_automatic_retries(
         self, session: AsyncSession, *, source_job_ids: list[UUID] | None = None

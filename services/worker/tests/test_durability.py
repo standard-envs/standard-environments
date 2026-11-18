@@ -2989,7 +2989,8 @@ async def test_worker_retires_its_preview_when_another_worker_finishes_job(
 
     # What the live-change trigger sends once the row's terminal state commits.
     worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
-    await asyncio.wait_for(wait_b, timeout=5)
+    await asyncio.wait({wait_b}, timeout=5)
+    assert wait_b.done()
     await _drain_live_previews(service_b)
 
     # The idle build poll rolls back and expires this fixture's shared session.
@@ -3019,6 +3020,92 @@ async def test_a_notice_for_a_job_still_running_retires_no_preview(
     assert not waiter.done()
     assert watcher.retired == []
     assert job.job_id in service._preview_outputs
+
+
+def _spy_first_read(service, monkeypatch) -> asyncio.Event:
+    """An event set once a preview wait of *service* has read its row as live, after
+    which it is parked and safe to cancel on this fixture's one connection."""
+    parked = asyncio.Event()
+    read_row = service._job_is_live
+
+    async def spy(job_id):
+        """Read the row as the worker does, noting a live read."""
+        live = await read_row(job_id)
+        if live:
+            parked.set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", spy)
+    return parked
+
+
+async def test_a_failed_retirement_is_tried_again_after_a_backoff(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A retirement that raised keeps its entry, and the wait tries it again, since
+    no sweep is left to."""
+
+    class FlakyWatcher(RecordingTrialWatcher):
+        """Fails its first retirement."""
+
+        attempts = 0
+
+        def retire_job(self, output_dir) -> None:
+            """Raise once, then record."""
+            self.attempts += 1
+            if self.attempts == 1:
+                raise OSError("transient")
+            super().retire_job(output_dir)
+
+    monkeypatch.setattr(
+        "ge_worker.service._PREVIEW_RETIRE_RETRY_SECONDS", 0.01, raising=False
+    )
+    watcher = FlakyWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    parked = _spy_first_read(service, monkeypatch)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+
+    job.status = RunStatus.FAILED
+    await session.flush()
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    await asyncio.wait({wait}, timeout=5)
+
+    assert wait.done()
+    assert (watcher.attempts, watcher.retired) == (2, [Path(job.output_dir)])
+    assert service._preview_outputs == {}
+
+
+async def test_a_wait_told_to_stop_does_not_stand_in_for_a_new_preview(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A wait whose cancel is requested but not yet processed is still listed, and a
+    preview begun in that gap (a requeued run launched here again) starts its own."""
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    parked = _spy_first_read(service, monkeypatch)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    old = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+
+    old.cancel()
+    service._schedule_live_preview(job)
+    new = service._preview_waits[job.job_id]
+    await _drain_live_previews(service)
+    new.cancel()
+    await asyncio.gather(old, new, return_exceptions=True)
+
+    assert new is not old
 
 
 async def test_a_lane_that_ships_its_output_keeps_no_preview_state(
@@ -4526,7 +4613,8 @@ async def test_giving_up_on_an_interrupted_launch_discards_the_material(
     await drive(service)
     # The notice the job row's own write sends once recovery commits it as failed.
     worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
-    await asyncio.wait_for(wait, timeout=5)
+    await asyncio.wait({wait}, timeout=5)
+    assert wait.done()
     await _drain_live_previews(service)
 
     await session.refresh(job)

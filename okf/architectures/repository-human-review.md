@@ -396,7 +396,7 @@ housekeeping sweep repairs pending work every minute in bounded batches ordered 
 pair's last attempt. The sweep takes only tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision was settled
 after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
-`artifacts_pending`. The start-time retry pass prepares each source it settles once its
+`artifacts_pending`. The start-time retry drain prepares each source it settles once its
 decisions commit, as a finish does, so the sweep's check only covers a crash in
 between. The sweep also takes a group whose task was never prepared when its scope
 already has a round: the launch has no finish yet but adds to that round's intended

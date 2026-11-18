@@ -2326,3 +2326,115 @@ async def test_concurrent_retry_replay_creates_one_physical_replacement(
             )
             == 1
         )
+
+
+async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
+    api_app, isolated_engine
+) -> None:
+    """Startup drains all stranded sources, including one initially locked."""
+    from functools import partial
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_worker.main import _drain_automatic_retries
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=18)
+
+    async def independent_session():
+        """Give the request its own committed session."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api_app), base_url="http://testserver"
+        ) as independent_client:
+            request = _request_with_retry(
+                dataset_id,
+                tasks,
+                key="startup-retry-drain",
+                max_retries=0,
+                spend_ceiling="0",
+            )
+            created = await independent_client.post(
+                "/run-groups", json=request, headers=as_user(USER)
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    assert len(source_ids) > 16
+    async with factory.begin() as seed:
+        for index, source_id in enumerate(source_ids):
+            source = await seed.get(JobSubmission, source_id)
+            assert source is not None
+            source.status = RunStatus.FAILED
+            source.failure_stage = "agent"
+            source.failure_reason = "runner_transport"
+            source.failure_retryable = True
+            source.finished_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(
+                seconds=index
+            )
+        deployment = source.deployment
+
+    worker = SimpleNamespace(
+        _sessionmaker=factory,
+        _settings=WorkerSettings(_env_file=None),
+        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        deployment=deployment,
+        prepare_human_reviews=AsyncMock(),
+    )
+    worker._schedule_automatic_retries = partial(
+        JobService._schedule_automatic_retries, worker
+    )
+    worker.automatic_retry_batch = partial(JobService.automatic_retry_batch, worker)
+    delays = []
+    async with factory() as blocker:
+        await blocker.begin()
+        assert (
+            await blocker.scalar(
+                sa.select(RunGroupAttemptCurrentExecution)
+                .where(RunGroupAttemptCurrentExecution.job_id == source_ids[0])
+                .limit(1)
+                .with_for_update()
+            )
+            is not None
+        )
+
+        async def release_after_failure(delay):
+            """Release the held row at the first failure-only wait."""
+            delays.append(delay)
+            await blocker.rollback()
+
+        await asyncio.wait_for(
+            _drain_automatic_retries(worker, sleep=release_after_failure), 30
+        )
+
+    async with factory() as check:
+        decisions = list(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id.in_(source_ids)
+                )
+            )
+        )
+    assert decisions and all(decision is not None for decision in decisions)
+    assert delays

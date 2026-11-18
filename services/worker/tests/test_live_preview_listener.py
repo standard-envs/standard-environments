@@ -94,7 +94,8 @@ async def test_a_job_rows_committed_write_retires_its_preview_over_a_real_listen
                 .where(JobSubmission.job_id == job.job_id)
                 .values(status=RunStatus.FAILED)
             )
-        await asyncio.wait_for(wait, timeout=10)
+        await asyncio.wait({wait}, timeout=10)
+        assert wait.done()
         await asyncio.wait_for(
             asyncio.gather(*worker._preview_tasks.values()), timeout=10
         )
