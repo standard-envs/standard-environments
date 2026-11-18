@@ -556,6 +556,8 @@ async def test_a_task_factory_set_before_the_timer_still_builds_tasks_and_comes_
     assert [type(coro) for coro in built] == [_TimedSteps]
     (line,) = _slow_steps(caplog)
     assert line["coro"].endswith(".busy")
+    # busy() ended in its slow step, so no suspended frame is left to name.
+    assert line["at"] == []
 
 
 async def test_a_slow_step_that_stops_in_a_generator_coroutine_names_its_frame(caplog):
