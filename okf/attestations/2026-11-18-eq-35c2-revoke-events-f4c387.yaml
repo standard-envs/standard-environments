@@ -58,3 +58,10 @@
   status: pass
   method: "Re-read the 1.97.0 measurement paragraph, the login-entry and release paragraph and the new 1.100.4 paragraph against origin/main's sweep_stale_login_models (its ~in_use guard covers only the replaced-key branch, so a revoked login's entry was already deleted while a run used it) and against a local LiteLLM 1.100.4 proxy run on 2026-11-18: deleting a login's entry under a live key gave HTTP 400 for a canonical name no operator route matches and HTTP 200 on the operator's key for an openrouter/anthropic/ name, and the login's key answered again once the entry was written back. Searched okf/ and the in-app guide seeds for 'never another key', 'deleted entry' and 'operator key' and found no other claim about it. A gateway with several pods and the real OpenRouter were not measured; the rest of the note was not read."
   details: "States the measured deleted-entry result (LiteLLM 1.100.4, 2026-11-18): an error for names no operator route matches, the operator's key for names one matches; a revoked login's entry was already deleted at once by the periodic sweep before this PR."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T22:38:57Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the four governed files this PR changes (workflows/job_workflow.py, plugin_run.py, task_qa.py and activities.py: one replay-guarded release step after finish each, per kind). Searched it for release, revoke, gateway, finish, key, retry and patch: it claims Temporal as the engine, stage-aware activity retries and the replay-safe runner-preparation patch, and says nothing about a run's gateway key or its release; read no code beyond those four files' diffs."
+  details: "No text changed: the decision still holds, and the new release steps are ordinary activities behind replay patches, as the note's retry and replay claims describe."
