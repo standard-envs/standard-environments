@@ -738,10 +738,9 @@ def eligible_round_trials(
                 # A purge hides the run when it commits, not at its next projection.
                 JobSubmission.purged_at.is_(None),
                 TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
-                # Only a regrade has another root. Under OR, Postgres hashes the scope
-                # once; a bare IN, like EXISTS, plans a semi join rescanning it by trial
-                # (2026-11-18). test_round_lineage_root.py fails if that returns, and
-                # compute_round_trials finds roots by its own recursive join instead.
+                # Review (2026-11-18, use EXISTS or a join): either is pulled up into a
+                # semi join that rescans `scoped_trials` per trial. Only a regrade has
+                # another root, and the IN inside this OR stays a subplan hashed once.
                 sa.or_(
                     TrialOutcome.root_trial_id == TrialOutcome.trial_id,
                     TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
