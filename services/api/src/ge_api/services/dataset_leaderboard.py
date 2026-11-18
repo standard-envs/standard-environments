@@ -1126,10 +1126,10 @@ async def dataset_leaderboard(
             CanonicalDatasetTask.dataset_id == dataset_id,
             # Uncorrelated NOT IN, hashed once; an anti join or NOT EXISTS would rescan
             # the round's trials once per dataset task.
-            # Review (2026-11-18, a NULL task_id; hashing past work_mem): the scope's
+            # Review findings shown invalid: NOT IN meets no NULL, as the scope's
             # task_id is canonical_dataset_tasks.task_id, NOT NULL and inner-joined; the
-            # planner hashes on the CTE's 1-row estimate, and at the 64kB work_mem floor
-            # the trials are still scanned once.
+            # planner hashes on the CTE's 1-row estimate, so even at the 64kB work_mem
+            # floor the round's trials are scanned once.
             CanonicalDatasetTask.task_id.not_in(
                 sa.select(missing_eligible.c.task_id).join(
                     missing_round, matches(missing_eligible, missing_round)
