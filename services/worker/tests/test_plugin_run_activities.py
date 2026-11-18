@@ -2876,6 +2876,70 @@ async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
     assert route.ended_at is not None and route.released_at is None
 
 
+async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_answers(
+    sessions, store, tmp_path
+) -> None:
+    """The step after finish raises while the key is live, so Temporal retries it alone;
+    once the gateway answers it revokes the key once and passes."""
+
+    class Flaky(FakeGateway):
+        """A gateway that refuses revokes until told otherwise."""
+
+        refuse = True
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Refuse while `refuse` holds."""
+            if self.refuse:
+                raise OSError("gateway unavailable")
+            await super().release(route)
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Flaky()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    with pytest.raises(RuntimeError, match="not revoked"):
+        await activities.release_gateway(str(analysis_id))
+    gateway.refuse = False
+    await activities.release_gateway(str(analysis_id))
+    await activities.release_gateway(str(analysis_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.released_at is not None
+    assert len(gateway.released) == 1
+
+
+async def test_the_release_step_leaves_another_stacks_run_alone(
+    sessions, store, tmp_path
+) -> None:
+    """A run another stack owns keeps its route: this stack neither revokes its key nor
+    raises over it."""
+    _, theirs = await _two_stacks(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, theirs, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    await PluginRunActivities(deps, deployment="local-djb").release_gateway(str(theirs))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (theirs, DEFAULT_ROLE))
+    assert gateway.released == []
+    assert route is not None and route.ended_at is None
+
+
 async def test_a_stopped_runs_key_is_revoked_even_when_filing_fails(
     sessions, store, tmp_path, monkeypatch
 ) -> None:

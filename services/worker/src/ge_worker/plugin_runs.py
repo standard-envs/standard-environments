@@ -287,6 +287,20 @@ class PluginRunActivities:
             raise PluginRunUnavailable(_NO_JOB)
         return self._deps
 
+    async def _owned_elsewhere(self, deps: PluginRunDeps, analysis_id: str) -> bool:
+        """Whether another stack owns the run, by its row or its deleted-run record."""
+        async with deps.sessions() as session:
+            owner = await session.scalar(
+                sa.select(Analysis.deployment)
+                .where(Analysis.analysis_id == UUID(analysis_id))
+                .union_all(
+                    sa.select(DeletedAnalysisRun.deployment).where(
+                        DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                    )
+                )
+            )
+        return owner is not None and owner != self._deployment
+
     @activity.defn(name="dispatch_start_plugin_runs")
     async def start_workflows(self) -> int:
         """Start a workflow for each queued plugin analysis not yet started; a repeat
@@ -645,17 +659,7 @@ class PluginRunActivities:
         """File the result and publish rotations before deleting the run secret;
         failed attempts retain it for retry."""
         deps = self._ready()
-        async with deps.sessions() as session:
-            owner = await session.scalar(
-                sa.select(Analysis.deployment)
-                .where(Analysis.analysis_id == UUID(analysis_id))
-                .union_all(
-                    sa.select(DeletedAnalysisRun.deployment).where(
-                        DeletedAnalysisRun.analysis_id == UUID(analysis_id)
-                    )
-                )
-            )
-        if owner is not None and owner != self._deployment:
+        if await self._owned_elsewhere(deps, analysis_id):
             # Another stack owns this run: stop only an execution this workflow started.
             # Review note (PR 1048): no usage close here; the attempt key is per
             # analysis, so the owning stack's finish closes it from the run it made.
@@ -753,9 +757,30 @@ class PluginRunActivities:
         await keep_findings(deps.sessions, deps.storage, UUID(analysis_id))
         await _collect_refinement(deps, analysis_id)
 
+    @activity.defn(name="plugin_run_release_gateway")
+    async def release_gateway(self, analysis_id: str) -> None:
+        """Revoke the run's keys once it is filed; raise while one is live, so the
+        workflow retries this step alone."""
+        deps = self._ready()
+        if await self._owned_elsewhere(deps, analysis_id):
+            return
+        async with deps.sessions() as session, session.begin():
+            live = await release_route(deps, session, analysis_id)
+        if live:
+            raise RuntimeError(
+                f"gateway key for run {analysis_id} not revoked: {', '.join(live)}"
+            )
+
     def all(self) -> list[Any]:
         """The activities the control worker registers."""
-        return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
+        return [
+            self.start_workflows,
+            self.stage,
+            self.launch,
+            self.poll,
+            self.finish,
+            self.release_gateway,
+        ]
 
 
 async def activate_gateway(
@@ -884,17 +909,18 @@ def _key_is_live(route: PluginRunGatewayRoute) -> bool:
 
 
 async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
-    """Mark a gateway-routed run ended and revoke its key; a failed revoke is logged
-    and retried by the worker's reconcile, which sweeps ended, unreleased routes."""
+    """Mark a gateway-routed run ended and revoke its key; a refusal is logged, and the
+    workflow's release step after finish retries it."""
     async with deps.sessions() as session, session.begin():
         await release_route(deps, session, run_id)
 
 
 async def release_route(
     deps: PluginRunDeps, session: AsyncSession, run_id: str
-) -> None:
+) -> list[str]:
     """`release_gateway` inside the caller's transaction, so a caller already holding a
-    connection never waits on the pool for a second one; each role's key on its own."""
+    connection never waits on the pool; each role's key on its own; live roles back."""
+    live: list[str] = []
     routes = await session.scalars(
         sa.select(PluginRunGatewayRoute)
         .where(PluginRunGatewayRoute.run_id == UUID(run_id))
@@ -906,6 +932,7 @@ async def release_route(
             continue
         route.ended_at = datetime.now(UTC)
         if deps.gateway is None:
+            live.append(route.role)
             continue
         try:
             await deps.gateway.release(plugin_gateway_route(route))
@@ -916,8 +943,10 @@ async def release_route(
                 route.role,
                 scrub(f"{type(exc).__name__}: {exc}")[:300],
             )
+            live.append(route.role)
             continue
         route.released_at = datetime.now(UTC)
+    return live
 
 
 async def _announce_launch(deps: PluginRunDeps, analysis_id: str) -> None:

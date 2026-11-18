@@ -29,6 +29,8 @@ _STEP_TIMEOUT = timedelta(minutes=5)
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
 #: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "plugin-run-timerless-v1"
+#: A run that finished before this step existed replays without it.
+RELEASE_GATEWAY = "plugin-run-release-gateway-after-finish-v1"
 #: A look at a long run outlasts a short Cloud Run API outage; half an hour of failed
 #: looks ends it, and finish then stops the execution.
 _POLL_OUTAGE = timedelta(minutes=30)
@@ -152,6 +154,13 @@ class PluginRunWorkflow:
                 args=[analysis_id, seen, launched],
                 start_to_close_timeout=_STEP_TIMEOUT,
             )
+            # Its own step, so a refused revoke retries alone, not the filing.
+            if workflow.patched(RELEASE_GATEWAY):
+                await workflow.execute_activity(
+                    "plugin_run_release_gateway",
+                    analysis_id,
+                    start_to_close_timeout=_STEP_TIMEOUT,
+                )
 
     async def _wait(self) -> None:
         """Wait for a `wake` with no timer."""

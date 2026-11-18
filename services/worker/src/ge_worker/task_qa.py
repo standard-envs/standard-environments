@@ -392,9 +392,9 @@ class TaskQaActivities:
                     f"ge-task-qa-{session_id}-{generation}"
                 )
 
-    async def _release_gateway(self, session_id: str, generation: int) -> None:
+    async def _release_gateway(self, session_id: str, generation: int) -> list[str]:
         """Revoke the generation's gateway key unless a later generation's launch,
-        which holds this lock while it mints, already replaced it."""
+        which holds this lock while it mints, already replaced it; live roles back."""
         assert self.deps is not None
         async with self.deps.sessions() as db, db.begin():
             row = await db.get(TaskQaSession, UUID(session_id), with_for_update=True)
@@ -402,8 +402,30 @@ class TaskQaActivities:
             # its own finish (the workflow's `finally`) is current and revokes this
             # generation's token, which `released_at` still leaves unreleased.
             if row is None or row.generation == generation:
-                await release_route(self.deps, db, session_id)
+                return await release_route(self.deps, db, session_id)
+        return []
+
+    @activity.defn(name="task_qa_release_gateway")
+    async def release_gateway(self, session_id: str, generation: int) -> None:
+        """Revoke the generation's key once finish retired it; raise while one is live,
+        so the workflow retries this step alone."""
+        assert self.deps is not None
+        async with self.deps.sessions() as db:
+            row = await db.get(TaskQaSession, UUID(session_id))
+        if row is not None and row.deployment != self.deployment:
+            return
+        if live := await self._release_gateway(session_id, generation):
+            raise RuntimeError(
+                f"gateway key for conversation {session_id} not revoked: "
+                f"{', '.join(live)}"
+            )
 
     def all(self) -> list[Any]:
         """Activities registered on the control worker."""
-        return [self.dispatch, self.launch, self.poll, self.finish]
+        return [
+            self.dispatch,
+            self.launch,
+            self.poll,
+            self.finish,
+            self.release_gateway,
+        ]
