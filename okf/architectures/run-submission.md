@@ -3549,8 +3549,9 @@ trial a reader cannot read never changes a figure. A trial that does not count i
 number, and its run still serves from the rows. In production (census of 2026-11-18: 16
 benchmarks, 519 families, 477 with a graded run) no run holds a counted trial some reader of the
 run cannot read, so no family answers live today; the rule stays for when one does.
-`test_task_graded_counts_readers.py` holds the figures: eight families, three readers and a
-visitor, counts written by hand, run on the live statement and on the rows.
+`test_task_graded_counts_readers.py` holds the figures: eight families, four readers (owner,
+grantee, stranger, operator) and a visitor, counts written by hand, run on the live statement
+and on the rows.
 
 The asked families reach the statements as two `unnest` arrays. A `VALUES` list had no
 SQLAlchemy cache key, so the gate was rebuilt and compiled on every call and added 30 to 50 ms

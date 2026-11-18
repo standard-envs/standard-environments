@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from test_custom_benchmark_rounds_api import _group
 from test_run_list_rows import _asked, _stored
 from test_runs_surface import (
+    ADMIN,
     MEMBER,
     NOW,
     RUNNER,
@@ -32,16 +33,22 @@ from ge_api.services.runs import RunFilters, graded_run_conditions
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
-#: (runs, trials) per family for the benchmark's owner, a share grantee and a stranger.
+#: (runs, trials) per family for the benchmark's owner, a share grantee, a stranger
+#: and an operator, who reads no other user's owner-only trial.
 EXPECTED = {
-    "plain": {RUNNER: (1, 2), MEMBER: (1, 2), STRANGER: (1, 2)},
-    "hidden-trial": {RUNNER: (1, 2), MEMBER: (1, 1), STRANGER: (1, 1)},
-    "uncounted-trial": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (1, 1)},
-    "retried": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (1, 1)},
-    "purged": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (1, 1)},
-    "only-purged": {RUNNER: (0, 0), MEMBER: (0, 0), STRANGER: (0, 0)},
-    "private-group": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (0, 0)},
-    "private-solo": {RUNNER: (1, 1), MEMBER: (0, 0), STRANGER: (0, 0)},
+    "plain": {RUNNER: (1, 2), MEMBER: (1, 2), STRANGER: (1, 2), ADMIN: (1, 2)},
+    "hidden-trial": {RUNNER: (1, 2), MEMBER: (1, 1), STRANGER: (1, 1), ADMIN: (1, 1)},
+    "uncounted-trial": {
+        RUNNER: (1, 1),
+        MEMBER: (1, 1),
+        STRANGER: (1, 1),
+        ADMIN: (1, 1),
+    },
+    "retried": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (1, 1), ADMIN: (1, 1)},
+    "purged": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (1, 1), ADMIN: (1, 1)},
+    "only-purged": {RUNNER: (0, 0), MEMBER: (0, 0), STRANGER: (0, 0), ADMIN: (0, 0)},
+    "private-group": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (0, 0), ADMIN: (1, 1)},
+    "private-solo": {RUNNER: (1, 1), MEMBER: (0, 0), STRANGER: (0, 0), ADMIN: (1, 1)},
 }
 
 
@@ -132,14 +139,18 @@ async def members(session: AsyncSession, users) -> list[Task]:
     return list(tasks.values())
 
 
-@pytest.mark.parametrize("reader", [RUNNER, MEMBER, STRANGER])
+def _as(reader: str) -> Principal:
+    """The principal named *reader*: the operator for ADMIN, a contributor otherwise."""
+    role = Role.ADMIN if reader == ADMIN else Role.CONTRIBUTOR
+    return Principal(user_id=reader, role=role)
+
+
+@pytest.mark.parametrize("reader", [RUNNER, MEMBER, STRANGER, ADMIN])
 async def test_each_reader_counts_the_runs_and_trials_they_can_read(
     session: AsyncSession, members: list[Task], reader: str
 ) -> None:
     """Every family's run and trial counts are the hand-written ones for this reader."""
-    counts = await task_graded_counts(
-        session, Principal(user_id=reader, role=Role.CONTRIBUTOR), members
-    )
+    counts = await task_graded_counts(session, _as(reader), members)
     assert {
         task.name: counts.get((task.org, task.name), (0, 0)) for task in members
     } == {name: expected[reader] for name, expected in EXPECTED.items()}
@@ -203,7 +214,7 @@ async def test_a_stored_run_counts_its_trials_and_those_every_reader_reads(
     }
 
 
-@pytest.mark.parametrize("reader", [RUNNER, MEMBER, STRANGER])
+@pytest.mark.parametrize("reader", [RUNNER, MEMBER, STRANGER, ADMIN])
 async def test_the_stored_read_counts_what_each_reader_can_read(
     session: AsyncSession,
     built: list[Task],
@@ -213,9 +224,8 @@ async def test_the_stored_read_counts_what_each_reader_can_read(
 ) -> None:
     """Every family's hand-written counts come from the rows but the mixed one, which
     the live statement answers and the read logs."""
-    principal = Principal(user_id=reader, role=Role.CONTRIBUTOR)
     with caplog.at_level(logging.WARNING, logger=READS_LOG):
-        counts = await graded_counts(session, principal, built)
+        counts = await graded_counts(session, _as(reader), built)
     assert _counted(built, counts) == {n: c[reader] for n, c in EXPECTED.items()}
     assert live_asked == [MIXED]
     assert "run_list_live_read reason=mixed" in caplog.text
