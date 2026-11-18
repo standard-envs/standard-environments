@@ -53,6 +53,11 @@ from ge_worker.workflows.housekeeping import HousekeepingInput
 HOST_QUEUE = "ge-runs-local-test"
 PROD = "prod"
 DISPATCHER = "job-dispatcher.prod"
+#: `cursor.com/install` on 2026-11-17 embeds one lab version and sends no Last-Modified.
+CURSOR_INSTALL_SCRIPT = (
+    'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.13-eacade1/'
+    '${OS}/${ARCH}/agent-cli-package.tar.gz"\n'
+)
 
 
 @pytest.fixture
@@ -694,6 +699,8 @@ async def test_the_harness_release_sweep_catalogs_the_newest_codex(
             return httpx.Response(
                 200, json=json.loads(recorded.read_text()) if first else []
             )
+        if request.url.host == "cursor.com":
+            return httpx.Response(200, text=CURSOR_INSTALL_SCRIPT)
         body = json.loads((fixtures / packuments[str(request.url)]).read_text())
         return httpx.Response(200, json=body)
 
@@ -762,6 +769,8 @@ async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
             return httpx.Response(
                 200, json=json.loads(recorded.read_text()) if first else []
             )
+        if request.url.host == "cursor.com":
+            return httpx.Response(200, text=CURSOR_INSTALL_SCRIPT)
         name = str(request.url).rsplit("/", 1)[-1]
         body = json.loads((fixtures / f"{name}-packument.json").read_text())
         return httpx.Response(200, json=body)
