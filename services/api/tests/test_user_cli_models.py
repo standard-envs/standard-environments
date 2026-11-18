@@ -4,14 +4,14 @@ models per credential kind and the listings still requested (plan U4, KTD1/KTD2)
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
-from uuid import UUID
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import User, UserCliModels
+from ge_api.db.tables import User, UserCliModels, UserCredential
 from ge_api.services.user_cli_models import (
     claim_listings,
     drop_listing_group,
@@ -20,7 +20,7 @@ from ge_api.services.user_cli_models import (
     record_listing,
     request_listing,
 )
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
 
 A = UUID("51d63db1-0000-4000-8000-00000000000a")
@@ -228,6 +228,53 @@ async def test_an_ask_while_the_group_lists_waits_for_the_next_sweep(session) ->
     assert claim.asked == (A,)
     assert _asks(row) == [("oauth_subscription", [str(B)])]
     assert row.requested[0]["claimed_until"] is None
+
+
+async def test_a_request_an_older_release_queued_per_sign_in_lists_its_group(
+    session,
+) -> None:
+    """During a deploy the old API queues per sign-in: the claim lists each one's
+    group, once per kind, and drops one whose sign-in row is gone (2026-11-18)."""
+    user_id = await _user(session)
+    for sign_in, label in ((A, "first"), (B, "second")):
+        session.add(
+            UserCredential(
+                credential_id=sign_in,
+                user_id=user_id,
+                provider=CredentialProvider("openai"),
+                kind=KEY,
+                label=label,
+                secret_ref=f"file:{label}",
+                fingerprint=label,
+                hint="sk-…",
+                is_default=False,
+                created_at=datetime.now(UTC),
+            )
+        )
+    # As main's `request_listing` wrote them, before a request named a group.
+    session.add(
+        UserCliModels(
+            user_id=user_id,
+            harness="codex",
+            requested=[
+                {
+                    "credential_id": str(sign_in),
+                    "version": "0.159.3",
+                    "requested_at": "2026-11-17T23:00:00+00:00",
+                    "claimed_until": None,
+                    "attempts": 0,
+                }
+                for sign_in in (A, B, uuid4())
+            ],
+        )
+    )
+    await session.flush()
+
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert (claim.kind, claim.version, claim.asked) == (KEY, "0.159.3", (A, B))
+    assert _asks(row) == [("api_key", [str(A), str(B)])]
 
 
 async def test_concurrent_first_asks_make_one_row_and_one_request(

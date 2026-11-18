@@ -113,10 +113,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    release, so one asked under a new release hides nothing, and stamps it
    `checked_at`. The six-hour `RELIST_AFTER` read (2026-10-07) and #2184's retry of
    an `invalid_response` older than 30 seconds are gone: Refresh models now gives
-   Settings a way to list a key the launcher refuses before any card exists. A request
-   with no `kind`, which an API from before groups writes during the deploy, is
-   dropped by the claim; that group is listed at its next Refresh, sign-in event or
-   start pass. The sweep leases requests (`FOR UPDATE
+   Settings a way to list a key the launcher refuses before any card exists. During
+   the deploy, an API from before groups can still write a request that names a
+   sign-in, not a group. The claim lists that sign-in's group, joining the group's
+   waiting request, and drops a request whose sign-in row is gone. The sweep leases requests (`FOR UPDATE
    SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). The
    enabled control worker subscribes before its first read and drains durable
    requests at startup and reconnect. A SQL trigger on inserts, deletions and
@@ -156,7 +156,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    token, vault or stderr text. A request whose two leases expired, which
    `claim_listings` records as `listing_timed_out`, logs no line. Revoking or
    replacing a sign-in takes it out of its groups' `unusable` and `asked`; revoking
-   a group's last live sign-in drops the group's lists and requests.
+   a group's last live sign-in drops the group's lists and requests. A replacement
+   keeps the group's lists, so the sign-in reads and is admitted against them until
+   the listing it queued is stored (2026-11-18, the orchestrator: the list belongs to
+   the kind, and the queued relisting corrects it).
 6. **The next CLI is a row.** `LISTING_ROWS` in `ge_core/cli_listing.py` names each
    harness's command, parser, sign-in file and whether it lists per release; a
    provider row's `effort_suffix_pattern` folds a CLI that lists one slug per tier

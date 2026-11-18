@@ -11287,7 +11287,7 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_for_nothing(
     )
     await session.flush()
     launcher = await _register_sign_in(client, "openai", "api_key", "fresh_key")
-    # Leased, so a second ask would wait beside it instead of merging into it.
+    # Leased, so a second ask would queue its own request instead of joining this one.
     await claim_listings(session, lease=timedelta(minutes=5), limit=10)
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
     assert row is not None
@@ -11420,8 +11420,8 @@ async def test_a_zero_cost_agent_cannot_fan_out_attempts(
 async def test_a_retry_after_a_relogin_keeps_its_groups_list_while_it_relists(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """AE3, now per group: a re-login keeps the group's list, so the retry at the
-    frozen version is admitted while that version is listed again, it first."""
+    """AE3: a re-login keeps its group's list, so the retry at the frozen version is
+    admitted while the re-login's relisting at that version tries its sign-in first."""
     from ge_api.services.user_cli_models import read_listing
     from ge_core.ports.runner import RunStatus
 

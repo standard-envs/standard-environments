@@ -189,6 +189,48 @@ def _serves(request: dict[str, Any], kind: str) -> bool:
     return request.get("kind") == kind and request["claimed_until"] is not None
 
 
+def _grouped(
+    requested: Sequence[dict[str, Any]],
+    user_id: str,
+    kinds: Mapping[tuple[str, str], str],
+) -> list[dict[str, Any]]:
+    """`requested` with each older release's per-sign-in request moved to that sign-in's
+    kind, joining the group's waiting request; one with no sign-in row is dropped."""
+    grouped: list[dict[str, Any]] = []
+    for request in requested:
+        if "kind" in request:
+            grouped.append(request)
+            continue
+        sign_in = request["credential_id"]
+        kind = kinds.get((user_id, sign_in))
+        if kind is None:
+            continue
+        waiting = next(
+            (
+                index
+                for index, held in enumerate(grouped)
+                if held["kind"] == kind and held["claimed_until"] is None
+            ),
+            None,
+        )
+        if waiting is not None and request["claimed_until"] is None:
+            held = grouped[waiting]
+            if sign_in not in held["asked"]:
+                grouped[waiting] = {**held, "asked": [*held["asked"], sign_in]}
+            continue
+        grouped.append(
+            {
+                "kind": kind,
+                "asked": [sign_in],
+                "version": request["version"],
+                "requested_at": request["requested_at"],
+                "claimed_until": request["claimed_until"],
+                "attempts": request["attempts"],
+            }
+        )
+    return grouped
+
+
 def last_attempt(entry: dict[str, Any]) -> datetime:
     """When this entry was last listed or, for a kept list, last tried."""
     return datetime.fromisoformat(entry.get("checked_at") or entry["listed_at"])
@@ -490,6 +532,23 @@ async def claim_listings(
             .execution_options(populate_existing=True)
         )
     )
+    # During a deploy the old API queues per sign-in; the sign-in's row gives the kind.
+    legacy = {
+        UUID(request["credential_id"])
+        for row in rows
+        for request in row.requested
+        if "kind" not in request
+    }
+    kinds: dict[tuple[str, str], str] = {}
+    if legacy:
+        found = await session.execute(
+            sa.select(
+                UserCredential.user_id,
+                UserCredential.credential_id,
+                UserCredential.kind,
+            ).where(UserCredential.credential_id.in_(legacy))
+        )
+        kinds = {(owner, str(sign_in)): kind.value for owner, sign_in, kind in found}
     claims: list[ListingClaim] = []
     for row in rows:
         # A concurrent writer may commit after the query's snapshot but before its lock.
@@ -502,12 +561,8 @@ async def claim_listings(
         kept: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         claimed_row = False
-        for request in row.requested:
+        for request in _grouped(row.requested, row.user_id, kinds):
             leased = request["claimed_until"]
-            if "kind" not in request:
-                # An older release's request names a sign-in, not a group; it is
-                # dropped, and a later start pass queues any group it left unlisted.
-                continue
             if (
                 claimed_row
                 or len(claims) >= limit

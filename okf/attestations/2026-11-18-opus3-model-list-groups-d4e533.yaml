@@ -172,3 +172,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:57:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed (launch tests now record refusals through seed_cli_listing, a launch with no list checks it queues nothing, a re-login retry keeps its group's list). Searched the body for test_jobs_api, model list, listing, credential and refresh models: its credential lines are about registering keys in Settings after sign-in, and no setup step reads a model list. The note was not otherwise read."
+  details: "No text change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:57:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Correction to this file's earlier record for this note: its stored-list admission sentence did not hold (it said admission reads the sign-in's own list and requests a missing one). That sentence was rewritten for groups and read against jobs._listed_for_admission and model_catalogs.user_listed_catalog; the replaced-secret rule was added beside it. The rest of the note was not re-read."
+  details: "Stored-list admission reads the launching sign-in's group, queues no listing, and admits a replaced secret's sign-in against the group's current list on every lane."

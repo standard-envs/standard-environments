@@ -274,7 +274,10 @@ the release it was listed at, and the catalog carries it as `listed_release`
 again, the catalog is unavailable with reason `listing`, and since 2026-11-17 no read
 asks for a listing; a listing whose attempts all expired reads `listing_timed_out`. A
 sign-in whose own listing was refused reads `credential_unusable`, or `listing` while
-its group is queued, and the group's other sign-ins read its list.
+its group is queued, and the group's other sign-ins read its list. A sign-in whose secret
+the user replaced keeps reading its group's list until the listing the replacement queued
+is stored. Before 2026-11-17 the replacement dropped the sign-in's lists, and the sign-in
+read `listing`.
 `POST /settings/credentials/{id}/models/refresh` returns `{requested: [{harness, version}]}`,
 one entry per group of the sign-in that the call queued, at the group's newest listed release,
 else the newest cataloged one; a revoked sign-in queues none. Since 2026-10-15 the

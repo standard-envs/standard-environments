@@ -2723,7 +2723,8 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
     assert codex["model_catalog"]["state"] == "credential_derived"
     assert codex["model_catalog"]["choices"] == ["openai/gpt-5.6-sol"]
 
-    # A refused sign-in reads why; its group keeps the list for its other sign-ins.
+    # A refused sign-in reads `credential_unusable`, while its group keeps the list
+    # for its other sign-ins.
     await seed_cli_listing(
         session,
         credential_id,
