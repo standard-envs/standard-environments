@@ -3545,10 +3545,13 @@ run is reached by: its audience key, its submitter's `user:` key, its `bench:` s
 (`_conditions` with `graded_only`) and sums `counted_trials`, behind the by-tasks gate
 (`_families_live_reason`): with no finished build of `SHAPE`, or a waiting ask that moves a run,
 the whole read is the live statement's and logs `run_list_live_read reason=building` or
-`pending`. A family with a run whose two numbers differ, whose shape is not `SHAPE` or whose
-counts are unset is asked of the live statement alone, and the read logs `reason=mixed`. So a
-trial a reader cannot read never changes a figure. A trial that does not count is in neither
-number, and its run still serves from the rows. In production (census of 2026-11-18: 16
+`pending`. A family with a run whose two numbers differ, whose shape is not `SHAPE`, whose
+counts are unset or whose ask waits is asked of the live statement alone, and the read logs
+`reason=mixed`. So a trial a reader cannot read never changes a figure. The gate sees an ask only
+when it moves a run in or out of the graded set. A trial that starts counting inside a run that
+stays graded moves nothing, so the waiting ask itself sends the family live until the pass
+answers it (PR 2210 review, 2026-11-18). A trial that does not count is in neither number, and
+its run still serves from the rows. In production (census of 2026-11-18: 16
 benchmarks, 519 families, 477 with a graded run) no run holds a counted trial some reader of the
 run cannot read, so no family answers live today; the rule stays for when one does.
 `test_task_graded_counts_readers.py` holds the figures: nine families, four readers (owner,

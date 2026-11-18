@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read the Member counts section against run_visibility.graded_counts, the nine-family test file, the seed timings and the pg_prepared_statements probe of 2026-11-18; the rest of the note was not re-read."
   details: "Member counts names the one front door, the ninth family, the extra statements and the unpinned plan evidence."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T04:26:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Member counts section's gate paragraph against run_list_reads._stored_counts (unsure now includes _asked), _families_live_reason and _moving; ran the compiled statement to see the EXISTS correlate to run_list_rows. The rest of the note was not re-read in this pass."
+  details: "A family with a run whose ask waits is answered by the live statement, because the gate only sees an ask that moves a run in or out of the graded set (PR 2210 review)."

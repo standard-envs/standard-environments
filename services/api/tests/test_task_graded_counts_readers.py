@@ -23,7 +23,15 @@ from test_runs_surface import (
     _trial,
 )
 
-from ge_api.db.tables import Job, JobSubmission, RunGroupJob, RunListRow, Task, Trial
+from ge_api.db.tables import (
+    Job,
+    JobSubmission,
+    RunGroupJob,
+    RunListAsk,
+    RunListRow,
+    Task,
+    Trial,
+)
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import (
     custom_benchmarks,
@@ -336,3 +344,29 @@ async def test_a_run_whose_row_cannot_answer_sends_only_its_family_live(
     counts = await graded_counts(session, principal, built)
     assert _counted(built, counts) == {n: c[RUNNER] for n, c in EXPECTED.items()}
     assert live_asked == [MIXED | {("acme", "plain")}]
+
+
+@pytest.mark.parametrize("reader", [RUNNER, MEMBER, STRANGER, ADMIN])
+async def test_a_run_whose_ask_waits_sends_only_its_family_live(
+    session: AsyncSession,
+    built: list[Task],
+    live_asked: list[set[tuple[str, str]]],
+    reader: str,
+) -> None:
+    """A trial that starts counting in a run that stays graded leaves its row's totals
+    old, so the run's waiting ask sends that family live; the other families stay."""
+    task = next(task for task in built if task.name == "uncounted-trial")
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.task_id == task.task_id)
+        .values(exception_type=None)
+    )
+    run = await session.scalar(
+        sa.select(RunListRow.job_id).where(RunListRow.task_id == task.task_id)
+    )
+    waiting = sa.select(sa.func.count()).where(RunListAsk.job_id == run)
+    assert await session.scalar(waiting) == 1  # the trial write asked for its run
+    counts = await graded_counts(session, _as(reader), built)
+    expected = {n: c[reader] for n, c in EXPECTED.items()} | {"uncounted-trial": (1, 2)}
+    assert _counted(built, counts) == expected
+    assert live_asked == [MIXED | {("acme", "uncounted-trial")}]

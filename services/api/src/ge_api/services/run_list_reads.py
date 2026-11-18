@@ -592,13 +592,14 @@ def _asked_families(families: Sequence[tuple[str, str]]) -> sa.Subquery:
 
 def _stored_counts(viewer: Viewer, keys: Sequence[str]) -> sa.Select[Any]:
     """Per `family:` key of *keys*: the graded runs the viewer reads, their counted
-    trials, and how many of those runs cannot answer for every reader."""
+    trials, and how many of those cannot answer for every reader or wait on an ask."""
     family = aliased(RunListKey, name="family_key")
     unsure = sa.or_(
         RunListRow.shape != SHAPE,
         RunListRow.counted_trials.is_(None),
         RunListRow.counted_trials_open.is_(None),
         RunListRow.counted_trials != RunListRow.counted_trials_open,
+        _asked(RunListRow.__table__),
     )
     return (
         sa.select(
@@ -621,7 +622,7 @@ async def graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """`task_graded_counts` from the stored rows once a build finished; a family with a
-    run that cannot answer for every reader is the live statement's (`_live_reason`)."""
+    run that cannot answer for all readers or waits on an ask is the live statement's."""
     asked = list(tasks)
     families = sorted({(task.org, task.name) for task in asked})
     if not families:
