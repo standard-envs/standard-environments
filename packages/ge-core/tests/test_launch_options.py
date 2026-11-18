@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import gc
+import os
+import sys
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -384,3 +388,46 @@ def test_a_field_without_bounds_is_admitted_not_crashed() -> None:
     assert admit_launch_options("terminus-2", {"max_turns": 7}) == {"max_turns": 7}
     assert not _options_model_refuses("terminus-2", "max_turns", 7)
     assert _options_model_refuses("terminus-2", "max_turns", "lots")
+
+
+class _FrameMarker:
+    """Weakly referenceable marker held only on a caller frame."""
+
+
+def _load_fabric_options_from_frame() -> weakref.ref[_FrameMarker]:
+    """Import `fabric` through `launch_options_for` with a local on the stack."""
+    held = _FrameMarker()
+    assert launch_options_for("fabric") is not None
+    return weakref.ref(held)
+
+
+def test_loading_launch_options_selects_local_cost_map_and_frees_caller_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Loading an optional-dependency Harbor agent selects LiteLLM's local map and
+    clears stored import tracebacks so the caller's stack is freed."""
+    from harbor.agents.factory import AgentFactory
+
+    seen_local_map: list[str | None] = []
+    real_get = AgentFactory.get_agent_class.__func__
+
+    def record_env(cls: type[AgentFactory], name: object) -> type[object]:
+        """Record `LITELLM_LOCAL_MODEL_COST_MAP` while Harbor imports the class."""
+        seen_local_map.append(os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP"))
+        return real_get(cls, name)
+
+    monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
+    monkeypatch.setattr(AgentFactory, "get_agent_class", classmethod(record_env))
+    monkeypatch.delitem(sys.modules, "harbor.agents.installed.fabric", raising=False)
+    launch_options_for.cache_clear()
+    try:
+        freed = _load_fabric_options_from_frame()
+        fabric = sys.modules["harbor.agents.installed.fabric"]
+        gc.collect()
+
+        assert seen_local_map == ["true"]
+        assert freed() is None
+        assert fabric._FABRIC_IMPORT_ERROR is not None
+        assert fabric._FABRIC_IMPORT_ERROR.__traceback__ is None
+    finally:
+        launch_options_for.cache_clear()

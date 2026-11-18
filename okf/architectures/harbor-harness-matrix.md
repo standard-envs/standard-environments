@@ -104,7 +104,9 @@ count without hashing that file, and it was added to the policy's closure
 `custom_agent_binding` and `load_custom_agent_class`, which find a binding and
 import its class, moved from `harbor/custom_agents.py` to
 `harbor/custom_agent_loader.py`, a shared path. `harbor/import_environment.py`,
-which selects LiteLLM's local cost map for that import, became a shared path too.
+which selects LiteLLM's local cost map for that import and (`launch_options._agent_class`
+included, 2026-11-18) clears tracebacks on module-scoped import errors so optional
+dependencies never pin caller frames, became a shared path too.
 Neither the loader code nor `import_environment.py` was hashed before.
 `custom_agents.py` now holds only binding data, which the hash covers field by
 field. A hashed file may import only `CUSTOM_AGENT_BINDINGS`,

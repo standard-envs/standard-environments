@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import importlib
 import os
 import shutil
 import subprocess
@@ -19,8 +20,13 @@ from anyio import lowlevel
 from anyio._backends import _asyncio as asyncio_backend
 from fastapi import Depends, FastAPI
 from packaging.version import Version
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api import testing
+from ge_api.adapters.harbor_roster import load_native_agent_definitions
+from ge_api.db import background
+from ge_api.services import analyze_rebuild, score_drain
+from ge_core.harbor.import_environment import serialized_harbor_imports
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -187,3 +193,103 @@ def test_the_root_task_step_goes_when_anyio_frees_the_root_task_itself() -> None
         "test_a_finished_loops_root_task_is_freed_in_its_tests_teardown, which then "
         "checks anyio's own release."
     )
+
+
+def _discover_from_frame(module_name: str, tmp_path: Path) -> weakref.ref[_Cycle]:
+    """Import `fabric` and a chained-error module while holding a caller local."""
+    held = _Cycle()
+    load_native_agent_definitions()
+    with serialized_harbor_imports():
+        sys.path.insert(0, str(tmp_path))
+        try:
+            importlib.import_module(module_name)
+        finally:
+            sys.path.remove(str(tmp_path))
+    return weakref.ref(held)
+
+
+def test_a_stored_import_error_during_harbor_discovery_keeps_no_caller_frame(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Module-scoped import errors keep their causes without pinning caller frames."""
+    module_name = "_ge_chained_import_error_probe"
+    (tmp_path / f"{module_name}.py").write_text(
+        "SAVED = None\n"
+        "try:\n"
+        "    try:\n"
+        "        raise OSError('missing shared library')\n"
+        "    except OSError as root:\n"
+        "        raise ImportError('optional runtime unavailable') from root\n"
+        "except ImportError as exc:\n"
+        "    SAVED = exc\n"
+    )
+    monkeypatch.delitem(sys.modules, "harbor.agents.installed.fabric", raising=False)
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+
+    freed = _discover_from_frame(module_name, tmp_path)
+    fabric = sys.modules["harbor.agents.installed.fabric"]
+    probe = sys.modules[module_name]
+    gc.collect()
+
+    assert freed() is None
+    assert fabric._FABRIC_IMPORT_ERROR is not None
+    assert fabric._FABRIC_IMPORT_ERROR.__traceback__ is None
+    assert probe.SAVED.__traceback__ is None
+    assert probe.SAVED.__cause__.__traceback__ is None
+
+
+async def _arm_start_passes(
+    database_url: str,
+) -> weakref.ref[sa.ext.asyncio.AsyncEngine]:
+    """Point both start-pass globals at a disposed engine's sessionmaker."""
+    eng = create_async_engine(database_url, poolclass=sa.pool.NullPool)
+    sessions = async_sessionmaker(eng, expire_on_commit=False)
+    done = asyncio.create_task(asyncio.sleep(0))
+    analyze_rebuild.ask_owed_beside(sessions, done)
+    score_drain.ask_waiting_beside(sessions, done)
+    await background.drain_beside()
+    await eng.dispose()
+    return weakref.ref(eng)
+
+
+async def test_start_pass_sessions_are_cleared_in_teardown_so_no_engine_stays_alive(
+    migrated_database: str,
+) -> None:
+    """Teardown resets rebuild and score-drain start-pass sessions and frees engines."""
+    gc.disable()
+    try:
+        _tear_down()
+        freed = await _arm_start_passes(migrated_database)
+        assert freed() is not None
+
+        _tear_down()
+
+        assert analyze_rebuild._sessions is None
+        assert score_drain._sessions is None
+        assert freed() is None
+    finally:
+        gc.enable()
+
+
+async def _run_engine_only(migrated_database: str) -> None:
+    """Enter and tear down the `engine` fixture without running FastAPI."""
+    fixture = testing.engine.__wrapped__(migrated_database)
+    await anext(fixture)
+    await fixture.aclose()
+
+
+async def test_a_database_test_without_fastapi_collects_its_garbage_in_teardown(
+    migrated_database: str,
+) -> None:
+    """A test that opened an engine collects in teardown even without FastAPI."""
+    gc.disable()
+    try:
+        _tear_down()
+        ref = weakref.ref(_Cycle())
+        _tear_down()
+        assert ref() is not None
+        await _run_engine_only(migrated_database)
+        _tear_down()
+        assert ref() is None
+    finally:
+        gc.enable()
