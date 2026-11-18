@@ -283,10 +283,14 @@ async def _regrade(
     return job
 
 
-async def _parity_corpus(session):
+async def _parity_corpus(session, *, include_unapproved_skill2env_cases: bool = False):
     """`_corpus` with a trial only its submitter reads in the shared run, and a regrade
-    of the private shared run's trial, which no one else reads."""
-    jobs, benchmark, successor = await _corpus(session)
+    of the private shared run's trial, which no one else reads. Unapproved Skill2Env
+    cases are opt-in for callers testing that security state."""
+    jobs, benchmark, successor = await _corpus(
+        session,
+        include_unapproved_skill2env_cases=include_unapproved_skill2env_cases,
+    )
     group = await session.scalar(
         sa.select(RunGroup)
         .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
@@ -330,7 +334,9 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
 ) -> None:
     """Row plus the parts a viewer's keys unlock, and the owner part where the viewer
     owns the run, is the whole `RunRead` REST sends, purged runs included."""
-    jobs, benchmark, successor = await _parity_corpus(session)
+    jobs, benchmark, successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     await _grant_state(session, benchmark, successor, state)
     principal = VIEWERS[viewer]
     rest, _total = await list_runs(
@@ -371,7 +377,9 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
 async def test_the_parity_corpus_stores_each_kind_of_part(session, users) -> None:
     """The parity corpus reaches each part the readers lay over a row: a hidden trial,
     a purged run's evidence, a hidden regrade source and a share answered live."""
-    jobs, benchmark, successor = await _parity_corpus(session)
+    jobs, benchmark, successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     await _grant_state(session, benchmark, successor, "successor readable")
     rows, parts = await _stored(session)
 
@@ -399,7 +407,9 @@ async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
 ) -> None:
     """Each viewer's keys find the stored runs REST lists it, shares answered live
     aside, and a run's filter keys are its datasets, benchmarks, families and agents."""
-    jobs, benchmark, successor = await _parity_corpus(session)
+    jobs, benchmark, successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     await _grant_state(session, benchmark, successor, "successor readable")
     launched, returned = jobs["launched"], jobs["returned fork"]
     old = await session.get(Task, launched.task_id)
@@ -911,7 +921,9 @@ async def test_every_asked_table_asks_from_a_real_write(
 async def test_an_update_asks_only_when_a_read_column_moves(session, users) -> None:
     """A run's lease timer moving asks nothing; the run finishing, as the worker writes
     it later by update, asks for it and the runs its lineage reaches."""
-    jobs, _benchmark, _successor = await _parity_corpus(session)
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     job = jobs["regrade of a hidden trial"]
     await session.flush()
     await _asked(session)
@@ -935,7 +947,9 @@ async def test_an_update_that_changes_a_key_asks_for_the_runs_it_left_and_joined
 ) -> None:
     """Renaming a reward asks its run, moving it asks the run it left and the run it
     joined, and an update matching no row asks nothing and does not fail."""
-    jobs, _benchmark, _successor = await _parity_corpus(session)
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     left, joined = jobs["visitor graded"], jobs["accepted, not listed"]
     mine, theirs = [
         await session.scalar(
@@ -1117,7 +1131,7 @@ async def test_each_stored_search_text_is_its_search_fields_on_separate_lines(
 ) -> None:
     """The joined text the trigram index narrows by is the stored fields, one per line,
     and the lowered text `text_search` matches live."""
-    await _parity_corpus(session)
+    await _parity_corpus(session, include_unapproved_skill2env_cases=True)
     await _stored(session)
     live = dict(
         (
@@ -1153,7 +1167,9 @@ async def test_the_stored_match_names_the_runs_text_search_names(
 ) -> None:
     """For each `q`, the stored match names the stored runs the live per-field match
     names; a `q` spanning two fields, which the joined text holds, matches neither."""
-    jobs, _benchmark, _successor = await _parity_corpus(session)
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     rows, _parts = await _stored(session)
     task = await session.get(Task, jobs["launched"].task_id)
     assert task is not None
@@ -1179,7 +1195,9 @@ async def test_the_joined_text_never_narrows_the_per_field_match(
 ) -> None:
     """A `q` ending in one backslash escapes the closing `%`, so a field ending in `%`
     matches it; the joined text, where no field ends, must pass it too."""
-    jobs, _benchmark, _successor = await _parity_corpus(session)
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     task = await session.get(Task, jobs["launched"].task_id)
     assert task is not None
     task.title = "Ends in %"

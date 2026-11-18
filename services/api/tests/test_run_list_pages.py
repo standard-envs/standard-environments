@@ -83,7 +83,9 @@ async def _unbuilt(session) -> None:
 async def _built_corpus(session, state: str = "view") -> SimpleNamespace:
     """`_parity_corpus` in *state* and a dataset's runs of three statuses by an agent,
     each run on its own minute, every run stored and the build recorded."""
-    jobs, benchmark, successor = await _parity_corpus(session)
+    jobs, benchmark, successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
     await _grant_state(session, benchmark, successor, state)
     dataset = await _publication(
         session, name="runs-rest", seed="runs-rest", task_count=1
