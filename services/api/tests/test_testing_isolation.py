@@ -384,3 +384,85 @@ def test_a_clone_outlasts_the_servers_statement_timeout(
 
     with temporary_migrated_database(migrated_database, purpose="timeout") as url:
         assert "_timeout_" in url
+
+
+def _table_autovacuum_state(
+    database_url: str,
+) -> list[tuple[str, float, list[str] | None]]:
+    """Return `(relname, reltuples, reloptions)` for every ordinary public table."""
+    engine = sa.create_engine(database_url.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                sa.text(
+                    "SELECT c.relname, c.reltuples, c.reloptions "
+                    "FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'public' AND c.relkind = 'r' "
+                    "ORDER BY c.relname"
+                )
+            ).all()
+            return [(name, float(tuples), options) for name, tuples, options in rows]
+    finally:
+        engine.dispose()
+
+
+def _assert_autovacuum_disabled(
+    database_url: str, *, require_unanalyzed: bool = True
+) -> None:
+    """Assert every public table disables autovacuum and stays never analyzed."""
+    rows = _table_autovacuum_state(database_url)
+    assert rows
+    missing = [
+        name
+        for name, _tuples, options in rows
+        if "autovacuum_enabled=false" not in (options or ())
+    ]
+    assert missing == []
+    if require_unanalyzed:
+        analyzed = {
+            name: tuples
+            for name, tuples, _options in rows
+            if tuples != -1.0 and name != "score_refresh_queue"
+        }
+        assert analyzed == {}
+
+
+def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
+    migrated_database: str,
+) -> None:
+    """Worker, session, and cloned databases keep autovacuum off and reltuples at -1."""
+    _assert_autovacuum_disabled(migrated_database, require_unanalyzed=False)
+
+    base = sa.engine.make_url(migrated_database)
+    probe_base = base.set(database=f"{base.database}_avprobe").render_as_string(
+        hide_password=False
+    )
+    worker_url = testing.worker_database_url(probe_base, "gw99")
+    worker_name = sa.engine.make_url(worker_url).database
+    assert worker_name is not None
+    admin = sa.create_engine(
+        base.set(database="postgres", drivername="postgresql+psycopg"),
+        isolation_level="AUTOCOMMIT",
+    )
+    try:
+        testing.recreate_worker_database(worker_url, "gw99")
+        testing.migrate_test_database(sa.engine.make_url(worker_url))
+        _assert_autovacuum_disabled(worker_url)
+
+        with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
+            _assert_autovacuum_disabled(cloned)
+    finally:
+        with admin.connect() as connection:
+            testing._drop(connection, worker_name)
+        admin.dispose()
+        _drop_templates_of(probe_base)
+
+
+def test_autovacuum_disable_refuses_non_test_databases(migrated_database: str) -> None:
+    """Autovacuum configuration refuses any database outside `ge_test*`."""
+    url = sa.engine.make_url(migrated_database)
+
+    for name in ("postgres", "ge", "ge_production", "ge_test-x"):
+        with pytest.raises(ValueError, match="only a ge_test database"):
+            testing._disable_autovacuum(url.set(database=name))

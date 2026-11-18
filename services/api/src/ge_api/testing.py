@@ -189,7 +189,46 @@ def recreate_worker_database(url: str, worker: str) -> None:
     ensure_database(url)
 
 
+def _disable_autovacuum(url: sa.URL) -> None:
+    """Turn off autovacuum and autoanalyze on every ordinary test table."""
+    name = url.database
+    if not name or re.fullmatch(r"ge_test[a-z0-9_]*", name) is None:
+        raise ValueError("only a ge_test database disables autovacuum")
+    engine = sa.create_engine(
+        url.set(drivername="postgresql+psycopg"),
+        isolation_level="AUTOCOMMIT",
+        poolclass=sa.pool.NullPool,
+    )
+    try:
+        preparer = engine.dialect.identifier_preparer
+        with engine.connect() as connection:
+            tables = connection.execute(
+                sa.text(
+                    "SELECT n.nspname, c.relname "
+                    "FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE c.relkind = 'r' "
+                    "AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                    "AND n.nspname NOT LIKE 'pg_toast%' "
+                    "AND NOT COALESCE("
+                    "'autovacuum_enabled=false' = ANY(c.reloptions), false) "
+                    "ORDER BY n.nspname, c.relname"
+                )
+            ).all()
+            for schema, table in tables:
+                qualified = (
+                    f"{preparer.quote_identifier(schema)}."
+                    f"{preparer.quote_identifier(table)}"
+                )
+                connection.execute(
+                    sa.text(f"ALTER TABLE {qualified} SET (autovacuum_enabled = false)")
+                )
+    finally:
+        engine.dispose()
+
+
 def _upgrade_to_head(url: sa.URL) -> None:
+    """Upgrade *url* to Alembic head and disable autovacuum on its tables."""
     from alembic import command
     from alembic.config import Config
 
@@ -201,6 +240,7 @@ def _upgrade_to_head(url: sa.URL) -> None:
     config.set_main_option("sqlalchemy.url", sync_url)
     config.cmd_opts = Namespace(x=[f"url={sync_url}"])
     command.upgrade(config, "head")
+    _disable_autovacuum(url)
 
 
 #: Postgres errors an upgrade raises on a schema another migration chain built:
@@ -266,12 +306,14 @@ def _rebuild(url: sa.URL) -> None:
 
 
 def _migrations_digest() -> str:
-    """Content hash of every migration, so any migration edit names a new template."""
+    """Hash of migrations and template options, so edits build a fresh template."""
     root = API_ROOT / "migrations"
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*.py")):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
+    # Salt once so existing templates built without autovacuum_enabled=false rebuild.
+    digest.update(b"autovacuum=false\0")
     return digest.hexdigest()[:12]
 
 
