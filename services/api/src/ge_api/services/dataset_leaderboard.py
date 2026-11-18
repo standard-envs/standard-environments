@@ -1102,6 +1102,7 @@ async def dataset_leaderboard(
     progress_judges = round_judges.alias("progress_judges")
     progress_contributors = round_contributors.alias("progress_contributors")
     missing_eligible = eligible.alias("missing_eligible_trial")
+    missing_round = nearest.alias("missing_round")
     missing_window = (
         sa.select(
             CanonicalDatasetTask.task_id.label("missing_task_id"),
@@ -1121,18 +1122,21 @@ async def dataset_leaderboard(
             nearest,
             sa.true(),
         )
-        .outerjoin(
-            missing_eligible,
-            sa.and_(
-                missing_eligible.c.config_digest == nearest.c.config_digest,
-                missing_eligible.c.round_pool == nearest.c.round_pool,
-                missing_eligible.c.round_number == nearest.c.round_number,
-                missing_eligible.c.task_id == CanonicalDatasetTask.task_id,
-            ),
-        )
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
-            missing_eligible.c.task_id.is_(None),
+            # Uncorrelated NOT IN, hashed once; an anti join or NOT EXISTS would rescan
+            # the round's trials once per dataset task.
+            CanonicalDatasetTask.task_id.not_in(
+                sa.select(missing_eligible.c.task_id).join(
+                    missing_round,
+                    sa.and_(
+                        *(
+                            missing_eligible.c[key] == missing_round.c[key]
+                            for key in round_keys
+                        )
+                    ),
+                )
+            ),
             public_task_clause(),
             visible_to(principal),
         )

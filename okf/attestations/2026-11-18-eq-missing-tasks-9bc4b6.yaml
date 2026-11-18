@@ -1,0 +1,13 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "opus2/eq-missing-tasks"
+  at: "2026-11-18T02:01:10Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the leaderboard's single statement (ranked page, total, communal progress, missing-task page) and its new missing-task sentence against missing_window in services/api/src/ge_api/services/dataset_leaderboard.py and services/api/tests/test_missing_task_window.py. The rest of the note was not reread."
+  details: "The missing-task page now excludes the round's covered tasks with an uncorrelated NOT IN, which Postgres hashes once; an anti join or NOT EXISTS would rescan the round's trials once per dataset task, and test_missing_task_window.py fails if a scan of them repeats."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "opus2/eq-missing-tasks"
+  at: "2026-11-18T02:01:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it lists run-outcome-classification.md as a source. Searched the survey for missing, anti join, not exists, missing_window, incomplete round and leaderboard: no matches. Not read beyond that search."
