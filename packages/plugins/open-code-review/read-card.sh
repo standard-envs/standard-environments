@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# Reads the Open Code Review card for one pull request and readies the job for the review step.
-# Run by .github/workflows/open-code-review.yml here and by action.yml in other repositories.
-#
-#   read-card.sh TOOL
-#
-# TOOL is a copy of packages/plugins outside the workspace (the Open Code Review action checks the
-# workspace out afresh) holding at least code-review/src and open-code-review. Needs SE_API_KEY,
-# CR_API_URL and CR_PR. Writes `off=true`, or the pick's `model`, to GITHUB_OUTPUT, and the pick's
-# variables and the session command to GITHUB_ENV.
+# `read-card.sh TOOL`: read the Open Code Review card into GITHUB_OUTPUT and GITHUB_ENV, from TOOL,
+# a copy of packages/plugins outside the workspace; needs SE_API_KEY, CR_API_URL and CR_PR.
 set -euo pipefail
 tool=$1 order="$RUNNER_TEMP/open-code-review-order"
 mkdir -p "$order"

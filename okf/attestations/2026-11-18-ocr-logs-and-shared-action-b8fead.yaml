@@ -32,3 +32,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because security-threat-model.md changed row TM-37. Searched this note for TM-37, review runner, Actions access, self-hosted, open-code-review and 'installed on': no hits; the note was not re-read."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T13:53:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its log bullet against the fixed report-unreviewed.sh, the report step's new if in the workflow and action.yml, and the new tests (which fail on the pre-fix sources, checked by stashing them); rest not re-read."
+  details: "Review fixes: the report also runs after a failed review step, warns on a malformed result, never fails the job; the card steps run under a committed stub-platform test."

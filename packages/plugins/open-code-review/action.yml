@@ -53,6 +53,6 @@ runs:
         stream_progress: "true"
         github_token: ${{ inputs.github-token }}
     - name: Report unreviewed files
-      if: steps.card.outputs.off != 'true'
+      if: ${{ !cancelled() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
       shell: bash
       run: bash "$RUNNER_TEMP/review-tool/open-code-review/report-unreviewed.sh"
