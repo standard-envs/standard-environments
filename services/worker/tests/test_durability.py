@@ -3390,13 +3390,14 @@ async def test_finish_evaluates_only_its_own_failed_source(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
     """`job_finish` is each workflow's last step; the hourly sweep is a backstop."""
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
     from ge_worker.testing import bind_all
 
     scheduled: list[list[UUID] | None] = []
 
     async def schedule(session_arg, *, source_job_ids=None, **_):
         scheduled.append(source_job_ids)
-        return SimpleNamespace(evaluated=1, created=1, exhausted=0, refused=0)
+        return AutomaticRetryBatchResult(1, 1, 0, 0)
 
     released: list[UUID] = []
 
@@ -3423,6 +3424,104 @@ async def test_finish_evaluates_only_its_own_failed_source(
 
     assert scheduled == [[failed.job_id]]
     assert released == [failed.job_id, succeeded.job_id]
+
+
+async def _failed_and_owned(session, service: JobService) -> tuple[JobSubmission, str]:
+    """A job this service owns and has failed, with the run id its finish runs under."""
+    from ge_worker.testing import bind_all
+
+    failed = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    owners = await bind_all(service)
+    failed.status = RunStatus.FAILED
+    await session.commit()
+    return failed, owners[failed.job_id]
+
+
+def _answers(monkeypatch, *results) -> None:
+    """Make each call of the batch retry decision return the next of *results*."""
+    queue = list(results)
+
+    async def schedule(*_, **__):
+        return queue.pop(0)
+
+    monkeypatch.setattr(
+        "ge_worker.service.schedule_automatic_run_group_retries", schedule
+    )
+
+
+async def test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A lock-skipped decision raises once the earlier steps committed and before the
+    trial copies and reviews; the retry decides it, and no other row changes."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+    from ge_worker.service import RetryDecisionHeld
+
+    service = make_service(session, runner, worker_settings)
+    failed, run_id = await _failed_and_owned(session, service)
+    _answers(
+        monkeypatch,
+        AutomaticRetryBatchResult(0, 0, 0, 0, held=(failed.job_id,)),
+        AutomaticRetryBatchResult(1, 1, 0, 0, sources=(failed.job_id,)),
+    )
+    copies, reviews = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(service, "_save_trial_copies", copies)
+    monkeypatch.setattr(service, "prepare_human_reviews", reviews)
+
+    with pytest.raises(RetryDecisionHeld):
+        await service.finish(failed.job_id, run_id)
+
+    copies.assert_not_awaited()
+    reviews.assert_not_awaited()
+    columns = sa.inspect(JobSubmission).column_attrs
+    held = {c.key: getattr(failed, c.key) for c in columns}
+
+    await service.finish(failed.job_id, run_id)
+
+    await session.refresh(failed)
+    assert {c.key: getattr(failed, c.key) for c in columns} == held
+    copies.assert_awaited_once_with(failed.job_id)
+    reviews.assert_awaited_once_with(job_id=failed.job_id)
+
+
+async def test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job(
+    session, users, runner, worker_settings, monkeypatch, caplog
+) -> None:
+    """The activity boundary makes the held decision a retryable error and writes one
+    line naming the job, so a wait on a lock shows in the logs."""
+    from temporalio.exceptions import ApplicationError
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+    from ge_worker.workflows.payloads import JobStep
+
+    service = make_service(session, runner, worker_settings)
+    failed, run_id = await _failed_and_owned(session, service)
+    _answers(monkeypatch, AutomaticRetryBatchResult(0, 0, 0, 0, held=(failed.job_id,)))
+    activities = JobActivities(
+        service,
+        object(),  # type: ignore[arg-type]
+        TemporalSettings(),
+        host_queue=None,
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="ge_worker.activities"),
+        pytest.raises(ApplicationError) as raised,
+    ):
+        await activities.finish(JobStep(job_id=str(failed.job_id), run_id=run_id))
+
+    assert (raised.value.type, raised.value.non_retryable) == (
+        "RetryDecisionHeld",
+        False,
+    )
+    (line,) = [
+        r.getMessage() for r in caplog.records if "RetryDecisionHeld" in r.message
+    ]
+    assert str(failed.job_id) in line
 
 
 # --------------------------------------------------------------------------

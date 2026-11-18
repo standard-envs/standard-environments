@@ -453,6 +453,13 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
+            # One pass per start: a failed source no finish decided, from before the
+            # move or a workflow that ended first, is decided here.
+            retry_decisions = (
+                asyncio.create_task(service.sweep_automatic_retries())
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that moved the runner contract starts its
             # image build now, before any job asks for it.
             runner_images = (
@@ -521,6 +528,7 @@ async def serve(settings: WorkerSettings) -> None:
                 await listener.close()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
+                    ("automatic retry decisions", retry_decisions),
                     *refreshes,
                     ("runner image preparation", runner_images),
                     ("unsourced listing asks", listing_asks),

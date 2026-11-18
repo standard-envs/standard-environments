@@ -1,0 +1,70 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."

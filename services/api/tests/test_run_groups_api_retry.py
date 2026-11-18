@@ -705,6 +705,7 @@ async def test_automatic_retry_ignores_model_execution_failure(
     )
 
     assert result.evaluated == 0
+    assert result.held == ()
     execution = await session.scalar(
         sa.select(RunGroupAttemptExecution).where(
             RunGroupAttemptExecution.job_id == source_id
@@ -712,6 +713,97 @@ async def test_automatic_retry_ignores_model_execution_failure(
     )
     assert execution is not None
     assert execution.automatic_retry_decision is None
+
+
+async def test_a_packed_source_with_one_decided_slot_is_decided_not_held(
+    client, session, users
+) -> None:
+    """A refusal that decided one slot of a packed source leaves the other slot for the
+    next evaluation to decide; no lock held it, so a finish never waits on it."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-half-decided")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "1"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    now = datetime.now(UTC)
+    decided, undecided = (
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution)
+            .where(RunGroupAttemptExecution.job_id == source_id)
+            .order_by(RunGroupAttemptExecution.slot_id)
+        )
+    ).all()
+    decided.automatic_retry_decision = "replacement_refused"
+    decided.automatic_retry_error = "refused by an operator"
+    decided.automatic_retry_evaluated_at = now
+    await session.flush()
+
+    result = await schedule_automatic_run_group_retries(session, now=now, limit=10)
+
+    assert (result.sources, result.held) == ((source_id,), ())
+    await session.refresh(undecided)
+    assert undecided.automatic_retry_decision == "scheduled"
+
+
+async def test_a_start_pass_decides_an_owed_source_once_and_then_writes_nothing(
+    client, session, users
+) -> None:
+    """The pass a control worker runs at start decides a failed source no finish
+    decided; a second start with nothing owed leaves every row as it was."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-start-pass")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "1"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+    now = datetime.now(UTC)
+
+    async def stored() -> tuple[list[tuple[object, ...]], int]:
+        """Every retry decision column and the job count, as the database holds them."""
+        decisions = await session.execute(
+            sa.select(
+                RunGroupAttemptExecution.job_id,
+                RunGroupAttemptExecution.automatic_retry_decision,
+                RunGroupAttemptExecution.automatic_retry_evaluated_at,
+                RunGroupAttemptExecution.automatic_retry_error,
+            ).order_by(RunGroupAttemptExecution.job_id)
+        )
+        count = await session.scalar(
+            sa.select(sa.func.count()).select_from(JobSubmission)
+        )
+        return [tuple(row) for row in decisions], int(count or 0)
+
+    jobs_before = (await stored())[1]
+    first = await schedule_automatic_run_group_retries(session, now=now, limit=10)
+    after_first = await stored()
+    second = await schedule_automatic_run_group_retries(
+        session, now=now + timedelta(seconds=60), limit=10
+    )
+
+    assert (first.sources, first.held) == ((source_id,), ())
+    assert "scheduled" in {row[1] for row in after_first[0]}
+    assert after_first[1] > jobs_before
+    assert (second.sources, second.held) == ((), ())
+    assert await stored() == after_first
 
 
 @pytest.mark.parametrize("reason", ["runner_transport", "provider_unavailable"])
@@ -1003,6 +1095,8 @@ async def test_automatic_retry_defers_when_a_source_slot_is_locked(
             )
 
     assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
+    # The skip is reported, so a job's finish can wait for the lock instead of ending.
+    assert result.held == (source_id,)
     async with factory() as check:
         current_ids = set(
             await check.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
@@ -1018,6 +1112,11 @@ async def test_automatic_retry_defers_when_a_source_slot_is_locked(
             await check.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
             == 1
         )
+    async with factory.begin() as retry:
+        later = await schedule_automatic_run_group_retries(
+            retry, now=datetime.now(UTC), limit=10
+        )
+    assert (later.sources, later.held) == ((source_id,), ())
 
 
 @pytest.mark.parametrize("competing_path", ["manual", "cancel"])
@@ -1090,6 +1189,7 @@ async def test_automatic_retry_defers_to_group_serialized_competing_paths(
                 timeout=1,
             )
         assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
+        assert result.held == (source_id,)
         if competing_path == "manual":
             slot = await competitor.scalar(
                 sa.select(RunGroupAttemptSlot).where(

@@ -762,6 +762,8 @@ class AutomaticRetryBatchResult:
     refused: int
     #: Source jobs whose decision this batch wrote; reported, never compared.
     sources: tuple[UUID, ...] = field(default=(), compare=False)
+    #: Eligible sources a lock skipped and left undecided; `finish` raises for its own.
+    held: tuple[UUID, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2770,6 +2772,7 @@ async def schedule_automatic_run_group_retries(
     )
     if not source_job_ids:
         return AutomaticRetryBatchResult(0, 0, 0, 0)
+    eligible = source_job_ids
     source_group_pairs = tuple(
         (
             await session.execute(
@@ -2808,7 +2811,8 @@ async def schedule_automatic_run_group_retries(
         and group_ids <= locked_group_ids
     )
     if not source_job_ids:
-        return AutomaticRetryBatchResult(0, 0, 0, 0)
+        return AutomaticRetryBatchResult(0, 0, 0, 0, held=eligible)
+    # Undecided rows only, so a slot an earlier refusal decided cannot hold a source.
     authoritative_counts = dict(
         (
             await session.execute(
@@ -2816,7 +2820,21 @@ async def schedule_automatic_run_group_retries(
                     RunGroupAttemptCurrentExecution.job_id,
                     sa.func.count(),
                 )
-                .where(RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids))
+                .join(
+                    RunGroupAttemptExecution,
+                    sa.and_(
+                        RunGroupAttemptExecution.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                        RunGroupAttemptExecution.attempt_number
+                        == RunGroupAttemptCurrentExecution.attempt_number,
+                        RunGroupAttemptExecution.job_id
+                        == RunGroupAttemptCurrentExecution.job_id,
+                    ),
+                )
+                .where(
+                    RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids),
+                    RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+                )
                 .group_by(RunGroupAttemptCurrentExecution.job_id)
             )
         )
@@ -3011,5 +3029,10 @@ async def schedule_automatic_run_group_retries(
 
     await ask_after_retry_decisions(session, settled)
     return AutomaticRetryBatchResult(
-        evaluated, created, exhausted, refused, sources=tuple(settled)
+        evaluated,
+        created,
+        exhausted,
+        refused,
+        sources=tuple(settled),
+        held=tuple(job_id for job_id in eligible if job_id not in settled),
     )

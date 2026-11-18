@@ -452,8 +452,8 @@ The control holder publishes `runner_preparation_policies` before serving activi
 `job_submissions.deployment` names the stack that owns a row, stamped from
 `Settings.deployment` (`GE_DEPLOYMENT_NAME`, else `environment_name`; revision
 `471a1b2c3d4e` backfills `local`). The start pass, cancellation delivery, orphan
-reconcile, admission claims, the host-lane running count, the gateway-route and
-retry sweeps and image-build recovery act only on their own deployment's rows,
+reconcile, admission claims, the host-lane running count, the gateway-route sweep,
+the start-time retry pass and image-build recovery act only on their own deployment's rows,
 so a localhost that shares the production database never starts, releases or
 claims a hosted row. A job workflow that reaches another deployment's worker
 ends `stale` at `bind` without acting. A retry or run-group replacement keeps
@@ -553,9 +553,7 @@ for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECOND
 a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
 status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), the held runner-image retry (`held-preparation-retry`, every
-30 s: `retry_held_preparation`), image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
-skipped it while a sibling held its run group; each
-job's `job_finish` evaluates its own retry), campaign reconcile (`campaign-reconcile`, every
+30 s: `retry_held_preparation`), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
 decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
 campaign in one statement and publishes the complete ones), live-preview sweep, orphan
@@ -580,7 +578,14 @@ consumer keeps `gateway-sync-asks`, since its failure wait ignores ask notices o
 (2026-11-17): a start signals a running drain for one more pass, a failed start retries the
 process's start pass, each process asks once at start while a change waits, a failed
 pass waits and runs again, and the run continues as new when the server suggests it, since
-an ask adds history without a pass (`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+an ask adds history without a pass (`okf/runbooks/worker-loop.md`). The automatic-retry sweep
+has no row since ticket 35c1 (2026-11-18): each failed job's `job_finish` decides its own retry, and
+when a lock on its run group, its current-execution rows or its own row skipped the source
+(`AutomaticRetryBatchResult.held`) the step raises `RetryDecisionHeld` after the earlier steps and
+the decision's commit and before the trial copies and reviews. The activity's retry, which has no
+attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copies and reviews wait
+while the lock is held. A control worker also decides the failed sources no finish decided, from before
+the move or a workflow that ended first, once at start (`sweep_automatic_retries`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
@@ -604,7 +609,7 @@ is gone: the registry rows are the one bounded recovery reconcile Code rule 10 a
 The `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
 pending display preparation in bounded batches; it does not change a job outcome.
 It takes only tasks with a job finished after their `review_prepared_at`, a retry
-decision the retry sweep settled after it, a launch joining a scope that already has a
+decision settled after it, a launch joining a scope that already has a
 round, or a newest round whose outputs are still publishing. A running job is taken at
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.

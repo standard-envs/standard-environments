@@ -420,12 +420,12 @@ async def test_orphan_reconcile_releases_only_rows_whose_workflow_is_gone(
     assert live.workflow_run_id == run_id_for(live.job_id)
 
 
-def test_a_retry_skipped_under_its_groups_lock_waits_at_most_a_minute() -> None:
-    """Siblings of one run group finish together; `finish` skips a group another
-    finish holds (`skip_locked`), and the sweep is what evaluates those sources."""
+def test_a_retry_skipped_under_its_groups_lock_is_left_to_no_sweep() -> None:
+    """Siblings of one run group finish together; a `finish` that finds its group held
+    fails and runs again, so no housekeeping row decides those sources."""
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
 
-    assert rows["automatic-retry-sweep"].every <= timedelta(minutes=1)
+    assert "automatic-retry-sweep" not in rows
 
 
 def test_a_sub_second_poll_interval_stays_at_temporals_schedule_floor() -> None:
@@ -574,7 +574,6 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 #: to the registry fails the test below until someone lists it here on purpose.
 OWN_EVENT_ROWS = frozenset(
     {
-        "automatic-retry-sweep",
         "batch-status-sweep",
         "campaign-reconcile",
         "gateway-route-sweep",

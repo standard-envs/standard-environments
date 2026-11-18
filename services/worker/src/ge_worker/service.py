@@ -679,6 +679,10 @@ class PlacementDecisionUnresolvable(RuntimeError):
     """A group's decided region is not among the configured placement candidates."""
 
 
+class RetryDecisionHeld(RuntimeError):
+    """A lock skipped a finishing job's own retry decision; its finish runs again."""
+
+
 class UnservedEnvironment(RuntimeError):
     """No runner on this worker serves the job's environment."""
 
@@ -6506,8 +6510,9 @@ class JobService:
             await session.commit()
 
     async def finish(self, job_id: UUID, run_id: str) -> None:
-        """After a terminal status: release a route the terminal path could not,
-        and evaluate this row's automatic run-group retry."""
+        """After a terminal status: release a route the terminal path could not, and
+        evaluate this row's automatic run-group retry, failing while a lock holds it."""
+        held = False
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
@@ -6516,8 +6521,18 @@ class JobService:
             await self._end_judge_route(session, job_id)
             await session.commit()
             if row.status is RunStatus.FAILED:
-                await self._schedule_automatic_retries(session, source_job_ids=[job_id])
+                retries = await self._schedule_automatic_retries(
+                    session, source_job_ids=[job_id]
+                )
+                held = job_id in retries.held
             await session.commit()
+        if held:
+            # After every commit and before the copies, so the activity's retry (2 s,
+            # doubling to 1 min) repeats only this decision until the lock is gone.
+            raise RetryDecisionHeld(
+                f"automatic retry decision of job {job_id} is held by a lock; "
+                "its finish runs again"
+            )
         # Last, so no step before the workflow's end waits on trace extraction.
         await self._save_trial_copies(job_id)
         await self.prepare_human_reviews(job_id=job_id)
@@ -6872,8 +6887,8 @@ class JobService:
         return due
 
     async def sweep_automatic_retries(self) -> int:
-        """Failed sources their own `finish` skipped (a sibling held the group) or
-        never saw (rows from before the move); each workflow tries its own first."""
+        """Once per worker start: decide the failed sources no `finish` decided, rows
+        from before the move or a run whose workflow ended first."""
         async with self._sessionmaker() as session:
             result = await self._schedule_automatic_retries(session)
             await session.commit()

@@ -140,13 +140,6 @@ def housekeeping(
             "A build's finish seals its progress stream; this seals a missed one.",
         ),
         Sweep(
-            "automatic-retry-sweep",
-            timedelta(minutes=1),
-            "sweep_automatic_retries",
-            Kind.OWN_EVENT,
-            "A job's finish decides its retry; this decides one it skipped.",
-        ),
-        Sweep(
             "live-preview-sweep",
             timedelta(seconds=30),
             "sweep_live_previews",
