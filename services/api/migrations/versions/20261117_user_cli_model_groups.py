@@ -81,7 +81,14 @@ def _grouped(versions: dict[str, Any], sign_ins: dict[str, str]) -> dict[str, An
                 by_kind.setdefault(sign_ins[sign_in], []).append((sign_in, entry))
         for kind, held in by_kind.items():
             good = [(sign_in, entry) for sign_in, entry in held if entry["models"]]
-            lister, chosen = max(good or held, key=lambda item: item[1]["listed_at"])
+            # As the sweep stores it, the group fails with a refusal only when each
+            # sign-in was refused, since a refused one reads its own from `unusable`.
+            shown = [
+                item for item in held if item[1]["reason"] != "credential_unusable"
+            ]
+            lister, chosen = max(
+                good or shown or held, key=lambda item: item[1]["listed_at"]
+            )
             grouped.setdefault(version, {})[kind] = {
                 **_fields(chosen),
                 "listed_with": lister if chosen["models"] else None,

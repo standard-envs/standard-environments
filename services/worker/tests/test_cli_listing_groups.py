@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
+import pytest
 import test_cli_model_listing as listing_doubles
 from test_cli_model_listing import (
     AGY_TOKEN,
@@ -520,3 +521,119 @@ async def test_a_refusal_whose_key_is_replaced_before_the_write_is_not_kept(
     entry = row.versions["1.2.14"]["oauth_subscription"]
     assert (entry["listed_with"], entry["unusable"]) == (str(good), [])
     assert read.freshness is CatalogFreshness.FRESH and read.models
+
+
+def _before_the_first_write(monkeypatch, sessions, change) -> None:
+    """Run `change` in its own transaction before the sweep's first write only, as a
+    replace or revoke that lands between a listing and its write."""
+    from ge_worker import cli_model_listing
+
+    write = cli_model_listing._write
+    pending = [change]
+
+    async def changed_then_written(*args, **kwargs) -> None:
+        """Apply the pending change once, then write as the sweep does."""
+        while pending:
+            async with sessions() as session, session.begin():
+                await pending.pop()(session)
+        await write(*args, **kwargs)
+
+    monkeypatch.setattr(cli_model_listing, "_write", changed_then_written)
+
+
+async def test_a_listing_taken_with_a_replaced_key_is_not_stored_and_frees_its_group(
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch
+) -> None:
+    """Review findings (2026-11-18): a list taken with a replaced secret is not stored,
+    and the run ends its lease so the replace's own listing runs without waiting."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    async with sessions() as session, session.begin():
+        await _catalog(session, "antigravity-cli", "1.2.14")
+    good = await _agy(sessions, store, secret=_agy_token("good"))
+
+    async def replace(session) -> None:
+        """Replace the lister's secret, as its owner does while the listing runs."""
+        await replace_credential_secret(
+            session,
+            store,
+            credential_id=good,
+            user_id="lister",
+            secret=_agy_token("fresh"),
+            salt=SALT,
+        )
+
+    _before_the_first_write(monkeypatch, sessions, replace)
+    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+
+    assert await run_listing_sweep(deps, limit=2) == 1
+    async with sessions() as session:
+        held = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    # The old secret's list is not stored, and the replace's own request still waits.
+    assert held.versions == {}
+    waiting = [r["kind"] for r in held.requested if r["claimed_until"] is None]
+    assert waiting == ["oauth_subscription"]
+
+    # The discarded run's retry, then the listing the replace queued.
+    ran = [await run_listing_sweep(deps, limit=2) for _ in range(3)]
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    assert ran == [1, 1, 0]
+    assert row.versions["1.2.14"]["oauth_subscription"]["listed_with"] == str(good)
+    assert row.requested == []
+
+
+@pytest.mark.parametrize(
+    ("refused", "ran"),
+    [(False, [1, 0, 0]), (True, [1, 1, 0])],
+    ids=["no-sign-in-left", "a-refused-sign-in-left"],
+)
+async def test_an_ended_lease_cannot_spin_once_its_lister_is_revoked(
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch, refused, ran
+) -> None:
+    """Review condition (2026-11-18): a revoke drops a group left with no live sign-in,
+    and one left with a refused sign-in records that refusal on its one retry."""
+    good = await _agy(sessions, store, secret=_agy_token("good"), label="good")
+    dead = None
+    if refused:
+        dead = await _agy(
+            sessions, store, secret=_agy_token("dead"), label="dead", request=False
+        )
+
+    async def revoke(session) -> None:
+        """Revoke the lister, as its owner does while the listing runs."""
+        await revoke_credential(session, store, credential_id=good, user_id="lister")
+
+    _before_the_first_write(monkeypatch, sessions, revoke)
+    cli = _failing_agy(tmp_path, listing=_agy_listing())
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+
+    assert [await run_listing_sweep(deps, limit=2) for _ in range(3)] == ran
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    groups = row.versions.get("1.2.14", {})
+    refusals = {} if dead is None else {"oauth_subscription": [str(dead)]}
+    assert {name: entry["unusable"] for name, entry in groups.items()} == refusals
+    assert row.requested == []
+
+
+async def test_a_host_without_the_cli_stores_nothing_for_a_sign_in_revoked_meanwhile(
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch
+) -> None:
+    """Review (2026-11-18): a host without the CLI stores no `listing_unsupported` once
+    the group's only sign-in is revoked after the sweep found it, as on main."""
+    only = await _agy(sessions, store)
+
+    async def revoke(session) -> None:
+        """Revoke the only sign-in, as its owner does while the sweep runs."""
+        await revoke_credential(session, store, credential_id=only, user_id="lister")
+
+    _before_the_first_write(monkeypatch, sessions, revoke)
+    deps = _deps(isolated_engine, store, tmp_path, lambda row: None, http)
+
+    assert await run_listing_sweep(deps, limit=2) == 0
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    assert (row.versions, row.requested) == ({}, [])

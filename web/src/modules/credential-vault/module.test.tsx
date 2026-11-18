@@ -218,9 +218,10 @@ describe("refresh models", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh models" }));
 
-    // Review (2026-11-18): a refresh that queued nothing must not read as a success.
+    // Review (2026-11-18): a refresh that queued nothing must not read as a success,
+    // and it takes the vault's notice color, as the card's unusable reason does.
     const notice = await screen.findByText("No release of its CLI to list with yet");
-    expect(notice).toHaveClass("text-muted");
+    expect(notice).toHaveClass("text-warn");
     expect(notice).not.toHaveClass("text-ok");
   });
 

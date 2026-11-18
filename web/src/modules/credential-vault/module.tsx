@@ -488,7 +488,7 @@ function CredentialRow({
             </p>
           ) : null}
           {relist?.state === "asked" && relist.harnesses.length === 0 && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-muted" role="status">
+            <p className="mt-1 font-mono text-[10.5px] text-warn" role="status">
               No release of its CLI to list with yet
             </p>
           ) : null}

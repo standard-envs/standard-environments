@@ -93,8 +93,8 @@ class ListingCause(StrEnum):
     #: The refresh before the listing was refused by the token endpoint, or found
     #: the sign-in revoked or replaced while it ran.
     REFRESH_REFUSED = "refresh_refused"
-    #: The vault holds no secret at the live credential's `secret_ref`, found by the
-    #: refresh or by the listing's own read.
+    #: The listing's own read found the sign-in revoked after the sweep chose it, or
+    #: the refresh or that read found no secret in the vault at its live `secret_ref`.
     SIGNIN_MISSING = "signin_missing"
     #: The CLI exited non-zero without either of the row's refusal texts.
     CLI_FAILED = "cli_failed"

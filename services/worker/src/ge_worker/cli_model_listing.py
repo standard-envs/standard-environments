@@ -295,6 +295,10 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
         # Review (2026-11-17), shown invalid: both unrun branches log no cause, and
         # the line's harness tells them apart, since only a harness with no listing
         # row reaches this one and only a CLI row reaches the baked-binary check.
+        # Review (2026-11-18), shown invalid: a live sign-in check here could not keep
+        # the group empty, as two ended leases store `listing_timed_out` unchecked and
+        # a revoke's `forget_sign_in` never reaches a harness with no listing row.
+        # Only a request queued before its CLI lost that row gets here.
         await _write(sessions, claim, unsupported, ())
         return False
     sign_ins = await _sign_ins(sessions, claim, MODEL_PROVIDERS[row.provider_id])
@@ -310,7 +314,7 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
         binary = deps.binary_for(row)
         if binary is None:
             # This host's image bakes no such CLI; only the main VM lists.
-            await _write(sessions, claim, unsupported, ())
+            await _write(sessions, claim, unsupported, (), found=sign_ins)
             return False
     attempts: list[_Attempt] = []
     for credential_id in sign_ins:
@@ -327,6 +331,8 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
                 )
         attempt = await _attempt(deps, claim, row, binary, credential_id)
         if attempt is None:
+            async with sessions() as session, session.begin():
+                await _end_lease(session, claim)
             return True
         attempts.append(attempt)
         if attempt.result.reason is None:
@@ -399,9 +405,9 @@ async def _attempt(
     refresh lock and publish any rotation; None if replaced or revoked meanwhile."""
     sessions = deps.sessions
     # Review (2026-11-18), shown invalid: a replace after this read clears the sign-in
-    # from `unusable` and queues a listing tried through it first. That request is
-    # unleased, so this run's record leaves it queued, and its listing stores a refusal
-    # of the new secret under the new fingerprint.
+    # from `unusable` and adds it to `asked` on the group's unleased request, left
+    # queued by this run's record. Asked after others, it is tried only if none lists
+    # (one list serves the kind), and its refusal is stored under the new fingerprint.
     async with sessions() as session:
         login = await session.scalar(
             sa.select(UserCredential.fingerprint).where(
@@ -462,8 +468,8 @@ async def _attempt(
                     deps, claim, credential_id, started, result.rotated_signin
                 )
             except CredentialUnusable:
-                # Replaced or revoked meanwhile: the run records nothing, and its
-                # request is retried once the lease ends.
+                # Replaced or revoked meanwhile: the run records nothing, so `_list_one`
+                # ends its lease and the next claim retries the group.
                 return None
     return _Attempt(credential_id, result, secret_ref=secret_ref, fingerprint=login)
 
@@ -573,11 +579,24 @@ def _failed(
     return ListingResult(reason=reason, cause=cause)
 
 
+async def _end_lease(session: AsyncSession, claim: ListingClaim) -> None:
+    """End the group's lease now, for a run that records nothing because a sign-in it
+    used was replaced or revoked meanwhile, so the next claim retries the group."""
+    await renew_listing_lease(
+        session,
+        user_id=claim.user_id,
+        harness=claim.harness,
+        kind=claim.kind,
+        lease=timedelta(0),
+    )
+
+
 async def _write(
     sessions: async_sessionmaker[AsyncSession],
     claim: ListingClaim,
     result: ListingResult,
     attempts: Sequence[_Attempt],
+    found: Sequence[UUID] = (),
 ) -> None:
     """Record the group's `result` while the sign-in that listed it is live with the
     secret it listed with, locking its row as revoke and replace do; log failures."""
@@ -593,16 +612,19 @@ async def _write(
                 UserCredential.secret_ref == lister.secret_ref,
             )
             if await session.scalar(live.with_for_update(read=True)) is None:
+                await _end_lease(session, claim)
                 return
-        elif attempts:
-            # As on main, a failed listing is stored only while one of the sign-ins it
-            # tried is live.
-            tried = sa.select(UserCredential.credential_id).where(
-                UserCredential.credential_id.in_([a.credential_id for a in attempts]),
+        elif attempts or found:
+            # As on main, a failed or unrun listing is stored only while a sign-in
+            # the sweep tried, or found when it tried none, is live.
+            checked = [a.credential_id for a in attempts] or list(found)
+            live = sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(checked),
                 UserCredential.user_id == claim.user_id,
                 UserCredential.revoked_at.is_(None),
             )
-            if not list(await session.scalars(tried.with_for_update(read=True))):
+            if not list(await session.scalars(live.with_for_update(read=True))):
+                await _end_lease(session, claim)
                 return
         refusals = [
             (a.credential_id, a.fingerprint)

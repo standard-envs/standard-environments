@@ -13,11 +13,12 @@ from test_migrations import _alembic_config
 from ge_api.testing import temporary_migrated_database
 
 PATH = Path("services/api/migrations/versions/20261117_user_cli_model_groups.py")
-#: The codex sign-ins of one user: two live subscriptions, a live API key, and a
+#: The codex sign-ins of one user: two live subscriptions, two live API keys, and a
 #: subscription revoked after it listed.
 LISTER = "51d63db1-0000-4000-8000-0000000000a1"
 REFUSED = "51d63db1-0000-4000-8000-0000000000a2"
 KEY = "51d63db1-0000-4000-8000-0000000000b1"
+REFUSED_KEY = "51d63db1-0000-4000-8000-0000000000b2"
 REVOKED = "51d63db1-0000-4000-8000-0000000000c1"
 
 
@@ -60,7 +61,10 @@ BEFORE: dict[str, Any] = {
     },
     "0.161.0": {
         REFUSED: _listed("0.161.0", 3, [], "credential_unusable"),
+        # KEY failed, then REFUSED_KEY was refused: as the sweep does, the group shows
+        # the failure that is not a refusal (review, 2026-11-18).
         KEY: _listed("0.161.0", 4, [], "provider_unavailable"),
+        REFUSED_KEY: _listed("0.161.0", 5, [], "credential_unusable"),
     },
     "0.163.0": {REVOKED: _listed("0.163.0", 5, ["gpt-6.2-nova"])},
 }
@@ -88,7 +92,7 @@ AFTER: dict[str, Any] = {
             **BEFORE["0.161.0"][KEY],
             "cause": None,
             "listed_with": None,
-            "unusable": [],
+            "unusable": [REFUSED_KEY],
         }
     },
 }
@@ -117,7 +121,7 @@ def _migration():
 
 
 def _seed(connection: sa.Connection) -> None:
-    """The user, its four codex sign-ins and its row in the per-sign-in shape."""
+    """The user, its five codex sign-ins and its row in the per-sign-in shape."""
     connection.execute(
         sa.text("INSERT INTO users (user_id, role) VALUES ('grouped', 'contributor')")
     )
@@ -125,6 +129,7 @@ def _seed(connection: sa.Connection) -> None:
         (LISTER, "oauth_subscription", False),
         (REFUSED, "oauth_subscription", False),
         (KEY, "api_key", False),
+        (REFUSED_KEY, "api_key", False),
         (REVOKED, "oauth_subscription", True),
     ):
         connection.execute(

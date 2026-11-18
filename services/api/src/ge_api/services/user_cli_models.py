@@ -143,8 +143,8 @@ def _with_entry(
 def _checked(
     entry: dict[str, Any], now: datetime, version: str, unusable: Iterable[str]
 ) -> dict[str, Any]:
-    """A kept list stamped as the group's newest try: the failed attempt's time, the
-    release it was asked under (`_tried`) and the group's refusals in force."""
+    """A kept list stamped as the group's newest try: when it failed, the version it
+    was recorded at (the worker's `_stored_version`) and the refusals in force."""
     return {
         **entry,
         "checked_at": now.isoformat(),
@@ -404,6 +404,10 @@ async def request_unlisted_groups(
                 )
                 .order_by(UserCredential.user_id)
             )
+            # Review (2026-11-18), shown invalid: 5 statements per user, all in the one
+            # transaction the start pass commits; 3,000 users with a live key took 3.6
+            # to 5.6 s on local Postgres over three runs. `claim_listings` skips rows it
+            # holds, and an API write to one waits for that commit (ADR-0012).
             for user_id in list(owners):
                 held = await read_listing(session, user_id=user_id, harness=harness)
                 # Review (2026-11-18), shown invalid: a failed attempt counts as listed
@@ -651,8 +655,8 @@ async def renew_listing_lease(
     kind: CredentialKind,
     lease: timedelta,
 ) -> None:
-    """Set the group's leased request to expire `lease` from now, before each try after
-    the first; a request already recorded or dropped is left alone."""
+    """Set the group's leased request to expire `lease` from now: before each try after
+    the first, or at once when a run records nothing; a dropped one stays dropped."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=False)
     if row is None:
         return

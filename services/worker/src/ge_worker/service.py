@@ -6672,6 +6672,9 @@ class JobService:
                     home_root=settings.cli_home_root,
                     http=http,
                 ),
+                # Review (2026-11-18), shown invalid: no new cap. Main's sweep claimed
+                # `cli_model_listing_concurrency` requests at once and waited for all;
+                # that many lanes now run side by side, one claim each (`main.py`).
                 limit=1,
             )
 

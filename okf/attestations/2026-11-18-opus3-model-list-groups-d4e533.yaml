@@ -256,3 +256,101 @@
   status: pass
   method: "Read the Refresh models sentences of the credential settings paragraph against refreshModels in web/src/modules/credential-vault/module.tsx and the credentials.refreshModels contract in web/src/modules/types.ts; the rest of the note was not re-read."
   details: "Review round 3 (2026-11-18): Refresh models shows nothing when the module's host no-ops the write, instead of the no-release notice."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:11Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's kept-list and migration sentences and decision 3's start-pass, kept-list and lease sentences against user_cli_models (_checked, _kept_list, request_unlisted_groups, claim_listings), cli_model_listing (_stored_version, _list_one, _write, _end_lease) and migration 5d3a9e1c7b42's _grouped; the rest of the ADR was read in rounds 2 and 3 and not again."
+  details: "Review round 4 (2026-11-18): checked_version is the version a failure was recorded at; a failure keeps the group's list at that version before the newest elsewhere; the migration keeps a failure that is not a refusal; a run that stores nothing ends its lease; the start pass commits once."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models sentence of the credential settings paragraph against web/src/modules/credential-vault/module.tsx; it names the notices' text, not their colors, so moving the no-release notice from text-muted to text-warn changes no claim. The rest of the note was not re-read."
+  details: "Review round 4 (2026-11-18): no text change; the no-release notice takes the vault's notice color."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:13Z"
+  kind: reread
+  status: pass
+  method: "Read each note's CLI listing consumer paragraph against main.py's run_listing_consumer call, service.list_cli_models (limit=1 per lane pass) and cli_model_listing (_start_pass, _end_lease); the lanes, start-pass and no-drain-waits sentences hold, since claim_listings skips rows the start pass holds. The rest of each note was not re-read."
+  details: "Review round 4 (2026-11-18): no text change; service.py gains only a review note above limit=1."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:13Z"
+  kind: reread
+  status: pass
+  method: "Read each note's CLI listing consumer paragraph against main.py's run_listing_consumer call, service.list_cli_models (limit=1 per lane pass) and cli_model_listing (_start_pass, _end_lease); the lanes, start-pass and no-drain-waits sentences hold, since claim_listings skips rows the start pass holds. The rest of each note was not re-read."
+  details: "Review round 4 (2026-11-18): no text change; service.py gains only a review note above limit=1."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:40:44Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's stored-failure sentence against cli_model_listing._write (the live check on the sign-ins the sweep tried, else found) and _list_one's no-binary branch (found=sign_ins), and decision 5's replacement sentences against credentials.replace_credential_secret (forget_sign_in, then request_sign_in_listings), user_cli_models.request_listing (asked appended to the waiting request), _sign_ins (asked first) and _list_one (stops at the first good list). The rest of the note was not reread for this amendment."
+  details: "Review round 4 amendment (2026-11-18): a host without the CLI stores listing_unsupported only while a sign-in its sweep found is live; a replaced sign-in that joins a waiting ask after earlier sign-ins goes untried, its refusal unrecorded, when one of those lists."
