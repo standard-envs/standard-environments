@@ -143,6 +143,8 @@ def _finished_root_task() -> weakref.ref[asyncio.Task[int]]:
     threads = set(threading.enumerate())
     loop = asyncio.new_event_loop()
     try:
+        # sniffio detects asyncio from asyncio.current_task, which is set while the
+        # loop runs this task, so run_sync needs no anyio.run.
         task = loop.create_task(anyio.to_thread.run_sync(int))
         loop.run_until_complete(task)
     finally:
