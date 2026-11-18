@@ -107,7 +107,7 @@ def housekeeping(
             timedelta(minutes=1),
             "prepare_human_reviews",
             Kind.OUTSIDE_SYSTEM,
-            "Files landing in storage send no message; this prepares the reviews waiting.",
+            "Files landing in storage send no message; this prepares waiting reviews.",
         ),
         Sweep(
             "round-registry",
