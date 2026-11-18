@@ -738,7 +738,13 @@ def eligible_round_trials(
                 # A purge hides the run when it commits, not at its next projection.
                 JobSubmission.purged_at.is_(None),
                 TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
-                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+                # Review (2026-11-18, use EXISTS or a join): either is pulled up into a
+                # semi join that rescans `scoped_trials` per trial. Only a regrade has
+                # another root, and the IN inside this OR stays a subplan hashed once.
+                sa.or_(
+                    TrialOutcome.root_trial_id == TrialOutcome.trial_id,
+                    TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+                ),
             ),
             root_agent_job,
         )
