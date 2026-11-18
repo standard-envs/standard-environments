@@ -28,6 +28,8 @@ _LONG = timedelta(days=16)
 TIMERLESS_WAITS = "timerless-waits-v1"
 #: A run continues as new once a wait ends, so a cold worker replays one wait, not all.
 CONTINUE_AFTER_WAIT = "continue-after-wait-v1"
+#: A run that finished before this step existed replays without it.
+RELEASE_GATEWAY = "release-gateway-after-finish-v1"
 
 
 @workflow.defn(name="JobWorkflow")
@@ -133,6 +135,9 @@ class JobWorkflow:
             phase = state.phase
             if phase is Phase.DONE:
                 await self._step("job_finish", step, long=True)
+                # Its own step, so a refused revoke retries alone, not the copies.
+                if workflow.patched(RELEASE_GATEWAY):
+                    await self._step("job_release_gateway", step)
                 return phase.value
             if phase is Phase.WAIT and state.not_before is not None:
                 await self._wait(self._look(step, until_available=True))

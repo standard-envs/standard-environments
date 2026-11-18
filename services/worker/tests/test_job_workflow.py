@@ -155,6 +155,13 @@ class FakeRow:
         self.calls.append("finish")
         self.finish_timeout = activity.info().start_to_close_timeout
 
+    @activity.defn(name="job_release_gateway")
+    @boundary
+    async def release_gateway(self, step: JobStep) -> None:
+        """Record the step, and refuse it while the row is stuck on it."""
+        if not self._record("release_gateway"):
+            raise RuntimeError("gateway key still not revoked")
+
     def all(self) -> list[Callable[..., Any]]:
         """The fakes a test worker registers in place of the real `job_*` activities."""
         return [
@@ -169,6 +176,7 @@ class FakeRow:
             self.terminalize,
             self.cancel,
             self.finish,
+            self.release_gateway,
         ]
 
 
@@ -243,6 +251,7 @@ async def test_a_pending_row_is_admitted_launched_polled_and_terminalized() -> N
         "poll_once",
         "terminalize",
         "finish",
+        "release_gateway",
     ]
 
 
@@ -350,6 +359,7 @@ async def test_a_step_that_leaves_the_row_unchanged_is_retried_after_a_pause() -
         "bind",
         "terminalize",
         "finish",
+        "release_gateway",
     ]
 
 
@@ -523,10 +533,32 @@ async def test_each_wake_in_poll_runs_one_poll_and_wakes_during_it_run_one_more(
     assert row.calls.count("poll_once") == 3
 
 
+async def test_a_refused_gateway_release_is_retried_without_finishing_again() -> None:
+    """Only the revoke repeats: the run's copies and reviews are not walked twice."""
+    row = FakeRow(Phase.DONE)
+    row.stuck["release_gateway"] = 1
+    result, _ = await _run(row)
+    assert result == "done"
+    assert row.calls == ["bind", "finish", "release_gateway", "release_gateway"]
+
+
+async def test_a_history_closed_before_the_release_step_still_replays() -> None:
+    """A run recorded on main (c7fc30cee) ended at `job_finish`; the step added after
+    it sits behind a patch marker, so that history replays without it."""
+    from pathlib import Path
+
+    from temporalio.worker import Replayer
+
+    recorded = Path(__file__).parent / "data" / "job_workflow_timerless_history.json"
+    history = WorkflowHistory.from_json("job-before-release-step", recorded.read_text())
+
+    await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
+
+
 async def test_cancellation_is_one_step_then_done() -> None:
     row = FakeRow(Phase.CANCEL)
     await _run(row)
-    assert row.calls == ["bind", "cancel", "finish"]
+    assert row.calls == ["bind", "cancel", "finish", "release_gateway"]
 
 
 async def test_finishing_runs_on_the_queue_the_row_names() -> None:
@@ -567,7 +599,7 @@ async def test_a_cancel_never_waits_on_the_finish_queue() -> None:
     row.finish_queue = f"finish-test-{uuid4()}"
     result, _ = await _run(row)
     assert result == "done"
-    assert row.calls == ["bind", "cancel", "finish"]
+    assert row.calls == ["bind", "cancel", "finish", "release_gateway"]
 
 
 async def test_a_row_naming_no_finish_queue_finishes_on_its_own_queue() -> None:

@@ -4456,6 +4456,152 @@ async def test_the_sweep_ends_the_judge_route_of_a_finished_job(
     assert routes[RunStatus.RUNNING].ended_at is None
 
 
+async def test_the_finish_step_revokes_the_judge_key_with_no_sweep(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The step that ends a job's judge route also revokes its key."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "judge-finish"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.SUCCEEDED
+    session.add(job)
+    await session.flush()
+    judge = _judge_route_row(lifecycle, job, credential)
+    session.add(judge)
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(judge)
+    assert judge.ended_at is not None
+    assert judge.released_at is not None
+    assert judge.key_alias in [route.key_alias for route in lifecycle.released]
+
+
+async def test_a_refused_judge_revoke_is_asked_again_until_the_gateway_answers(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The release step raises while the judge key is live, so its retry asks again."""
+    lifecycle, service, credential = await _own_key_service(
+        session,
+        bundle_storage,
+        tmp_path,
+        "judge-refused",
+        lifecycle=_JudgeRefusingRoutes(refusals=2),
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.FAILED
+    session.add(job)
+    await session.flush()
+    judge = _judge_route_row(lifecycle, job, credential)
+    session.add(judge)
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+    await session.refresh(judge)
+    assert judge.released_at is None
+
+    with pytest.raises(RuntimeError, match="still not revoked"):
+        await service.release_gateway(job.job_id, "test-run-fixture")
+    await session.refresh(judge)
+    assert judge.released_at is None
+
+    await service.release_gateway(job.job_id, "test-run-fixture")
+    await session.refresh(judge)
+    assert judge.released_at is not None
+
+
+async def test_a_refused_job_key_revoke_is_asked_again_with_no_backoff_wait(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The release step is its own retry: it asks the gateway again at once."""
+    lifecycle = RecordingGatewayRoutes(failed_releases=1)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-step-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.FAILED
+    job.workflow_run_id = "step-run"
+    job.gateway_route = JobGatewayRoute(
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model="openrouter/openai/gpt-4.1",
+        token_id="step-token-id",
+        secret_ref="vault:opaque-step-key",
+    )
+    await session.commit()
+
+    await service.finish(job.job_id, "step-run")
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.released_at is None
+
+    await service.release_gateway(job.job_id, "step-run")
+
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.released_at is not None
+    assert len(lifecycle.released) == 2
+
+
+async def test_the_release_step_raises_when_a_route_exists_and_no_gateway_does(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A worker with no route manager cannot revoke, and says so on every retry."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "judge-no-gateway"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.SUCCEEDED
+    session.add(job)
+    await session.commit()
+    service._services = replace(service._services, gateway_route_lifecycle=None)
+
+    with pytest.raises(RuntimeError, match="still not revoked"):
+        await service.release_gateway(job.job_id, "test-run-fixture")
+
+
+async def test_the_release_step_does_nothing_for_a_job_that_never_held_a_key(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A job with no route and no judge route finishes its release step at once."""
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-none-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.status = RunStatus.SUCCEEDED
+    job.workflow_run_id = "keyless-run"
+    await session.commit()
+
+    await service.release_gateway(job.job_id, "keyless-run")
+
+    assert lifecycle.released == []
+
+
 async def test_route_sweep_leaves_another_deployments_route_alone(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
@@ -7698,9 +7844,27 @@ class _PerJobTokenRoutes(RecordingGatewayRoutes):
         return replace(route, token_id=f"token-{request.job_id}")
 
 
-async def _own_key_service(session, bundle_storage, tmp_path, name: str):
+class _JudgeRefusingRoutes(_PerJobTokenRoutes):
+    """A gateway that refuses the judge key's revoke a set number of times."""
+
+    def __init__(self, refusals: int) -> None:
+        """Refuse the next *refusals* judge revokes; every other key revokes."""
+        super().__init__()
+        self.refusals = refusals
+
+    async def release(self, route) -> None:
+        """Record the revoke, and refuse it while a refusal is left for a judge key."""
+        self.released.append(route)
+        if "-judge-" in route.key_alias and self.refusals:
+            self.refusals -= 1
+            raise OSError("proxy unavailable")
+
+
+async def _own_key_service(
+    session, bundle_storage, tmp_path, name: str, *, lifecycle=None
+):
     """A worker with a recording gateway and one registered CheaperInference key."""
-    lifecycle = _PerJobTokenRoutes()
+    lifecycle = lifecycle or _PerJobTokenRoutes()
     service = make_service(
         session,
         FakeRunner(),

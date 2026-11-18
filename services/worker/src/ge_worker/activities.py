@@ -272,6 +272,12 @@ class JobActivities:
     async def finish(self, step: JobStep) -> None:
         await self._service.finish(UUID(step.job_id), step.run_id)
 
+    @activity.defn(name="job_release_gateway")
+    @boundary
+    async def release_gateway(self, step: JobStep) -> None:
+        """Revoke the job's and its judge's keys; a refusal retries only this step."""
+        await self._service.release_gateway(UUID(step.job_id), step.run_id)
+
     # -- the dispatcher's pass --------------------------------------------------
 
     @activity.defn(name="dispatch_start_workflows")
@@ -719,6 +725,7 @@ class JobActivities:
             self.terminalize,
             self.cancel,
             self.finish,
+            self.release_gateway,
             self.start_workflows,
             self.deliver_cancellations,
             self.admit,
