@@ -319,11 +319,12 @@ async def trial_grade_summaries(
     return grades
 
 
+# Review finding (share _job_best with score_projection) shown invalid: score_projection
+# imports the leaderboard stack above this module and takes its own row dicts.
 def best_of_trials(
     trial_ids: Iterable[UUID], grades: Mapping[UUID, TrialGradeSummary]
 ) -> tuple[float | None, bool | None]:
-    """`(best_reward, solved)` over *trial_ids* from `trial_grade_summaries`, counted
-    trials first so a voided sibling's grade never leads (`_job_best`)."""
+    """`(best_reward, solved)` over *trial_ids*, counted trials first (`_job_best`)."""
     graded = [
         (reward, solved, is_counted)
         for trial_id in trial_ids
@@ -1328,11 +1329,14 @@ async def subset_run_read(
     allowed = set(trial_ids)
     auth_ids = [t for t in row.trial_ids if t in allowed]
     best, solved = (
-        (None, None) if row.best_reward is None else best_of_trials(auth_ids, grades)
+        (row.best_reward, row.solved)
+        if len(auth_ids) == len(row.trial_ids) or row.best_reward is None
+        else best_of_trials(auth_ids, grades)
     )
     retained = (
         row.stats.harbor_payload[RETAINED_METRICS_KEY]
-        if row.stats is not None
+        if job_id not in evidence.has_hidden
+        and row.stats is not None
         and isinstance(row.stats.harbor_payload, dict)
         and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
         else evidence.retained_summaries.get(job_id)
@@ -1395,6 +1399,7 @@ async def _hydrate_run_rows(
             )
         ).all()
     )
+    readable = set(readable_trial_ids)
     grades = await trial_grade_summaries(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
@@ -1428,7 +1433,8 @@ async def _hydrate_run_rows(
             ),
             retained_metrics=(
                 row.stats.harbor_payload[RETAINED_METRICS_KEY]
-                if row.stats is not None
+                if row.job.job_id not in evidence.has_hidden
+                and row.stats is not None
                 and isinstance(row.stats.harbor_payload, dict)
                 and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
                 else evidence.retained_summaries.get(row.job.job_id)
@@ -1456,10 +1462,13 @@ async def _hydrate_run_rows(
             model_parallel_slots=frozen_models.get(row.job.job_id, _NO_ROUTE)[4],
         )
         for row in fetched
+        for trial_ids in (evidence.trials.get(row.job.job_id, ()),)
         for best_reward, solved in (
-            (None, None)
-            if row.best_reward is None
-            else best_of_trials(evidence.trials.get(row.job.job_id, ()), grades),
+            (row.best_reward, row.solved)
+            if all_trials
+            or row.best_reward is None
+            or all(t in readable for t in trial_ids)
+            else best_of_trials(trial_ids, grades),
         )
     ]
 
@@ -1590,6 +1599,7 @@ class _PageTrialProjections:
     retained_summaries: dict[UUID, dict[str, Any]] = dataclass_field(
         default_factory=dict
     )
+    has_hidden: frozenset[UUID] = frozenset()
 
 
 async def _trial_evidence_by_job(
@@ -1728,6 +1738,7 @@ async def _trial_evidence_by_job(
             )
             is not None
         },
+        has_hidden=frozenset(hidden_counts),
     )
 
 

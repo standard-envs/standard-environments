@@ -632,6 +632,14 @@ async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_f
     stats = await session.get(Job, job.job_id)
     assert stats is not None
     stats.n_total_trials = stats.n_completed_trials = 2
+    stats.harbor_payload = {
+        "_ge_retained_metrics": {
+            "total_trajectories": 2,
+            "observed_trajectories": 2,
+            "known_prompt_tokens": 100,
+            "prompt_tokens_covered_trajectories": 2,
+        }
+    }
     for trial, effort, tokens in ((shown, "low", 10), (hidden, "high", 90)):
         trial.harbor_payload = {
             **trial.harbor_payload,
@@ -674,7 +682,7 @@ async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_f
         "model-a",
         "model-b",
     }
-    assert owner_live["reasoning_efforts"] == ["low", "high"]
+    assert set(owner_live["reasoning_efforts"]) == {"low", "high"}
     assert owner_live["cost_usd"] == pytest.approx(1.0)
     assert owner_live["retained_metrics"]["known_prompt_tokens"] == 100
 

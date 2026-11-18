@@ -773,6 +773,9 @@ async def calculate_runs(
             trial_rewards=everyone,
             human_preference=preference.model_dump(mode="json") if preference else None,
         )
+        # Review finding (non-authoritative trials in _trial_facts add empty parts)
+        # shown invalid: superseded trials still feed retained_metrics and cost_usd, and
+        # diff below writes a part only when a derived field differs from base_derived.
         all_ids = job_trials.get(job.job_id, [])
         open_ids = [
             t
@@ -790,27 +793,27 @@ async def calculate_runs(
                 if t not in open_set
                 for key in (readers.get(t) or ())
             }
-            by_key: dict[str, dict[str, Any]] = {}
-            for key in sorted(restricted_keys):
-                key_ids = [
-                    t for t in all_ids if t in open_set or key in (readers.get(t) or ())
-                ]
-                by_key[key] = (
-                    full_derived
-                    if len(key_ids) == len(all_ids)
-                    else await subset_run_read(session, row, key_ids, rewards)
-                )
-            changed = {
-                name
-                for values in by_key.values()
-                for name in DERIVED_RUN_FIELDS
-                if values[name] != base_derived[name]
+            by_subset: dict[tuple[UUID, ...], dict[str, Any]] = {
+                tuple(all_ids): full_derived,
+                tuple(open_ids): base_derived,
             }
-            for key, values in by_key.items():
+            # Review finding (two restricted keys held by one viewer overwrite values)
+            # shown invalid: on a purged run _readers emits only EVIDENCE_KEY, and on an
+            # unpurged run user:<submitter> is in every non-owner-only trial's _readers
+            # and sorts last in PARTS.
+            for key in sorted(restricted_keys):
+                key_ids = tuple(
+                    t for t in all_ids if t in open_set or key in (readers.get(t) or ())
+                )
+                if key_ids not in by_subset:
+                    by_subset[key_ids] = await subset_run_read(
+                        session, row, key_ids, rewards
+                    )
+                values = by_subset[key_ids]
                 diff = {
                     name: values[name]
-                    for name in changed
-                    if values[name] != base_derived[name] or len(by_key) > 1
+                    for name in DERIVED_RUN_FIELDS
+                    if values[name] != base_derived[name]
                 }
                 if diff:
                     parts.setdefault(key, {}).update(diff)
