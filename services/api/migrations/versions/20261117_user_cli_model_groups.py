@@ -65,6 +65,10 @@ def _grouped(versions: dict[str, Any], sign_ins: dict[str, str]) -> dict[str, An
                 sign_in not in newest or _attempted(entry) > _attempted(newest[sign_in])
             ):
                 newest[sign_in] = entry
+    # Review (2026-11-18), shown invalid: the `listed_with` sign-in whose own newest
+    # entry was refused stays in `unusable`. The sweep writes the same state when that
+    # sign-in is refused later (`record_listing` keeps the list), and on main it read
+    # `credential_unusable` at its newest release too.
     unusable: dict[str, list[str]] = {}
     for sign_in, entry in sorted(newest.items()):
         if entry["reason"] == "credential_unusable":

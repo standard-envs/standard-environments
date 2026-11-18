@@ -277,6 +277,59 @@ async def test_a_request_an_older_release_queued_per_sign_in_lists_its_group(
     assert _asks(row) == [("api_key", [str(A), str(B)])]
 
 
+async def test_a_request_an_older_release_queued_first_joins_the_groups_own(
+    session,
+) -> None:
+    """Review (2026-11-18): a per-sign-in request queued ahead of its group's own
+    request joins that request, so the group is listed once, not twice."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider("openai"),
+            kind=KEY,
+            label="first",
+            secret_ref="file:first",
+            fingerprint="first",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    # The old API's request, then the one the start pass adds for the same group.
+    session.add(
+        UserCliModels(
+            user_id=user_id,
+            harness="codex",
+            requested=[
+                {
+                    "credential_id": str(A),
+                    "version": "0.159.3",
+                    "requested_at": "2026-11-17T23:00:00+00:00",
+                    "claimed_until": None,
+                    "attempts": 0,
+                },
+                {
+                    "kind": "api_key",
+                    "asked": [],
+                    "version": "0.159.3",
+                    "requested_at": "2026-11-17T23:01:00+00:00",
+                    "claimed_until": None,
+                    "attempts": 0,
+                },
+            ],
+        )
+    )
+    await session.flush()
+
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert claim.asked == (A,)
+    assert _asks(row) == [("api_key", [str(A)])]
+
+
 async def test_concurrent_first_asks_make_one_row_and_one_request(
     isolated_engine,
 ) -> None:

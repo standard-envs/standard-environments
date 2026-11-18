@@ -104,20 +104,26 @@ keeps no state on its host and Harbor already installs the picked release per tr
    (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live
    sign-in at the group's newest listed release, else the newest cataloged one. The
    consumer's start pass queues each group with a live sign-in and no entry at the
-   version this host's baked CLI reports, a group never listed included. The sweep
+   version this host's baked CLI reports, a group never listed included. A failed
+   entry counts as an entry, so a failed group is listed again only on one of the
+   four events. The sweep
    tries the asked sign-ins first, then `listed_with`, then the group's other live
    sign-ins, newest first, and those in `unusable` last, and stops at the first good
    list. A refused sign-in joins `unusable` and reads `credential_unusable` on its
    own card, or `listing` while its group is queued, and the group's other sign-ins
    read its list. A failed or timed-out listing keeps the group's newest good list from any
    release, so one asked under a new release hides nothing, and stamps it
-   `checked_at`. The six-hour `RELIST_AFTER` read (2026-10-07) and #2184's retry of
+   `checked_at`. With no good list, the sweep stores the group's first failure that
+   is not a refusal, which its other sign-ins read. A failed listing is stored only
+   while one of the sign-ins it tried is live (both 2026-11-18). The six-hour `RELIST_AFTER` read (2026-10-07) and #2184's retry of
    an `invalid_response` older than 30 seconds are gone: Refresh models now gives
    Settings a way to list a key the launcher refuses before any card exists. During
    the deploy, an API from before groups can still write a request that names a
    sign-in, not a group. The claim lists that sign-in's group, joining the group's
    waiting request, and drops a request whose sign-in row is gone. The sweep leases requests (`FOR UPDATE
-   SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). The
+   SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). A
+   group's tries run one after another, so the sweep renews the lease before each
+   try after the first (`renew_listing_lease`, 2026-11-18). The
    enabled control worker subscribes before its first read and drains durable
    requests at startup and reconnect. A SQL trigger on inserts, deletions and
    `requested` changes wakes `queue:cli-model-listing` on private

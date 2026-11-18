@@ -33,6 +33,7 @@ from ge_api.services.user_cli_models import (
     next_listing_delay,
     read_listing,
     record_listing,
+    renew_listing_lease,
     request_unlisted_groups,
     unusable_sign_ins,
 )
@@ -189,6 +190,9 @@ async def request_stale_listings(
     """The consumer's start pass: queue each group with a live sign-in and no entry
     at the version this host's CLI reports, as after a deploy bakes a newer one."""
     baked: dict[str, str] = {}
+    # Review (2026-11-18), shown invalid: no two `USER_LISTED` providers share a harness
+    # (one each for codex, claude-code, antigravity-cli, grok-build and cursor-cli); if
+    # two did, the start pass would only probe that CLI twice at worker start.
     for provider in MODEL_PROVIDERS.values():
         row = listing_row(provider.harness or "")
         if provider.catalog_source is not CatalogSource.USER_LISTED or row is None:
@@ -260,13 +264,37 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
             return False
     attempts: list[_Attempt] = []
     for credential_id in sign_ins:
+        if attempts:
+            # Tries run one after another, so the sweep renews the lease before each
+            # try after the first.
+            async with sessions() as session, session.begin():
+                await renew_listing_lease(
+                    session,
+                    user_id=claim.user_id,
+                    harness=claim.harness,
+                    kind=claim.kind,
+                    lease=LISTING_LEASE,
+                )
         attempt = await _attempt(deps, claim, row, binary, credential_id)
         if attempt is None:
             return True
         attempts.append(attempt)
         if attempt.result.reason is None:
             break
-    await _write(sessions, claim, attempts[-1].result, attempts)
+    shown = attempts[-1]
+    if shown.result.reason is not None:
+        # A refused sign-in reads its refusal from `unusable`, so the sweep stores the
+        # group's first failure that is not a refusal, which its other sign-ins read.
+        shown = next(
+            (
+                attempt
+                for attempt in attempts
+                if attempt.result.reason
+                is not CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            ),
+            shown,
+        )
+    await _write(sessions, claim, shown.result, attempts)
     return any(attempt.secret_ref is not None for attempt in attempts)
 
 
@@ -502,6 +530,16 @@ async def _write(
                 UserCredential.secret_ref == lister.secret_ref,
             )
             if await session.scalar(live.with_for_update(read=True)) is None:
+                return
+        elif attempts:
+            # As on main, a failed listing is stored only while one of the sign-ins it
+            # tried is live.
+            tried = sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_([a.credential_id for a in attempts]),
+                UserCredential.user_id == claim.user_id,
+                UserCredential.revoked_at.is_(None),
+            )
+            if not list(await session.scalars(tried.with_for_update(read=True))):
                 return
         refused = [a.credential_id for a in attempts if a.result.reason is unusable]
         if refused:

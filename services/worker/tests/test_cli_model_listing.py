@@ -464,6 +464,30 @@ async def test_a_sign_in_revoked_while_its_listing_runs_gets_no_entry(
     assert row.versions == {}
 
 
+async def test_a_sign_in_revoked_while_its_listing_fails_gets_no_entry(
+    isolated_engine, sessions, store, tmp_path, http
+) -> None:
+    """Review (2026-11-18): the sweep stores nothing for a failed listing once its
+    group's last sign-in was revoked while it ran, as main did for a revoked sign-in."""
+    credential_id = await _agy(sessions, store)
+    cli = FakeCli(tmp_path, "sleep 1.5\necho 'agy: failed' >&2\nexit 1", "1.2.14")
+
+    sweep = asyncio.create_task(
+        run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+    )
+    await asyncio.sleep(0.6)
+    async with sessions() as session, session.begin():
+        await revoke_credential(
+            session, store, credential_id=credential_id, user_id="lister"
+        )
+    await sweep
+
+    assert cli.calls, "the listing had started"
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    assert row.versions == {}
+
+
 async def test_a_codex_listing_that_rotated_its_sign_in_publishes_it(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
@@ -715,18 +739,89 @@ async def test_a_refresh_on_a_card_that_lists_runs_no_other_sign_in(
     assert (entry["listed_with"], entry["unusable"]) == (str(other), [])
 
 
+def _failing_agy(tmp_path: Path, *, listing: str) -> FakeCli:
+    """agy that refuses the `dead` sign-in as signed out, fails the `other` one with an
+    error that is not a refusal, and runs `listing` for every remaining sign-in."""
+    token = '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"'
+    stderr = shlex.quote(str(FIXTURES / "agy-1.2.14-models-signed-out.stderr"))
+    return FakeCli(
+        tmp_path,
+        f"grep -q dead-a-real {token} && {{ cat {stderr} >&2; exit 1; }}\n"
+        f"grep -q other-a-real {token} && {{ echo 'agy: failed' >&2; exit 1; }}\n"
+        f"{listing}",
+        "1.2.14",
+    )
+
+
+async def test_a_group_whose_tries_all_fail_stores_the_failure_that_is_no_refusal(
+    isolated_engine, sessions, store, tmp_path, http
+) -> None:
+    """Review (2026-11-18): with every try failed and the refused sign-in tried last,
+    the sweep stores the asked sign-in's failure, so that sign-in reads no refusal."""
+    async with sessions() as session, session.begin():
+        await _catalog(session, "antigravity-cli", "1.2.14")
+    other = await _agy(sessions, store, secret=_agy_token("other"), label="other")
+    dead = await _agy(sessions, store, secret=_agy_token("dead"), label="dead")
+    cli = _failing_agy(tmp_path, listing="exit 1")
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    async with sessions() as session:
+        reads = {
+            credential_id: await user_listed_catalog(
+                session,
+                MODEL_PROVIDERS["agy"],
+                await session.get(UserCredential, credential_id),
+                version=None,
+            )
+            for credential_id in (other, dead)
+        }
+    assert reads[other].reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert reads[dead].reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+async def test_each_try_after_the_first_renews_the_groups_lease(
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch
+) -> None:
+    """Review (2026-11-18): the sweep renews the request's lease before each try after
+    the first, so no other sweep leases the group while it runs."""
+    from ge_worker import cli_model_listing
+
+    await _agy(sessions, store, secret=_agy_token("other"), label="other")
+    await _agy(sessions, store, secret=_agy_token("good"), label="good")
+    leases: list[datetime] = []
+    tried = cli_model_listing._attempt
+
+    async def watched(deps, claim, *args):
+        """Note the group's lease as a try starts, then try."""
+        async with sessions() as session:
+            row = await read_listing(
+                session, user_id="lister", harness="antigravity-cli"
+            )
+        leases.extend(datetime.fromisoformat(r["claimed_until"]) for r in row.requested)
+        return await tried(deps, claim, *args)
+
+    monkeypatch.setattr(cli_model_listing, "_attempt", watched)
+    cli = _failing_agy(tmp_path, listing=_agy_listing())
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    assert len(leases) == 2
+    assert leases[1] > leases[0]
+
+
 async def test_the_start_pass_queues_each_group_the_baked_cli_has_not_listed(
     isolated_engine, sessions, store, tmp_path
 ) -> None:
-    """2026-11-17: after a deploy, each group with a live sign-in and no entry at the
-    version this host's CLI reports is queued once, unless a request already waits."""
+    """2026-11-17: after a deploy, each group with a live sign-in and no entry, good or
+    failed, at this host's CLI version is queued once unless a request waits."""
     from ge_api.testing import seed_cli_listing
 
     ids = {
         user_id: await _agy(
             sessions, store, secret=_agy_token(user_id), user_id=user_id, request=False
         )
-        for user_id in ("fresh", "older", "current", "gone")
+        for user_id in ("fresh", "older", "current", "failed", "gone")
     }
     for user_id, word in (("fresh", "A9x_Kd3"), ("dropped", "B8y_Le4")):
         await _seed(
@@ -748,6 +843,16 @@ async def test_the_start_pass_queues_each_group_the_baked_cli_has_not_listed(
                 version=version,
                 slugs=["gemini-3.8-flash"],
             )
+        # A failed group is listed again only on Refresh models, a sign-in added or
+        # replaced, or a new CLI.
+        await seed_cli_listing(
+            session,
+            ids["failed"],
+            harness="antigravity-cli",
+            version="1.2.14",
+            slugs=[],
+            reason="invalid_response",
+        )
         await revoke_credential(
             session, store, credential_id=ids["gone"], user_id="gone"
         )
@@ -777,6 +882,7 @@ async def test_the_start_pass_queues_each_group_the_baked_cli_has_not_listed(
         ("fresh", "antigravity-cli"): [("oauth_subscription", "1.2.14")],
         ("older", "antigravity-cli"): [("oauth_subscription", "1.2.14")],
         ("current", "antigravity-cli"): [],
+        ("failed", "antigravity-cli"): [],
         # Registration's request still waits, so the pass adds none.
         ("fresh", "claude-code"): [("oauth_subscription", "*")],
         ("dropped", "claude-code"): [("oauth_subscription", "*")],

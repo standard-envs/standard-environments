@@ -814,6 +814,10 @@ async def refresh_credential_models(
             ),
         ) from exc
     _admit_listing(principal.user_id)
+    # Review (2026-11-18), shown invalid: main also counted a revoked sign-in's refresh
+    # against the listing window and queued nothing, since revoke had dropped its lists.
+    # Settings shows the button only on live keys, and the CLI names both reasons
+    # nothing was queued.
     queued = (
         []
         if credential.revoked_at is not None

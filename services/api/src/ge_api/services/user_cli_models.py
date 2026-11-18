@@ -196,10 +196,9 @@ def _grouped(
 ) -> list[dict[str, Any]]:
     """`requested` with each older release's per-sign-in request moved to that sign-in's
     kind, joining the group's waiting request; one with no sign-in row is dropped."""
-    grouped: list[dict[str, Any]] = []
+    grouped = [request for request in requested if "kind" in request]
     for request in requested:
         if "kind" in request:
-            grouped.append(request)
             continue
         sign_in = request["credential_id"]
         kind = kinds.get((user_id, sign_in))
@@ -387,6 +386,10 @@ async def request_unlisted_groups(
             )
             for user_id in list(owners):
                 held = await read_listing(session, user_id=user_id, harness=harness)
+                # Review (2026-11-18), shown invalid: a failed entry counts as listed;
+                # a failed group is listed again only on Refresh models, a sign-in
+                # added or replaced, or a newer CLI (ADR-0012). The claim folds a
+                # request queued before groups into the group's request (`_grouped`).
                 if held is not None and (
                     kind.value in held.versions.get(version, {})
                     or any(r.get("kind") == kind.value for r in held.requested)
@@ -612,6 +615,29 @@ async def claim_listings(
             row.updated_at = now
     await session.flush()
     return claims
+
+
+async def renew_listing_lease(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    harness: str,
+    kind: CredentialKind,
+    lease: timedelta,
+) -> None:
+    """Set the group's leased request to expire `lease` from now, before each try after
+    the first; a request already recorded or dropped is left alone."""
+    row = await _locked_row(session, user_id=user_id, harness=harness, create=False)
+    if row is None:
+        return
+    until = (await database_now(session) + lease).isoformat()
+    renewed = [
+        {**request, "claimed_until": until} if _serves(request, kind.value) else request
+        for request in row.requested
+    ]
+    if renewed != row.requested:
+        row.requested = renewed
+    await session.flush()
 
 
 async def next_listing_delay(session: AsyncSession) -> float | None:
