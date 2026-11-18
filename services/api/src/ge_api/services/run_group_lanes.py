@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import os
 import shutil
 import time
@@ -23,9 +22,12 @@ from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
+from ge_core.process_logging import info_line
 from ge_core.runner_images import repairable
 
-logger = logging.getLogger(__name__)
+#: Its INFO contract-check line reaches the log under the API's WARNING root, as
+#: sandbox's stage lines do.
+logger = info_line(__name__)
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
 _DOCKER_REAP_SECONDS = 1.0

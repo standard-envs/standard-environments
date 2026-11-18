@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:54:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against sandbox._timed_stage and its three call sites, run_group_lanes.remote_lane_reasons, process_logging.info_line and configure_process_logging(logging.WARNING) in ge_api/main.py, and test_launch_stage_lines.py. The rest of the note was not re-read."
+  details: "Admission section gains a paragraph: each launch pre-flight stage logs an INFO line with elapsed ms (run-group preflight stage= admission_files, image_map, publish_start; lane preflight stage=contract_check), now through info_line so the API's WARNING root keeps them (2026-11-18)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:54:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for 'preflight stage', 'contract_check', 'info_line', 'WARNING root' and 'process_logging'; only worker-loop.md matched, naming start_cpu_line, which this PR does not change. The notes were not re-read."
+  details: "Named only because run-submission.md, which each depends on, gained a paragraph on the launch pre-flight stage log lines."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:54:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for 'preflight stage', 'contract_check', 'info_line', 'WARNING root' and 'process_logging'; only worker-loop.md matched, naming start_cpu_line, which this PR does not change. The notes were not re-read."
+  details: "Named only because run-submission.md, which each depends on, gained a paragraph on the launch pre-flight stage log lines."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:54:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for 'preflight stage', 'contract_check', 'info_line', 'WARNING root' and 'process_logging'; only worker-loop.md matched, naming start_cpu_line, which this PR does not change. The notes were not re-read."
+  details: "Named only because run-submission.md, which each depends on, gained a paragraph on the launch pre-flight stage log lines."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:54:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for 'preflight stage', 'contract_check', 'info_line', 'WARNING root' and 'process_logging'; only worker-loop.md matched, naming start_cpu_line, which this PR does not change. The notes were not re-read."
+  details: "Named only because run-submission.md, which each depends on, gained a paragraph on the launch pre-flight stage log lines."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:54:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for 'preflight stage', 'contract_check', 'info_line', 'WARNING root' and 'process_logging'; only worker-loop.md matched, naming start_cpu_line, which this PR does not change. The notes were not re-read."
+  details: "Named only because run-submission.md, which each depends on, gained a paragraph on the launch pre-flight stage log lines."

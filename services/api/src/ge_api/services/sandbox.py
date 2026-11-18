@@ -10,7 +10,6 @@ freezes the configured helper with application ADC; runners own execution.
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -81,10 +80,13 @@ from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.process_logging import info_line
 from ge_core.storage_stream import TooLarge
 from ge_core.task_tree import TaskPath
 
-logger = logging.getLogger(__name__)
+#: Its INFO stage lines reach the log under the API's WARNING root, so the log of a
+#: slow launch names the stage that took its time.
+logger = info_line(__name__)
 
 
 @contextmanager
