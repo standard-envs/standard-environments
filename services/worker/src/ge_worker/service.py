@@ -5311,7 +5311,7 @@ class JobService:
                     await asyncio.wait({retirement})
                 if job_id not in self._preview_outputs:
                     return
-                # A retirement that raised kept its entry: try again, doubling.
+                # polling-allowed: retry JobService._retire_when_not_live failed retire
                 await asyncio.sleep(retry)
                 retry *= 2
 
