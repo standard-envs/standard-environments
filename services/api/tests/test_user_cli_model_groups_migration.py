@@ -97,6 +97,14 @@ DOWNGRADED: dict[str, Any] = {
     "0.157.1": {LISTER: {**BEFORE["0.157.1"][LISTER], "cause": None}},
     "0.159.3": {LISTER: {**BEFORE["0.159.3"][LISTER], "cause": None}},
 }
+#: A listing the per-sign-in release queued through LISTER before the upgrade.
+WAITING = {
+    "credential_id": LISTER,
+    "version": "0.159.3",
+    "requested_at": _at(7),
+    "claimed_until": None,
+    "attempts": 0,
+}
 
 
 def _migration():
@@ -135,26 +143,19 @@ def _seed(connection: sa.Connection) -> None:
                 "revoked": revoked,
             },
         )
-    waiting = {
-        "credential_id": LISTER,
-        "version": "0.159.3",
-        "requested_at": _at(7),
-        "claimed_until": None,
-        "attempts": 0,
-    }
     connection.execute(
         sa.text(
             "INSERT INTO user_cli_models (user_id, harness, versions, requested)"
             " VALUES ('grouped', 'codex', CAST(:versions AS jsonb),"
             " CAST(:requested AS jsonb))"
         ),
-        {"versions": json.dumps(BEFORE), "requested": json.dumps([waiting])},
+        {"versions": json.dumps(BEFORE), "requested": json.dumps([WAITING])},
     )
 
 
 def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
-    """2026-11-17 (orchestrator ruling 5): one real-shaped row through the upgrade and
-    the downgrade; requests of either shape are dropped both ways."""
+    """2026-11-17 (orchestrator ruling 5): one real-shaped row up and down; the upgrade
+    keeps a queued request (2026-11-18), and the downgrade drops it."""
     migration = _migration()
     with temporary_migrated_database(database_url, purpose="cli-groups") as url:
         config = _alembic_config(url)
@@ -185,5 +186,5 @@ def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
         finally:
             engine.dispose()
 
-    assert upgraded == (AFTER, [])
+    assert upgraded == (AFTER, [WAITING])
     assert downgraded == (DOWNGRADED, [])

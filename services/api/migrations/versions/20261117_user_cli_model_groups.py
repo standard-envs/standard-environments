@@ -34,11 +34,11 @@ def _rows() -> list[Any]:
 
 
 def _write(user_id: str, harness: str, versions: dict[str, Any]) -> None:
-    """Store `versions` and drop pending requests, which name the old shape."""
+    """Store `versions`, leaving the row's requests as they are."""
     op.get_bind().execute(
         sa.text(
-            "UPDATE user_cli_models SET versions = CAST(:versions AS jsonb), "
-            "requested = '[]'::jsonb WHERE user_id = :user_id AND harness = :harness"
+            "UPDATE user_cli_models SET versions = CAST(:versions AS jsonb) "
+            "WHERE user_id = :user_id AND harness = :harness"
         ),
         {"versions": json.dumps(versions), "user_id": user_id, "harness": harness},
     )
@@ -100,7 +100,8 @@ def _grouped(versions: dict[str, Any], sign_ins: dict[str, str]) -> dict[str, An
 
 
 def upgrade() -> None:
-    """Regroup every row's lists by the kind of the live sign-in that holds each."""
+    """Regroup each row's lists by the kind of the live sign-in that holds each list.
+    Queued per-sign-in requests stay; the claim moves each to its sign-in's group."""
     bind = op.get_bind()
     for user_id, harness, versions in _rows():
         sign_ins = {
@@ -134,3 +135,5 @@ def downgrade() -> None:
                         entry
                     )
         _write(user_id, harness, legacy)
+    # Main reads only per-sign-in requests, so every pending request is dropped.
+    op.get_bind().execute(sa.text("UPDATE user_cli_models SET requested = '[]'::jsonb"))

@@ -19,7 +19,7 @@ from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.identity import User
 from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_api.services.harness_releases import is_cataloged, newest_release
-from ge_core.cli_listing import listing_row
+from ge_core.cli_listing import ListingCause, listing_row
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import (
@@ -117,7 +117,7 @@ def _entry(
     reason: str | None,
     reported_version: str | None,
     listed_at: datetime,
-    cause: str | None = None,
+    cause: ListingCause | None = None,
     listed_with: str | None = None,
     unusable: Iterable[str] = (),
 ) -> dict[str, Any]:
@@ -126,7 +126,7 @@ def _entry(
         "models": list(models),
         "listed_at": listed_at.isoformat(),
         "reason": reason,
-        "cause": cause,
+        "cause": None if cause is None else cause.value,
         "reported_version": reported_version,
         "listed_with": listed_with,
         "unusable": sorted(set(unusable)),
@@ -140,10 +140,17 @@ def _with_entry(
     return {**versions, version: {**versions.get(version, {}), kind: entry}}
 
 
-def _checked(entry: dict[str, Any], now: datetime, version: str) -> dict[str, Any]:
-    """A kept list stamped with the failed attempt's time and the release that attempt
-    was asked under, which the start pass reads as that release's listing (`_tried`)."""
-    return {**entry, "checked_at": now.isoformat(), "checked_version": version}
+def _checked(
+    entry: dict[str, Any], now: datetime, version: str, unusable: Iterable[str]
+) -> dict[str, Any]:
+    """A kept list stamped as the group's newest try: the failed attempt's time, the
+    release it was asked under (`_tried`) and the group's refusals in force."""
+    return {
+        **entry,
+        "checked_at": now.isoformat(),
+        "checked_version": version,
+        "unusable": sorted(set(unusable)),
+    }
 
 
 def _tried(versions: Mapping[str, Any], kind: str, version: str) -> bool:
@@ -322,9 +329,9 @@ async def request_listing(
             for request in row.requested
         ]
     else:
-        # Review (2026-11-18), shown invalid: the migration empties `requested`, so the
-        # outgoing release reads this shape only while both run during a deploy; its
-        # read or claim then fails and rolls back, and nothing is lost.
+        # Review (2026-11-18), shown invalid: only this release writes this shape, so
+        # the outgoing release reads it only while both run during a deploy; its read
+        # or claim then fails and rolls back, and nothing is lost.
         row.requested = [
             *row.requested,
             {
@@ -429,7 +436,7 @@ async def record_listing(
     models: Sequence[dict[str, Any]],
     reason: str | None,
     reported_version: str | None,
-    cause: str | None = None,
+    cause: ListingCause | None = None,
     listed_with: UUID | None = None,
     refused: Iterable[UUID] = (),
 ) -> None:
@@ -451,7 +458,7 @@ async def record_listing(
     } | {str(sign_in) for sign_in in refused}
     kept = _kept_list(row.versions, version, group)
     if reason is not None and kept is not None:
-        entry = {**_checked(kept[1], now, version), "unusable": sorted(unusable)}
+        entry = _checked(kept[1], now, version, unusable)
         row.versions = _with_entry(row.versions, kept[0], group, entry)
     else:
         entry = _entry(
@@ -616,7 +623,8 @@ async def claim_listings(
             group = request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:
-                checked = _checked(last[1], now, request["version"])
+                refused = unusable_sign_ins(versions, group)
+                checked = _checked(last[1], now, request["version"], refused)
                 versions = _with_entry(versions, last[0], group, checked)
                 continue
             timed_out = _entry(
@@ -649,6 +657,10 @@ async def renew_listing_lease(
     if row is None:
         return
     until = (await database_now(session) + lease).isoformat()
+    # Review (2026-11-18), shown invalid: a run past its lease that records answers the
+    # ask as an in-time run would, since a record drops the leased request whatever the
+    # result. An ask made meanwhile waits unleased (`_serves`), and a late renewal
+    # postpones a retry by at most one lease.
     renewed = [
         {**request, "claimed_until": until} if _serves(request, kind.value) else request
         for request in row.requested

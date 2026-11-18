@@ -398,6 +398,10 @@ async def _attempt(
     """One sign-in's listing of the group: refresh it if due, then list under its
     refresh lock and publish any rotation; None if replaced or revoked meanwhile."""
     sessions = deps.sessions
+    # Review (2026-11-18), shown invalid: a replace after this read clears the sign-in
+    # from `unusable` and queues a listing tried through it first. That request is
+    # unleased, so this run's record leaves it queued, and its listing stores a refusal
+    # of the new secret under the new fingerprint.
     async with sessions() as session:
         login = await session.scalar(
             sa.select(UserCredential.fingerprint).where(
@@ -632,7 +636,7 @@ async def _write(
             models=[model_to_json(model) for model in result.models],
             reason=None if result.reason is None else result.reason.value,
             reported_version=result.reported_version,
-            cause=None if result.cause is None else result.cause.value,
+            cause=result.cause,
             listed_with=None if lister is None else lister.credential_id,
             refused=refused,
         )

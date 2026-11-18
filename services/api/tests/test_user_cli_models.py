@@ -20,6 +20,7 @@ from ge_api.services.user_cli_models import (
     record_listing,
     request_listing,
     request_unlisted_groups,
+    unusable_sign_ins,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
@@ -681,6 +682,8 @@ async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_releas
             created_at=datetime.now(UTC),
         )
     )
+    # Review (2026-11-18), shown invalid: `kind=KEY` seeds the API-key list both
+    # failure helpers act on, and the closing assertion reads that list.
     await _record(session, user_id=user_id, kind=KEY)
     await fail(session, user_id)
 
@@ -712,6 +715,26 @@ async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(
     ]["oauth_subscription"]
     assert (refused["listed_with"], refused["unusable"]) == (str(B), [str(A)])
     assert (relisted["listed_with"], relisted["unusable"]) == (str(A), [])
+
+
+async def test_a_timed_out_listing_brings_back_no_refusal_a_newer_listing_cleared(
+    session,
+) -> None:
+    """Review finding (2026-11-18): two expired leases at an older release stamped that
+    list as the newest try with its own refusals, restoring a refusal cleared since."""
+    user_id = await _user(session)
+    await _record(session, user_id=user_id, sign_in=B)
+    await _record(
+        session, user_id=user_id, sign_in=A, models=[], reason="credential_unusable"
+    )
+    await _record(session, user_id=user_id, sign_in=A, version="0.160.0")
+    await _ask(session, user_id=user_id, version="0.159.3")
+    for _ in range(3):
+        await claim_listings(session, lease=timedelta(seconds=-1), limit=5)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.requested == []
+    assert unusable_sign_ins(row.versions, SUB.value) == frozenset()
 
 
 async def test_a_claim_skips_a_row_another_sweep_holds(isolated_engine) -> None:

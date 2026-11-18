@@ -224,6 +224,18 @@ describe("refresh models", () => {
     expect(notice).not.toHaveClass("text-ok");
   });
 
+  it("says nothing when its host no-oped the refresh", async () => {
+    const user = userEvent.setup();
+    renderVault([listed], {}, { "credentials.refreshModels": vi.fn(async () => {}) });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+
+    // Review (2026-11-18): `void` means the host queued nothing, not that no CLI release exists.
+    expect(await screen.findByRole("button", { name: "Refresh models" })).toBeEnabled();
+    expect(screen.queryByText("No release of its CLI to list with yet")).toBeNull();
+    expect(screen.queryByText(/Listing models again/)).toBeNull();
+  });
+
   it("shows why a refresh was refused", async () => {
     const user = userEvent.setup();
     const refused = vi.fn(async () => {

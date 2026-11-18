@@ -375,8 +375,11 @@ function CredentialRow({
   async function refreshModels() {
     setRelist({ state: "asking" });
     try {
-      const queued = (await onRefreshModels()) ?? [];
-      setRelist({ state: "asked", harnesses: queued.map((listing) => listing.harness) });
+      const queued = await onRefreshModels();
+      // A host that no-oped the write resolves `void`: it queued nothing to report.
+      setRelist(
+        queued ? { state: "asked", harnesses: queued.map((listing) => listing.harness) } : null,
+      );
     } catch (error) {
       setRelist({
         state: "failed",

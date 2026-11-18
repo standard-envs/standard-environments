@@ -73,15 +73,18 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `listed_with` (the sign-in that listed it) and `unusable` (the group's sign-ins
    whose own listing was refused). `cause` is the `ListingCause` check that failed
    the listing, for reasons that several checks can write; no reader reads it yet.
-   A failed listing that keeps the group's good list adds only `checked_at` to it,
-   and since 2026-11-18 `checked_version`, the release that listing was asked under.
+   A failed listing that keeps the group's good list leaves its models as they are
+   and adds `checked_at`. Since 2026-11-18 it also adds `checked_version`, the
+   release that listing was asked under, and sets `unusable` to the group's refusals
+   in force, because that list is now the group's newest try.
    A write replaces the entry in place. Every reader (picker, judges, admission, a
    laptop in Shared mode) reads these rows. Migration `5d3a9e1c7b42` folded the
    per-sign-in entries into groups: per release and kind it keeps the newest good
    entry, a failure only for a kind with no good list, and puts each live sign-in
    whose own newest entry was `credential_unusable` in `unusable`. Its downgrade
-   puts each good list back under its `listed_with` and drops failures. Both
-   directions drop the queued requests.
+   puts each good list back under its `listed_with` and drops failures. The upgrade
+   keeps the queued requests, which the claim folds into their groups (2026-11-18);
+   the downgrade drops them, since main reads only per-sign-in requests.
 2. **Only the main VM lists.** The worker's CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
@@ -117,8 +120,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    list. A refused sign-in joins `unusable` and reads `credential_unusable` on its
    own card, or `listing` while its group is queued, and the group's other sign-ins
    read its list. A failed or timed-out listing keeps the group's newest good list from any
-   release, so one asked under a new release hides nothing, and stamps it
-   `checked_at` and `checked_version`. With no good list, the sweep stores the group's first failure that
+   release, so one asked under a new release hides nothing. It stamps that list with
+   `checked_at`, `checked_version` and the refusals in force, so an older release's
+   list brings back no refusal a newer listing cleared. With no good list, the sweep stores the group's first failure that
    is not a refusal, which its other sign-ins read. A failed listing is stored only
    while one of the sign-ins it tried is live (both 2026-11-18). The six-hour `RELIST_AFTER` read (2026-10-07) and #2184's retry of
    an `invalid_response` older than 30 seconds are gone: Refresh models now gives
@@ -128,9 +132,11 @@ keeps no state on its host and Harbor already installs the picked release per tr
    waiting request, and drops a request whose sign-in row is gone. Until Deploy that
    API also finds no list under a sign-in, so its cards read `listing` and its
    launches are told to retry until its own worker lists each sign-in again, under the
-   sign-in's id, which no group read uses. The migration empties `requested`, so the
-   outgoing release reads a group's request only while both releases run during the
-   deploy; its read or claim then fails and rolls back, and nothing is lost (2026-11-18). The sweep leases requests (`FOR UPDATE
+   sign-in's id, which no group read uses. The migration keeps `requested`, so a
+   request queued before it is claimed the same way. Only this release writes a
+   group's request, so the outgoing release reads one only while both releases run
+   during the deploy; its read or claim then fails and rolls back, and nothing is
+   lost (2026-11-18). The sweep leases requests (`FOR UPDATE
    SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). A
    group's tries run one after another, so the sweep renews the lease before each
    try after the first (`renew_listing_lease`, 2026-11-18). The

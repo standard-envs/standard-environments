@@ -242,3 +242,17 @@
   status: unknown
   method: "Dependency-only: named because docs_seed/settings-credentials.json changed (one model-list table cell now says not yet tried instead of not yet taken). Searched docs-authoring.md for settings-credentials, docs_seed, model list, Refresh models and CLI version: it lists the seed files and guide structure, none of which changed; the rest was not re-read."
   details: "No text change."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T06:24:06Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's kept-list and migration sentences, decision 3's stamping sentence and the deploy-window sentence against user_cli_models._checked, record_listing, claim_listings' lease expiry and migration 5d3a9e1c7b42's upgrade and downgrade; the rest of the ADR was read in round 2 and not again."
+  details: "Review round 3 (2026-11-18): a kept list stamped by a failure or a lease expiry carries the group's refusals in force; the upgrade keeps queued requests for the claim to fold, and the downgrade drops them."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T06:24:07Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models sentences of the credential settings paragraph against refreshModels in web/src/modules/credential-vault/module.tsx and the credentials.refreshModels contract in web/src/modules/types.ts; the rest of the note was not re-read."
+  details: "Review round 3 (2026-11-18): Refresh models shows nothing when the module's host no-ops the write, instead of the no-release notice."
