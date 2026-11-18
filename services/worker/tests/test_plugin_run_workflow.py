@@ -52,9 +52,8 @@ class FakeRun:
         waiting_sources: int = 0,
         release_refusals: int = 0,
     ) -> None:
-        """A run that goes as these arguments say; the first *poll_failures* looks
-        fail as a Cloud Run API outage would, and the first *release_refusals*
-        releases as a gateway outage would."""
+        """A run that goes as these arguments say; the first *poll_failures* looks and
+        *release_refusals* releases fail, as a Cloud Run or gateway outage would."""
         self.skill, self.launched, self.states = skill, launched, list(states)
         self.launch_error = launch_error
         self.started_before_failure = started_before_failure

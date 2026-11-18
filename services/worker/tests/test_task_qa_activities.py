@@ -1008,9 +1008,8 @@ async def test_task_qa_follows_its_execution_on_wakes_with_no_timer() -> None:
 
 
 async def test_a_refused_gateway_release_is_retried_without_finishing_again() -> None:
-    """The generation's key is released in a step of its own after finish, which a
-    refusal repeats alone: the generation is retired once, and the release lands on its
-    second try."""
+    """A refused key release repeats alone after finish: the generation retires once,
+    and the release lands on its second try."""
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
 

@@ -260,6 +260,9 @@ async def forget_released_login_models(
 ) -> int:
     """Once *routes* have released their keys, delete each login entry they held that
     its login's revoke or key change made stale."""
+    # Review: a revoked login's entry goes whatever runs still use it, as on `main`
+    # (ticket `q-key-fallthrough`). Two releases that commit together may each count
+    # the other as in use; the entry then waits for the next sweep pass.
     aliases = {
         route.deployment_alias
         for route in routes

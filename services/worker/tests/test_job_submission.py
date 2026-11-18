@@ -4875,7 +4875,7 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
     assert str(job.job_id) in caplog.text
 
 
-async def _job_with_live_key(session, lifecycle, service):
+async def _job_with_live_key(session, lifecycle):
     """A finished job whose route holds a live key the gateway has to revoke."""
     job_id = uuid4()
     job = JobSubmission(
@@ -4909,7 +4909,7 @@ async def test_a_gateway_blip_the_next_try_survives_logs_no_error(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
     )
-    job = await _job_with_live_key(session, lifecycle, service)
+    job = await _job_with_live_key(session, lifecycle)
 
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
@@ -4933,7 +4933,7 @@ async def test_a_refusal_that_outlasts_the_release_steps_wait_logs_one_error(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
     )
-    job = await _job_with_live_key(session, lifecycle, service)
+    job = await _job_with_live_key(session, lifecycle)
 
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     errors_after: list[int] = []

@@ -299,6 +299,7 @@ async def test_releasing_a_released_route_again_is_harmless(tmp_path: Path) -> N
     revokes: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """A gateway whose first key delete lands and whose later ones find it gone."""
         if request.url.path == "/key/list":
             return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
