@@ -110,3 +110,17 @@
   status: pass
   method: "Read the changed retry and preview passages against main startup drain, service retry batches, held handling and preview retirement; other passages not re-read."
   details: "Startup drains bounded batches, retries failures and held sources, and supervises the drain; preview retirement retries failures."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:11:46Z"
+  kind: reread
+  status: pass
+  method: "Read the drain and observation passages against the retry drain, backoff escalation and SQL joins; other passages not re-read."
+  details: "Document completion counts, persistent-failure error logs and the on-demand undecided-source query."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:11:46Z"
+  kind: reread
+  status: pass
+  method: "Read the drain and observation passages against the retry drain, backoff escalation and SQL joins; other passages not re-read."
+  details: "Document completion counts, persistent-failure error logs and the on-demand undecided-source query."

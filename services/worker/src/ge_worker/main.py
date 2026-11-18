@@ -22,6 +22,7 @@ from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
@@ -95,7 +96,7 @@ from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
 from ge_worker.workflows.catalog_search import CatalogSearchIndexWorkflow
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
-from ge_worker.workflows.job_workflow import JobWorkflow
+from ge_worker.workflows.job_workflow import _STEP_RETRY, JobWorkflow
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
 from ge_worker.workflows.reconcile import ReconcileWorkflow
@@ -156,24 +157,67 @@ async def _drain_automatic_retries(
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
     """Drain stranded decisions, waiting only when a batch fails or holds a lock."""
-    attempt = 0
+    assert _STEP_RETRY.maximum_interval is not None
+    alert_after = _STEP_RETRY.maximum_interval.total_seconds()
+    started = time.monotonic()
+    attempt = batches = decided = held_retried = failed_wait = 0
+    held_waits: dict[UUID, int] = {}
     while True:
         try:
             result = await service.automatic_retry_batch()
-            if result.held:
-                raise RuntimeError(f"{len(result.held)} retry sources held")
         except Exception as exc:  # noqa: BLE001 -- retry failed batches
             delay = _backoff_delay(attempt)
-            logger.warning(
-                "automatic retry drain failed type=%s; retrying in %ss",
+            level = logging.ERROR if failed_wait >= alert_after else logging.WARNING
+            logger.log(
+                level,
+                "automatic retry batch failed type=%s; retrying in %ss",
                 type(exc).__name__,
                 delay,
+                exc_info=level == logging.ERROR,
             )
             await sleep(delay)
+            failed_wait += delay
             attempt += 1
             continue
-        attempt = 0
+        batches += 1
+        decided += len(result.sources)
+        if result.held:
+            held_retried += len(result.held)
+            overdue = [
+                str(job_id)
+                for job_id in result.held
+                if held_waits.get(job_id, 0) >= alert_after
+            ]
+            delay = _backoff_delay(attempt)
+            if overdue:
+                logger.error(
+                    "automatic retry sources still held jobs=%s; retrying in %ss",
+                    overdue,
+                    delay,
+                )
+            else:
+                logger.warning(
+                    "automatic retry sources held count=%s; retrying in %ss",
+                    len(result.held),
+                    delay,
+                )
+            await sleep(delay)
+            held_waits = {
+                job_id: held_waits.get(job_id, 0) + delay for job_id in result.held
+            }
+            attempt += 1
+            continue
+        held_waits.clear()
+        attempt = failed_wait = 0
         if not result.evaluated:
+            logger.info(
+                "automatic retry startup drain complete decided=%s held_retried=%s "
+                "batches=%s elapsed_seconds=%.3f",
+                decided,
+                held_retried,
+                batches,
+                time.monotonic() - started,
+            )
             return
 
 
@@ -182,19 +226,28 @@ async def _supervise_automatic_retry_drain(
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
     """Restart a drain that exits unexpectedly, with failure-only backoff."""
-    attempt = 0
+    assert _STEP_RETRY.maximum_interval is not None
+    attempt = waited = 0
     while True:
         try:
             await _drain_automatic_retries(service)
             return
         except Exception as exc:  # noqa: BLE001 -- restart the failed drain
             delay = _backoff_delay(attempt)
-            logger.warning(
+            level = (
+                logging.ERROR
+                if waited >= _STEP_RETRY.maximum_interval.total_seconds()
+                else logging.WARNING
+            )
+            logger.log(
+                level,
                 "automatic retry drain stopped type=%s; restarting in %ss",
                 type(exc).__name__,
                 delay,
+                exc_info=level == logging.ERROR,
             )
             await sleep(delay)
+            waited += delay
             attempt += 1
 
 

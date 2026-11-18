@@ -587,7 +587,9 @@ attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copie
 while the lock is held. A control worker drains failed sources no finish decided, from before
 the move or a workflow that ended first, at start. It commits batches until empty; held sources
 and failed batches retry after failure-only backoff, and a supervisor restarts a failed drain.
-A restart resumes any unfinished work. The live-preview
+A restart resumes any unfinished work. The drain logs its completion counts and escalates
+repeated batch failures or a held source after the job step retry interval; the worker
+runbook gives an on-demand query for undecided sources. The live-preview
 sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
 (`docker`, `gke`; `gcpbatch` ships its output to its bucket, so its worker keeps no entry, task or
 wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status
