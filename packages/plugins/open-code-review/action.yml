@@ -35,7 +35,10 @@ runs:
         cp -R "$GITHUB_ACTION_PATH/../code-review/src" "$tool/code-review/src"
         cp -R "$GITHUB_ACTION_PATH" "$tool/open-code-review"
         bash "$tool/open-code-review/read-card.sh" "$tool"
-    # The workflow's own step, kept the same by test_the_shared_action_runs_the_workflows_steps.
+    # The workflow's own steps, kept the same by test_the_shared_action_runs_the_workflows_steps.
+    # Review finding shown invalid: the workflow can't call this folder as a local action, because
+    # the fork's checkout deletes the workspace and the runner reads a local action from there
+    # again for its post steps.
     - name: Let Codex sandbox its commands
       if: steps.card.outputs.off != 'true'
       shell: bash

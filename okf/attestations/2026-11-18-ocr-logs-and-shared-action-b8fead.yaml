@@ -66,3 +66,10 @@
   status: pass
   method: "Re-read the What it runs bullet against the workflow's checkout ref (github.sha for non-bot branches) and read-card.sh's new empty-command exit, and checked both against test_the_card_step_reads_the_scripts_of_the_revision_it_runs_from and test_the_card_step_fails_when_it_cannot_build_the_session_command, which fail on the pre-fix sources; rest not re-read."
   details: "PR review (CodeRabbit): the card step's scripts come from the merge commit the workflow runs from, so branches older than read-card.sh still run; read-card.sh fails its step when no session command is built."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T15:04:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its log bullet against run 44321737046's streamed log: the plan request was killed 20m21s after the review began (llm_timeout 1200 s) and the group failed at 30m21s (review_task_timeout of 15 minutes times two rounds). Checked the pinned fork's classifyItemError in internal/agent/agent.go and the exec error handling in internal/llm/agent_cli_client.go; rest not re-read."
+  details: "The first streamed log replaces the unverified timeout claim with the two limits it showed and why the fork labels them provider."

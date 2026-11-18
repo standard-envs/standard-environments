@@ -160,7 +160,7 @@ def _report(result_path: Path) -> str:
 
 
 def test_a_partial_review_names_each_unreviewed_file_and_warns(tmp_path):
-    """The shape PR 2208's review wrote on 2026-11-18: 12 of 27 files failed, job green."""
+    """A partial result names each failed file with its class and reason, and warns on the run."""
     import json
 
     result = tmp_path / "ocr-result.json"

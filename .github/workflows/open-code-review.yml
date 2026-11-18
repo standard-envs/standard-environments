@@ -75,8 +75,7 @@ jobs:
           llm_model: ${{ steps.card.outputs.model }}
           # Seconds for one whole session, which runs many model turns.
           llm_timeout: "1200"
-          # Each file's progress and failure goes to this log; without it 12 of PR 2208's 27 files
-          # failed on 2026-11-18 as only "provider or subtask request failed".
+          # Each file's progress and failure goes to the job log.
           stream_progress: "true"
           github_token: ${{ github.token }}
       # A partial review ended green with no word of it; this names the unreviewed files, also

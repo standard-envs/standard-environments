@@ -12,6 +12,7 @@ PYTHONPATH="$tool/code-review/src" python3 -P -m review_core.ci.order \
   --api-url "$CR_API_URL" --plugin open-code-review --home "$HOME" \
   --env-file "$order/run.env" --out "$order/order.json" \
   --repo "$GITHUB_REPOSITORY" --pr "$CR_PR"
+# Prints field $1 of the card's order, or nothing when the order leaves it unset.
 fact() {
   python3 -P -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' \
     "$order/order.json" "$1"
