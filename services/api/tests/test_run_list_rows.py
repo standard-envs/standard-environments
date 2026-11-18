@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     DatasetPipelineDefinition,
     DatasetPipelineRun,
+    Job,
     JobEnv,
     JobGatewayRoute,
     JobSubmission,
@@ -608,6 +609,74 @@ async def test_a_trial_another_user_submitted_is_read_by_that_user(
             sa.select(RunListPart).where(RunListPart.job_id == job.job_id)
         )
     }
+
+
+async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_from_it(
+    session, users
+) -> None:
+    """A reader refused an owner-only trial gets no best reward, solved flag, config,
+    effort, retained metrics or retained cost derived from it, live or stored."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.visibility = TaskVisibility.BENCHMARK
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    job, shown = await _graded_trial(
+        session, group, task, model="model-a", reward=0.1, cost=0.1
+    )
+    other, hidden = await _graded_trial(
+        session, group, task, model="model-b", reward=0.99, cost=0.9, member=False
+    )
+    hidden.job_id = job.job_id
+    hidden.owner_only = True
+    await session.delete(other)
+    stats = await session.get(Job, job.job_id)
+    assert stats is not None
+    stats.n_total_trials = stats.n_completed_trials = 2
+    for trial, effort, tokens in ((shown, "low", 10), (hidden, "high", 90)):
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "agent_info": {"name": "codex"},
+            "_ge_reasoning_efforts": [effort],
+            "_ge_retained_metrics": {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": tokens,
+                "prompt_tokens_covered_trajectories": 1,
+            },
+        }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+
+    for name in (
+        "benchmark grantee",
+        "grant-less account",
+        "visitor",
+        "operator",
+    ):
+        expected, assembled = await _both_reads(session, VIEWERS[name], job.job_id)
+        assert assembled == expected, name
+        assert expected["best_reward"] == 0.1, name
+        assert expected["solved"] is False, name
+        assert [c["model_name"] for c in expected["evaluation_configurations"]] == [
+            "model-a"
+        ], name
+        assert expected["reasoning_efforts"] == ["low"], name
+        assert expected["cost_usd"] == pytest.approx(0.1), name
+        assert expected["retained_metrics"]["known_prompt_tokens"] == 10, name
+
+    owner_live, owner_stored = await _both_reads(
+        session, VIEWERS["benchmark owner"], job.job_id
+    )
+    assert owner_stored == owner_live
+    assert owner_live["best_reward"] == 0.99
+    assert owner_live["solved"] is False
+    assert {c["model_name"] for c in owner_live["evaluation_configurations"]} == {
+        "model-a",
+        "model-b",
+    }
+    assert owner_live["reasoning_efforts"] == ["low", "high"]
+    assert owner_live["cost_usd"] == pytest.approx(1.0)
+    assert owner_live["retained_metrics"]["known_prompt_tokens"] == 100
 
 
 async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(

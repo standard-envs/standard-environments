@@ -45,12 +45,14 @@ from ge_api.services.run_visibility import (
     run_live_checks,
 )
 from ge_api.services.runs import (
+    DERIVED_RUN_FIELDS,
     RunOwnerPart,
     config_agent_entries,
     run_owner_part,
     run_public_read,
     search_fields,
-    trial_reward_summaries,
+    subset_run_read,
+    trial_grade_summaries,
     visitor_run_rows,
 )
 from ge_api.services.trial_policy import (
@@ -609,6 +611,7 @@ def _trial_facts(where: sa.ColumnElement[bool]) -> sa.Select[Any]:
             Trial.job_id,
             Trial.submitted_by,
             Trial.owner_only,
+            authoritative_trial(Trial).label("authoritative"),
             counted_trial(Trial).label("counted"),
             JobSubmission.submitted_by.label("run_submitter"),
             JobSubmission.purged_at.is_not(None).label("purged"),
@@ -700,24 +703,16 @@ async def calculate_runs(
     keys: dict[UUID, set[str]] = {job_id: set() for job_id in [*listed, *graded]}
     for job_id, key in await session.execute(_keys([*listed, *graded])):
         keys[job_id].add(key)
-    trials = (
-        await session.execute(
-            _trial_facts(
-                sa.and_(
-                    Trial.trial_id
-                    == _bound(trial for row in rows for trial in row.trial_ids),
-                    authoritative_trial(Trial),
-                )
-            )
-        )
-    ).all()
+    trials = (await session.execute(_trial_facts(Trial.job_id == _bound(listed)))).all()
     source_facts = {
         fact.trial_id: fact
         for fact in await session.execute(
             _trial_facts(Trial.trial_id == _bound(t for t, _r in sources.values()))
         )
     }
-    rewards = await trial_reward_summaries(session, [fact.trial_id for fact in trials])
+    rewards = await trial_grade_summaries(
+        session, [fact.trial_id for fact in trials if fact.authoritative]
+    )
     own = await launch_preferences(session, {job_id: job_id for job_id in listed})
     pointed = await launch_preferences(
         session, {job_id: run for job_id, (_trial, run) in sources.items()}
@@ -729,7 +724,11 @@ async def calculate_runs(
         return _shares(job_id, keys, bool(live))
 
     readers = {fact.trial_id: _readers(fact, shares(fact.job_id)) for fact in trials}
-    counted = {fact.trial_id for fact in trials if fact.counted}
+    counted = {fact.trial_id for fact in trials if fact.authoritative and fact.counted}
+    job_trials: dict[UUID, list[UUID]] = {}
+    for fact in trials:
+        if fact.job_id is not None:
+            job_trials.setdefault(fact.job_id, []).append(fact.trial_id)
     calculated = {}
     for row in rows:
         job, fact = row.job, facts[row.job.job_id]
@@ -774,6 +773,47 @@ async def calculate_runs(
             trial_rewards=everyone,
             human_preference=preference.model_dump(mode="json") if preference else None,
         )
+        all_ids = job_trials.get(job.job_id, [])
+        open_ids = [
+            t
+            for t in all_ids
+            if (held := readers.get(t)) is None or (bool(reach) and reach <= held)
+        ]
+        if len(open_ids) < len(all_ids):
+            full_derived = {name: read[name] for name in DERIVED_RUN_FIELDS}
+            base_derived = await subset_run_read(session, row, open_ids, rewards)
+            read.update(base_derived)
+            open_set = set(open_ids)
+            restricted_keys = {
+                key
+                for t in all_ids
+                if t not in open_set
+                for key in (readers.get(t) or ())
+            }
+            by_key: dict[str, dict[str, Any]] = {}
+            for key in sorted(restricted_keys):
+                key_ids = [
+                    t for t in all_ids if t in open_set or key in (readers.get(t) or ())
+                ]
+                by_key[key] = (
+                    full_derived
+                    if len(key_ids) == len(all_ids)
+                    else await subset_run_read(session, row, key_ids, rewards)
+                )
+            changed = {
+                name
+                for values in by_key.values()
+                for name in DERIVED_RUN_FIELDS
+                if values[name] != base_derived[name]
+            }
+            for key, values in by_key.items():
+                diff = {
+                    name: values[name]
+                    for name in changed
+                    if values[name] != base_derived[name] or len(by_key) > 1
+                }
+                if diff:
+                    parts.setdefault(key, {}).update(diff)
         stored_parts = sorted(
             [(_part_of(key), key, body) for key, body in parts.items()]
             + [

@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored run rows section (lines 3342-3439) against services/api/src/ge_api/services/runs.py (DERIVED_RUN_FIELDS, trial_grade_summaries, best_of_trials, subset_run_read, _hydrate_run_rows, _trial_evidence_by_job, retained_trial_cost_totals) and services/api/src/ge_api/services/run_list_rows.py (_trial_facts, calculate_runs); did not re-read the rest of the note."
+  details: "Updated the Stored run rows section to document that DERIVED_RUN_FIELDS (best_reward, solved, evaluation_configurations, unresolved/unrecorded counts, reasoning_efforts, retained_metrics, and retained_cost_usd fallback on cost_usd) exclude trials a reader cannot open on both live and stored paths."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:32Z"
+  kind: reread
+  status: pass
+  method: "Read the score projection and runs table reward summary paragraph (lines 2222-2249) against services/api/src/ge_api/services/runs.py (best_reward_summary, trial_grade_summaries, best_of_trials, _hydrate_run_rows); did not re-read the rest of the note."
+  details: "Verified that the runs table still reads job_outcomes through best_reward_summary for sorting and projection presence while narrowing displayed trial-derived values per reader through the same reward map rules; no text change needed."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for best_reward, trial_reward_summaries, trial_grade_summaries, best_of_trials, _trial_evidence_by_job, retained_trial_cost_totals, subset_run_read, DERIVED_RUN_FIELDS, run_list_rows, and run_list_parts and found zero matches; did not read the notes."
+  details: "Named by the impact check only because okf/architectures/run-submission.md changed; their text is unaffected."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for best_reward, trial_reward_summaries, trial_grade_summaries, best_of_trials, _trial_evidence_by_job, retained_trial_cost_totals, subset_run_read, DERIVED_RUN_FIELDS, run_list_rows, and run_list_parts and found zero matches; did not read the notes."
+  details: "Named by the impact check only because okf/architectures/run-submission.md changed; their text is unaffected."
+- note: "okf/architectures/task-qa.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for best_reward, trial_reward_summaries, trial_grade_summaries, best_of_trials, _trial_evidence_by_job, retained_trial_cost_totals, subset_run_read, DERIVED_RUN_FIELDS, run_list_rows, and run_list_parts and found zero matches; did not read the notes."
+  details: "Named by the impact check only because okf/architectures/run-submission.md changed; their text is unaffected."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for best_reward, trial_reward_summaries, trial_grade_summaries, best_of_trials, _trial_evidence_by_job, retained_trial_cost_totals, subset_run_read, DERIVED_RUN_FIELDS, run_list_rows, and run_list_parts and found zero matches; did not read the notes."
+  details: "Named by the impact check only because okf/architectures/run-submission.md changed; their text is unaffected."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent8/eq-private-trials"
+  at: "2026-11-18T23:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for best_reward, trial_reward_summaries, trial_grade_summaries, best_of_trials, _trial_evidence_by_job, retained_trial_cost_totals, subset_run_read, DERIVED_RUN_FIELDS, run_list_rows, and run_list_parts; found one match for run_list_rows at line 465, read the stored run row consumer paragraph (lines 465-474) which describes consumer startup and serve_asks loop and is unaffected; did not read the rest of the note."
+  details: "Named by the impact check only because okf/architectures/run-submission.md changed; no text change needed."

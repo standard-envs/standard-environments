@@ -3397,7 +3397,21 @@ public trial of an unpurged run goes in `row`. Otherwise its readers are: `audie
 when the trial is not `owner_only` and the run allows evidence, which covers an admin reading
 a purged run; the run's share keys as well when the run is also unpurged; and `user:<trial
 submitter>` when the run is unpurged and either allows evidence or was submitted by that
-person. A `live:<job>` key is unlocked by a reader that runs `shared_job(viewer, job)`. A
+person. A `live:<job>` key is unlocked by a reader that runs `shared_job(viewer, job)`. The
+trial-derived run fields (`DERIVED_RUN_FIELDS` in `services/runs.py`: `best_reward`, `solved`,
+`evaluation_configurations`, `evaluation_configuration_unresolved_count`,
+`evaluation_configuration_unrecorded`, `reasoning_efforts`, `retained_metrics`, and the
+`retained_cost_usd` fallback on `cost_usd`) follow the same trial visibility rule across every
+run-list lane (`GET /runs`, `GET /runs/active` and `POST /runs/by-tasks` for the Runs table,
+Run activity and benchmark task expansions), while `trial_ids` still lists every authoritative
+trial of the run. On the live path (`_hydrate_run_rows`), `_trial_evidence_by_job`,
+`retained_trial_cost_totals` and `best_of_trials` (over `trial_grade_summaries` when
+`job_outcomes` has projected the run) include only trials `trial_visible_to` (or
+`public_task_trial_clause` for a visitor) admits. On the stored path (`calculate_runs`), when a
+run holds a trial that is not open to every reader of the run (`_readers` returns a key set not
+covering the run's `reach`), `row` stores `DERIVED_RUN_FIELDS` from the run's open trials alone
+(`subset_run_read`), and each key that opens a restricted trial stores its own
+`DERIVED_RUN_FIELDS` in `run_list_parts` where they differ from `row`. A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
 the source trial; otherwise each reader key of the source trial gets the pointed answer in its
 part, written only where it differs from the run's own. `can_retry_agent` is never stored and
