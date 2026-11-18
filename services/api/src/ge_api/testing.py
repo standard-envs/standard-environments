@@ -440,17 +440,19 @@ def migrated_database(database_url: str) -> str:
 
 def _release_anyio_root_tasks() -> None:
     """Drop anyio's cached root task per loop, so a finished test's loop can free."""
-    # anyio before 4.15 never drops it (anyio#1203); a test fails once it does, and
-    # says to delete this.
+    # anyio before 4.15 never drops it (anyio#1203); a test fails once the pinned anyio
+    # does, and says to delete this. A renamed anyio internal fails every teardown on
+    # purpose, as a silent no-op would let the leak back. A live loop loses only a
+    # cache, which find_root_task recomputes.
     loops, root_task = lowlevel._run_vars, asyncio_backend._root_task
-    for run_vars in loops.values():
+    for run_vars in list(loops.values()):
         run_vars.pop(root_task, None)
 
 
 @pytest.fixture(autouse=True)
 def forget_fastapi_callables() -> Iterator[None]:
     """After a test that ran FastAPI, empty its per-callable caches and collect, so its
-    finalizers run in its own teardown; a test that never ran FastAPI pays nothing."""
+    finalizers run in its own teardown; one that never ran FastAPI does not collect."""
     yield
     _release_anyio_root_tasks()
     models = sys.modules.get("fastapi.dependencies.models")
