@@ -218,9 +218,8 @@ async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
 
 
 async def _corpus(session, *, include_unapproved_skill2env_cases: bool = False):
-    """`_lineage`'s shared runs, a run per audience rule (graded or not, purged,
-    private, draft, generated, forked) and four more groups' runs. An approved
-    Skill2Env origin is always present; unapproved ones are opt-in."""
+    """Shared run corpus for every audience rule and the extra run groups.
+    It always includes an approved Skill2Env origin; unapproved origins are opt-in."""
     jobs, benchmark, successor = await _lineage(session)
     shared = await session.scalar(
         sa.select(RunGroup)

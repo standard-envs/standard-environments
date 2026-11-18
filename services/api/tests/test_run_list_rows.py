@@ -284,9 +284,8 @@ async def _regrade(
 
 
 async def _parity_corpus(session, *, include_unapproved_skill2env_cases: bool = False):
-    """`_corpus` with a trial only its submitter reads in the shared run, and a regrade
-    of the private shared run's trial, which no one else reads. Unapproved Skill2Env
-    cases are opt-in for callers testing that security state."""
+    """`_corpus` plus submitter-only trials and a private shared-run regrade.
+    Unapproved Skill2Env cases are opt-in for callers testing that state."""
     jobs, benchmark, successor = await _corpus(
         session,
         include_unapproved_skill2env_cases=include_unapproved_skill2env_cases,
