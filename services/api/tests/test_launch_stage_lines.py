@@ -78,7 +78,7 @@ async def test_an_image_publish_start_logs_its_stage(caplog, process) -> None:
 
 
 def test_only_the_stage_lines_are_raised_to_info() -> None:
-    """Each module's other INFO calls stay below the API's WARNING root."""
+    """An INFO call on either module's own logger stays below the WARNING root."""
     with _root_at(PROCESS_ROOT_LEVELS["api"]):
         for module in (sandbox, run_group_lanes):
             assert not logging.getLogger(module.__name__).isEnabledFor(logging.INFO)

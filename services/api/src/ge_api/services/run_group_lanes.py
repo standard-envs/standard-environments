@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import os
 import shutil
 import time
@@ -26,7 +25,6 @@ from ge_core.models.sandbox_images import ImagePullPolicy
 from ge_core.process_logging import info_line
 from ge_core.runner_images import repairable
 
-logger = logging.getLogger(__name__)
 #: The contract-check line reaches the log under the API's WARNING root, as
 #: sandbox's stage lines do.
 _stage_line = info_line(f"{__name__}.stage")

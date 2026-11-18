@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the edited sentence against run_group_lanes.remote_lane_reasons and _gcpbatch_reasons (contract_reason runs only when preflight_reasons returns none). The rest of the note was not re-read."
   details: "CodeRabbit round 1: the contract_check line is described as timing the whole remote-lane readiness check, which includes GCP Batch's registry call only when its settings do not refuse the lane first."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T11:28:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentence against run_group_lanes (no module logger left) and sandbox (logger.warning at lines 580 and 741). The rest of the note was not re-read."
+  details: "Custom Code Review round 2: run_group_lanes' dead module logger removed; the note now says the .stage loggers keep an INFO call on either module's own logger below the WARNING root (sandbox's own logger has only warning calls)."
