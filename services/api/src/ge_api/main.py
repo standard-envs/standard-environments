@@ -14,6 +14,7 @@ predictable rather than accidental.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -37,7 +38,7 @@ from ge_api.db.session import (
     get_sessionmaker,
     set_dispatcher_waker,
 )
-from ge_api.performance import TimedFastAPI
+from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
     activity,
     agents,
@@ -248,6 +249,18 @@ def _operation_id(route: APIRoute) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Run start-up and shutdown with every task step timed, removing the timer however
+    either ends."""
+    stop_timing_steps = time_loop_steps(asyncio.get_running_loop())
+    try:
+        async with _ports_lifespan(app):
+            yield
+    finally:
+        stop_timing_steps()
+
+
+@asynccontextmanager
+async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Build the ports once, log what this deployment cannot do, close them on exit."""
     api_settings: ApiSettings = (
         getattr(app.state, "api_settings", None) or get_api_settings()

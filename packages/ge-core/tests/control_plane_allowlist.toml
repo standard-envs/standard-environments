@@ -597,7 +597,7 @@ reason = "AGY checkpoint snapshot and restore trees, called only from plugin_exe
 
 [[allow]]
 module = "services/api/src/ge_api/main.py"
-function = "lifespan"
+function = "_ports_lifespan"
 names = ["data_dir"]
 host = "DERIVED"
 reason = "names the folder under GE_DATA_DIR where CatalogSearchHolder keeps its serving copy of the catalog search index"
