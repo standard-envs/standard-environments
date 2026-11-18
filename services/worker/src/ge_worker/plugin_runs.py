@@ -935,7 +935,7 @@ async def release_route(
     for route in routes:
         if route.released_at is not None:
             continue
-        route.ended_at = datetime.now(UTC)
+        route.ended_at = route.ended_at or datetime.now(UTC)
         if deps.gateway is None:
             # With no gateway, only a key that was minted is left live.
             if route.minted_at is not None:
@@ -955,8 +955,8 @@ async def release_route(
         route.released_at = datetime.now(UTC)
     # The login's entry goes with its last key once its login is revoked or re-keyed.
     # Review: not moved out of this transaction; `release` above already holds these
-    # route rows across a gateway call, the sweep skips login rows another holder has
-    # locked, and the client ends each call within its timeout.
+    # route rows across a gateway call, the client ends each call within its timeout,
+    # and a launch writing the same login's entry waits at most one such call.
     if deps.gateway is not None:
         await forget_released_login_models(session, deps.gateway, routes)
     return live

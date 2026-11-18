@@ -1063,7 +1063,8 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             if row.token_id is None:
-                return True  # no key was minted, so none is left to revoke
+                # No token and no route manager: this worker has nothing to revoke.
+                return True
             logger.warning(
                 "gateway route manager is unavailable for release of %s", job.job_id
             )
@@ -6517,6 +6518,9 @@ class JobService:
             if row is None or row.workflow_run_id != run_id:
                 return
             await self._release_gateway_route(row)
+            # Flush first: the sweep locks a job's route row before its judge's, so this
+            # transaction takes them in that order too.
+            await session.flush()
             await self._end_judge_route(session, job_id)
             # Before the copies below, so a long trace walk never holds a live key.
             await self._revoke_judge_route(session, job_id)
@@ -6531,14 +6535,16 @@ class JobService:
 
     async def release_gateway(self, job_id: UUID, run_id: str) -> None:
         """Revoke a finished job's key and its judge's; raise while either is live."""
-        # Review: not folded into `finish`, which tries the revoke at the moment the job
-        # ends; this step is what a refusal retries, and when nothing is live it costs
-        # one row read and one sweep SELECT.
+        # Review: not folded into `finish`, which tries the revoke as the job ends; this
+        # step is what a refusal retries. With nothing live a try reads the job and its
+        # judge, runs a 0-row UPDATE, the ownership check and a sweep SELECT per alias,
+        # and calls no gateway.
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
                 return
             released = await self._release_gateway_route(row)
+            await session.flush()  # the job's route row first, as in `finish`
             await self._end_judge_route(session, job_id)
             released = await self._revoke_judge_route(session, job_id) and released
             await self._forget_released_entries(session, row)

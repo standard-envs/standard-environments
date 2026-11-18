@@ -10,14 +10,8 @@ from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.payloads import JobInput, JobLook, JobState, JobStep, Phase
-    from ge_worker.workflows.retry import ONE_ATTEMPT
+    from ge_worker.workflows.retry import ONE_ATTEMPT, STEP_RETRY
 
-#: Idempotent steps retry through worker faults; the row decides what they do.
-_STEP_RETRY = RetryPolicy(
-    initial_interval=timedelta(seconds=2),
-    backoff_coefficient=2.0,
-    maximum_interval=timedelta(minutes=1),
-)
 _SHORT = timedelta(minutes=10)
 #: Polls, image waits, in-process builds and a run's copies outlive any one step; every
 #: step's heartbeat, not its timeout, is what notices a dead worker.
@@ -52,7 +46,7 @@ class JobWorkflow:
         step: JobStep,
         *,
         long: bool = False,
-        retry: RetryPolicy = _STEP_RETRY,
+        retry: RetryPolicy = STEP_RETRY,
         task_queue: str | None = None,
     ) -> None:
         """Run one activity, on `task_queue` when set, else on this workflow's queue."""
@@ -74,7 +68,7 @@ class JobWorkflow:
                 look,
                 start_to_close_timeout=_SHORT,
                 heartbeat_timeout=self._heartbeat,
-                retry_policy=_STEP_RETRY,
+                retry_policy=STEP_RETRY,
             )
         await workflow.wait_condition(lambda: self._woken)
         self._waits += 1
@@ -102,7 +96,7 @@ class JobWorkflow:
             step,
             start_to_close_timeout=_SHORT,
             heartbeat_timeout=self._heartbeat,
-            retry_policy=_STEP_RETRY,
+            retry_policy=STEP_RETRY,
             result_type=bool,
         )
         if not bound:
@@ -129,7 +123,7 @@ class JobWorkflow:
                 step,
                 start_to_close_timeout=_SHORT,
                 heartbeat_timeout=self._heartbeat,
-                retry_policy=_STEP_RETRY,
+                retry_policy=STEP_RETRY,
                 result_type=JobState,
             )
             phase = state.phase
@@ -147,7 +141,7 @@ class JobWorkflow:
                     step,
                     start_to_close_timeout=_SHORT,
                     heartbeat_timeout=self._heartbeat,
-                    retry_policy=_STEP_RETRY,
+                    retry_policy=STEP_RETRY,
                     result_type=bool,
                 )
                 if waiting:
@@ -172,7 +166,7 @@ class JobWorkflow:
                     step,
                     start_to_close_timeout=_SHORT,
                     heartbeat_timeout=self._heartbeat,
-                    retry_policy=_STEP_RETRY,
+                    retry_policy=STEP_RETRY,
                     result_type=bool,
                 )
                 if running:
@@ -188,7 +182,7 @@ class JobWorkflow:
                     step,
                     start_to_close_timeout=_SHORT,
                     heartbeat_timeout=self._heartbeat,
-                    retry_policy=_STEP_RETRY,
+                    retry_policy=STEP_RETRY,
                     result_type=JobState,
                 )
                 if after.phase is phase:

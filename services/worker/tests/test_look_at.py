@@ -448,7 +448,13 @@ async def test_the_deleted_row_sweep_ends_a_wait_on_a_real_server(sessions) -> N
             env.client,
             task_queue=CONTROL_QUEUE,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,

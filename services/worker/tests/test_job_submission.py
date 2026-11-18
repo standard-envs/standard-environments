@@ -4840,6 +4840,78 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
     assert str(job.job_id) in caplog.text
 
 
+async def _job_with_live_key(session, lifecycle, service):
+    """A finished job whose route holds a live key the gateway has to revoke."""
+    job_id = uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model="openrouter/openai/gpt-4.1",
+            token_id="blip-token-id",
+            secret_ref=lifecycle.secret_ref(job_id),
+        ),
+    )
+    session.add(job)
+    await session.commit()
+    return job
+
+
+async def test_a_gateway_blip_the_next_try_survives_logs_no_error(
+    session, users, bundle_storage, tmp_path, caplog, monkeypatch
+) -> None:
+    """Refusals the next tries outlast, as a gateway restart makes, are warnings: the
+    default escalates only past the release step's growing wait."""
+    lifecycle = RecordingGatewayRoutes(failed_releases=3)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-blip-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await _job_with_live_key(session, lifecycle, service)
+
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        tries = [await service._release_gateway_route(job) for _ in range(4)]
+
+    assert tries == [False, False, False, True]
+    assert "requires operator attention" not in caplog.text
+    assert caplog.text.count("gateway route release failed") == 3
+
+
+async def test_a_refusal_that_outlasts_the_release_steps_wait_logs_one_error(
+    session, users, bundle_storage, tmp_path, caplog, monkeypatch
+) -> None:
+    """The ack and finish try once each, then the step's waits grow 2, 4, 8, 16 and 32 s
+    and stop at 60 s: the eighth refusal in a row is the first the ERROR names."""
+    lifecycle = RecordingGatewayRoutes(failed_releases=100)
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "gateway-outage-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await _job_with_live_key(session, lifecycle, service)
+
+    monkeypatch.setattr("ge_worker.service.logger.disabled", False)
+    errors_after: list[int] = []
+    with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
+        for refusal in range(1, 11):
+            await service._release_gateway_route(job)
+            if "requires operator attention" in caplog.text and not errors_after:
+                errors_after.append(refusal)
+
+    assert errors_after == [8]
+    assert caplog.text.count("requires operator attention") == 1
+
+
 async def test_permanently_failed_gateway_release_stays_escalated(
     session, users, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:

@@ -304,13 +304,17 @@ a terminated workflow is recovered from the row.
 
 A finished job, plugin run and conversation revoke their gateway keys in a step of their own
 after finish, so a refused revoke retries that step and never repeats the copies or the filing.
-`job_release_gateway` follows `job_finish` (`_STEP_RETRY`: 2 s doubling to 1 min, 10 min an
-attempt); `plugin_run_release_gateway` and `task_qa_release_gateway` follow their finish with
-Temporal's default activity retry (1 s doubling to 100 s, no attempt limit, 5 min an attempt).
+`job_release_gateway` follows `job_finish` (`STEP_RETRY` in `workflows/retry.py`: 2 s doubling to
+1 min, 10 min an attempt); `plugin_run_release_gateway` and `task_qa_release_gateway` follow
+their finish with Temporal's default activity retry (1 s doubling to 100 s, no attempt limit,
+5 min an attempt).
 Each is behind its own `workflow.patched` id (`release-gateway-after-finish-v1`,
 `plugin-run-release-gateway-after-finish-v1`, `task-qa-release-gateway-after-finish-v1`), so a
 history recorded before it replays the old path. A key the gateway keeps refusing fails the
-step again on each attempt and logs `gateway key for … not revoked`. The gateway-route sweep and
+step again on each attempt and logs `gateway key for … not revoked`. A job's refusals log a warning
+until the eighth in a row, the first ERROR (`gateway_release_escalation_attempts`, the default
+derived from `STEP_RETRY`: the ack's and finish's tries, then the step's until its wait stops
+growing, about a minute), so a gateway restart raises no ERROR. The gateway-route sweep and
 log-context purge rows still run until the follow-up removes them.
 
 ## Ownership and fencing

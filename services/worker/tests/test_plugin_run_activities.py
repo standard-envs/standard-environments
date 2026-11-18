@@ -2982,6 +2982,48 @@ async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_a
     assert len(gateway.released) == 1
 
 
+async def test_a_refused_release_keeps_the_time_the_route_first_ended(
+    sessions, store, tmp_path
+) -> None:
+    """Each retry of a refused release leaves `ended_at` where finish put it, so the
+    route's age is the outage's length."""
+
+    class Unreachable(FakeGateway):
+        """A gateway whose revoke always fails."""
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Fail the revoke."""
+            raise OSError("gateway unavailable")
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Unreachable()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+    first_ended = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+        assert route is not None
+        route.ended_at = first_ended
+        await session.commit()
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="not revoked"):
+            await activities.release_gateway(str(analysis_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.released_at is None
+    assert route.ended_at == first_ended
+
+
 async def test_the_release_step_leaves_another_stacks_run_alone(
     sessions, store, tmp_path
 ) -> None:

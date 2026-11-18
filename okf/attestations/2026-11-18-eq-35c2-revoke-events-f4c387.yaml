@@ -65,3 +65,10 @@
   status: pass
   method: "Read the whole note against the four governed files this PR changes (workflows/job_workflow.py, plugin_run.py, task_qa.py and activities.py: one replay-guarded release step after finish each, per kind). Searched it for release, revoke, gateway, finish, key, retry and patch: it claims Temporal as the engine, stage-aware activity retries and the replay-safe runner-preparation patch, and says nothing about a run's gateway key or its release; read no code beyond those four files' diffs."
   details: "No text changed: the decision still holds, and the new release steps are ordinary activities behind replay patches, as the note's retry and replay claims describe."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T22:57:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph after the review fixes against workflows/retry.py (STEP_RETRY, attempts_to_ceiling), workflows/job_workflow.py (its use for job_release_gateway), settings.py (gateway_release_escalation_attempts default 8) and service.py (_record_gateway_release_failure logs the ERROR on the crossing attempt): the eighth refusal in a row is the first ERROR, earlier ones warn. The rest of the note was not read again."
+  details: "Names STEP_RETRY's new home in workflows/retry.py and that a job's refusals warn until the eighth in a row, the first ERROR, derived from the step's retry schedule."
