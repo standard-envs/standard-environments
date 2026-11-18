@@ -2151,8 +2151,9 @@ comparisons, Run scores and the `round-registry` sweep). A stored row counts onl
 trial and its lineage root both fall in the scope. Since 2026-11-18 a trial that is its own
 root passes the root check without a second read of the scope's trials, and Postgres looks
 up a regrade's root in one hashed read of them. The check's cost now grows with the scope's
-trials, not with their square; at 10,626 tasks the old check took 1.2 s of a 1.4 s rounds
-read. The rows are
+trials, not with their square. On a 10,626-task test database the old check took 1.2 s of a
+1.4 s rounds read, and production's plans for a 240-task dataset show the same hashed read;
+`test_round_lineage_root.py` fails if a read of the scope repeats per trial. The rows are
 derived and never edited: `eligible` is the expression the leaderboards used to rebuild
 on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,

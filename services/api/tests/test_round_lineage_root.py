@@ -39,6 +39,7 @@ async def _lineages(session: AsyncSession) -> SimpleNamespace:
         await _member(session, dataset, ordinal=ordinal, seed="lineage")
         for ordinal in range(3)
     ]
+    # The columns `_member` and `_fork` set; version 2 keeps (org, name, version) free.
     newer = Task(
         org=moved_task.org,
         name=moved_task.name,
@@ -117,5 +118,7 @@ async def test_the_scoped_trials_are_read_once_not_once_per_trial(
         for node in _plan_nodes(plan)
         if node.get("CTE Name") == "scoped_trials"
     ]
+    # Review (2026-11-18, brittle on a small fixture): the CTE is estimated at 1 row at
+    # any size, so this plans as production does; before the fix, loops were [1, 3].
     assert loops, plan
     assert max(loops) <= 1, (loops, plan)

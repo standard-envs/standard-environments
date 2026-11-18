@@ -1,13 +1,13 @@
 - note: "okf/architectures/run-outcome-classification.md"
   by: "opus2/eq-round-root-check"
-  at: "2026-11-18T00:25:15Z"
+  at: "2026-11-18T00:28:34Z"
   kind: reread
   status: pass
-  method: "Read the Stored outcomes paragraph's readers sentence and the new root-check sentences against eligible_round_trials in services/api/src/ge_api/services/dataset_leaderboard.py (the scoped_trials CTE and the trial and root checks, lines 669-750) and against test_round_lineage_root.py (a regrade under a pinned root counts, one whose root ran an unpinned version does not; no scan of scoped_trials runs more than once). The 1.2 s and 1.4 s figures are the perf-database medians in plans/opus2-leaderboard-root-check.md. The rest of the note was not re-read."
-  details: "Stored outcomes: a stored row counts only when the trial and its lineage root are both in scope; since 2026-11-18 a trial that is its own root skips the second read of the scope, and a regrade's root is looked up in one hashed read."
+  method: "Read the Stored outcomes paragraph's readers sentence and the new root-check sentences against eligible_round_trials in services/api/src/ge_api/services/dataset_leaderboard.py (the scoped_trials CTE and the trial and root checks) and against services/api/tests/test_round_lineage_root.py (a regrade under a pinned root counts, one whose root ran an unpinned version does not; no scan of scoped_trials runs more than once). The 1.2 s and 1.4 s figures are the perf-database medians this PR's body lists, and the 240-task production plans are its read-only EXPLAIN. The rest of the note was not re-read."
+  details: "Stored outcomes: a stored row counts only when the trial and its lineage root are both in scope; since 2026-11-18 a trial that is its own root skips the second read of the scope, a regrade's root is looked up in one hashed read, and test_round_lineage_root.py guards it."
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "opus2/eq-round-root-check"
-  at: "2026-11-18T00:25:16Z"
+  at: "2026-11-18T00:28:35Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because it lists run-outcome-classification.md as a source. Searched the survey for lineage, root_trial, eligible_round and scoped_trials: no match, so it cites none of the changed sentences, which concern the rounds root check, not reward scoring. The survey was not otherwise re-read."

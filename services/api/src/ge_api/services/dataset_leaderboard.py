@@ -739,7 +739,9 @@ def eligible_round_trials(
                 JobSubmission.purged_at.is_(None),
                 TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
                 # Only a regrade has another root. Under OR, Postgres hashes the scope
-                # once, where a bare IN rescanned it for every trial (2026-11-18).
+                # once; a bare IN, like EXISTS, plans a semi join rescanning it by trial
+                # (2026-11-18). test_round_lineage_root.py fails if that returns, and
+                # compute_round_trials finds roots by its own recursive join instead.
                 sa.or_(
                     TrialOutcome.root_trial_id == TrialOutcome.trial_id,
                     TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
