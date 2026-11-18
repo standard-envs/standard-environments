@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptExecution,
     RunListAsk,
+    RunListHold,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -436,7 +437,7 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
-def _walk(seeds: str) -> str:
+def _walk(seeds: str, into: str = "run_list_asks", made_in: str = "asked_in") -> str:
     """Ask for every run *seeds* selects and every run its steps reach, at once and once
     per run in the commit: a share follows a lineage down, a regrade moves it up."""
     return f"""WITH RECURSIVE lineage(job_id) AS (
@@ -446,9 +447,58 @@ def _walk(seeds: str) -> str:
         CROSS JOIN LATERAL ({_LINEAGE_STEP}) AS step(job_id)
         WHERE step.job_id IS NOT NULL
     )
-    INSERT INTO run_list_asks (job_id)
+    INSERT INTO {into} (job_id)
     SELECT job_id FROM lineage WHERE job_id IS NOT NULL
-    ON CONFLICT (job_id, asked_in) DO NOTHING"""
+    ON CONFLICT (job_id, {made_in}) DO NOTHING"""
+
+
+#: Per `ASK_TABLES` table, the events and updated columns that can narrow who reads a
+#: run or what its row shows; each holds every run its ask asks for (`hold_sql`).
+NARROWING: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "tasks": (("UPDATE", "DELETE"), ("visibility", "state")),
+    "task_run_returns": (("DELETE",), ()),
+    "trials": (("UPDATE",), ("owner_only",)),
+    "job_submissions": (
+        ("UPDATE",),
+        ("purged_at", "harbor_job_config", "submitted_by", "task_id"),
+    ),
+    "skill2env_task_origins": (("INSERT", "UPDATE"), ("security_approved_at",)),
+    "run_groups": (("UPDATE",), ("custom_benchmark_id", "owner_only")),
+    "run_group_jobs": (("UPDATE", "DELETE"), ("group_id",)),
+    "run_group_task_revisions": (("INSERT",), ()),
+    "run_group_attempt_executions": (("UPDATE", "DELETE"), ("group_id",)),
+}
+
+
+def hold_sql(table: str, seeds: str) -> tuple[str, ...]:
+    """The table's hold function and row triggers: a narrowing write holds the runs its
+    ask reaches, read from the row before it (after it, for an insert)."""
+    events, columns = NARROWING[table]
+    side = "CASE WHEN TG_OP = 'INSERT' THEN NEW ELSE OLD END"
+    body = _walk(seeds.format(r="written"), "run_list_holds", "held_in")
+    triggers = []
+    for event in events:
+        when = ""
+        if event == "UPDATE" and columns:
+            changed = " OR ".join(f"OLD.{c} IS DISTINCT FROM NEW.{c}" for c in columns)
+            event, when = f"UPDATE OF {', '.join(columns)}", f"\n    WHEN ({changed})"
+        name = event.split()[0].lower()
+        triggers.append(
+            f"""CREATE TRIGGER run_list_hold_{name} AFTER {event} ON {table}
+    FOR EACH ROW{when} EXECUTE FUNCTION run_list_hold_{table}()"""
+        )
+    return (
+        f"""CREATE FUNCTION run_list_hold_{table}() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE written {table};
+BEGIN
+    written := {side};
+    {body};
+    RETURN NULL;
+END;
+$$""",
+        *triggers,
+    )
 
 
 #: Tables whose primary key holds a position that one UPDATE may permute, with the key
@@ -983,7 +1033,21 @@ async def _answer(
     commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        await store_with_floors(session, {job_id for _ask, job_id in asked}, store_runs)
+        runs = {job_id for _ask, job_id in asked}
+        # Read before the calculation: a hold committed after it stays, with its ask.
+        held = list(
+            await session.scalars(
+                sa.select(RunListHold.hold_id).where(RunListHold.job_id == _bound(runs))
+            )
+        )
+        await store_with_floors(session, runs, store_runs)
+        if held:
+            await session.execute(
+                sa.delete(RunListHold).where(
+                    RunListHold.hold_id
+                    == sa.any_(sa.literal(held, sa.ARRAY(sa.BigInteger)))
+                )
+            )
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id

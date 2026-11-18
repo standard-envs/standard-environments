@@ -1,0 +1,47 @@
+{"seeded":{"runs":14800,"keys":71237,"viewer_keys":5397},"seedMs":732}
+clientID=k66ac9qe9vhi4hpktl runLoopCounter=1 Failed to connect {"name":"ClientError","message":"WebSocket connection closed abruptly","stack":"ClientError: WebSocket connection closed abruptly\n    at #onClose (file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/zero/node_modules/@rocicorp/zero/out/zero-client/src/client/zero.js:791:24)\n    at [nodejs.internal.kHybridDispatch] (node:internal/event_target:869:20)\n    at WebSocket.dispatchEvent (node:internal/event_target:810:26)\n    at fireEvent (node:internal/deps/undici/undici:14494:14)\n    at #onSocketClose (node:internal/deps/undici/undici:15862:9)\n    at Object.onSocketClose (node:internal/deps/undici/undici:15556:72)\n    at failWebsocketConnection (node:internal/deps/undici/undici:14923:17)\n    at failHandshake (node:internal/deps/undici/undici:14914:7)\n    at Object.processResponse (node:internal/deps/undici/undici:14819:15)\n    at node:internal/deps/undici/undici:13512:23"} Unknown Error {"lmid":0,"baseCookie":null}
+clientID=k66ac9qe9vhi4hpktl runLoopCounter=2 Failed to connect {"name":"ClientError","message":"WebSocket connection closed abruptly","stack":"ClientError: WebSocket connection closed abruptly\n    at #onClose (file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/zero/node_modules/@rocicorp/zero/out/zero-client/src/client/zero.js:791:24)\n    at [nodejs.internal.kHybridDispatch] (node:internal/event_target:869:20)\n    at WebSocket.dispatchEvent (node:internal/event_target:810:26)\n    at fireEvent (node:internal/deps/undici/undici:14494:14)\n    at #onSocketClose (node:internal/deps/undici/undici:15862:9)\n    at Object.onSocketClose (node:internal/deps/undici/undici:15556:72)\n    at failWebsocketConnection (node:internal/deps/undici/undici:14923:17)\n    at failHandshake (node:internal/deps/undici/undici:14914:7)\n    at Object.processResponse (node:internal/deps/undici/undici:14819:15)\n    at node:internal/deps/undici/undici:13512:23"} Unknown Error {"lmid":0,"baseCookie":null}
+clientID=k66ac9qe9vhi4hpktl QueryManager Slow query materialization (including server/network) 1sy2vdh1bos3vx {"table":"runs","where":{"type":"correlatedSubquery","related":{"correlation":{"parentField":["jobId"],"childField":["jobId"]},"subquery":{"table":"keys","alias":"zsubq_keys","where":{"type":"correlatedSubquery","related":{"correlation":{"parentField":["key"],"childField":["key"]},"subquery":{"table":"viewers","alias":"zsubq_viewers","where":{"type":"simple","op":"=","left":{"type":"column","name":"viewer"},"right":{"type":"literal","value":"u7"}}},"system":"client"},"op":"EXISTS"}},"system":"client"},"op":"EXISTS"},"limit":51,"orderBy":[["submittedAt","desc"],["jobId","desc"]]} 10110.238583
+{"firstLoadMs":10113,"operatorLoadMs":10150,"callsAtLoad":4}
+{
+ "cases": {
+  "insert to tab": {
+   "n": 10,
+   "medianMs": 10,
+   "maxMs": 39
+  },
+  "benchmark unshare": {
+   "n": 10,
+   "medianMs": 10,
+   "maxMs": 20
+  },
+  "hold (task private, trial owner-only)": {
+   "n": 10,
+   "medianMs": 8,
+   "maxMs": 12
+  },
+  "operator role removed": {
+   "n": 10,
+   "medianMs": 73,
+   "maxMs": 85
+  },
+  "run purged": {
+   "n": 10,
+   "medianMs": 8,
+   "maxMs": 29
+  },
+  "user disabled": {
+   "n": 10,
+   "medianMs": 398,
+   "maxMs": 911
+  },
+  "re-enabled, 51 rows back": {
+   "n": 10,
+   "medianMs": 141,
+   "maxMs": 201
+  }
+ },
+ "queryCallsAfterLoad": 0,
+ "calls": []
+}
+exit 0

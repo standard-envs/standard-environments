@@ -1,0 +1,789 @@
+   Building ge-adapter-apex @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/packages/ge-adapter-apex
+   Building ge-cli @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/cli
+   Building ge-criteria @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/packages/ge-criteria
+   Building ge-gateway-runtime @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/gateway-runtime
+   Building ge-okf @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/packages/ge-okf
+   Building ge-orchestrator @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/orchestrator
+   Building ge-worker @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/worker
+      Built ge-worker @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/worker
+      Built ge-gateway-runtime @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/gateway-runtime
+      Built ge-adapter-apex @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/packages/ge-adapter-apex
+      Built ge-okf @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/packages/ge-okf
+      Built ge-cli @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/cli
+      Built ge-orchestrator @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/services/orchestrator
+      Built ge-criteria @ file:///Users/djb/Projects/general-environments/.worktrees/eq-15-access-proof/packages/ge-criteria
+Installed 38 packages in 146ms
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 8e2b3c970659, initial schema
+INFO  [alembic.runtime.migration] Running upgrade 8e2b3c970659 -> 8b8404a34103, split harbor digest from archive digest
+INFO  [alembic.runtime.migration] Running upgrade 8b8404a34103 -> c41f7a9b2d05, task provenance: benchmark corpus is not sellable inventory
+INFO  [alembic.runtime.migration] Running upgrade c41f7a9b2d05 -> e7a2c8b41f36, environment images: pin the bytes a bundle names but does not carry
+INFO  [alembic.runtime.migration] Running upgrade e7a2c8b41f36 -> 009a1b2c3d4e, void is not zero: record exceptions and harness failures in the validity gate
+INFO  [alembic.runtime.migration] Running upgrade 009a1b2c3d4e -> 007a1b2c3d4e, task visibility and fork lineage: private by default, enforced in the query
+INFO  [alembic.runtime.migration] Running upgrade 007a1b2c3d4e -> 012a1b2c3d4e, five-verb contract certification on environment images
+INFO  [alembic.runtime.migration] Running upgrade 012a1b2c3d4e -> 017a1b2c3d4e, image origin -- imported, platform, or composed
+INFO  [alembic.runtime.migration] Running upgrade 017a1b2c3d4e -> 010a1b2c3d4e, record which job is gating which task
+INFO  [alembic.runtime.migration] Running upgrade 010a1b2c3d4e -> 010b1c2d3e4f, one rung per gate job, so a failed nop never reaches the paid rung
+INFO  [alembic.runtime.migration] Running upgrade 010b1c2d3e4f -> 013a1b2c3d4e, credential source on cost attribution -- who paid for the model spend
+INFO  [alembic.runtime.migration] Running upgrade 013a1b2c3d4e -> 018a1b2c3d4e, composed images -- the build spec, its selection, and R32's both-conditions rule
+INFO  [alembic.runtime.migration] Running upgrade 018a1b2c3d4e -> 101a1b2c3d4e, the credential vault -- per-user OAuth tokens and provider keys
+INFO  [alembic.runtime.migration] Running upgrade 101a1b2c3d4e -> 101b2c3d4e5f, a job carries a credential per role, because a trial needs two
+INFO  [alembic.runtime.migration] Running upgrade 101b2c3d4e5f -> 022a1b2c3d4e, remove historical unsafe job environments and enforce the exact registry
+INFO  [alembic.runtime.migration] Running upgrade 022a1b2c3d4e -> 016a1b2c3d4e, 016: preserve errored verifier dimensions without inventing a zero
+INFO  [alembic.runtime.migration] Running upgrade 016a1b2c3d4e -> 021a1b2c3d4e, 021: require explicit authorization before gate oracle chaining.
+INFO  [alembic.runtime.migration] Running upgrade 021a1b2c3d4e -> 110a1b2c3d4e, 110: fully normalized, version-bound diagnostic evidence.
+INFO  [alembic.runtime.migration] Running upgrade 110a1b2c3d4e -> 104a1b2c3d4e, 104: persist cancellation intent across worker recovery.
+INFO  [alembic.runtime.migration] Running upgrade 104a1b2c3d4e -> 104b1c2d3e4f, 104: serialize ordinary launches by principal and task.
+INFO  [alembic.runtime.migration] Running upgrade 104b1c2d3e4f -> 104c1d2e3f4a, 104: retry terminal processing without relaunching or re-chaining paid work.
+INFO  [alembic.runtime.migration] Running upgrade 104c1d2e3f4a -> 103a1b2c3d4e, 103: persist trial provenance and explicit submission delivery intent.
+INFO  [alembic.runtime.migration] Running upgrade 103a1b2c3d4e -> 103b1c2d3e4f, 103: bind submissions to exact immutable gate evidence.
+INFO  [alembic.runtime.migration] Running upgrade 103b1c2d3e4f -> 106a1b2c3d4e, 106: persist normalized RewardKit criterion results.
+INFO  [alembic.runtime.migration] Running upgrade 106a1b2c3d4e -> 108a1b2c3d4e, 108: content-addressed authoring drafts and append-only revisions.
+INFO  [alembic.runtime.migration] Running upgrade 108a1b2c3d4e -> 108b1c2d3e4f, 108: reserve one new-task draft identity per contributor.
+INFO  [alembic.runtime.migration] Running upgrade 108b1c2d3e4f -> 108c1d2e3f4a, 108: bind validity gates to Tasks or immutable DraftRevisions.
+INFO  [alembic.runtime.migration] Running upgrade 108c1d2e3f4a -> 108d1e2f3a4b, 108: durable Harbor quality evidence for draft gates.
+INFO  [alembic.runtime.migration] Running upgrade 108d1e2f3a4b -> 108e1f2a3b4c, 108: review-submitted authoring revisions seal into immutable tasks.
+INFO  [alembic.runtime.migration] Running upgrade 108e1f2a3b4c -> 109a1b2c3d4e, 109: preserve parent lineage while a fork is an unminted draft.
+INFO  [alembic.runtime.migration] Running upgrade 109a1b2c3d4e -> 118a1b2c3d4e, 118 S1: persist OpenRouter as a distinct credential provider.
+INFO  [alembic.runtime.migration] Running upgrade 118a1b2c3d4e -> 118b1c2d3e4f, 118 S2: immutable normalized admitted model routes.
+INFO  [alembic.runtime.migration] Running upgrade 118b1c2d3e4f -> 116a1b2c3d4e, 116 M2: canonical dataset publication schema and raw-SQL integrity.
+INFO  [alembic.runtime.migration] Running upgrade 116a1b2c3d4e -> 116b1c2d3e4f, 116 M3: private dataset apps, private component bindings, import attempts.
+INFO  [alembic.runtime.migration] Running upgrade 116b1c2d3e4f -> 125a1b2c3d4e, 125: persist Antigravity as a distinct credential provider.
+INFO  [alembic.runtime.migration] Running upgrade 125a1b2c3d4e -> 125b1c2d3e4f, 125: admit `agy` as a reviewed RewardKit judge selector.
+INFO  [alembic.runtime.migration] Running upgrade 125b1c2d3e4f -> 117a1b2c3d4e, 117: catalog-backed dataset pipeline definitions and durable runs.
+INFO  [alembic.runtime.migration] Running upgrade 117a1b2c3d4e -> 126a1b2c3d4e, 126: every judge backend takes its reviewed models.
+INFO  [alembic.runtime.migration] Running upgrade 126a1b2c3d4e -> 127a1b2c3d4e, 127: admit the OpenRouter provider LLM-judge route.
+INFO  [alembic.runtime.migration] Running upgrade 127a1b2c3d4e -> 128a1b2c3d4e, 128: codex judge models by shape -- the account catalog is queryable.
+INFO  [alembic.runtime.migration] Running upgrade 128a1b2c3d4e -> 135a1b2c3d4e, 135: the check rung (Harbor analyze phase a) for immutable tasks.
+INFO  [alembic.runtime.migration] Running upgrade 135a1b2c3d4e -> 136a1b2c3d4e, 136*: canary is provenance, not a gate conjunct.
+INFO  [alembic.runtime.migration] Running upgrade 136a1b2c3d4e -> 142a1b2c3d4e, 142: record which retained artifact measured trial cost.
+INFO  [alembic.runtime.migration] Running upgrade 142a1b2c3d4e -> 147a1b2c3d4e, 147: one owner-designated default per credential provider path.
+INFO  [alembic.runtime.migration] Running upgrade 147a1b2c3d4e -> 148a1b2c3d4e, 148: durable benchmark summaries, source dates, and AA category backfill.
+INFO  [alembic.runtime.migration] Running upgrade 147a1b2c3d4e -> 145a1b2c3d4e, 145: optional explicit reasoning effort for Codex CLI judges.
+INFO  [alembic.runtime.migration] Running upgrade 145a1b2c3d4e, 148a1b2c3d4e -> 149a1b2c3d4e, 149: merge dataset metadata and Codex judge effort heads.
+INFO  [alembic.runtime.migration] Running upgrade 149a1b2c3d4e -> 150a1b2c3d4e, 150: retain pipeline Git revisions as optional historical evidence.
+INFO  [alembic.runtime.migration] Running upgrade 150a1b2c3d4e -> 151a1b2c3d4e, 151: add independent dynamic task taxonomy.
+INFO  [alembic.runtime.migration] Running upgrade 151a1b2c3d4e -> 135b1c2d3e4f, 135: durable analysis of completed Harbor trials.
+INFO  [alembic.runtime.migration] Running upgrade 135b1c2d3e4f -> 153a1b2c3d4e, 153: immutable provenance for historical Harbor CLI projections.
+Revision ID: 153a1b2c3d4e; revises: 135b1c2d3e4f.
+INFO  [alembic.runtime.migration] Running upgrade 153a1b2c3d4e -> 154a1b2c3d4e, 154: backfill the ASI Bench repository publication date.
+Revision ID: 154a1b2c3d4e; revises: 153a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 154a1b2c3d4e -> 155a1b2c3d4e, 155: attach imported analyzer jobs to their canonical task.
+Revision ID: 155a1b2c3d4e; revises: 154a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 155a1b2c3d4e -> 121a1b2c3d4e, 121: per-job sandbox selection and remote-phase facts for the GCP Batch lane.
+INFO  [alembic.runtime.migration] Running upgrade 121a1b2c3d4e -> 153c1b2c3d4e, 153.C: keep the quality credential off spendless gate jobs.
+Revision 153c1b2c3d4e revises 121a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 153c1b2c3d4e -> 121b1c2d3e4f, 121b: per-job provisioning model (STANDARD/SPOT) for the GCP Batch lane.
+INFO  [alembic.runtime.migration] Running upgrade 121b1c2d3e4f -> 155b1c2d3e4f, Add typed failure facts and immutable retry lineage.
+INFO  [alembic.runtime.migration] Running upgrade 155b1c2d3e4f -> 156a1b2c3d4e, Bind ordinary Harbor runs to exact authoring revisions.
+INFO  [alembic.runtime.migration] Running upgrade 156a1b2c3d4e -> 157a1b2c3d4e, Persist dataset admission and exact task-index identity.
+INFO  [alembic.runtime.migration] Running upgrade 157a1b2c3d4e -> 408a1b2c3d4e, Persist platform gateway route ownership without key plaintext.
+INFO  [alembic.runtime.migration] Running upgrade 408a1b2c3d4e -> 152a1b2c3d4e, Persist the admitted gateway wire protocol through worker launch.
+INFO  [alembic.runtime.migration] Running upgrade 152a1b2c3d4e -> 141a1b2c3d4e, Remove the redundant versioned catalog-app uniqueness rule.
+INFO  [alembic.runtime.migration] Running upgrade 141a1b2c3d4e -> 154c1b2c3d4e, Persist immutable run groups and their child-job membership.
+INFO  [alembic.runtime.migration] Running upgrade 154c1b2c3d4e -> 159a1b2c3d4e, 159: backfill source publication dates for admitted benchmark datasets.
+INFO  [alembic.runtime.migration] Running upgrade 159a1b2c3d4e -> 137a1b2c3d4e, Persist completion of terminal image-build progress publication.
+INFO  [alembic.runtime.migration] Running upgrade 137a1b2c3d4e -> 160a1b2c3d4e, 160: persist the admin dataset admission override (revises 137a1b2c3d4e).
+INFO  [alembic.runtime.migration] Running upgrade 160a1b2c3d4e -> 154d1b2c3d4e, 154 B2: retain launch-time total tasks for run-group detail.
+INFO  [alembic.runtime.migration] Running upgrade 154d1b2c3d4e -> 154d2a3b4c5e, Persist logical run-group sample slots and initial job lineage.
+INFO  [alembic.runtime.migration] Running upgrade 154d2a3b4c5e -> 154e2a3b4c5e, Persist run-group attempt execution lineage and current authority.
+INFO  [alembic.runtime.migration] Running upgrade 154e2a3b4c5e -> 154f1a2b3c4d, Freeze run-group automatic retry count and spend authority.
+INFO  [alembic.runtime.migration] Running upgrade 154f1a2b3c4d -> 154f2a3b4c5e, Persist group-level operator retry authority and response evidence.
+INFO  [alembic.runtime.migration] Running upgrade 154f2a3b4c5e -> 152b1c2d3e4f, Admit the source-proven Anthropic-compatible gateway protocol.
+INFO  [alembic.runtime.migration] Running upgrade 152b1c2d3e4f -> 154g1a2b3c4d, Persist the frozen run-group comparison fingerprint.
+INFO  [alembic.runtime.migration] Running upgrade 154g1a2b3c4d -> 161b1a2b3c4d, Permit one maximum run-group source slice in operator retry authority.
+INFO  [alembic.runtime.migration] Running upgrade 161b1a2b3c4d -> 144a1b2c3d4e, 144: self-hosted model endpoints, relay slots, and their judge route shape.
+INFO  [alembic.runtime.migration] Running upgrade 144a1b2c3d4e -> 144b1c2d3e4f, 144b: a self-hosted judge alias travels on the job's gateway route.
+INFO  [alembic.runtime.migration] Running upgrade 144b1c2d3e4f -> 161c1a2b3c4d, Persist runtime requirements for remote admission.
+Revision 161c1a2b3c4d revises 144b1c2d3e4f.
+INFO  [alembic.runtime.migration] Running upgrade 161c1a2b3c4d -> 232a1b2c3d4e, 232: admit models returned by the live Claude OAuth CLI catalog.
+INFO  [alembic.runtime.migration] Running upgrade 232a1b2c3d4e -> 164a1b2c3d4e, Add the shared run-group placement decision (ticket 164 KTD3).
+INFO  [alembic.runtime.migration] Running upgrade 164a1b2c3d4e -> 182a1b2c3d4e, 182: register capacity_unavailable in the retry-policy registry.
+INFO  [alembic.runtime.migration] Running upgrade 182a1b2c3d4e -> 180a1b2c3d4e, Wave-pacing metadata on the placement decision (180, typed columns not JSONB)
+and `job_provider_phases.capacity_acquired_at` (183).
+INFO  [alembic.runtime.migration] Running upgrade 180a1b2c3d4e -> fc9ae19ee813, Persist prepare's full-mode admission report so later stages reuse it (254-F).
+INFO  [alembic.runtime.migration] Running upgrade fc9ae19ee813 -> 191a1b2c3d4e, 191: record the model the CLI actually ran, alongside the requested alias.
+INFO  [alembic.runtime.migration] Running upgrade 191a1b2c3d4e -> a04d1e7e9100, Persist WorkOS deletion tombstones and transactional reconciliation position.
+INFO  [alembic.runtime.migration] Running upgrade a04d1e7e9100 -> 4c7f9ede62a2, Durable, hashed API keys (SPEC 402).
+INFO  [alembic.runtime.migration] Running upgrade 4c7f9ede62a2 -> a5b4c3d2e101, Freeze AWS host resources on each durable job.
+INFO  [alembic.runtime.migration] Running upgrade a5b4c3d2e101 -> a5b4c3d2e102, Allow separate AWS hosts for each frozen logical execution.
+INFO  [alembic.runtime.migration] Running upgrade a5b4c3d2e102 -> a5b4c3d2e103, Persist intentional AWS concurrency limits without an implicit queue cap.
+INFO  [alembic.runtime.migration] Running upgrade a5b4c3d2e103 -> a5b4c3d2e104, Record capacity intent before an EC2 allocation can be attempted.
+INFO  [alembic.runtime.migration] Running upgrade a5b4c3d2e104 -> a5b4c3d2e105, Retain one acquisition window across worker ticks for the initial AWS group.
+INFO  [alembic.runtime.migration] Running upgrade a5b4c3d2e105 -> a5b4c3d2e106, Persist AWS rejection codes and enforce one live acquisition per job+phase.
+INFO  [alembic.runtime.migration] Running upgrade a5b4c3d2e106 -> 265a1b2c3d4e, Index the immutable task source-build policy (GE-265).
+INFO  [alembic.runtime.migration] Running upgrade 265a1b2c3d4e -> 83da9f2883d8, 233c-2: runner-image builds, keyed by the wanted contract digest.
+INFO  [alembic.runtime.migration] Running upgrade 83da9f2883d8 -> 7f4a1c9e2b6d, 233c-2b: the wanted contract digest a queued job admits against.
+INFO  [alembic.runtime.migration] Running upgrade 7f4a1c9e2b6d -> 98bf4c72d1a0, Scope automatic runner builds to their provider.
+INFO  [alembic.runtime.migration] Running upgrade 98bf4c72d1a0 -> b3e52d479c10, Record self-hosted model build metadata.
+INFO  [alembic.runtime.migration] Running upgrade b3e52d479c10 -> f641a0d27e9b, Keep immutable per-capture references to log redaction material.
+INFO  [alembic.runtime.migration] Running upgrade f641a0d27e9b -> c1b90f44d720, Add durable CheaperInference user-funded gateway routes.
+INFO  [alembic.runtime.migration] Running upgrade c1b90f44d720 -> d4e5f6a7b8c9, Unsloth Studio and llama.cpp server kinds; declared GGUF quantization.
+INFO  [alembic.runtime.migration] Running upgrade d4e5f6a7b8c9 -> e4f1a7c2b9d3, Persist a job's gateway transport launch retries (422, Codex security r2).
+INFO  [alembic.runtime.migration] Running upgrade e4f1a7c2b9d3 -> 2a95a45b90ec, Hold a job on the image publish it started instead of failing it (422).
+INFO  [alembic.runtime.migration] Running upgrade 2a95a45b90ec -> 425a1b2c3d4e, 425: admit the CheaperInference provider LLM-judge route.
+INFO  [alembic.runtime.migration] Running upgrade 425a1b2c3d4e -> 427a1b2c3d4e, Defer a gcpbatch job's registry liveness probe to the worker (427).
+INFO  [alembic.runtime.migration] Running upgrade 427a1b2c3d4e -> 429b2c3d4e5f, User-set max concurrency for a run riding a subscription CLI (429).
+INFO  [alembic.runtime.migration] Running upgrade 429b2c3d4e5f -> 445a1b2c3d4e, 445: an operator may rerun any failed run (`platform_failure`).
+INFO  [alembic.runtime.migration] Running upgrade 445a1b2c3d4e -> 455f6a7b8c9d, 455: the audit trail for an admin's purge of failed/cancelled runs.
+INFO  [alembic.runtime.migration] Running upgrade 455f6a7b8c9d -> 461a1b2c3d4e, 461: the per-run gateway cap is the user's own number, or none.
+INFO  [alembic.runtime.migration] Running upgrade 461a1b2c3d4e -> 462a1b2c3d4e, 462: agy judge models are shape-admitted and effort is a suffix rule, so the
+job_env CHECK and trigger drop the frozen slug list (see agy_models.py).
+INFO  [alembic.runtime.migration] Running upgrade 462a1b2c3d4e -> 460a1b2c3d4e, 460: a DeepSeek key is a credential, and its route passes the funding CHECK.
+Revision ID: 460a1b2c3d4e. Revises: 462a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 460a1b2c3d4e -> 211a1b2c3d4e, 456: normalized evaluated configuration for comparable benchmark trials.
+INFO  [alembic.runtime.migration] Running upgrade 211a1b2c3d4e -> 456a1b2c3d4e, 456: persist controlled benchmark taxonomy decisions.
+INFO  [alembic.runtime.migration] Running upgrade 456a1b2c3d4e -> 212a1b2c3d4e, Index recent Harbor runs by task.
+INFO  [alembic.runtime.migration] Running upgrade 212a1b2c3d4e -> 457a1b2c3d4e, Track ownership of controlled taxonomy rollout runs.
+INFO  [alembic.runtime.migration] Running upgrade 457a1b2c3d4e -> 463a1b2c3d4e, Catalog of each harness CLI's releases, synced and never deleted.
+Revision ID: 463a1b2c3d4e. Revises: 457a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 463a1b2c3d4e -> 63a252230ed3, Runner code ships per job, so the on-demand runner-image rebuild queue goes.
+INFO  [alembic.runtime.migration] Running upgrade 63a252230ed3 -> 464a1b2c3d4e, A run-group target's frozen harness version, and the id linking sibling groups.
+Revision ID: 464a1b2c3d4e. Revises: 63a252230ed3.
+INFO  [alembic.runtime.migration] Running upgrade 464a1b2c3d4e -> 465a1b2c3d4e, A trial's own CLI version report and its check against the pinned release.
+Revision ID: 465a1b2c3d4e. Revises: 464a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 465a1b2c3d4e -> 466a1b2c3d4e, The key a user-funded gateway route was admitted on, so launch can refuse a
+replaced one. Revision ID: 466a1b2c3d4e. Revises: 465a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 466a1b2c3d4e -> 0a0bcd627c72, Job rows carry their Temporal workflow and one wait reason; lease columns go.
+INFO  [alembic.runtime.migration] Running upgrade 0a0bcd627c72 -> 470a1b2c3d4e, Invite friends: a `dev` role the owner grants, with admin reach and no owner rights.
+Revision ID: 470a1b2c3d4e. Revises: 0a0bcd627c72.
+INFO  [alembic.runtime.migration] Running upgrade 470a1b2c3d4e -> 471a1b2c3d4e, Each job row names the deployment that owns it, so stacks sharing one database
+never claim each other's rows. Revision ID: 471a1b2c3d4e. Revises: 470a1b2c3d4e.
+INFO  [alembic.runtime.migration] Running upgrade 471a1b2c3d4e -> 183b1c2d3e4f, Add gcp_zone_stockouts: the latest failed reservation insert per zone and machine
+type, shared by every job so placement ranks a stocked-out region behind others.
+INFO  [alembic.runtime.migration] Running upgrade 183b1c2d3e4f -> 1c2a3b4d5e6f, Benchmark imports are accepted: move existing benchmark_reference drafts to accepted
+(principal ruling 2026-09-28); the import path now writes accepted itself.
+INFO  [alembic.runtime.migration] Running upgrade 1c2a3b4d5e6f -> 184c1d2e3f40, job_submissions.log_redaction_by_pattern: the run kept no per-run key copy and is
+scrubbed on read. Revision ID: 184c1d2e3f40. Revises: 1c2a3b4d5e6f.
+INFO  [alembic.runtime.migration] Running upgrade 184c1d2e3f40 -> 20a1b2c3d4e5, Self-hosted aliases carry the quant: a moved row keeps its pre-quant name, and the
+model's stated reasoning is kept on the row and frozen on its job route.
+INFO  [alembic.runtime.migration] Running upgrade 20a1b2c3d4e5 -> 30b1c2d3e4f5, A run group remembers its cancel, so trials left to finish are never retried.
+INFO  [alembic.runtime.migration] Running upgrade 30b1c2d3e4f5 -> 1d9e2f3a4b5c, Custom benchmarks: a user's ordered, owner-only collection of their forks, and
+run groups that launch over one. Revision ID: 1d9e2f3a4b5c. Revises: 30b1c2d3e4f5.
+INFO  [alembic.runtime.migration] Running upgrade 1d9e2f3a4b5c -> 2a7c4e1f9b3d, Each harness release records the linux build the main VM lists from.
+Revision ID: 2a7c4e1f9b3d. Revises: 1d9e2f3a4b5c.
+INFO  [alembic.runtime.migration] Running upgrade 2a7c4e1f9b3d -> 3b8d5e2f7a10, Retire the AWS Batch lane: drop its allocation journal, admission deadline,
+`run.parallelism` and the awsbatch resource check (the sandbox_* columns stay).
+INFO  [alembic.runtime.migration] Running upgrade 3b8d5e2f7a10 -> 2b8d5f2a0c4e, Each user's model lists per CLI, one row per user per harness.
+Revision ID: 2b8d5f2a0c4e. Revises: 3b8d5e2f7a10.
+INFO  [alembic.runtime.migration] Running upgrade 2b8d5f2a0c4e -> 3b8d5f2a6c1e, SN-U7b: a finished trial's transcript re-fold, kept as one row per trial.
+Revision ID: 3b8d5f2a6c1e. Revises: 2b8d5f2a0c4e.
+INFO  [alembic.runtime.migration] Running upgrade 3b8d5f2a6c1e -> 4c9e6a3b7d2f, SN-U10: a remote runner's per-job handle, kept as a row instead of a VM file.
+Revision ID: 4c9e6a3b7d2f. Revises: 3b8d5f2a6c1e.
+INFO  [alembic.runtime.migration] Running upgrade 4c9e6a3b7d2f -> 5d1f7b4c8e3a, SN-U13: the harness registry snapshot as a row per image instead of a file
+under the data directory. Revision ID: 5d1f7b4c8e3a. Revises: 4c9e6a3b7d2f.
+INFO  [alembic.runtime.migration] Running upgrade 5d1f7b4c8e3a -> 6e2a8c5d9f4b, Q-SN4: purge previews as rows instead of a per-process dict, so any replica
+honours a token. Revision ID: 6e2a8c5d9f4b. Revises: 5d1f7b4c8e3a.
+INFO  [alembic.runtime.migration] Running upgrade 6e2a8c5d9f4b -> 2c7d9e1f3a5b, agy judges take a base model plus a tier: a gemini or gpt-oss base needs one of
+agy's tiers, a suffixed slug keeps its own (probe 2026-10-02; job_env_sql.py).
+INFO  [alembic.runtime.migration] Running upgrade 2c7d9e1f3a5b -> 3b8d5f2a0c6e, A gcpbatch job records the GPUs each phase of its task declares.
+Revision ID: 3b8d5f2a0c6e. Revises: 2c7d9e1f3a5b.
+INFO  [alembic.runtime.migration] Running upgrade 3b8d5f2a0c6e -> c81a9e20f601, Retain each job's shared Temporal runner preparation run.
+INFO  [alembic.runtime.migration] Running upgrade c81a9e20f601 -> b95e8a0c7d21, Select one leased runner preparation identity per deployment and environment.
+INFO  [alembic.runtime.migration] Running upgrade b95e8a0c7d21 -> d3f4a7b9c015, Store a self-hosted model's sampling and freeze it on each job's gateway route.
+INFO  [alembic.runtime.migration] Running upgrade d3f4a7b9c015 -> e6a1c4d8b702, Keep one gateway entry per login and model: a registration table, and job routes may share an entry.
+INFO  [alembic.runtime.migration] Running upgrade d3f4a7b9c015 -> 2ea34cde8901, Skill2Env private conversion receipts and publication containment.
+INFO  [alembic.runtime.migration] Running upgrade 2ea34cde8901, e6a1c4d8b702 -> b980fe205c1b, Merge the Skill2Env and gateway login model heads.
+INFO  [alembic.runtime.migration] Running upgrade b980fe205c1b -> c41d7e9a2b60, A launch's own per-run gateway spend limit, set on the launch form.
+INFO  [alembic.runtime.migration] Running upgrade c41d7e9a2b60 -> d52e8fa3c171, A self-hosted route names its gateway entry apart from the model, and freezes
+the model's context window. Revision ID: d52e8fa3c171. Revises: c41d7e9a2b60.
+INFO  [alembic.runtime.migration] Running upgrade d52e8fa3c171 -> e7a41c9d2b58, A self-hosted model stores its server's reasoning style and the owner's choice, and
+a run's route freezes it. Revision ID: e7a41c9d2b58. Revises: d52e8fa3c171.
+INFO  [alembic.runtime.migration] Running upgrade e7a41c9d2b58 -> f1c62d8a3e47, A run's route records whether its agents were told to compact against the model's
+context window. Revision ID: f1c62d8a3e47. Revises: e7a41c9d2b58.
+INFO  [alembic.runtime.migration] Running upgrade f1c62d8a3e47 -> f3b8a6d1c047, A Hugging Face token is a credential: the first compute provider in the vault.
+Revision ID: f3b8a6d1c047. Revises: f1c62d8a3e47.
+INFO  [alembic.runtime.migration] Running upgrade f3b8a6d1c047 -> f8b52d0a3c69, An operator's retry carries no spend ceiling; the automatic scheduler keeps its own.
+Revision ID: f8b52d0a3c69. Revises: f3b8a6d1c047.
+INFO  [alembic.runtime.migration] Running upgrade f8b52d0a3c69 -> b7d3f9a1c6e2, An account holds a self-filled profile, and a signed-in account starts unnamed.
+Revision ID: b7d3f9a1c6e2. Revises: f8b52d0a3c69.
+INFO  [alembic.runtime.migration] Running upgrade b7d3f9a1c6e2 -> f3b82d6a1c47, A Studio model stores the settings its last load reported, and a run's route freezes
+them with its lanes. Revision ID: f3b82d6a1c47. Revises: b7d3f9a1c6e2.
+INFO  [alembic.runtime.migration] Running upgrade f3b82d6a1c47 -> f8b52da03c69, Persist Studio settings, load reservations and the frozen judge context.
+INFO  [alembic.runtime.migration] Running upgrade f8b52da03c69 -> c4e1d8a2f6b9, Store an id for each complete community benchmark round.
+INFO  [alembic.runtime.migration] Running upgrade c4e1d8a2f6b9 -> a7d2c9e4b1f3, Key rounds on the model details only: the judge leaves the configuration digest.
+INFO  [alembic.runtime.migration] Running upgrade a7d2c9e4b1f3 -> d7a3f19c2e40, Store published analyses of completed benchmark rounds.
+INFO  [alembic.runtime.migration] Running upgrade d7a3f19c2e40 -> 7d3a9e51c2b8, Record an author's trust in one private task version for on-demand image builds.
+INFO  [alembic.runtime.migration] Running upgrade 7d3a9e51c2b8 -> b4e8f2a61c09, Store uploaded skill overlays that runs inject in place of an image's skills.
+INFO  [alembic.runtime.migration] Running upgrade b4e8f2a61c09 -> 5b8e2c71d4a9, Audit each API key create and revoke (self-service keys, TM-01).
+INFO  [alembic.runtime.migration] Running upgrade 5b8e2c71d4a9 -> c6d1a8e3f027, Record GitHub App installation grants and the repositories users connect.
+INFO  [alembic.runtime.migration] Running upgrade c6d1a8e3f027 -> 6a36865f45b6, Record imports of a repository's committed eval tasks, and repository benchmarks.
+INFO  [alembic.runtime.migration] Running upgrade 6a36865f45b6 -> 3f1c9d2e7a40, Organizations that own the `org` of task identities, and their members.
+INFO  [alembic.runtime.migration] Running upgrade 3f1c9d2e7a40 -> e4b7c2a91d35, Let an analysis target a round, a run group, or a chosen set of jobs.
+INFO  [alembic.runtime.migration] Running upgrade e4b7c2a91d35 -> 8c12e7d4a690, Index current task pages in catalog and owner order without blocking writes.
+INFO  [alembic.runtime.migration] Running upgrade 8c12e7d4a690 -> 8d2f4b6a1c93, Record a draft revision that runs in a member's slot of a run group.
+INFO  [alembic.runtime.migration] Running upgrade 8d2f4b6a1c93 -> c7a2e9d41b6f, Store prompt workspaces: edits to a repository benchmark's skills and templates, and
+the task drafts that hold its edited instructions.
+INFO  [alembic.runtime.migration] Running upgrade c7a2e9d41b6f -> 5e1b7c9d2a08, Let a prompt workspace name its own prompts in place of the repository's ge.toml.
+INFO  [alembic.runtime.migration] Running upgrade 5e1b7c9d2a08 -> a3c8e1f0b7d2, Remember the pull request a prompt workspace opened, so later pushes update it.
+INFO  [alembic.runtime.migration] Running upgrade a3c8e1f0b7d2 -> 7c2e4b9d1f30, The launch request a run group was submitted with, so Run again can replay it.
+INFO  [alembic.runtime.migration] Running upgrade 7c2e4b9d1f30 -> e4b7c19a0d52, Whether a gcpbatch job grades in place: its task cannot be regraded by Harbor.
+INFO  [alembic.runtime.migration] Running upgrade e4b7c19a0d52 -> a3f5c8e1d924, An analysis may be launched in the app as a plugin run, recording its Cloud Run
+execution, and each plugin has admin settings: who may launch it and how it runs.
+INFO  [alembic.runtime.migration] Running upgrade a3f5c8e1d924 -> b7d2e9f4c1a6, Whether everything an analysis read is public: a round report that read a private
+run is shown only to admins and its launcher.
+INFO  [alembic.runtime.migration] Running upgrade b7d2e9f4c1a6 -> 9b4d2f6a8c15, Upload sessions: a task's file list ahead of its bytes, uploaded to staging.
+INFO  [alembic.runtime.migration] Running upgrade 9b4d2f6a8c15 -> a21c78de903f, Retain Harbor analysis documents and hosted wrappers in CAS.
+INFO  [alembic.runtime.migration] Running upgrade a21c78de903f -> c4e8a1f6d203, The deployment that launched a plugin analysis: only that stack's worker starts it,
+as `job_submissions.deployment` scopes jobs; NULL until a worker claims it.
+INFO  [alembic.runtime.migration] Running upgrade c4e8a1f6d203 -> d7e1a9c3b502, Draft delete: append-only triggers allow DELETE only where `ge.draft_delete` is set
+(draft_deletion.py); the draft's own keys check at commit, as RESTRICT cannot defer.
+INFO  [alembic.runtime.migration] Running upgrade a21c78de903f -> d94a63e21b08, Record the earlier recommendations an analysis evaluates.
+INFO  [alembic.runtime.migration] Running upgrade d94a63e21b08, c4e8a1f6d203 -> f0c827d31a96, Join analysis comparison and deployment migrations without changing their history.
+INFO  [alembic.runtime.migration] Running upgrade f0c827d31a96, d7e1a9c3b502 -> a62d8e90f713, Join analysis and draft-deletion histories without additional schema changes.
+INFO  [alembic.runtime.migration] Running upgrade a62d8e90f713 -> b73f9c14d208, Preserve predecessor provenance while allowing complete chain deletion.
+INFO  [alembic.runtime.migration] Running upgrade b73f9c14d208 -> e4a9c720b136, Private Task QA conversations and replayable runtime state.
+INFO  [alembic.runtime.migration] Running upgrade e4a9c720b136 -> b38ca917f052, Bound profile recovery retries per external identity.
+INFO  [alembic.runtime.migration] Running upgrade b38ca917f052 -> 5e7a1c2d9b40, Eval sets: a repository holds one per `ge.toml`, each imported and linked apart.
+INFO  [alembic.runtime.migration] Running upgrade e4a9c720b136 -> f8b2d640a913, Cache compact trace metrics independently of transcript bodies.
+INFO  [alembic.runtime.migration] Running upgrade f8b2d640a913, b38ca917f052 -> c3e8b2f49016, Join metric projection and identity recovery histories.
+INFO  [alembic.runtime.migration] Running upgrade c3e8b2f49016, 5e7a1c2d9b40 -> d6a3f2189b07, Join metric projection and evaluation-set histories.
+INFO  [alembic.runtime.migration] Running upgrade d6a3f2189b07 -> f6b8a02d913c, Retain deduplicated full private benchmark membership on partial launches.
+INFO  [alembic.runtime.migration] Running upgrade e4a9c720b136 -> 5289f1dea6c8, Deleted analyses' report roots, kept until the content-store sweep reclaims them.
+INFO  [alembic.runtime.migration] Running upgrade 5289f1dea6c8, b38ca917f052 -> e91c4f782a60, Join analysis deletion and profile recovery without additional schema changes.
+INFO  [alembic.runtime.migration] Running upgrade e91c4f782a60 -> a928d71c46b2, Keep deleted plugin-run attribution and execution handles for shutdown recovery.
+INFO  [alembic.runtime.migration] Running upgrade a928d71c46b2, 5e7a1c2d9b40 -> c928e5a714d0, Join analysis deletion and evaluation sets without additional schema changes.
+INFO  [alembic.runtime.migration] Running upgrade c928e5a714d0, d6a3f2189b07 -> e928d610a153, Join analysis deletion and trace projections without additional schema changes.
+INFO  [alembic.runtime.migration] Running upgrade e928d610a153, f6b8a02d913c -> f928d610b154, Join analysis deletion and current main without additional schema changes.
+INFO  [alembic.runtime.migration] Running upgrade f928d610b154 -> f36b7a91c204, Private immutable harness source versions.
+INFO  [alembic.runtime.migration] Running upgrade f36b7a91c204 -> b79d42e8a016, Reserve retained harness capacity before shared CAS writes.
+INFO  [alembic.runtime.migration] Running upgrade f928d610b154 -> a928f610c015, Retain first observed final token counts independently of deleted reports.
+INFO  [alembic.runtime.migration] Running upgrade a928f610c015, b79d42e8a016 -> b955d610a015, Join analysis usage and current main without additional schema changes.
+INFO  [alembic.runtime.migration] Running upgrade 5e7a1c2d9b40 -> d912f46ac830, Evidence-backed skill refinement jobs and private revision adoption.
+INFO  [alembic.runtime.migration] Running upgrade d912f46ac830, d6a3f2189b07 -> e947d6a3f218, Join refinement and metric projection histories.
+INFO  [alembic.runtime.migration] Running upgrade e947d6a3f218, f6b8a02d913c -> e947f6b8a02d, Join refinement and benchmark membership snapshot histories.
+INFO  [alembic.runtime.migration] Running upgrade e947f6b8a02d, b79d42e8a016 -> e947b79d42e8, Join refinement and harness quota histories.
+INFO  [alembic.runtime.migration] Running upgrade e947b79d42e8, b955d610a015 -> e947b955d610, Join refinement and analysis usage histories without schema changes.
+INFO  [alembic.runtime.migration] Running upgrade e947b955d610 -> a73d6b904e12, Store each private benchmark's optional leaderboard task selection.
+INFO  [alembic.runtime.migration] Running upgrade a73d6b904e12 -> d842e1c79a30, Choose leaderboard task sources and opt into matching across versions.
+INFO  [alembic.runtime.migration] Running upgrade d842e1c79a30 -> f15c0a8b9e21, Save configurable private leaderboard comparison groups.
+INFO  [alembic.runtime.migration] Running upgrade f15c0a8b9e21 -> b7e1a6c93f20, Named view and edit grants for custom benchmarks.
+INFO  [alembic.runtime.migration] Running upgrade b7e1a6c93f20 -> c4d2f8a17e05, Each user's ticked prompt files and bulk-edit tasks per benchmark.
+INFO  [alembic.runtime.migration] Running upgrade c4d2f8a17e05 -> d58b9e4c2a71, Retain prompt edit revisions after a draft file is removed.
+INFO  [alembic.runtime.migration] Running upgrade d58b9e4c2a71 -> e7a3c91f5b20, Record the trials a row-scoped jobs analysis reads.
+INFO  [alembic.runtime.migration] Running upgrade e7a3c91f5b20 -> e3a9c51f7b20, Login gateway entries remember their cache markers; cost rows keep cache writes.
+INFO  [alembic.runtime.migration] Running upgrade e3a9c51f7b20 -> e689f6cb0dec, Compute usage books: attempts, closes, amounts, bill lines, prices and closes.
+INFO  [alembic.runtime.migration] Running upgrade e689f6cb0dec -> a4c2f90b1d37, Compute usage amounts name the part they charge for (GPU by model, CPU, memory).
+INFO  [alembic.runtime.migration] Running upgrade a4c2f90b1d37 -> a9e6c023d710, Prepared task and chunked completed trajectory display models.
+INFO  [alembic.runtime.migration] Running upgrade a9e6c023d710 -> d4e10f962ab7, Revocable grants for optional replicated display reads.
+INFO  [alembic.runtime.migration] Running upgrade d4e10f962ab7 -> 9e1a2b3c4d5f, Persist xAI as a credential provider: a `grok login` session file that drives
+grok-build on a Grok subscription. Revision ID: 9e1a2b3c4d5f. Revises: d4e10f962ab7.
+INFO  [alembic.runtime.migration] Running upgrade 9e1a2b3c4d5f -> f62c8a1d93b0, Bounded live viewer comparison reads with durable source invalidation.
+INFO  [alembic.runtime.migration] Running upgrade f62c8a1d93b0 -> a7c3e9b14d20, Stored trial, grade and job outcomes with a same-transaction refresh queue.
+INFO  [alembic.runtime.migration] Running upgrade a7c3e9b14d20 -> c4e81d27a9f5, Stored per-trial metric values, refreshed when their trace or criteria change.
+INFO  [alembic.runtime.migration] Running upgrade c4e81d27a9f5 -> c4d81e2f6a90, One row per file of a ready analysis, so readers page rows instead of a manifest.
+INFO  [alembic.runtime.migration] Running upgrade c4d81e2f6a90 -> c4e81b2f7a93, Store each trial's unpositioned-failure flag and each run's usage receipts, so
+leaderboards and rounds read stored outcomes; the projector re-projects older rows.
+INFO  [alembic.runtime.migration] Running upgrade c4e81b2f7a93 -> e7a1c93b5d20, Keep each import's prompt tree and manifest, and repository blobs copied into CAS.
+INFO  [alembic.runtime.migration] Running upgrade e7a1c93b5d20 -> f3b8d61c0a47, An own-key gateway route may name any provider with an upstream row, not only the
+gateway-only ones. Revision ID: f3b8d61c0a47. Revises: e7a1c93b5d20.
+INFO  [alembic.runtime.migration] Running upgrade f3b8d61c0a47 -> b9d4f27a6c31, Project scores in the writing transaction: the queue names the changed job and the
+transaction that queued it, and the lease, retry and code-version tables go.
+INFO  [alembic.runtime.migration] Running upgrade b9d4f27a6c31 -> d8e2a61f4c97, A regrade may be an additional judge's grading, stored beside the counted grade, and
+a run group records each "Add a judge" press. Revision ID: d8e2a61f4c97.
+INFO  [alembic.runtime.migration] Running upgrade d8e2a61f4c97 -> c4f1a8e93b27, A graded trial counts whatever its siblings in the job did, so every family's
+stored scores are queued for the start-up pass. Revision ID: c4f1a8e93b27.
+INFO  [alembic.runtime.migration] Running upgrade c4f1a8e93b27 -> e7c3a91d5b20, A stored comparison read keeps the leaderboard sort its viewer chose, so the
+preparer rebuilds that order. Revision ID: e7c3a91d5b20.
+INFO  [alembic.runtime.migration] Running upgrade e7c3a91d5b20 -> e7a30c51d9b4, An operator may rerun a void trial of a succeeded job (`void_trial`); each rerun
+names the trial it replaces (`replaces_trial_id`).
+INFO  [alembic.runtime.migration] Running upgrade e7a30c51d9b4 -> b6d2f81a3c47, Blog draft review rounds with pinned block text, reviewers, their comments, and
+published posts' public comments.
+INFO  [alembic.runtime.migration] Running upgrade b6d2f81a3c47 -> dc42a723095b, Store each leaderboard group's Analyze board and each benchmark's judge pairing,
+promote `[metadata] case`, and queue every scored family so the next projection fills
+both.
+INFO  [alembic.runtime.migration] Running upgrade dc42a723095b -> 601adf162373, Drop `comparison_reads.candidate_ids`: Analyze Metrics reads the stored board now, so
+no live comparison selects rows or builds per-row metrics.
+INFO  [alembic.runtime.migration] Running upgrade 601adf162373 -> 3c9e1a7d5b20, Blog reviews: numbered versions of a shared draft with their files, each member's
+version, and comments an author resolves.
+INFO  [alembic.runtime.migration] Running upgrade 3c9e1a7d5b20 -> 98edd63ee752, Grader failures stored as `grader_transport` take the reason and text of the
+exception Harbor recorded, as the worker now writes them.
+INFO  [alembic.runtime.migration] Running upgrade 98edd63ee752 -> e00393c4d6fd, Store each public dataset's Analyze board and judge pairing, queue a family's refresh
+when its trials enter or leave the public pool, and queue every scored family and each
+dataset's first member so the start-up pass builds or rebuilds each board.
+INFO  [alembic.runtime.migration] Running upgrade e00393c4d6fd -> 1c4cfda5fa5c, Queue every scored family and each dataset's first member, so the start-up pass
+rewrites every stored board under the grader-key rule in `analyze_queries.BASE`.
+INFO  [alembic.runtime.migration] Running upgrade 1c4cfda5fa5c -> 5e1b7c2d9a40, Move each custom benchmark's saved leaderboard groups from its JSONB list into
+`leaderboard_groups` rows, one per group in the list's order.
+INFO  [alembic.runtime.migration] Running upgrade 5e1b7c2d9a40 -> 8d2f4a6c1e37, Drop each public dataset's whole-pool board and its judge pairing: a dataset's boards
+now belong to its saved groups, which a group save or a scored trial recalculates.
+INFO  [alembic.runtime.migration] Running upgrade 8d2f4a6c1e37 -> b6e2d8f4a1c3, Store each Analyze board as parts (`analyze_board_parts`), keyed by a new `board_id`
+on every stored board row: the parts become the only copy of the document.
+INFO  [alembic.runtime.migration] Running upgrade b6e2d8f4a1c3 -> e7a3c58d1b94, Store each leaderboard group partition's ranked page and its Zero view beside its
+Analyze board, and drop the grant, epoch and per-viewer comparison objects Zero no
+longer uses: its query endpoint decides who may read what.
+INFO  [alembic.runtime.migration] Running upgrade e7a3c58d1b94 -> 7c1d4e9a52b3, Store whether each trial and job is solved apart from its score, filled as
+`score >= 1` (today's rule) until a family is re-projected through the reward map.
+INFO  [alembic.runtime.migration] Running upgrade 7c1d4e9a52b3 -> b3f0d82c4e19, Record each stored digest's credential verdict, so its bytes are checked once.
+INFO  [alembic.runtime.migration] Running upgrade b3f0d82c4e19 -> 5e2b8c1f9a47, Each workflow-driven row carries when its workflow must next look at it.
+INFO  [alembic.runtime.migration] Running upgrade 5e2b8c1f9a47 -> 7c3d9e2a1b58, One shared row per image build a deployment's jobs wait on.
+INFO  [alembic.runtime.migration] Running upgrade 7c3d9e2a1b58 -> d4a7c19e6b52, Record which inspector revision indexed each task's runtime facts.
+INFO  [alembic.runtime.migration] Running upgrade d4a7c19e6b52 -> 6e1b9d4a7c25, A stored leaderboard page says it is updating while its board carries a stale mark,
+so the Zero-served page shows it too. The flag changes only when the mark appears or
+goes, never on a bump. Revision ID: 6e1b9d4a7c25.
+INFO  [alembic.runtime.migration] Running upgrade 6e1b9d4a7c25 -> 8f2c6a1d9b43, Durable anonymous comment quotas and indexed keyset reads; retain every comment.
+INFO  [alembic.runtime.migration] Running upgrade 8f2c6a1d9b43 -> b8e4f1a7c3d6, Key rounds on what ran: the credential route leaves the configuration digest.
+INFO  [alembic.runtime.migration] Running upgrade b8e4f1a7c3d6 -> 3b7e1c94d2a6, Conversational sessions name their plugin and the benchmark a chat built.
+INFO  [alembic.runtime.migration] Running upgrade 3b7e1c94d2a6 -> a93e6b1f2c07, Index what each task's bundle declares, so search can filter on it.
+INFO  [alembic.runtime.migration] Running upgrade a93e6b1f2c07 -> c7a3e9d15f28, Store community campaigns: a locked setup on a public benchmark, its claimed tasks
+and the run groups that joined it.
+INFO  [alembic.runtime.migration] Running upgrade c7a3e9d15f28 -> 6d2f0b8e41c3, Proposals name their kind, so a chat can store a benchmark list.
+INFO  [alembic.runtime.migration] Running upgrade 6d2f0b8e41c3 -> b3e8f17a4d26, Every version of a fork holds its lineage: fill the versions a push left without it
+and queue their families, so stored grades take the original's reward row.
+Revision ID: b3e8f17a4d26.
+INFO  [alembic.runtime.migration] Running upgrade b3e8f17a4d26 -> e41c7d2a9b03, Imports keep the `[scan] allow` globs of the manifest they read.
+INFO  [alembic.runtime.migration] Running upgrade e41c7d2a9b03 -> f34c1d9e7a62, Keep model-group settings and stable rows separate from legacy comparisons.
+INFO  [alembic.runtime.migration] Running upgrade f34c1d9e7a62 -> c4e8b2169a03, Capture repository review contexts and authenticated categorical decisions.
+INFO  [alembic.runtime.migration] Running upgrade c4e8b2169a03 -> b6d40e7f3a19, Keep what analysts concluded as rows: the attempts a report read, its misses, and
+durable issues with their verdicts.
+INFO  [alembic.runtime.migration] Running upgrade b6d40e7f3a19 -> d81f5c3a9e27, Keep a finished trial's trajectories, logs and grading output as rows.
+INFO  [alembic.runtime.migration] Running upgrade d81f5c3a9e27 -> 3e9b7c2d5a14, A no-answer whose agent produced output counts as a scored 0, so each family holding
+a no-answer is queued for the start-up pass. Revision ID: 3e9b7c2d5a14.
+INFO  [alembic.runtime.migration] Running upgrade 3e9b7c2d5a14 -> e4b7c2a91d36, Let a campaign fill before it runs: a `filling` status whose pledged jobs wait at
+admission, and the time the last pledge fired them.
+INFO  [alembic.runtime.migration] Running upgrade e4b7c2a91d36 -> e4c7a2f19b63, Keep what a comparison came from and what it measured, and carry an issue to it.
+INFO  [alembic.runtime.migration] Running upgrade e4c7a2f19b63 -> a7d3e19c5b42, Key human-review comparisons by scope (benchmark or owner) and task, in rounds.
+INFO  [alembic.runtime.migration] Running upgrade a7d3e19c5b42 -> c5f2a8e91d36, Key human-review rounds by task (org and name) so one review spans its versions.
+INFO  [alembic.runtime.migration] Running upgrade c5f2a8e91d36 -> c5d81e7a3f24, What each metered attempt's machine used: one append-only row written at close.
+INFO  [alembic.runtime.migration] Running upgrade c5d81e7a3f24 -> c5e81d7f2a64, Watched groups: a saved group whose new trials are analyzed when its runs finish.
+INFO  [alembic.runtime.migration] Running upgrade c5e81d7f2a64 -> c9a13826478a, Site counts: one row of public catalog counts the database keeps current.
+INFO  [alembic.runtime.migration] Running upgrade c9a13826478a -> b8c2d4e6f1a3, Store each model setup's page and board on the stored-page path, as Standard's are.
+INFO  [alembic.runtime.migration] Running upgrade b8c2d4e6f1a3 -> e4a9c7d21f58, Mark every stored model setup as `mark_setups` does, and each Standard board that
+compares an incomplete run group (`RECORDED` changes it); definition marks stay.
+INFO  [alembic.runtime.migration] Running upgrade e4a9c7d21f58 -> 453d5f70e2e0, Site counts: catalog writes only notify; the API recounts off the commit path.
+INFO  [alembic.runtime.migration] Running upgrade 453d5f70e2e0 -> 5d1c0e7a9b42, Backfill upstream first-publication dates for datasets admitted with a waived date.
+INFO  [alembic.runtime.migration] Running upgrade 5d1c0e7a9b42 -> 7b3f9d1c4a60, Key a workspace's cached committed overlay on the members it was built from.
+INFO  [alembic.runtime.migration] Running upgrade 7b3f9d1c4a60 -> 7c4e2a91b5d3, Run group pause: queued trials wait while `paused_at` is set.
+INFO  [alembic.runtime.migration] Running upgrade 7c4e2a91b5d3 -> 9d2f6b8e4a17, Retrying a cancelled run group reruns the trials its cancel stopped, under the
+operator reason `cancelled_trial`.
+INFO  [alembic.runtime.migration] Running upgrade 9d2f6b8e4a17 -> e3b8c1f04a26, Run group reopen: `reopened_at` keeps a reopened group's stopped slots retryable.
+INFO  [alembic.runtime.migration] Running upgrade e3b8c1f04a26 -> 7c1d3e9a5b20, Studio load progress: the follower stores each running load's progress on its row.
+INFO  [alembic.runtime.migration] Running upgrade 7c1d3e9a5b20 -> e36188757ba4, Live changes: each waited-for row change notifies the subjects pages subscribe to.
+INFO  [alembic.runtime.migration] Running upgrade e36188757ba4 -> f6363eb31e5e, se.toml: stored manifest paths move from the ge prefix to se, and each set keeps
+its key.
+INFO  [alembic.runtime.migration] Running upgrade f6363eb31e5e -> 2ff04b34923b, Store a failed trial's failure class, and watch the job reason it derives from.
+INFO  [alembic.runtime.migration] Running upgrade 2ff04b34923b -> 738f52e4241a, Store each Analyze board's configurations, counted trials and per-task cells.
+INFO  [alembic.runtime.migration] Running upgrade 738f52e4241a -> cbcb6d8445ff, Record who published a custom benchmark and when; public means published. A change
+to a published row wakes open Community lists.
+INFO  [alembic.runtime.migration] Running upgrade cbcb6d8445ff -> acc71bf3f720, Live activity: a write that starts, ends or launches work notifies `activity`.
+INFO  [alembic.runtime.migration] Running upgrade acc71bf3f720 -> 09c37f5a812d, Collaborative docs: immutable revisions, separate publication, and anchored
+feedback.
+INFO  [alembic.runtime.migration] Running upgrade 09c37f5a812d -> b5d3a9f728e1, Preserve the operator and time for new documentation decisions.
+INFO  [alembic.runtime.migration] Running upgrade b5d3a9f728e1 -> 8494e917aa03, Live user runs: a run that appears, finishes or goes notifies `user_runs:<id>`.
+INFO  [alembic.runtime.migration] Running upgrade 8494e917aa03 -> 6b8e2a41c9f0, Wake active worker waits when an owner's suspension changes.
+INFO  [alembic.runtime.migration] Running upgrade 6b8e2a41c9f0 -> 5dc8b3a74e90, Wake display preparation consumers after committed queue changes.
+INFO  [alembic.runtime.migration] Running upgrade 5dc8b3a74e90 -> 51d4f9a07c32, Durable runtime commands and terminal timing, separate from transcript events.
+INFO  [alembic.runtime.migration] Running upgrade 51d4f9a07c32 -> a6d8f2c19e43, Notify the private worker queue when durable CLI listing requests change.
+INFO  [alembic.runtime.migration] Running upgrade a6d8f2c19e43 -> d4f7a1c93e2b, Store a public dataset group's Standard page on its board row, as a benchmark's is;
+the flag triggers follow it, and the worker's start-up pass fills each built board.
+INFO  [alembic.runtime.migration] Running upgrade d4f7a1c93e2b -> e7a2c4b8d15f, Store one read per run group, with an ask appended in each commit that changes it.
+INFO  [alembic.runtime.migration] Running upgrade e7a2c4b8d15f -> 9c4e7b2a6d18, Mark score queue rows a change only added, so a bulk insert waits for the drain.
+INFO  [alembic.runtime.migration] Running upgrade 9c4e7b2a6d18 -> 4143d196bb03, Let a campaign run on a published custom benchmark: exactly one task source per
+campaign, and one live campaign per setup on each kind of source.
+INFO  [alembic.runtime.migration] Running upgrade 4143d196bb03 -> b32e4c81a709, Track publication changes across listener disconnects.
+INFO  [alembic.runtime.migration] Running upgrade b32e4c81a709 -> 5e1c7a90d2b4, The public site's listing and the stored documents Zero sends to signed-out pages.
+INFO  [alembic.runtime.migration] Running upgrade 5e1c7a90d2b4 -> 4f7c2a9e1b63, Live job stage: a run's stage, cancel, error or finish moving sends `job_stage:<id>`.
+INFO  [alembic.runtime.migration] Running upgrade 4f7c2a9e1b63 -> 9f3d7a2c4e61, Wake Studio loads after committed job, route, or endpoint-model changes.
+INFO  [alembic.runtime.migration] Running upgrade 9f3d7a2c4e61 -> c3a71f9d2e58, Generated per-task metadata documents.
+INFO  [alembic.runtime.migration] Running upgrade c3a71f9d2e58 -> 5cf673671c48, Drop the per-run spend limit: the Settings cap, the launch cap and the key budget.
+INFO  [alembic.runtime.migration] Running upgrade 5cf673671c48 -> d34b2c464a82, Live leaderboard pages: a finished page build sends `leaderboard:<owner id>`.
+INFO  [alembic.runtime.migration] Running upgrade d34b2c464a82 -> a8d41f6c0e92, Drop Studio load progress: Studio is read when a page asks; no row keeps it.
+INFO  [alembic.runtime.migration] Running upgrade a8d41f6c0e92 -> b7c41e8a2d90, Serving provider totals for one job, model and provider.
+INFO  [alembic.runtime.migration] Running upgrade b7c41e8a2d90 -> b7e2c95a4d10, Plugin runs and Task QA sessions on an own-key API key go through the gateway.
+INFO  [alembic.runtime.migration] Running upgrade b7e2c95a4d10 -> 7b2e9c41a5d8, Authorization hints also fire when a benchmark is published or unpublished and when
+a task share's edit right changes: both change who may keep reading an open stream.
+INFO  [alembic.runtime.migration] Running upgrade 7b2e9c41a5d8 -> c4a8f1d27e93, A plugin may declare roles: each role's pick, a launch's picks, and a gateway route
+per role.
+INFO  [alembic.runtime.migration] Running upgrade c4a8f1d27e93 -> a4c7e19b3d62, Forks whose runs an admin returned to the Library task they were forked from.
+INFO  [alembic.runtime.migration] Running upgrade a4c7e19b3d62 -> c4a81e72d5b9, An `event` analysis target, its key and verdict, and a triggered plugin's state.
+INFO  [alembic.runtime.migration] Running upgrade c4a81e72d5b9 -> b3e7d91f4a26, Each person's own pick for a plugin open to everyone, seeded from the saved picks.
+INFO  [alembic.runtime.migration] Running upgrade b3e7d91f4a26 -> e7d2b4f19a06, Gateway keys: a key made in Settings and the saved key the gateway holds.
+INFO  [alembic.runtime.migration] Running upgrade e7d2b4f19a06 -> e8b4d17f3a26, Give each generated task metadata document the text grep reads.
+INFO  [alembic.runtime.migration] Running upgrade e8b4d17f3a26 -> b7e3a91c4d20, An event's issue and how its run ended, so an intake can tell what was done.
+INFO  [alembic.runtime.migration] Running upgrade b7e3a91c4d20 -> b6d3f91c8e47, The effort levels each configuration's runs logged, for display.
+INFO  [alembic.runtime.migration] Running upgrade b7e3a91c4d20 -> f3a9c1e47b20, Catalog search: stored index versions and the notice a catalog change sends.
+INFO  [alembic.runtime.migration] Running upgrade f3a9c1e47b20, b6d3f91c8e47 -> c71e4a9d2b58, Join the catalog search and observed configuration effort histories.
+INFO  [alembic.runtime.migration] Running upgrade c71e4a9d2b58 -> d7a2e9c41b58, Give job_serving_providers' checks the names its model declares.
+INFO  [alembic.runtime.migration] Running upgrade d7a2e9c41b58 -> 7c1e4a9d2b60, Admit the own-key judge route: `openai/byok/<provider>/<model>`.
+INFO  [alembic.runtime.migration] Running upgrade 7c1e4a9d2b60 -> c4f19a7e2d60, One SE key reaches every saved key: access rows, names that work as addresses, and
+the gateway-sync asks that carry each saved-key edit and SE key stop to the worker.
+INFO  [alembic.runtime.migration] Running upgrade c4f19a7e2d60 -> 3b8e5d1f9a27, Widen `doc_images.size_bytes` to BIGINT so a video of 2 GiB or more records its size.
+INFO  [alembic.runtime.migration] Running upgrade 3b8e5d1f9a27 -> 7e2c9b41d5a3, Store on each board configuration the task versions and runs its samples cover.
+INFO  [alembic.runtime.migration] Running upgrade 7e2c9b41d5a3 -> 9b4e7f2a1c63, Every judge takes a level: the claude-code judge's `CLAUDE_CODE_MODEL_EFFORT` and a
+routed (LiteLLM) judge's `REWARDKIT_JUDGE_EFFORT` (harbor-patches #84; job_env_sql.py).
+INFO  [alembic.runtime.migration] Running upgrade 7e2c9b41d5a3 -> 5e2c8a71d4b9, Gateway call records: each person's recording switch, the ask that carries a change
+to LiteLLM, and the record index the worker builds from the bucket's notices.
+INFO  [alembic.runtime.migration] Running upgrade 5e2c8a71d4b9, 9b4e7f2a1c63 -> 525956acc6d6, Join the gateway call records and judge effort histories.
+INFO  [alembic.runtime.migration] Running upgrade 525956acc6d6 -> a7d1c3e5f9b2, Admin keys: a credential kind that reads billing, an API key's link to its admin
+key, and each credential's last Check usage answer.
+INFO  [alembic.runtime.migration] Running upgrade a7d1c3e5f9b2 -> c4e8a2d6f1b3, An admin key's balance its owner entered, and the day it was read.
+INFO  [alembic.runtime.migration] Running upgrade c4e8a2d6f1b3 -> c4e8a1f2b7d3, Harbor checks: one row per press, its live subject, and sealing its one-job evidence.
+INFO  [alembic.runtime.migration] Running upgrade c4e8a1f2b7d3 -> e7b2c9d4a1f6, One setup is one round: continuation and image kind leave the round identity.
+INFO  [alembic.runtime.migration] Running upgrade e7b2c9d4a1f6 -> 9c4e7a2d5f18, The stored page flag triggers read the score queue by family, whatever the planner
+believes of its size. Revision ID: 9c4e7a2d5f18.
+INFO  [alembic.runtime.migration] Running upgrade 9c4e7a2d5f18 -> 5d1a7c3e9b42, Drop the coverage columns of a stored board configuration.
+INFO  [alembic.runtime.migration] Running upgrade 5d1a7c3e9b42 -> 3b8f6d2a9e71, Keep a board mark's gathered score changes out of its published value.
+INFO  [alembic.runtime.migration] Running upgrade 3b8f6d2a9e71 -> 7c4e1a9d2f60, Store why a trial has no leaderboard record, never beside one (issue 1777).
+Revision ID: 7c4e1a9d2f60. Revises: 3b8f6d2a9e71.
+INFO  [alembic.runtime.migration] Running upgrade 7c4e1a9d2f60 -> f0d2dd002eee, Live retry state: a write that can change it sends `run_group_retry:<group id>`.
+INFO  [alembic.runtime.migration] Running upgrade f0d2dd002eee -> fcc1fa9bc54b, Ask for a run group's stored row when its job's shipped run tree is recorded.
+Revision ID: fcc1fa9bc54b. Revises: f0d2dd002eee.
+INFO  [alembic.runtime.migration] Running upgrade fcc1fa9bc54b -> 98f3beea7e7a, Retry state's triggers, rebuilt from this registry in place of `f0d2dd002eee`'s.
+Revision ID: 98f3beea7e7a. Revises: fcc1fa9bc54b.
+INFO  [alembic.runtime.migration] Running upgrade 98f3beea7e7a -> e9cb8dc66a24, Ask for a campaign group's stored row when an input of its newer task versions
+moves. Revision ID: e9cb8dc66a24.
+INFO  [alembic.runtime.migration] Running upgrade e9cb8dc66a24 -> b5e81d0c4a37, Store each publication's facet pairs; catalog writes mark the ones they change.
+Revision ID: b5e81d0c4a37. Revises: e9cb8dc66a24.
+INFO  [alembic.runtime.migration] Running upgrade b5e81d0c4a37 -> c7d2e5a19f43, Store each compute attempt's numbers and each month's lines, asked by the books.
+INFO  [alembic.runtime.migration] Running upgrade c7d2e5a19f43 -> 577af28f5169, Store one row per listed run with its keys and parts, asked for by each commit.
+Revision ID: 577af28f5169.
+INFO  [alembic.runtime.migration] Running upgrade 577af28f5169 -> 8c3e5a17d924, Record which shape the stored run rows were last built for, and tell the pages that
+read them when a row is written. Revision ID: 8c3e5a17d924.
+INFO  [alembic.runtime.migration] Running upgrade 8c3e5a17d924 -> 5d2e8b7c1f43, Let a serving-provider row hold calls with no token counts (issue 1610).
+Revision ID: 5d2e8b7c1f43. Revises: 8c3e5a17d924.
+INFO  [alembic.runtime.migration] Running upgrade 5d2e8b7c1f43 -> 3f1d6b9a2c47, Keep, per key of a narrowed run's old row, the time of the pass that narrowed it, so
+Zero waits for its replica to hold that pass. Revision ID: 3f1d6b9a2c47.
+INFO  [alembic.runtime.migration] Running upgrade 3f1d6b9a2c47 -> 9c4e2a7d1b58, Record a fork version that already holds a newer origin version's files, beside its
+fixed lineage. Revision ID: 9c4e2a7d1b58.
+INFO  [alembic.runtime.migration] Running upgrade 9c4e2a7d1b58 -> 7b4e2c9d1a63, Keep each gcpbatch run-group child's derived VM need, so its group's placement sums
+every sibling's own size. Revision ID: 7b4e2c9d1a63.
+INFO  [alembic.runtime.migration] Running upgrade 7b4e2c9d1a63 -> c8e4a1d7b2f6, Persist Cursor as a credential provider: a login file or an API key that
+drives cursor-cli. Revision ID: c8e4a1d7b2f6. Revises: 7b4e2c9d1a63.
+INFO  [alembic.runtime.migration] Running upgrade c8e4a1d7b2f6 -> cfba8154769b, Tie a version saved from a draft to its revision's Harbor content, not its manifest,
+so a fork update can write the origin's modes onto it. Revision ID: cfba8154769b.
+INFO  [alembic.runtime.migration] Running upgrade cfba8154769b -> 5a1c0e15b7d2, Hold runs an access-narrowing commit reaches, and store each account's run keys.
+Revision ID: 5a1c0e15b7d2.
+INFO  [ge_api.services.score_projection.drain] score drain families=330 jobs=3300 statements=13207 skip_ms=31 projection_ms=119104 run_lock_ms=312 marks_ms=2261 campaign_ms=21 comparisons_ms=16 total_ms=134340
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 5a1c0e15b7d2 -> cfba8154769b, Hold runs an access-narrowing commit reaches, and store each account's run keys.
+Revision ID: 5a1c0e15b7d2.
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=555 run_lock_ms=2 marks_ms=93 campaign_ms=14 comparisons_ms=4 total_ms=668
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=197 run_lock_ms=1 marks_ms=62 campaign_ms=9 comparisons_ms=1 total_ms=271
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=182 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=1 total_ms=238
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=429 run_lock_ms=1 marks_ms=58 campaign_ms=9 comparisons_ms=2 total_ms=500
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=183 run_lock_ms=2 marks_ms=61 campaign_ms=9 comparisons_ms=2 total_ms=257
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=1 marks_ms=38 campaign_ms=8 comparisons_ms=2 total_ms=218
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=213 run_lock_ms=2 marks_ms=46 campaign_ms=9 comparisons_ms=2 total_ms=272
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=489 run_lock_ms=2 marks_ms=105 campaign_ms=10 comparisons_ms=2 total_ms=608
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=203 run_lock_ms=1 marks_ms=60 campaign_ms=10 comparisons_ms=2 total_ms=276
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=182 run_lock_ms=1 marks_ms=50 campaign_ms=9 comparisons_ms=2 total_ms=245
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=451 run_lock_ms=2 marks_ms=58 campaign_ms=9 comparisons_ms=2 total_ms=523
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=207 run_lock_ms=2 marks_ms=48 campaign_ms=11 comparisons_ms=2 total_ms=269
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=201 run_lock_ms=2 marks_ms=61 campaign_ms=11 comparisons_ms=2 total_ms=277
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=459 run_lock_ms=2 marks_ms=50 campaign_ms=11 comparisons_ms=2 total_ms=523
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=167 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=2 total_ms=226
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=212
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=420 run_lock_ms=1 marks_ms=51 campaign_ms=12 comparisons_ms=2 total_ms=487
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=260 run_lock_ms=1 marks_ms=45 campaign_ms=7 comparisons_ms=2 total_ms=315
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=186 run_lock_ms=1 marks_ms=54 campaign_ms=9 comparisons_ms=2 total_ms=253
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=463 run_lock_ms=1 marks_ms=37 campaign_ms=8 comparisons_ms=1 total_ms=511
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=149 run_lock_ms=1 marks_ms=45 campaign_ms=9 comparisons_ms=2 total_ms=205
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=161 run_lock_ms=1 marks_ms=41 campaign_ms=7 comparisons_ms=1 total_ms=211
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=160 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=216
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=445 run_lock_ms=1 marks_ms=41 campaign_ms=7 comparisons_ms=2 total_ms=495
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=161 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=220
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=176 run_lock_ms=1 marks_ms=40 campaign_ms=7 comparisons_ms=1 total_ms=226
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=409 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=467
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=153 run_lock_ms=1 marks_ms=42 campaign_ms=7 comparisons_ms=1 total_ms=204
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=160 run_lock_ms=1 marks_ms=49 campaign_ms=7 comparisons_ms=2 total_ms=219
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=477 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=532
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=45 campaign_ms=9 comparisons_ms=2 total_ms=227
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=172 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=1 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=145 run_lock_ms=1 marks_ms=46 campaign_ms=341 comparisons_ms=2 total_ms=535
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=1 marks_ms=47 campaign_ms=9 comparisons_ms=2 total_ms=227
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=155 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=206
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=453 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=511
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=149 run_lock_ms=1 marks_ms=42 campaign_ms=7 comparisons_ms=2 total_ms=201
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=48 campaign_ms=10 comparisons_ms=2 total_ms=220
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=439 run_lock_ms=1 marks_ms=44 campaign_ms=7 comparisons_ms=2 total_ms=494
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=160 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=216
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=45 campaign_ms=7 comparisons_ms=1 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=446 run_lock_ms=1 marks_ms=43 campaign_ms=9 comparisons_ms=2 total_ms=501
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=146 run_lock_ms=1 marks_ms=39 campaign_ms=8 comparisons_ms=2 total_ms=195
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=426 run_lock_ms=1 marks_ms=38 campaign_ms=7 comparisons_ms=1 total_ms=474
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=226
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=174 run_lock_ms=1 marks_ms=43 campaign_ms=7 comparisons_ms=2 total_ms=226
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=147 run_lock_ms=1 marks_ms=62 campaign_ms=311 comparisons_ms=1 total_ms=521
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=153 run_lock_ms=1 marks_ms=43 campaign_ms=7 comparisons_ms=1 total_ms=205
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade cfba8154769b -> 5a1c0e15b7d2, Hold runs an access-narrowing commit reaches, and store each account's run keys.
+Revision ID: 5a1c0e15b7d2.
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=211 run_lock_ms=1 marks_ms=52 campaign_ms=10 comparisons_ms=2 total_ms=277
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=448 run_lock_ms=1 marks_ms=38 campaign_ms=8 comparisons_ms=2 total_ms=497
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=209
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=150 run_lock_ms=1 marks_ms=39 campaign_ms=7 comparisons_ms=1 total_ms=198
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=431 run_lock_ms=1 marks_ms=43 campaign_ms=9 comparisons_ms=1 total_ms=485
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=41 campaign_ms=7 comparisons_ms=2 total_ms=207
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=1 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=452 run_lock_ms=1 marks_ms=43 campaign_ms=7 comparisons_ms=2 total_ms=506
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=180 run_lock_ms=2 marks_ms=53 campaign_ms=8 comparisons_ms=2 total_ms=245
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=148 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=2 total_ms=199
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=46 campaign_ms=9 comparisons_ms=1 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=454 run_lock_ms=1 marks_ms=43 campaign_ms=8 comparisons_ms=2 total_ms=508
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=147 run_lock_ms=1 marks_ms=42 campaign_ms=7 comparisons_ms=1 total_ms=198
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=427 run_lock_ms=1 marks_ms=44 campaign_ms=7 comparisons_ms=1 total_ms=481
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=173 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=228
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=160 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=1 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=415 run_lock_ms=1 marks_ms=37 campaign_ms=7 comparisons_ms=1 total_ms=461
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=161 run_lock_ms=1 marks_ms=49 campaign_ms=8 comparisons_ms=1 total_ms=221
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=218
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=154 run_lock_ms=1 marks_ms=42 campaign_ms=302 comparisons_ms=2 total_ms=501
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=153 run_lock_ms=1 marks_ms=43 campaign_ms=7 comparisons_ms=1 total_ms=205
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=51 campaign_ms=8 comparisons_ms=2 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=185 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=1 total_ms=241
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=465 run_lock_ms=1 marks_ms=64 campaign_ms=8 comparisons_ms=2 total_ms=540
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=182 run_lock_ms=1 marks_ms=37 campaign_ms=8 comparisons_ms=1 total_ms=230
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=158 run_lock_ms=1 marks_ms=54 campaign_ms=20 comparisons_ms=3 total_ms=236
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=458 run_lock_ms=1 marks_ms=42 campaign_ms=7 comparisons_ms=2 total_ms=510
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=176 run_lock_ms=1 marks_ms=50 campaign_ms=7 comparisons_ms=2 total_ms=236
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=192 run_lock_ms=1 marks_ms=50 campaign_ms=9 comparisons_ms=2 total_ms=254
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=445 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=501
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=155 run_lock_ms=1 marks_ms=38 campaign_ms=7 comparisons_ms=2 total_ms=203
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=1 marks_ms=48 campaign_ms=11 comparisons_ms=2 total_ms=231
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=436 run_lock_ms=1 marks_ms=43 campaign_ms=9 comparisons_ms=2 total_ms=491
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=221
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=219
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=42 campaign_ms=320 comparisons_ms=2 total_ms=529
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=148 run_lock_ms=1 marks_ms=38 campaign_ms=8 comparisons_ms=2 total_ms=196
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=51 campaign_ms=9 comparisons_ms=2 total_ms=227
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=459 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=1 total_ms=515
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=179 run_lock_ms=1 marks_ms=38 campaign_ms=10 comparisons_ms=2 total_ms=230
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=158 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=442 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=499
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=50 campaign_ms=9 comparisons_ms=2 total_ms=225
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=211
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=455 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=514
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=38 campaign_ms=7 comparisons_ms=1 total_ms=210
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=43 campaign_ms=7 comparisons_ms=1 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=453 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=505
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=229 run_lock_ms=1 marks_ms=52 campaign_ms=11 comparisons_ms=2 total_ms=295
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=41 campaign_ms=7 comparisons_ms=2 total_ms=210
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=482 run_lock_ms=1 marks_ms=39 campaign_ms=7 comparisons_ms=1 total_ms=531
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=150 run_lock_ms=1 marks_ms=46 campaign_ms=13 comparisons_ms=1 total_ms=212
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=442 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=497
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=40 campaign_ms=7 comparisons_ms=1 total_ms=203
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=51 campaign_ms=8 comparisons_ms=1 total_ms=218
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=463 run_lock_ms=2 marks_ms=62 campaign_ms=10 comparisons_ms=2 total_ms=539
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=189 run_lock_ms=1 marks_ms=49 campaign_ms=9 comparisons_ms=2 total_ms=249
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=179 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=1 total_ms=229
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=454 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=1 total_ms=511
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=2 marks_ms=54 campaign_ms=7 comparisons_ms=2 total_ms=233
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=177 run_lock_ms=1 marks_ms=47 campaign_ms=7 comparisons_ms=1 total_ms=233
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=456 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=2 total_ms=507
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=172 run_lock_ms=1 marks_ms=50 campaign_ms=8 comparisons_ms=2 total_ms=233
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=43 campaign_ms=7 comparisons_ms=2 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=43 campaign_ms=310 comparisons_ms=2 total_ms=519
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=183 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=239
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=187 run_lock_ms=1 marks_ms=49 campaign_ms=7 comparisons_ms=2 total_ms=246
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=172 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=225
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=452 run_lock_ms=1 marks_ms=53 campaign_ms=9 comparisons_ms=2 total_ms=517
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=39 campaign_ms=7 comparisons_ms=2 total_ms=201
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=51 campaign_ms=10 comparisons_ms=2 total_ms=225
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=420 run_lock_ms=1 marks_ms=42 campaign_ms=7 comparisons_ms=1 total_ms=471
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=161 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=218
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=450 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=1 total_ms=506
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=167 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=219
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=57 campaign_ms=10 comparisons_ms=2 total_ms=234
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=451 run_lock_ms=1 marks_ms=70 campaign_ms=10 comparisons_ms=2 total_ms=534
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=2 marks_ms=96 campaign_ms=13 comparisons_ms=2 total_ms=277
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=160 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=47 campaign_ms=307 comparisons_ms=1 total_ms=513
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=141 run_lock_ms=1 marks_ms=35 campaign_ms=7 comparisons_ms=1 total_ms=185
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=146 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=201
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=144 run_lock_ms=1 marks_ms=55 campaign_ms=11 comparisons_ms=2 total_ms=213
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=421 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=478
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=148 run_lock_ms=1 marks_ms=39 campaign_ms=8 comparisons_ms=1 total_ms=197
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=161 run_lock_ms=1 marks_ms=64 campaign_ms=10 comparisons_ms=4 total_ms=240
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=448 run_lock_ms=1 marks_ms=45 campaign_ms=7 comparisons_ms=2 total_ms=502
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=181 run_lock_ms=2 marks_ms=55 campaign_ms=9 comparisons_ms=2 total_ms=248
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=190 run_lock_ms=2 marks_ms=46 campaign_ms=8 comparisons_ms=1 total_ms=247
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=481 run_lock_ms=2 marks_ms=53 campaign_ms=8 comparisons_ms=2 total_ms=546
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=192 run_lock_ms=1 marks_ms=51 campaign_ms=9 comparisons_ms=2 total_ms=255
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=213 run_lock_ms=1 marks_ms=54 campaign_ms=9 comparisons_ms=2 total_ms=279
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=467 run_lock_ms=1 marks_ms=52 campaign_ms=9 comparisons_ms=2 total_ms=531
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=1 marks_ms=78 campaign_ms=9 comparisons_ms=11 total_ms=269
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=176 run_lock_ms=1 marks_ms=50 campaign_ms=9 comparisons_ms=3 total_ms=239
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=178 run_lock_ms=1 marks_ms=48 campaign_ms=318 comparisons_ms=1 total_ms=547
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 5a1c0e15b7d2 -> cfba8154769b, Hold runs an access-narrowing commit reaches, and store each account's run keys.
+Revision ID: 5a1c0e15b7d2.
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=213 run_lock_ms=1 marks_ms=53 campaign_ms=10 comparisons_ms=2 total_ms=279
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=261 run_lock_ms=1 marks_ms=59 campaign_ms=9 comparisons_ms=2 total_ms=333
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=476 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=528
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=175 run_lock_ms=1 marks_ms=49 campaign_ms=7 comparisons_ms=2 total_ms=234
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=209
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=457 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=512
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=160 run_lock_ms=1 marks_ms=43 campaign_ms=8 comparisons_ms=2 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=168 run_lock_ms=1 marks_ms=49 campaign_ms=8 comparisons_ms=1 total_ms=228
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=445 run_lock_ms=1 marks_ms=39 campaign_ms=8 comparisons_ms=2 total_ms=495
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=158 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=148 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=2 total_ms=198
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=268 run_lock_ms=1 marks_ms=64 campaign_ms=10 comparisons_ms=2 total_ms=345
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=573 run_lock_ms=1 marks_ms=58 campaign_ms=8 comparisons_ms=2 total_ms=643
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=177 run_lock_ms=1 marks_ms=53 campaign_ms=8 comparisons_ms=2 total_ms=241
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=210 run_lock_ms=1 marks_ms=49 campaign_ms=9 comparisons_ms=2 total_ms=272
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=512 run_lock_ms=1 marks_ms=58 campaign_ms=10 comparisons_ms=2 total_ms=584
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=43 campaign_ms=9 comparisons_ms=2 total_ms=225
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=168 run_lock_ms=1 marks_ms=52 campaign_ms=9 comparisons_ms=2 total_ms=232
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=481 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=540
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=175 run_lock_ms=1 marks_ms=50 campaign_ms=8 comparisons_ms=2 total_ms=236
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=184 run_lock_ms=1 marks_ms=49 campaign_ms=8 comparisons_ms=2 total_ms=244
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=172 run_lock_ms=1 marks_ms=59 campaign_ms=335 comparisons_ms=2 total_ms=569
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=229
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=175 run_lock_ms=1 marks_ms=53 campaign_ms=7 comparisons_ms=2 total_ms=237
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=1 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=466 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=523
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=224
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=52 campaign_ms=8 comparisons_ms=2 total_ms=234
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=470 run_lock_ms=1 marks_ms=38 campaign_ms=7 comparisons_ms=1 total_ms=517
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=176 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=235
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=155 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=207
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=454 run_lock_ms=1 marks_ms=49 campaign_ms=8 comparisons_ms=2 total_ms=514
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=38 campaign_ms=7 comparisons_ms=2 total_ms=213
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=187 run_lock_ms=1 marks_ms=56 campaign_ms=9 comparisons_ms=2 total_ms=254
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=422 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=1 total_ms=473
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=166 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=1 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=40 campaign_ms=8 comparisons_ms=1 total_ms=203
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=154 run_lock_ms=1 marks_ms=47 campaign_ms=320 comparisons_ms=2 total_ms=525
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=158 run_lock_ms=1 marks_ms=42 campaign_ms=7 comparisons_ms=2 total_ms=210
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=147 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=205
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=209
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=552 run_lock_ms=1 marks_ms=55 campaign_ms=10 comparisons_ms=2 total_ms=619
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=201 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=2 total_ms=262
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=52 campaign_ms=8 comparisons_ms=2 total_ms=234
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=438 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=494
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=166 run_lock_ms=1 marks_ms=49 campaign_ms=8 comparisons_ms=2 total_ms=227
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=162 run_lock_ms=1 marks_ms=41 campaign_ms=7 comparisons_ms=2 total_ms=213
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=454 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=509
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=38 campaign_ms=8 comparisons_ms=2 total_ms=205
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=166 run_lock_ms=1 marks_ms=47 campaign_ms=7 comparisons_ms=2 total_ms=224
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=546 run_lock_ms=1 marks_ms=55 campaign_ms=11 comparisons_ms=2 total_ms=616
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=47 campaign_ms=7 comparisons_ms=2 total_ms=209
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=1 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=446 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=505
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=230
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=179 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=1 total_ms=238
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=445 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=1 total_ms=505
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=50 campaign_ms=8 comparisons_ms=2 total_ms=221
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=175 run_lock_ms=1 marks_ms=45 campaign_ms=7 comparisons_ms=2 total_ms=231
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=45 campaign_ms=324 comparisons_ms=2 total_ms=535
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=154 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=205
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=166 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=223
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=158 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=216
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=484 run_lock_ms=1 marks_ms=55 campaign_ms=9 comparisons_ms=2 total_ms=551
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=47 campaign_ms=7 comparisons_ms=1 total_ms=228
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=469 run_lock_ms=1 marks_ms=43 campaign_ms=8 comparisons_ms=2 total_ms=523
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=167 run_lock_ms=1 marks_ms=53 campaign_ms=8 comparisons_ms=2 total_ms=232
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=216
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=468 run_lock_ms=1 marks_ms=53 campaign_ms=10 comparisons_ms=2 total_ms=535
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=207
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=180 run_lock_ms=1 marks_ms=60 campaign_ms=10 comparisons_ms=2 total_ms=253
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=465 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=520
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=49 campaign_ms=9 comparisons_ms=2 total_ms=231
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=226
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=167 run_lock_ms=1 marks_ms=46 campaign_ms=325 comparisons_ms=2 total_ms=541
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=55 campaign_ms=8 comparisons_ms=2 total_ms=218
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=212
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=447 run_lock_ms=2 marks_ms=46 campaign_ms=8 comparisons_ms=1 total_ms=505
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=149 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=202
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=2 total_ms=217
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=465 run_lock_ms=2 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=525
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=177 run_lock_ms=2 marks_ms=57 campaign_ms=7 comparisons_ms=2 total_ms=246
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=159 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=450 run_lock_ms=2 marks_ms=50 campaign_ms=9 comparisons_ms=2 total_ms=513
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=161 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=2 total_ms=220
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=181 run_lock_ms=1 marks_ms=48 campaign_ms=9 comparisons_ms=2 total_ms=241
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=420 run_lock_ms=1 marks_ms=39 campaign_ms=7 comparisons_ms=2 total_ms=469
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=155 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=1 total_ms=212
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=43 campaign_ms=8 comparisons_ms=2 total_ms=210
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=172 run_lock_ms=1 marks_ms=51 campaign_ms=336 comparisons_ms=2 total_ms=563
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=1 marks_ms=41 campaign_ms=7 comparisons_ms=2 total_ms=220
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=158 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=215
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=152 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=1 total_ms=203
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=417 run_lock_ms=2 marks_ms=42 campaign_ms=7 comparisons_ms=2 total_ms=470
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=220
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=50 campaign_ms=9 comparisons_ms=2 total_ms=226
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=454 run_lock_ms=1 marks_ms=43 campaign_ms=8 comparisons_ms=2 total_ms=507
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=149 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=205
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade cfba8154769b -> 5a1c0e15b7d2, Hold runs an access-narrowing commit reaches, and store each account's run keys.
+Revision ID: 5a1c0e15b7d2.
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=213 run_lock_ms=1 marks_ms=358 campaign_ms=11 comparisons_ms=2 total_ms=586
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=42 campaign_ms=13 comparisons_ms=2 total_ms=214
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=157 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=209
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=150 run_lock_ms=1 marks_ms=39 campaign_ms=271 comparisons_ms=2 total_ms=463
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=147 run_lock_ms=1 marks_ms=41 campaign_ms=9 comparisons_ms=2 total_ms=200
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=174 run_lock_ms=1 marks_ms=68 campaign_ms=7 comparisons_ms=2 total_ms=253
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=40 campaign_ms=9 comparisons_ms=2 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=461 run_lock_ms=1 marks_ms=51 campaign_ms=8 comparisons_ms=1 total_ms=522
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=156 run_lock_ms=1 marks_ms=41 campaign_ms=8 comparisons_ms=2 total_ms=208
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=182 run_lock_ms=1 marks_ms=51 campaign_ms=9 comparisons_ms=2 total_ms=244
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=474 run_lock_ms=1 marks_ms=46 campaign_ms=25 comparisons_ms=2 total_ms=549
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=180 run_lock_ms=1 marks_ms=52 campaign_ms=10 comparisons_ms=2 total_ms=245
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=210 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=270
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=500 run_lock_ms=1 marks_ms=51 campaign_ms=9 comparisons_ms=2 total_ms=563
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=5 marks_ms=49 campaign_ms=8 comparisons_ms=2 total_ms=229
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=202 run_lock_ms=2 marks_ms=57 campaign_ms=8 comparisons_ms=2 total_ms=271
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=620 run_lock_ms=2 marks_ms=77 campaign_ms=9 comparisons_ms=2 total_ms=710
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=183 run_lock_ms=1 marks_ms=68 campaign_ms=9 comparisons_ms=2 total_ms=264
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=205 run_lock_ms=2 marks_ms=55 campaign_ms=10 comparisons_ms=3 total_ms=274
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=168 run_lock_ms=2 marks_ms=55 campaign_ms=348 comparisons_ms=2 total_ms=575
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=45 campaign_ms=9 comparisons_ms=2 total_ms=228
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=190 run_lock_ms=1 marks_ms=50 campaign_ms=8 comparisons_ms=2 total_ms=250
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=174 run_lock_ms=2 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=233
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=515 run_lock_ms=2 marks_ms=57 campaign_ms=10 comparisons_ms=2 total_ms=585
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=187 run_lock_ms=1 marks_ms=49 campaign_ms=9 comparisons_ms=2 total_ms=248
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=193 run_lock_ms=1 marks_ms=53 campaign_ms=8 comparisons_ms=2 total_ms=258
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=474 run_lock_ms=1 marks_ms=49 campaign_ms=9 comparisons_ms=2 total_ms=535
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=186 run_lock_ms=1 marks_ms=47 campaign_ms=8 comparisons_ms=2 total_ms=243
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=56 campaign_ms=9 comparisons_ms=2 total_ms=233
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=501 run_lock_ms=1 marks_ms=54 campaign_ms=8 comparisons_ms=2 total_ms=566
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=187 run_lock_ms=1 marks_ms=42 campaign_ms=8 comparisons_ms=2 total_ms=239
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=180 run_lock_ms=1 marks_ms=52 campaign_ms=9 comparisons_ms=2 total_ms=244
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=448 run_lock_ms=1 marks_ms=48 campaign_ms=8 comparisons_ms=2 total_ms=507
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=169 run_lock_ms=1 marks_ms=49 campaign_ms=8 comparisons_ms=2 total_ms=229
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=187 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=2 total_ms=243
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=182 run_lock_ms=1 marks_ms=47 campaign_ms=341 comparisons_ms=2 total_ms=573
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=174 run_lock_ms=1 marks_ms=41 campaign_ms=9 comparisons_ms=2 total_ms=227
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=46 campaign_ms=9 comparisons_ms=2 total_ms=222
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=166 run_lock_ms=1 marks_ms=44 campaign_ms=8 comparisons_ms=2 total_ms=221
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=482 run_lock_ms=1 marks_ms=51 campaign_ms=8 comparisons_ms=2 total_ms=545
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=43 campaign_ms=8 comparisons_ms=2 total_ms=219
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=170 run_lock_ms=1 marks_ms=50 campaign_ms=9 comparisons_ms=2 total_ms=232
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=458 run_lock_ms=1 marks_ms=39 campaign_ms=7 comparisons_ms=2 total_ms=507
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=163 run_lock_ms=1 marks_ms=46 campaign_ms=7 comparisons_ms=1 total_ms=219
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=164 run_lock_ms=1 marks_ms=45 campaign_ms=8 comparisons_ms=2 total_ms=220
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=452 run_lock_ms=1 marks_ms=46 campaign_ms=8 comparisons_ms=2 total_ms=508
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=151 run_lock_ms=1 marks_ms=38 campaign_ms=8 comparisons_ms=1 total_ms=200
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=171 run_lock_ms=1 marks_ms=52 campaign_ms=8 comparisons_ms=2 total_ms=235
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=442 run_lock_ms=1 marks_ms=40 campaign_ms=7 comparisons_ms=2 total_ms=492
+INFO  [ge_api.services.score_projection.drain] score drain families=1 jobs=1 statements=53 skip_ms=0 projection_ms=165 run_lock_ms=1 marks_ms=58 campaign_ms=8 comparisons_ms=2 total_ms=234
+machine: macOS-26.6.2-arm64-arm-64bit-Mach-O arm64
+database host: localhost; seeded: {'job_submissions': 3300, 'trials': 3300, 'run_groups': 1, 'run_list_asks': 3300}
+pair 1 before: median 292.8 ms, holds 0
+pair 1 after: median 273.7 ms, holds 0
+pair 2 after: median 288.1 ms, holds 0
+pair 2 before: median 281.0 ms, holds 0
+pair 3 before: median 270.5 ms, holds 0
+pair 3 after: median 294.0 ms, holds 0
+before: n=150 median 277.9 ms, p95 608.0 ms
+after: n=150 median 285.0 ms, p95 603.3 ms
+ratio of medians after/before: 1.026
+exit 0

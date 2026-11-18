@@ -160,3 +160,32 @@ class RunListFloor(Base):
     floor_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
     )
+
+
+class RunListHold(Base):
+    """A run an access-narrowing commit keeps from every reader until the pass rewrites
+    its row; written by triggers in that commit, deleted in the pass's commit."""
+
+    __tablename__ = "run_list_holds"
+    __table_args__ = (sa.UniqueConstraint("job_id", "held_in"),)
+
+    hold_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    held_in: Mapped[int] = mapped_column(
+        sa.BigInteger,
+        nullable=False,
+        server_default=sa.text("(pg_current_xact_id()::text::bigint)"),
+    )
+
+
+class ViewerKey(Base):
+    """One key a signed-in account holds (`viewer_run_keys`), so Zero matches a run's
+    keys to its reader in the replica and a revoke is a deleted row."""
+
+    __tablename__ = "viewer_keys"
+    __table_args__ = (sa.Index("ix_viewer_keys_key", "key"),)
+
+    viewer: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
