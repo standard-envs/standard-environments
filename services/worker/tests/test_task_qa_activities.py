@@ -1206,6 +1206,26 @@ async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_a
     assert len(gateway.released) == 1
 
 
+async def test_a_conversations_release_removes_the_entry_of_a_revoked_login(
+    sessions, store, tmp_path
+) -> None:
+    """The generation that held a revoked login's entry last removes it as its key is
+    revoked, as a plugin run does."""
+    gateway = FakeGateway()
+    activities, session_id, launched = await _launched_generation(
+        sessions, store, tmp_path, gateway
+    )
+    async with sessions() as db, db.begin():
+        credential_id = await db.scalar(sa.select(Analysis.credential_id))
+        credential = await db.get(UserCredential, credential_id)
+        credential.revoked_at = datetime.now(UTC)
+
+    await activities.finish(str(session_id), 1, launched, "")
+    await activities.release_gateway(str(session_id), 1)
+
+    assert gateway.forgotten == ["ge-own-test-gpt-6-luna"]
+
+
 async def test_the_release_step_leaves_a_newer_generations_key_alone(
     sessions, store, tmp_path
 ) -> None:

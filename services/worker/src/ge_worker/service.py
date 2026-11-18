@@ -111,6 +111,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
+    forget_released_login_models,
     sweep_stale_login_models,
 )
 from ge_api.services.harbor_checks import record_harbor_checks
@@ -6517,6 +6518,7 @@ class JobService:
             await self._end_judge_route(session, job_id)
             # Before the copies below, so a long trace walk never holds a live key.
             await self._revoke_judge_route(session, job_id)
+            await self._forget_released_entries(session, row)
             await session.commit()
             if row.status is RunStatus.FAILED:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])
@@ -6534,9 +6536,22 @@ class JobService:
             released = await self._release_gateway_route(row)
             await self._end_judge_route(session, job_id)
             released = await self._revoke_judge_route(session, job_id) and released
+            await self._forget_released_entries(session, row)
             await session.commit()
         if not released:
             raise RuntimeError(f"gateway key for job {job_id} still not revoked")
+
+    async def _forget_released_entries(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        """Delete the login entries this job's released keys held, when their login was
+        revoked or re-keyed and no other key uses them."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None:
+            return
+        judge = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
+        routes = [route for route in (job.gateway_route, judge) if route is not None]
+        await forget_released_login_models(session, lifecycle, routes)
 
     async def _revoke_judge_route(self, session: AsyncSession, job_id: UUID) -> bool:
         """Revoke an ended judge route's key now; False while the gateway holds it."""

@@ -8005,6 +8005,131 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert row.credential_secret_ref == credential.secret_ref
 
 
+async def test_a_finished_job_removes_the_entry_of_a_login_revoked_while_it_ran(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The release of a job's key removes its revoked login's entry, with no sweep."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-revoked-holder"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    job.status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    assert lifecycle.forgotten == [alias]
+    row = await session.get(GatewayLoginModel, alias, populate_existing=True)
+    assert row is not None and row.removed_at is not None
+
+
+async def test_a_finished_job_leaves_a_valid_logins_entry_for_its_next_run(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A login that is neither revoked nor re-keyed keeps its entry after a release."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-valid-login"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    job.status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.released_at is not None
+    assert lifecycle.forgotten == []
+    row = await session.get(GatewayLoginModel, alias, populate_existing=True)
+    assert row is not None and row.removed_at is None
+
+
+async def test_a_replaced_keys_entry_leaves_the_gateway_as_its_last_job_finishes(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Jobs activated on a key that was replaced hold its entry until the last one
+    releases, and that release removes it."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-replaced-holder"
+    )
+    job, other = (_own_key_job(lifecycle, credential) for _ in range(2))
+    session.add_all([job, other])
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    await service._gateway_runtime(session, other)
+    alias = lifecycle.registered[0].alias
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="ci-replaced-holder-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+        salt="ci-replaced-holder-2",
+    )
+    job.status = other.status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+    assert lifecycle.forgotten == []
+
+    await service.finish(other.job_id, "test-run-fixture")
+    assert lifecycle.forgotten == [alias]
+
+
+async def test_a_finished_jobs_judge_release_removes_a_revoked_logins_entry(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The judge's key is a route like any other: its release removes the entry of a
+    login revoked while the judge ran."""
+    from pydantic import SecretStr
+
+    from ge_api.services.gateway_login_models import ensure_login_model
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-judge-entry"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.SUCCEEDED
+    session.add(job)
+    await session.flush()
+    judge = _judge_route_row(lifecycle, job, credential)
+    session.add(judge)
+    await session.flush()
+    await ensure_login_model(
+        session,
+        lifecycle,
+        route=judge,
+        api_base="https://api.cheaperinference.com/v1",
+        api_key=SecretStr("sk-judge-entry-key"),
+    )
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    assert lifecycle.forgotten == [judge.deployment_alias]
+
+
 async def test_registering_a_login_waits_for_a_sweep_holding_its_row(
     session, users, bundle_storage, tmp_path
 ) -> None:

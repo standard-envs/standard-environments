@@ -4,6 +4,7 @@ when its key or price changed, removed once its login is revoked or its key repl
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -22,7 +23,11 @@ from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
 
-__all__ = ["ensure_login_model", "sweep_stale_login_models"]
+__all__ = [
+    "ensure_login_model",
+    "forget_released_login_models",
+    "sweep_stale_login_models",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -177,10 +182,13 @@ async def ensure_login_model(
 
 
 async def sweep_stale_login_models(
-    session: AsyncSession, lifecycle: GatewayRouteLifecycle
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    *,
+    alias: str | None = None,
 ) -> int:
     """Delete the gateway entries of revoked logins and of replaced keys no run
-    still uses; a failed delete stays pending for the next pass."""
+    still uses (only *alias*'s when given); a failed delete waits for the next pass."""
     in_use = sa.or_(
         sa.select(JobGatewayRoute.secret_ref)
         .where(
@@ -220,6 +228,9 @@ async def sweep_stale_login_models(
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
             # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
             GatewayLoginModel.gateway_id == lifecycle.gateway_id,
+            GatewayLoginModel.deployment_alias == alias
+            if alias is not None
+            else sa.true(),
         )
         .order_by(GatewayLoginModel.deployment_alias)
         .limit(_SWEEP_BATCH)
@@ -240,3 +251,25 @@ async def sweep_stale_login_models(
         removed += 1
     await session.flush()
     return removed
+
+
+async def forget_released_login_models(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    routes: Iterable[OwnKeyRoute],
+) -> int:
+    """Once *routes* have released their keys, delete each login entry they held that
+    its login's revoke or key change made stale."""
+    aliases = {
+        route.deployment_alias
+        for route in routes
+        if route.released_at is not None and route.deployment_alias
+    }
+    # The session does not autoflush, so the sweep's in-use check needs the releases.
+    await session.flush()
+    return sum(
+        [
+            await sweep_stale_login_models(session, lifecycle, alias=alias)
+            for alias in sorted(aliases)
+        ]
+    )

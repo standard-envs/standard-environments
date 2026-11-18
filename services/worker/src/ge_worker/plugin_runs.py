@@ -51,7 +51,10 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.gateway_login_models import ensure_login_model
+from ge_api.services.gateway_login_models import (
+    ensure_login_model,
+    forget_released_login_models,
+)
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import (
@@ -921,11 +924,13 @@ async def release_route(
     """`release_gateway` inside the caller's transaction, so a caller already holding a
     connection never waits on the pool; each role's key on its own; live roles back."""
     live: list[str] = []
-    routes = await session.scalars(
-        sa.select(PluginRunGatewayRoute)
-        .where(PluginRunGatewayRoute.run_id == UUID(run_id))
-        .order_by(PluginRunGatewayRoute.role)
-        .with_for_update()
+    routes = list(
+        await session.scalars(
+            sa.select(PluginRunGatewayRoute)
+            .where(PluginRunGatewayRoute.run_id == UUID(run_id))
+            .order_by(PluginRunGatewayRoute.role)
+            .with_for_update()
+        )
     )
     for route in routes:
         if route.released_at is not None:
@@ -946,6 +951,9 @@ async def release_route(
             live.append(route.role)
             continue
         route.released_at = datetime.now(UTC)
+    # The login's entry goes with its last key, when its login ended.
+    if deps.gateway is not None:
+        await forget_released_login_models(session, deps.gateway, routes)
     return live
 
 

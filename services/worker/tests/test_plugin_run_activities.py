@@ -25,6 +25,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    GatewayLoginModel,
     Identity,
     IdentityDeletion,
     JobSubmission,
@@ -2451,6 +2452,7 @@ class FakeGateway:
     def __init__(self) -> None:
         """No entries and no keys yet."""
         self.registered: list[LoginModelRegistration] = []
+        self.forgotten: list[str] = []
         self.prepared: list[GatewayRouteRequest] = []
         self.released: list[GatewayRoute] = []
 
@@ -2463,7 +2465,8 @@ class FakeGateway:
         self.registered.append(registration)
 
     async def forget_login_model(self, alias: str) -> None:
-        """Nothing to remove in these tests."""
+        """Record the entry removed."""
+        self.forgotten.append(alias)
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         """Mint the run's key."""
@@ -2842,6 +2845,67 @@ async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     async with sessions() as session:
         route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None and route.released_at is not None
+
+
+async def _launched_run_on_a_login(sessions, store, tmp_path, gateway, *, revoked):  # noqa: ANN001, ANN202
+    """A routed run that has launched, with its login revoked while it ran when
+    *revoked*: its activities and its id."""
+    analysis_id = await _seed(sessions, store)
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+    if revoked:
+        async with sessions() as session, session.begin():
+            analysis = await session.get(Analysis, analysis_id)
+            credential = await session.get(UserCredential, analysis.credential_id)
+            credential.revoked_at = datetime.now(UTC)
+    return activities, analysis_id
+
+
+async def test_a_finish_removes_the_entry_of_a_login_revoked_while_the_run_ran(
+    sessions, store, tmp_path
+) -> None:
+    """The run holding a revoked login's entry removes it as its key is revoked,
+    with no sweep to wait for."""
+    gateway = FakeGateway()
+    activities, analysis_id = await _launched_run_on_a_login(
+        sessions, store, tmp_path, gateway, revoked=True
+    )
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    assert gateway.forgotten == ["ge-own-test-gpt-6-luna"]
+    async with sessions() as session:
+        entry = await session.get(GatewayLoginModel, "ge-own-test-gpt-6-luna")
+    assert entry is not None and entry.removed_at is not None
+
+
+async def test_a_finish_keeps_the_entry_of_a_login_that_is_still_valid(
+    sessions, store, tmp_path
+) -> None:
+    """A login's next run reuses its entry, so a release leaves a valid one's alone."""
+    gateway = FakeGateway()
+    activities, analysis_id = await _launched_run_on_a_login(
+        sessions, store, tmp_path, gateway, revoked=False
+    )
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    assert len(gateway.released) == 1 and gateway.forgotten == []
+    async with sessions() as session:
+        entry = await session.get(GatewayLoginModel, "ge-own-test-gpt-6-luna")
+    assert entry is not None and entry.removed_at is None
 
 
 async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
