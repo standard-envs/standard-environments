@@ -39,7 +39,7 @@ async def _lineages(session: AsyncSession) -> SimpleNamespace:
         await _member(session, dataset, ordinal=ordinal, seed="lineage")
         for ordinal in range(3)
     ]
-    # The columns `_member` and `_fork` set; version 2 keeps (org, name, version) free.
+    # Built as `_fork` builds a Task; version 2 keeps (org, name, version) unique.
     newer = Task(
         org=moved_task.org,
         name=moved_task.name,
