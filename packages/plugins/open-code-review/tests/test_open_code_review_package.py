@@ -238,6 +238,74 @@ def test_a_result_of_any_shape_ends_in_a_warning_and_never_a_traceback(tmp_path,
     assert warning.startswith("::warning title=Open Code Review::") and "None" not in warning
 
 
+def test_a_classification_prints_only_as_a_plain_word(tmp_path):
+    """A malformed result's classification is printed too, so it must not carry a line break."""
+    import json
+
+    failed = [{"path": "a", "classification": "x\n::error::y", "reason": "r"}]
+    path = tmp_path / "ocr-result.json"
+    path.write_text(json.dumps({"status": "partial", "manifest": {"coverage": {"failed": failed}}}))
+
+    lines = _report(path).splitlines()
+
+    assert lines[0] == 'unreviewed: "a" (unclassified: "r")'
+    assert not any(line.startswith("::error") for line in lines)
+
+
+def test_the_card_step_reads_the_scripts_of_the_revision_it_runs_from():
+    """A pull_request run takes its workflow from the merge commit; a branch made before
+    read-card.sh existed has no copy at its head, so the scripts come from that commit too."""
+    import yaml
+
+    job = yaml.safe_load((REPO / ".github/workflows/open-code-review.yml").read_text())["jobs"]["review"]
+
+    assert job["steps"][0]["with"]["ref"] == (
+        "${{ startsWith(github.event.pull_request.head.ref, 'bot/')"
+        " && github.event.repository.default_branch || github.sha }}"
+    )
+
+
+@pytest.mark.parametrize("command", ["raise SystemExit(1)", "pass"])
+def test_the_card_step_fails_when_it_cannot_build_the_session_command(tmp_path, command):
+    """A card that yields no session command fails its own step, before the job gets the pick."""
+    import os
+    import subprocess
+
+    tool = tmp_path / "tool"
+    order = tool / "code-review/src/review_core/ci"
+    order.mkdir(parents=True)
+    for package in (order.parent, order):
+        (package / "__init__.py").touch()
+    (order / "order.py").write_text(
+        "import argparse, json\n"
+        "p = argparse.ArgumentParser()\n"
+        "for flag in ('--api-url', '--plugin', '--home', '--env-file', '--out', '--repo', '--pr'):\n"
+        "    p.add_argument(flag)\n"
+        "a = p.parse_args()\n"
+        "open(a.env_file, 'w').write('ANTHROPIC_MODEL=m\\n')\n"
+        "json.dump({'status': 'ok', 'model': 'm'}, open(a.out, 'w'))\n"
+    )
+    (tool / "open-code-review").mkdir()
+    (tool / "open-code-review/agent_cli.py").write_text(command + "\n")
+    output, job_env, temp = tmp_path / "output", tmp_path / "env", tmp_path / "temp"
+    output.touch()
+    job_env.touch()
+    temp.mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "RUNNER_TEMP": str(temp)}
+    env |= {"GITHUB_OUTPUT": str(output), "GITHUB_ENV": str(job_env), "GITHUB_REPOSITORY": "o/r"}
+    env |= {"CR_API_URL": "http://127.0.0.1:9", "CR_PR": "7"}
+
+    done = subprocess.run(
+        ["bash", str(REPO / "packages/plugins/open-code-review/read-card.sh"), str(tool)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode != 0
+    assert job_env.read_text() == "" and output.read_text() == ""
+
+
 _ON = {
     "harness": "claude-code",
     "model": "claude-haiku-5-5",

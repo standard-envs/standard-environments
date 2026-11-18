@@ -26,14 +26,13 @@ manifest = run.get("manifest")
 coverage = manifest.get("coverage") if isinstance(manifest, dict) else None
 listed = coverage.get("failed") if isinstance(coverage, dict) else None
 failed = listed if isinstance(listed, list) else []
-# Paths come from the pull request; json.dumps keeps one on its own line, so none starts a
-# workflow command.
+# Paths come from the pull request and a malformed result can hold anything, so no field may
+# break the line and start a workflow command: text goes through json.dumps, a class is one word.
 for item in failed:
     item = item if isinstance(item, dict) else {"path": item}
-    print(
-        f"unreviewed: {json.dumps(item.get('path'))}"
-        f" ({item.get('classification') or 'unclassified'}: {json.dumps(item.get('reason'))})"
-    )
+    kind = item.get("classification")
+    kind = kind if isinstance(kind, str) and kind.isidentifier() else "unclassified"
+    print(f"unreviewed: {json.dumps(item.get('path'))} ({kind}: {json.dumps(item.get('reason'))})")
 if run.get("status") != "complete" or failed:
     warn(run.get("message") or f"the review ended with status {json.dumps(run.get('status'))}")
 elif not isinstance(listed, list):

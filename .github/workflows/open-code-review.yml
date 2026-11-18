@@ -32,11 +32,11 @@ jobs:
     runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:
-      # The order client, the runner rows and the command table are this PR's own copies, as
-      # code-review.yml's action is; a `bot/` branch gets the default branch's copies instead.
+      # The order client, runner rows, command table and scripts are this PR's, from the merge
+      # commit this workflow runs from, so an older branch has them too; `bot/` gets the default branch's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') && github.event.repository.default_branch || github.event.pull_request.head.sha }}
+          ref: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') && github.event.repository.default_branch || github.sha }}
           persist-credentials: false
           sparse-checkout: |
             packages/plugins/code-review

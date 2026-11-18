@@ -19,7 +19,13 @@ fact() {
 if [ "$(fact status)" = off ]; then echo "off=true" >> "$GITHUB_OUTPUT"; exit 0; fi
 install=$(fact install)
 if [ -n "$install" ]; then env -u SE_API_KEY bash -ec "$install"; fi
+# Built before the job gets anything: an empty command would fail only inside the fork's step.
+session=$(python3 -P open-code-review/agent_cli.py "$order/order.json")
+if [ -z "$session" ]; then
+  rm -f "$order/run.env"
+  echo "::error title=Open Code Review::the card's pick gave no session command" && exit 1
+fi
 # The session is a later step's child, so the pick's variables go to the job.
 cat "$order/run.env" >> "$GITHUB_ENV" && rm -f "$order/run.env"
-echo "OCR_AGENT_CLI_COMMAND=$(python3 -P open-code-review/agent_cli.py "$order/order.json")" >> "$GITHUB_ENV"
+echo "OCR_AGENT_CLI_COMMAND=$session" >> "$GITHUB_ENV"
 echo "model=$(fact model)" >> "$GITHUB_OUTPUT"

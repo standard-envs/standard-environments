@@ -11,7 +11,10 @@ This folder is the tool itself. In general-environments it is maintained here
 in from that repository's own secrets until it is moved over. Another of the owner's repositories
 can instead call this folder by commit, after checking out the pull request's head:
 `uses: davidbzyk/general-environments/packages/plugins/code-review@<commit>` with the same inputs
-(Other repositories in `okf/architectures/code-review-plugin.md`).
+(Other repositories in `okf/architectures/code-review-plugin.md`). That checkout must set
+`persist-credentials: false`, as this repository's workflows do: the reviewers work in it, and
+leaving the job token out of their environment does not remove the copy `actions/checkout`
+otherwise keeps in the checkout's git config.
 
 ## Choose the CLI, model and credential
 
