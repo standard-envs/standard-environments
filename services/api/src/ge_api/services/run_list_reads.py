@@ -601,6 +601,10 @@ def _stored_counts(viewer: Viewer, keys: Sequence[str]) -> sa.Select[Any]:
         RunListRow.counted_trials != RunListRow.counted_trials_open,
         _asked(RunListRow.__table__),
     )
+    # Review finding (an added-grade job is a run to the live count, none to the rows)
+    # shown invalid: every trial of such a job is non-authoritative, so the live count
+    # has no run for it either; held by
+    # `test_another_judges_added_grade_is_no_run_to_either_count`.
     return (
         sa.select(
             family.key,
@@ -622,7 +626,7 @@ async def graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """`task_graded_counts` from the stored rows once a build finished; a family with a
-    run that cannot answer for all readers or waits on an ask is the live statement's."""
+    run that cannot answer for all readers, or waits on an ask, is answered live."""
     asked = list(tasks)
     families = sorted({(task.org, task.name) for task in asked})
     if not families:

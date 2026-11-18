@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.jobs import ADDITIONAL_GRADING
 from ge_api.services import (
     custom_benchmarks,
     dataset_reads,
@@ -438,3 +439,30 @@ async def test_a_live_shared_runs_trial_is_open_only_where_its_share_reaches_no_
         "retry of legacy parent": (True, 1, 1),
         "private under changed version": (True, 1, 0),
     }
+
+
+async def test_another_judges_added_grade_is_no_run_to_either_count(
+    session: AsyncSession, members: list[Task]
+) -> None:
+    """A run counts until it is another judge's grade, which the live statement leaves
+    out as the rows do, so a finished build never drops a counted run."""
+    plain = next(task for task in members if task.name == "plain")
+    first = await session.scalar(
+        sa.select(Trial).where(Trial.task_id == plain.task_id).limit(1)
+    )
+    assert first is not None
+    judged = await _graded(session, plain, by=RUNNER)
+    runner = _as(RUNNER)
+    assert (await task_graded_counts(session, runner, members))[("acme", "plain")] == (
+        2,
+        3,
+    )
+    judged.grading_purpose = ADDITIONAL_GRADING
+    judged.retry_of_trial_id = first.trial_id
+    await session.flush()
+    await _stored(session)
+    await _asked(session)
+    await stored.record_built_shape(session)
+    live = await task_graded_counts(session, runner, members)
+    assert live[("acme", "plain")] == (1, 2)
+    assert await graded_counts(session, runner, members) == live
