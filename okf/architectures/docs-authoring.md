@@ -80,8 +80,10 @@ shows (Invoice, Difference, Credits difference), the three amounts and the five 
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
 own (Everyone until saved). The Credentials guide's lead links Who pays instead of saying compute is metered,
-and the CLI guide's Set up says `se` is not published and runs from a checkout with the Python `cli/pyproject.toml`
-declares. `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
+and its model-list section explains that a key awaiting its first check stays pending
+if a different key was refused. The CLI guide's Set up says `se` is not published and
+runs from a checkout with the Python `cli/pyproject.toml` declares.
+`test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se`

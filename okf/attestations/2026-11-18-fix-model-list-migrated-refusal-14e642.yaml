@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent4"
+  at: "2026-11-18T21:23:54Z"
+  kind: reread
+  status: pass
+  method: "Read the model-list contract against user_listed_catalog, request_unlisted_groups and the refusal regression tests."
+  details: "A group refusal applies to sign-ins in its unusable set, and startup queues a refusal that leaves a live sign-in untried."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-18T21:23:54Z"
+  kind: reread
+  status: pass
+  method: "Read the model-list contract against user_listed_catalog, request_unlisted_groups and the refusal regression tests."
+  details: "A group refusal applies to sign-ins in its unusable set, and startup queues a refusal that leaves a live sign-in untried."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/agent4"
+  at: "2026-11-18T21:23:54Z"
+  kind: reread
+  status: pass
+  method: "Read the model-list contract against user_listed_catalog, request_unlisted_groups and the refusal regression tests."
+  details: "A group refusal applies to sign-ins in its unusable set, and startup queues a refusal that leaves a live sign-in untried."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-18T21:23:55Z"
+  kind: reread
+  status: pass
+  method: "Read the initial-guides section, the credentials guide model-list section and the catalog fallback."
+  details: "The credentials guide explains the pending status for a saved key that has not been checked."

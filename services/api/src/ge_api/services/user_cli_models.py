@@ -159,11 +159,17 @@ def _checked(
     }
 
 
-def _tried(versions: Mapping[str, Any], kind: str, version: str) -> bool:
-    """True when the group holds an entry at `version`, or kept a list after a listing
-    at `version` failed."""
+def _tried(
+    versions: Mapping[str, Any], kind: str, version: str, live: set[str]
+) -> bool:
+    """A listing at `version` counts as a try, including a failed relist.
+    A refusal counts only if it covers every live sign-in."""
     return any(
-        listed == version or entry.get("checked_version") == version
+        (listed == version or entry.get("checked_version") == version)
+        and (
+            entry["reason"] != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            or live.issubset(entry["unusable"])
+        )
         for listed, entry in group_entries(versions, kind).items()
     )
 
@@ -404,28 +410,27 @@ async def request_unlisted_groups(
         assert listed is not None, f"{harness} has no listing row"
         row = MODEL_PROVIDERS[listed.provider_id]
         for kind in row.catalog_credential_kinds:
-            owners = await session.scalars(
-                sa.select(UserCredential.user_id)
-                .distinct()
+            owners: dict[str, set[str]] = {}
+            for owner, sign_in in await session.execute(
+                sa.select(UserCredential.user_id, UserCredential.credential_id)
                 .where(
                     UserCredential.provider == row.credential_provider,
                     UserCredential.kind == kind,
                     UserCredential.revoked_at.is_(None),
                 )
                 .order_by(UserCredential.user_id)
-            )
+            ):
+                owners.setdefault(owner, set()).add(str(sign_in))
             # Review (2026-11-18), shown invalid: 5 statements per user, all in the one
             # transaction the start pass commits; 3,000 users with a live key took 3.6
             # to 5.6 s on local Postgres over three runs. `claim_listings` skips rows it
             # holds, and an API write to one waits for that commit (ADR-0012).
-            for user_id in list(owners):
+            for user_id, live in owners.items():
                 held = await read_listing(session, user_id=user_id, harness=harness)
-                # Review (2026-11-18), shown invalid: a failed attempt counts as listed
-                # (`_tried`); a failed group is listed again only on Refresh models, a
-                # sign-in added or replaced, or a newer CLI (ADR-0012). The claim folds
-                # a request queued before groups into the group's request (`_grouped`).
+                # A migrated refusal can cover only some live sign-ins. The claim
+                # folds legacy per-sign-in requests into the group's request.
                 if held is not None and (
-                    _tried(held.versions, kind.value, version)
+                    _tried(held.versions, kind.value, version, live)
                     or any(r.get("kind") == kind.value for r in held.requested)
                 ):
                     continue
