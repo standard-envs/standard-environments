@@ -44,6 +44,7 @@ __all__ = [
     "ListingResult",
     "ListingRow",
     "baked_binary",
+    "baked_version",
     "list_models_api",
     "list_with_cli",
     "listing_row",
@@ -79,7 +80,8 @@ class ListingFormat(StrEnum):
 
 
 class ListingCause(StrEnum):
-    """Which check failed a listing, when several checks can write the same reason."""
+    """Which of the five checks that write `credential_unusable` (2026-11-17) wrote
+    it, or that the CLI exited non-zero; other reasons carry no cause."""
 
     #: The CLI exited 0 without writing the account marker, so it printed its
     #: built-in list.
@@ -88,13 +90,12 @@ class ListingCause(StrEnum):
     SIGNIN_REFUSED = "signin_refused"
     #: The provider's models API refused the sign-in (HTTP 401 or 403).
     PROVIDER_REFUSED = "provider_refused"
-    #: The refresh before the listing was refused, by the token endpoint or a
-    #: local check.
+    #: The refresh before the listing was refused by the token endpoint, or found
+    #: the sign-in revoked or replaced while it ran.
     REFRESH_REFUSED = "refresh_refused"
-    #: The vault holds no secret at the live credential's `secret_ref`.
+    #: The vault holds no secret at the live credential's `secret_ref`, found by the
+    #: refresh or by the listing's own read.
     SIGNIN_MISSING = "signin_missing"
-    #: The sign-in's provider differs from the one the harness's listing row uses.
-    WRONG_PROVIDER = "wrong_provider"
     #: The CLI exited non-zero without either of the row's refusal texts.
     CLI_FAILED = "cli_failed"
 
@@ -609,6 +610,50 @@ def rotation_of(row: ListingRow, seeded: str, after: str) -> str | None:
     return after
 
 
+async def _version(
+    row: ListingRow,
+    binary: Path,
+    *,
+    env: dict[str, str],
+    home: Path,
+    timeout: float,
+    cap: int,
+) -> str | None:
+    """What `binary --version` reports less the row's prefix, the key a listing is
+    stored under; None when the probe exits non-zero or prints nothing."""
+    version = await _run(
+        (str(binary), "--version"), env=env, cwd=home, timeout=timeout, cap=cap
+    )
+    if version.returncode != 0:
+        return None
+    text = version.stdout.decode(errors="replace").strip()
+    return text.removeprefix(row.version_prefix).strip() or None
+
+
+async def baked_version(
+    row: ListingRow, *, binary: Path, home_root: Path
+) -> str | None:
+    """The version `binary` reports from an empty private home under `home_root`,
+    the key its listing is stored under; None when the probe fails."""
+    try:
+        home = make_home(home_root, row)
+    except OSError:
+        return None
+    try:
+        return await _version(
+            row,
+            binary,
+            env=child_env(row, home),
+            home=home,
+            timeout=TIMEOUT_SECONDS,
+            cap=MAX_OUTPUT_BYTES,
+        )
+    except (TimeoutError, _TooLarge, OSError):
+        return None
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 async def list_with_cli(
     row: ListingRow,
     *,
@@ -660,16 +705,14 @@ async def list_with_cli(
     exit_status: int | None = None
     try:
         try:
-            version = await _run(
-                (str(binary), "--version"),
+            reported = await _version(
+                row,
+                binary,
                 env=env,
-                cwd=home,
+                home=home,
                 timeout=version_timeout,
                 cap=max_output_bytes,
             )
-            if version.returncode == 0:
-                text = version.stdout.decode(errors="replace").strip()
-                reported = text.removeprefix(row.version_prefix).strip() or None
             listed = await _run(
                 (str(binary), *row.argv),
                 env=env,
@@ -746,8 +789,9 @@ async def list_models_api(
     if not catalog.models and catalog.reason is None:
         # An empty 200 would otherwise overwrite the sign-in's last good list
         return ListingResult(reason=CatalogUnavailableReason.INVALID_RESPONSE)
-    # Only a 401 or 403 yields credential_unusable here, since registration already
-    # rejects the malformed grok session that the adapter would also refuse.
+    # Review (2026-11-17), shown invalid: only a 401 or 403 yields credential_unusable
+    # here. The secret is passed in, so no vault read can miss, and register and
+    # replace both parse a grok session with the parser `_fetch` uses.
     refused = catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     return ListingResult(
         models=catalog.models,

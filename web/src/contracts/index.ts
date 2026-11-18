@@ -178,6 +178,9 @@ export interface Credential {
   /** Variables that reach this saved key through the gateway with an SE key, the key
    *  shown as a placeholder; absent when the gateway cannot serve this row. */
   readonly gatewayEnv?: Readonly<Record<string, string>>;
+  /** True when a CLI lists models with this sign-in's provider and kind, so
+   *  Settings offers Refresh models on it. */
+  readonly listsModels?: boolean;
   /** The admin key this API key reads its spend through, when one is assigned. */
   readonly adminCredentialId?: string;
   /** An admin key's balance its owner entered, which Check usage estimates from. */

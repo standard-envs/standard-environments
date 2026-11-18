@@ -311,7 +311,11 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
-from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
+from ge_worker.cli_model_listing import (
+    ListingDeps,
+    request_stale_listings,
+    run_listing_sweep,
+)
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -6670,6 +6674,16 @@ class JobService:
                 ),
                 limit=self._settings.cli_model_listing_concurrency,
             )
+
+    async def request_stale_cli_lists(self) -> int:
+        """The listing consumer's start pass: queue each group this host's baked CLI
+        has not listed; queues nothing unless this deployment lists (the main VM)."""
+        settings = self._services.settings
+        if not settings.cli_model_listing_enabled:
+            return 0
+        return await request_stale_listings(
+            self._sessionmaker, home_root=settings.cli_home_root
+        )
 
     async def close_usage_attempts(self) -> int:
         """One `usage-close` pass: close finished jobs' open attempts, which the

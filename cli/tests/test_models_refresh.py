@@ -63,6 +63,20 @@ def test_refresh_names_one_credential(login, monkeypatch) -> None:  # noqa: F811
     ]
 
 
+def test_refresh_with_nothing_queued_says_why(login, monkeypatch) -> None:  # noqa: F811
+    """2026-11-17: a launcher read no longer lists anything, so an empty refresh says
+    what is missing instead of sending the caller to the launcher."""
+    mock_platform(monkeypatch, _platform)
+
+    result = runner.invoke(app, ["models", "refresh", "--credential", CODEX])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        "nothing queued: these sign-ins are revoked, or no CLI with a cataloged "
+        "release lists their models\n"
+    )
+
+
 def test_refresh_reports_a_refusal(login, monkeypatch) -> None:  # noqa: F811
     """A refused refresh exits 2 and names the sign-in and the API's detail."""
     mock_platform(

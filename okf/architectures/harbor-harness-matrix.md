@@ -244,23 +244,28 @@ stays `credential_unusable`, as does a provider with no runnable credential in s
 since 2026-10-23 it reads "No usable credential to list models; add or replace one in
 Settings.", which fits both and no longer tells a sign-in user to add an API key), rendered by `harness-routing.ts`'s `catalogUnavailableReasonLabel`. The refresh action is admin-only.
 
-**Stored CLI lists (2026-10-02, [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)).** The API reads each sign-in's list from Cloud
+**Stored CLI lists (2026-10-02, [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)).** The API reads each sign-in's group list from Cloud
 SQL `user_cli_models`, which the main VM's `cli-model-listing` sweep writes by
 running its own baked CLI ([worker loop](../runbooks/worker-loop.md)); no API process runs a
-vendor CLI for a list. A read at the picked release (default the newest) takes
-that release's entry, and a release with no good entry reads the sign-in's newest list
+vendor CLI for a list. A group is the sign-in's user, CLI and credential kind, so one
+listing serves all of a user's keys of one kind (2026-11-17). A read at the picked
+release (default the newest) takes that release's group entry, and a release with no
+good entry reads the group's newest list
 (`max(listed_at)`), labelled with the release it was listed at, because the main
-VM lists only the CLI its image bakes. A sign-in with no list at all reads
-`listing`, and its first read enqueues one (`request_listing`, committed on its
-own); when the newest entry failed it reads that reason, or `listing` while that
-sign-in has a request queued. `claude-code`
-keeps one unversioned (`*`) list per sign-in. `POST
-/settings/credentials/{id}/models/refresh` queues one listing per CLI the sign-in
-has a list for and shares the per-process listing admission window with the models
-read. A full window returns 429 with `Retry-After`. The durable worker queue permits
+VM lists only the CLI its image bakes. A group with no list at all reads
+`listing` until a listing that a new or replaced sign-in, Refresh models or the
+consumer's start pass queued is stored; since 2026-11-17 no read queues one. When the newest
+entry failed it reads that reason, or `listing` while the group has a request queued.
+A sign-in in the group's `unusable` reads `credential_unusable`, or `listing` while
+the group is queued, and the group's other sign-ins read its list. `claude-code`
+keeps one unversioned (`*`) list per group. `POST
+/settings/credentials/{id}/models/refresh` queues a listing of each group a live
+sign-in belongs to, tried with it first, and shares the per-process listing admission
+window with the models read. A full window returns 429 with `Retry-After`. The durable worker queue permits
 one active listing lease per principal across all stored CLI harnesses; it serves
 other principals while that lease runs. The launcher's "refresh models" (offered on a good list too since
-2026-10-15) and `se models refresh` both call it. The in-process CLI catalogs (`CLI_CATALOG_ADAPTERS`, the darwin
+2026-10-15), Settings' Refresh models on each key a CLI lists with (2026-11-17) and
+`se models refresh` all call it. The in-process CLI catalogs (`CLI_CATALOG_ADAPTERS`, the darwin
 rows of `pinned_clis.toml`, `mise run clis` and the API's `cli:*` capabilities) are
 gone; `build_model_catalog_service` skips `USER_LISTED` rows. The CLI the sweep runs
 is baked into the control-plane image at its newest release (`ge_core/baked_clis.py`).
@@ -901,11 +906,11 @@ writes (`accessToken`, and `refreshToken` when present); the Mac CLI keeps it at
 `~/.config/cursor/auth.json`. Listing also sets `CURSOR_AUTH_TOKEN` from that
 file's `accessToken`, because a fresh home does not read a Mac keychain
 (measured 2026-11-17). A key and a login file are not sent together. The
-gateway stays refused: there is no base-URL seam. The model list is that sign-in's
+gateway stays refused: there is no base-URL seam. The model list is one sign-in's
 `agent models` output, stored like the other CLI lists ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)),
-one list per sign-in because the account, not the binary, decides it. The
-control-plane image bakes the digest-pinned package from `pinned_clis.toml` for
-that sweep, and the list is stored under `*`. The ids already
+one list per group (a user's sign-ins of one kind), stored under `*` because the
+account, not the binary, decides it. The control-plane image bakes the
+digest-pinned package from `pinned_clis.toml` for that sweep. The ids already
 name the level, so the launcher does not add `reasoning_effort`. On an allowlisted
 task a signed-in run reaches `api2.cursor.sh` (a models call on 2026-11-16 connected
 to an address of that host) and its installer fetches the package from

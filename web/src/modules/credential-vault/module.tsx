@@ -79,6 +79,7 @@ type Props = ModuleProps<
   | "credentials.setDefault"
   | "credentials.update"
   | "credentials.checkUsage"
+  | "credentials.refreshModels"
   | "ui.openGuide"
 >;
 
@@ -226,6 +227,7 @@ export default function CredentialVault({
               void actions["credentials.setDefault"](credential.id)
             }
             onRevoke={() => void actions["credentials.revoke"](credential.id)}
+            onRefreshModels={() => actions["credentials.refreshModels"](credential.id)}
             onOpenGuide={/** Ask the host to open the call-models section of the API keys guide. */ () =>
               actions["ui.openGuide"](API_KEYS_GUIDE, CALL_MODELS_BLOCK)}
             onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
@@ -331,6 +333,7 @@ function CredentialRow({
   adminLabel,
   checking,
   onRevoke,
+  onRefreshModels,
   onSetDefault,
   onOpenGuide,
   onUpdate,
@@ -348,6 +351,8 @@ function CredentialRow({
   adminLabel: string | undefined;
   checking: boolean;
   onRevoke: () => void;
+  /** Queues each model list this sign-in joins; resolves to the releases queued. */
+  onRefreshModels: () => Promise<readonly { harness: string; version: string }[] | void>;
   onSetDefault: () => void;
   /** Opens the guide section that says how to call models on this key. */
   onOpenGuide: () => void;
@@ -356,7 +361,28 @@ function CredentialRow({
   const [editing, setEditing] = useState(false);
   // The row's Close would unmount a pending save and hide its refusal.
   const [saving, setSaving] = useState(false);
+  // The last Refresh models: in flight, the CLIs it queued, or why it failed.
+  const [relist, setRelist] = useState<
+    | { state: "asking" }
+    | { state: "asked"; harnesses: readonly string[] }
+    | { state: "failed"; message: string }
+    | null
+  >(null);
   const revoked = Boolean(credential.revokedAt);
+
+  /** Ask the main VM to list again each model list this sign-in belongs to. */
+  async function refreshModels() {
+    setRelist({ state: "asking" });
+    try {
+      const queued = (await onRefreshModels()) ?? [];
+      setRelist({ state: "asked", harnesses: queued.map((listing) => listing.harness) });
+    } catch (error) {
+      setRelist({
+        state: "failed",
+        message: error instanceof Error ? error.message : "Refresh models failed.",
+      });
+    }
+  }
   /* An OAuth bundle's embedded expiry is the ACCESS token's (about an hour);
      the refresh token renews it, so recording that timestamp as the
      credential's expiry would mark a healthy credential expired within the
@@ -452,11 +478,32 @@ function CredentialRow({
           {!usage && checking && !revoked ? (
             <p className="mt-1 font-mono text-[10.5px] text-faint">Checking…</p>
           ) : null}
+          {relist?.state === "asked" && !revoked ? (
+            <p className="mt-1 font-mono text-[10.5px] text-ok" role="status">
+              {relist.harnesses.length > 0
+                ? `Listing models again: ${relist.harnesses.join(", ")}`
+                : "No release of its CLI to list with yet"}
+            </p>
+          ) : relist?.state === "failed" && !revoked ? (
+            <p className="mt-1 font-mono text-[10.5px] text-warn" role="alert">
+              {relist.message}
+            </p>
+          ) : null}
         </div>
 
         {credential.usable && !credential.isDefault && !revoked ? (
           <Button variant="ghost" size="sm" onClick={onSetDefault}>
             Make default
+          </Button>
+        ) : null}
+        {credential.listsModels && !revoked ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void refreshModels()}
+            disabled={relist?.state === "asking"}
+          >
+            {relist?.state === "asking" ? "Asking…" : "Refresh models"}
           </Button>
         ) : null}
         {/* Revoked rows stay read-only as before (main had no rename control);

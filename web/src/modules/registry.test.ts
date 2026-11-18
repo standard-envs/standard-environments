@@ -146,6 +146,7 @@ describe("action capabilities", () => {
     "credentials.setDefault",
     "credentials.update",
     "credentials.checkUsage",
+    "credentials.refreshModels",
     "endpoints.create",
     "endpoints.revoke",
     "endpoints.update",

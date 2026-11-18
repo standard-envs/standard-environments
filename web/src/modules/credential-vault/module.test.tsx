@@ -114,6 +114,7 @@ function VaultHarness({
       | "credentials.setDefault"
       | "credentials.update"
       | "credentials.checkUsage"
+      | "credentials.refreshModels"
       | "ui.openGuide"
     >
   >;
@@ -155,6 +156,7 @@ function renderVault(
   const setDefault = actions["credentials.setDefault"] ?? vi.fn(async () => {});
   const update = actions["credentials.update"] ?? vi.fn(async () => {});
   const checkUsage = actions["credentials.checkUsage"] ?? vi.fn(async () => []);
+  const refreshModels = actions["credentials.refreshModels"] ?? vi.fn(async () => []);
   const openGuide = actions["ui.openGuide"] ?? vi.fn();
   const result = render(
     <VaultHarness
@@ -168,12 +170,71 @@ function renderVault(
         "credentials.setDefault": setDefault,
         "credentials.update": update,
         "credentials.checkUsage": checkUsage,
+        "credentials.refreshModels": refreshModels,
         "ui.openGuide": openGuide,
       }}
     />,
   );
-  return { ...result, add, revoke, setDefault, update, checkUsage, openGuide };
+  return { ...result, add, revoke, setDefault, update, checkUsage, refreshModels, openGuide };
 }
+
+describe("refresh models", () => {
+  const listed = credential({ id: "lists", label: "codex key", provider: "openai", listsModels: true });
+
+  it("offers Refresh models only on a live key a CLI lists models with", async () => {
+    const user = userEvent.setup();
+    const gone = credential({
+      id: "gone",
+      label: "old codex key",
+      provider: "openai",
+      listsModels: true,
+      revokedAt: "2026-11-01T00:00:00Z",
+      usable: false,
+      health: "revoked",
+    });
+    const { refreshModels } = renderVault([listed, credential({ id: "plain" }), gone]);
+    await user.click(screen.getByRole("button", { name: "Show revoked (1)" }));
+
+    const [only, ...others] = screen.getAllByRole("button", { name: "Refresh models" });
+    await user.click(only);
+
+    expect(others).toHaveLength(0);
+    expect(refreshModels).toHaveBeenCalledExactlyOnceWith("lists");
+  });
+
+  it("says which CLIs list the key's models again", async () => {
+    const user = userEvent.setup();
+    const refreshModels = vi.fn(async () => [{ harness: "codex", version: "0.159.3" }]);
+    renderVault([listed], {}, { "credentials.refreshModels": refreshModels });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+
+    expect(await screen.findByText("Listing models again: codex")).toBeInTheDocument();
+  });
+
+  it("says when no release of its CLI can list it yet", async () => {
+    const user = userEvent.setup();
+    renderVault([listed], {}, { "credentials.refreshModels": vi.fn(async () => []) });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+
+    expect(await screen.findByText("No release of its CLI to list with yet")).toBeInTheDocument();
+  });
+
+  it("shows why a refresh was refused", async () => {
+    const user = userEvent.setup();
+    const refused = vi.fn(async () => {
+      throw new Error("Too many listings; retry in 30 seconds.");
+    });
+    renderVault([listed], {}, { "credentials.refreshModels": refused });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many listings; retry in 30 seconds.",
+    );
+  });
+});
 
 describe("what the vault shows", () => {
   it("hides check usage until the layout asks, and then checks once", async () => {
@@ -307,6 +368,7 @@ describe("what the vault shows", () => {
       "credentials.setDefault": vi.fn(async () => {}),
       "credentials.update": vi.fn(async () => {}),
       "credentials.checkUsage": checkUsage,
+      "credentials.refreshModels": vi.fn(async () => []),
       "ui.openGuide": vi.fn(),
     };
     const view = render(
@@ -359,6 +421,7 @@ describe("what the vault shows", () => {
     ]);
     renderVault([credential()], { allowUsageCheck: true }, {
       "credentials.checkUsage": checkUsage,
+      "credentials.refreshModels": vi.fn(async () => []),
       "ui.openGuide": vi.fn(),
     });
     await user.click(screen.getByRole("button", { name: "Check usage" }));
@@ -416,6 +479,7 @@ describe("what the vault shows", () => {
           "credentials.setDefault": vi.fn(async () => {}),
           "credentials.update": vi.fn(async () => {}),
           "credentials.checkUsage": checkUsage,
+          "credentials.refreshModels": vi.fn(async () => []),
           "ui.openGuide": vi.fn(),
         }}
         capabilities={CAPS}
@@ -1165,6 +1229,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
         "credentials.checkUsage": vi.fn(async () => []),
+        "credentials.refreshModels": vi.fn(async () => []),
         "ui.openGuide": vi.fn(),
       },
       capabilities: CAPS,
@@ -1222,6 +1287,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.setDefault": vi.fn(async () => {}),
         "credentials.update": vi.fn(async () => {}),
         "credentials.checkUsage": vi.fn(async () => []),
+        "credentials.refreshModels": vi.fn(async () => []),
         "ui.openGuide": vi.fn(),
       },
       capabilities: CAPS,

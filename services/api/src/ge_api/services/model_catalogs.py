@@ -10,24 +10,27 @@ import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from uuid import UUID
+from datetime import datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.clock import database_now
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
     preferred_credential,
 )
-from ge_api.services.harness_releases import is_cataloged, newest_release
-from ge_api.services.user_cli_models import last_attempt, read_listing, request_listing
+from ge_api.services.user_cli_models import (
+    UNVERSIONED,
+    ListingVersionRefused,
+    group_entries,
+    listing_key,
+    read_listing,
+    unusable_sign_ins,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
-from ge_core.cli_listing import listing_row, model_from_json
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.cli_listing import model_from_json
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
@@ -85,70 +88,6 @@ class CredentialScope:
 _LISTING_FOLLOWS = 3
 
 
-#: The version key of a list that does not vary by CLI version (Claude's API).
-UNVERSIONED = "*"
-
-
-#: A stored list older than this is still read, and the main VM is asked for a fresh
-#: one, so a model a provider ships appears without a manual refresh (2026-10-07).
-RELIST_AFTER = timedelta(hours=6)
-#: 2026-11-17: a stored invalid_response stayed on the launcher, which refuses
-#: the harness before a card exists. An older one is asked again on the next read.
-FAILED_LIST_RETRY = timedelta(seconds=30)
-
-
-class ListingVersionRefused(ValueError):
-    """A picked version that is not a cataloged release of the CLI."""
-
-
-async def listing_key(
-    session: AsyncSession, provider: ModelProvider, version: str | None
-) -> str | None:
-    """The `versions` key a read of `provider` uses: `*` for an unversioned list,
-    the picked version once it is a cataloged release, else the newest live one."""
-    harness = provider.harness or ""
-    row = listing_row(harness)
-    if row is not None and not row.per_version:
-        return UNVERSIONED
-    if version is None:
-        newest = await newest_release(session, harness)
-        return None if newest is None else newest.version
-    release = harness_release(harness)
-    # Withdrawn releases stay readable, so a retry at its frozen version still lists.
-    if (
-        release is None
-        or not release.admits(version)
-        or not await is_cataloged(session, harness, version)
-    ):
-        raise ListingVersionRefused(f"{harness} has no release {version!r}")
-    return version
-
-
-async def _request_listing_now(
-    session: AsyncSession,
-    *,
-    user_id: str,
-    harness: str,
-    credential_id: UUID,
-    version: str,
-) -> None:
-    """Commit the request on its own, so a refusal that rolls the caller back
-    still leaves the main VM asked; a borrowed connection joins by savepoint."""
-    factory = async_sessionmaker(
-        bind=session.bind,
-        expire_on_commit=False,
-        join_transaction_mode="create_savepoint",
-    )
-    async with factory.begin() as own:
-        await request_listing(
-            own,
-            user_id=user_id,
-            harness=harness,
-            credential_id=credential_id,
-            version=version,
-        )
-
-
 async def user_listed_catalog(
     session: AsyncSession,
     provider: ModelProvider,
@@ -156,8 +95,8 @@ async def user_listed_catalog(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """`credential`'s own list for a `USER_LISTED` row at `version` (default the newest
-    release), else its newest list; with none yet, asks the main VM: `listing`."""
+    """The list of `credential`'s group (its user, CLI and kind) at `version`, default
+    the newest release, else the group's newest list; no read asks for a listing."""
     harness = provider.harness or ""
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
@@ -179,15 +118,19 @@ async def user_listed_catalog(
     if key is None:
         return unavailable(CatalogUnavailableReason.LISTING_UNSUPPORTED)
     row = await read_listing(session, user_id=credential.user_id, harness=harness)
-    mine = str(credential.credential_id)
-    entries = {
-        listed: sign_ins[mine]
-        for listed, sign_ins in (row.versions.items() if row is not None else ())
-        if mine in sign_ins
-    }
+    group = credential.kind.value
+    versions = row.versions if row is not None else {}
+    entries = group_entries(versions, group)
     queued = row is not None and any(
-        pending["credential_id"] == mine for pending in row.requested
+        pending.get("kind") == group for pending in row.requested
     )
+    if str(credential.credential_id) in unusable_sign_ins(versions, group):
+        # Its own listing was refused; its group's other sign-ins keep the list.
+        return unavailable(
+            CatalogUnavailableReason.LISTING
+            if queued
+            else CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        )
     listed_version, entry = key, entries.get(key)
     if (entry is None or entry["reason"] is not None) and entries:
         # The VM lists only its baked CLI; a pick with no good list reads the newest
@@ -195,47 +138,18 @@ async def user_listed_catalog(
             entries.items(), key=lambda item: item[1]["listed_at"]
         )
     if entry is None:
-        if not queued:
-            await _request_listing_now(
-                session,
-                user_id=credential.user_id,
-                harness=harness,
-                credential_id=credential.credential_id,
-                version=key,
-            )
         # Reviewed (L4 #4): a request ages out only through the sweep's lease, two
         # expired leases recording listing_timed_out; with the sweep down `listing`
         # is the truth, and a reader-side clock would duplicate that rule. The
         # launcher's poll deadline tells the user the main VM has not listed it.
         return unavailable(CatalogUnavailableReason.LISTING)
     if entry["reason"] is not None:
-        if queued:
-            return unavailable(CatalogUnavailableReason.LISTING)
-        failed_at = datetime.fromisoformat(entry["listed_at"])
-        if (
-            entry["reason"] == CatalogUnavailableReason.INVALID_RESPONSE.value
-            and failed_at + FAILED_LIST_RETRY < await database_now(session)
-        ):
-            await _request_listing_now(
-                session,
-                user_id=credential.user_id,
-                harness=harness,
-                credential_id=credential.credential_id,
-                version=key,
-            )
-            return unavailable(CatalogUnavailableReason.LISTING)
-        return unavailable(CatalogUnavailableReason(entry["reason"]))
-    listed_at = datetime.fromisoformat(entry["listed_at"])
-    newest = max(last_attempt(listed) for listed in entries.values())
-    if not queued and newest + RELIST_AFTER < await database_now(session):
-        # The sign-in's newest attempt decides: the sweep lists its baked CLI only.
-        await _request_listing_now(
-            session,
-            user_id=credential.user_id,
-            harness=harness,
-            credential_id=credential.credential_id,
-            version=key,
+        return unavailable(
+            CatalogUnavailableReason.LISTING
+            if queued
+            else CatalogUnavailableReason(entry["reason"])
         )
+    listed_at = datetime.fromisoformat(entry["listed_at"])
     models = tuple(model_from_json(model) for model in entry["models"])
     return ModelCatalog(
         provider=provider.credential_provider,

@@ -149,6 +149,11 @@ export interface ActionMap {
   "credentials.update": (credentialId: string, patch: CredentialPatch) => Promise<void>;
   /** One click. `void` is a host that no-oped the write. */
   "credentials.checkUsage": () => Promise<readonly CredentialUsage[] | void>;
+  /** Queues each model list this sign-in joins; resolves to the CLI releases
+   *  queued, or `void` from a host that no-oped the write. */
+  "credentials.refreshModels": (
+    credentialId: string,
+  ) => Promise<readonly { harness: string; version: string }[] | void>;
   /** Resolves to the connector bundle (shown once); `undefined` when the
    *  host no-oped the write. */
   "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
@@ -234,6 +239,7 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.setDefault": null,
   "credentials.update": null,
   "credentials.checkUsage": null,
+  "credentials.refreshModels": null,
   // Same reasoning as credentials: an endpoint has no owner but the caller.
   "endpoints.create": null,
   "endpoints.revoke": null,

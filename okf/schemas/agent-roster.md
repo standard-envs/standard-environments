@@ -265,19 +265,24 @@ while it ran, so a card that takes the preferred sign-in keeps a current row and
 again.
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
-`model_catalog` and each choice's catalog are the picked sign-in's list as the main
-VM stored it, marked `user_listed: true` (omitted otherwise). A release with no
-good list of its own reads the sign-in's newest list, and the catalog's `endpoint` names
+`model_catalog` and each choice's catalog are the list of the picked sign-in's group
+(its user, CLI and credential kind, [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md))
+as the main VM stored it, marked `user_listed: true` (omitted otherwise). A release with no
+good list of its own reads the group's newest list, and the catalog's `endpoint` names
 the release it was listed at, and the catalog carries it as `listed_release`
 (omitted for claude-code's one unversioned list). With no list at all, or a failed list being listed
-again, the catalog is unavailable with reason `listing`; a listing whose attempts
-all expired reads `listing_timed_out`. `POST /settings/credentials/{id}/models/refresh`
-returns `{requested: [{harness, version}]}`, one listing per CLI it queued. Since
-2026-10-15 the launcher offers "refresh models" on every stored-list card, a good one
-included, so a model the account gained since its last listing appears without waiting
-for the six-hour relist; the card then re-reads when the sign-in's listing is stored (a
-`listings:` live event) until the catalog's `observed_at` moves or `LISTING_DEADLINE_MS`
-passes (`usePickerRoster.relist`).
+again, the catalog is unavailable with reason `listing`, and since 2026-11-17 no read
+asks for a listing; a listing whose attempts all expired reads `listing_timed_out`. A
+sign-in whose own listing was refused reads `credential_unusable`, or `listing` while
+its group is queued, and the group's other sign-ins read its list.
+`POST /settings/credentials/{id}/models/refresh` returns `{requested: [{harness, version}]}`,
+one entry per group of the sign-in that the call queued, at the group's newest listed release,
+else the newest cataloged one; a revoked sign-in queues none. Since 2026-10-15 the
+launcher offers "refresh models" on every stored-list card, a good one included, so a
+model the account gained since its last listing appears; the card then re-reads when the
+group's listing is stored (a `listings:` live event) until the catalog's `observed_at`
+moves or `LISTING_DEADLINE_MS` passes (`usePickerRoster.relist`). Since 2026-11-17 Settings
+offers the same Refresh models on each live key whose row reads `lists_models: true`.
 `se models refresh [--credential <id>]` calls the same route for each of the caller's
 sign-ins, or the one named.
 

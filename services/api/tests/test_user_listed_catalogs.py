@@ -1,5 +1,5 @@
-"""Readers of `user_cli_models` (plan U7): one sign-in's list at one version, as
-the `ModelCatalog` every launcher and admission path already reads."""
+"""Readers of `user_cli_models` (plan U7): a sign-in's group list at one version, as
+the `ModelCatalog` every launcher and admission path reads; no read asks to list."""
 
 from __future__ import annotations
 
@@ -10,16 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import HarnessReleaseRow
 from ge_api.services.credentials import register_credential
-from ge_api.services.model_catalogs import (
-    RELIST_AFTER,
-    ListingVersionRefused,
-    user_listed_catalog,
-)
+from ge_api.services.model_catalogs import ListingVersionRefused, user_listed_catalog
 from ge_api.services.user_cli_models import (
     LISTING_TIMED_OUT,
     claim_listings,
     read_listing,
-    record_listing,
+    request_listing,
+    request_sign_in_listings,
 )
 from ge_api.testing import as_user, seed_cli_listing
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -56,24 +53,54 @@ async def _release(
     await session.flush()
 
 
-async def _codex_key(session, secret_store, users):
-    """Register the contributor's OpenAI API key, the codex sign-in under test."""
+async def _codex_key(session, secret_store, users, index: int = 0):
+    """Register one of the contributor's OpenAI API keys; every one joins the same
+    codex group."""
     return await register_credential(
         session,
         secret_store,
         user_id=users["contributor"],
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        secret="sk-proj-" + "Q4mZ7pL" * 7,
+        secret="sk-proj-" + ("Q4mZ7pL" if index == 0 else f"Q{index:02d}mZ7p") * 7,
         salt="listing-readers",
-        label="codex_key",
+        label="codex_key" if index == 0 else f"codex_key_{index}",
     )
 
 
-async def _requests(session: AsyncSession, user_id: str, harness: str) -> list:
-    """The listing requests queued for this user's `harness`."""
+async def _asks(
+    session: AsyncSession, user_id: str, harness: str
+) -> list[tuple[str, list[str], str]]:
+    """Each listing request queued for this user's `harness`: its group, the sign-ins
+    it was asked through, and the version it lists."""
     row = await read_listing(session, user_id=user_id, harness=harness)
-    return [] if row is None else list(row.requested)
+    requested = [] if row is None else row.requested
+    return [(r["kind"], r["asked"], r["version"]) for r in requested]
+
+
+async def _refresh(session: AsyncSession, credential) -> None:
+    """Ask as Settings' Refresh models does: queue each of its groups through it."""
+    await request_sign_in_listings(
+        session,
+        user_id=credential.user_id,
+        credential_id=credential.credential_id,
+        provider=credential.provider,
+        kind=credential.kind,
+    )
+
+
+async def _age_entries(
+    session: AsyncSession, user_id: str, harness: str, *, age: timedelta
+) -> None:
+    """Move every stored entry of `harness` back by `age`."""
+    row = await read_listing(session, user_id=user_id, harness=harness)
+    assert row is not None
+    aged = (datetime.now(UTC) - age).isoformat()
+    row.versions = {
+        version: {kind: {**entry, "listed_at": aged} for kind, entry in groups.items()}
+        for version, groups in row.versions.items()
+    }
+    await session.flush()
 
 
 def test_the_three_cli_rows_read_user_listed_catalogs() -> None:
@@ -82,12 +109,14 @@ def test_the_three_cli_rows_read_user_listed_catalogs() -> None:
         assert MODEL_PROVIDERS[provider_id].catalog_source is CatalogSource.USER_LISTED
 
 
-async def test_a_version_with_no_entry_is_requested_once_and_reads_listing(
+async def test_a_group_with_no_list_reads_listing_and_a_read_asks_for_none(
     session, secret_store, users
 ) -> None:
-    """AE1: the first read asks the main VM to list; a second read waits."""
+    """AE1: registering the key queued its group's listing, so every read says
+    `listing` and none asks again (2026-11-17)."""
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
+    queued = await _asks(session, users["contributor"], "codex")
 
     first = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
     second = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
@@ -97,17 +126,15 @@ async def test_a_version_with_no_entry_is_requested_once_and_reads_listing(
         assert catalog.reason is CatalogUnavailableReason.LISTING
         assert catalog.models == ()
         assert catalog.credential_id == credential.credential_id
-    pending = await _requests(session, users["contributor"], "codex")
-    assert [(r["credential_id"], r["version"]) for r in pending] == [
-        (str(credential.credential_id), "0.157.1")
-    ]
+    assert queued == [("api_key", [str(credential.credential_id)], "0.157.1")]
+    assert await _asks(session, users["contributor"], "codex") == queued
 
 
 async def test_a_past_version_with_no_list_reads_the_newest_list(
     session, secret_store, users
 ) -> None:
     """Plan revision 2026-10-02: the VM lists only its baked CLI, so a past pick reads
-    the sign-in's newest list, labelled with the version it was listed at."""
+    the group's newest list, labelled with the version it was listed at."""
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
     await seed_cli_listing(
@@ -123,7 +150,7 @@ async def test_a_past_version_with_no_list_reads_the_newest_list(
     assert catalog.freshness is CatalogFreshness.FRESH
     assert [m.provider_model_id for m in catalog.models] == ["gpt-6.1-sol"]
     assert catalog.endpoint == "codex 0.159.3"
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
 async def test_a_past_version_reads_a_failed_newest_list_by_its_reason(
@@ -132,21 +159,19 @@ async def test_a_past_version_reads_a_failed_newest_list_by_its_reason(
     """With no good list anywhere, the newest failure says why rather than waiting."""
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id=credential.user_id,
+        credential,
         harness="codex",
-        credential_id=credential.credential_id,
         version="0.159.3",
-        models=[],
-        reason="credential_unusable",
-        reported_version="0.159.3",
+        slugs=[],
+        reason="provider_unavailable",
     )
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
 
-    assert catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
 async def test_a_stale_failure_at_the_pick_reads_the_newer_good_list(
@@ -155,15 +180,13 @@ async def test_a_stale_failure_at_the_pick_reads_the_newer_good_list(
     """Review L4 #1: a timed-out listing at the pick never hides a later good list."""
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id=credential.user_id,
+        credential,
         harness="codex",
-        credential_id=credential.credential_id,
         version="0.157.1",
-        models=[],
+        slugs=[],
         reason=LISTING_TIMED_OUT,
-        reported_version=None,
     )
     await seed_cli_listing(
         session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
@@ -176,31 +199,28 @@ async def test_a_stale_failure_at_the_pick_reads_the_newer_good_list(
     assert [m.provider_model_id for m in catalog.models] == ["gpt-6.1-sol"]
 
 
-async def test_a_repeat_read_while_queued_opens_no_second_transaction(
-    session, secret_store, users, monkeypatch
+@pytest.mark.parametrize("reason", [None, "invalid_response", "credential_unusable"])
+async def test_no_read_asks_for_a_listing_however_old_the_list(
+    session, secret_store, users, reason: str | None
 ) -> None:
-    """Review L4 #2: only the first read of an unlisted sign-in writes a request."""
-    from ge_api.services import model_catalogs
-
-    await _release(session, "codex", "0.157.1", age=5)
+    """2026-11-17 (Dave: "so it doesn't do it every time"): a list, good or failed, is
+    listed again on Refresh, a new sign-in or a new CLI, never because it aged."""
     credential = await _codex_key(session, secret_store, users)
-    real = model_catalogs._request_listing_now
-    calls: list[str] = []
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="codex",
+        version="0.159.3",
+        slugs=[] if reason else ["gpt-6.1-sol"],
+        reason=reason,
+    )
+    await _age_entries(session, users["contributor"], "codex", age=timedelta(days=30))
 
-    async def counting(*args, **kwargs):
-        """Counts each own-transaction request before making it."""
-        calls.append(kwargs["version"])
-        await real(*args, **kwargs)
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
 
-    monkeypatch.setattr(model_catalogs, "_request_listing_now", counting)
-
-    for _ in range(3):
-        catalog = await user_listed_catalog(
-            session, CODEX, credential, version="0.157.1"
-        )
-        assert catalog.reason is CatalogUnavailableReason.LISTING
-
-    assert calls == ["0.157.1"]
+    listed = CatalogFreshness.FRESH if reason is None else CatalogFreshness.UNAVAILABLE
+    assert (catalog.freshness, catalog.reason) == (listed, reason)
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
 async def test_admission_refuses_an_uncataloged_pick_as_a_submission_error(
@@ -235,21 +255,14 @@ async def test_admission_calls_an_unlisted_api_key_a_credential(
 async def test_admission_names_a_timed_out_listing(
     session, secret_store, users
 ) -> None:
-    """Every attempt expired: the launch says so instead of asking to retry."""
+    """Every attempt at the listing registration queued expired: the launch says so
+    instead of asking to retry."""
     from ge_api.services.jobs import JobSubmissionRefused, _listed_for_admission
 
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
-    await record_listing(
-        session,
-        user_id=credential.user_id,
-        harness="codex",
-        credential_id=credential.credential_id,
-        version="0.157.1",
-        models=[],
-        reason=LISTING_TIMED_OUT,
-        reported_version=None,
-    )
+    for _ in range(3):
+        await claim_listings(session, lease=timedelta(seconds=-1), limit=10)
 
     with pytest.raises(JobSubmissionRefused, match=r"\(listing_timed_out\)"):
         await _listed_for_admission(session, CODEX, credential, version="0.157.1")
@@ -262,11 +275,12 @@ async def test_a_version_the_catalog_does_not_hold_is_refused_unrequested(
     """A version the catalog does not hold is refused unrequested."""
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
+    queued = await _asks(session, users["contributor"], "codex")
 
     with pytest.raises(ListingVersionRefused):
         await user_listed_catalog(session, CODEX, credential, version=version)
 
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == queued
 
 
 async def test_a_listed_entry_is_read_with_no_listing_requested(
@@ -288,164 +302,125 @@ async def test_a_listed_entry_is_read_with_no_listing_requested(
     assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
     assert catalog.models[0].efforts == ("low", "high")
     assert catalog.observed_at is not None
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
-async def _age_entries(session: AsyncSession, user_id: str, harness: str) -> None:
-    """Move every stored entry of `harness` back past the relisting age."""
-    row = await read_listing(session, user_id=user_id, harness=harness)
-    assert row is not None
-    aged = (datetime.now(UTC) - RELIST_AFTER - timedelta(minutes=1)).isoformat()
-    row.versions = {
-        version: {
-            cred: {**entry, "listed_at": aged} for cred, entry in sign_ins.items()
-        }
-        for version, sign_ins in row.versions.items()
-    }
-    await session.flush()
-
-
-async def test_an_aged_list_is_read_and_relisted_once(
+async def test_a_new_release_with_no_list_reads_the_older_one(
     session, secret_store, users
 ) -> None:
-    """2026-10-07: a Claude list from Oct 3 never refreshed, so Haiku 5.5 never showed;
-    an aged list is still read, and the main VM is asked for a fresh one."""
-    credential = await _codex_key(session, secret_store, users)
-    await seed_cli_listing(
-        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
-    )
-    await _age_entries(session, users["contributor"], "codex")
-
-    first = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
-    second = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
-
-    for catalog in (first, second):
-        assert catalog.freshness is CatalogFreshness.FRESH
-        assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
-    requested = await _requests(session, users["contributor"], "codex")
-    assert [(r["credential_id"], r["version"]) for r in requested] == [
-        (str(credential.credential_id), "0.159.3")
-    ]
-
-
-async def test_a_new_release_relists_an_aged_older_list(
-    session, secret_store, users
-) -> None:
-    """A pick of a release with no list reads the newest one, and asks for its own."""
+    """A pick of a release with no list reads the newest one; the main VM's start
+    pass, never the read, lists the release its CLI moved to."""
     credential = await _codex_key(session, secret_store, users)
     await _release(session, "codex", "0.159.3", age=20)
     await _release(session, "codex", "0.161.0", age=15)
     await seed_cli_listing(
         session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
     )
-    await _age_entries(session, users["contributor"], "codex")
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
 
     assert catalog.listed_release == "0.159.3"
-    requested = await _requests(session, users["contributor"], "codex")
-    assert [r["version"] for r in requested] == ["0.161.0"]
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
-async def test_an_aged_pick_with_a_newer_list_asks_nothing(
+async def test_a_pick_with_its_own_list_reads_it_over_a_newer_one(
     session, secret_store, users
 ) -> None:
-    """Review (2026-10-07): the relist lands under the baked release, so a past pick's
-    own aged list is fresh enough once any newer list for the sign-in exists."""
+    """Review (2026-10-07): a past pick keeps reading the list taken at its release
+    once a newer list for the group exists."""
     credential = await _codex_key(session, secret_store, users)
     await _release(session, "codex", "0.159.3", age=20)
     await _release(session, "codex", "0.161.0", age=15)
     await seed_cli_listing(
         session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
     )
-    await _age_entries(session, users["contributor"], "codex")
     await seed_cli_listing(
-        session, credential, harness="codex", version="0.161.0", slugs=["gpt-6.1-sol"]
+        session, credential, harness="codex", version="0.161.0", slugs=["gpt-6-astra"]
     )
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
 
     assert catalog.listed_release == "0.159.3"
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert [m.provider_model_id for m in catalog.models] == ["gpt-6.1-sol"]
 
 
-async def test_a_failed_relist_waits_out_the_age_again(
+async def test_a_failed_relisting_keeps_serving_the_good_list(
     session, secret_store, users
 ) -> None:
-    """Review (2026-10-07): a failed relist keeps the last good list; its attempt time,
-    not the old list's, decides when to ask again."""
+    """Review (2026-10-07): a relisting that fails keeps the last good list readable
+    instead of replacing it with its failure."""
     credential = await _codex_key(session, secret_store, users)
     await seed_cli_listing(
         session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
     )
-    await _age_entries(session, users["contributor"], "codex")
-    await user_listed_catalog(session, CODEX, credential, version="0.159.3")
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id=users["contributor"],
+        credential,
         harness="codex",
-        credential_id=credential.credential_id,
         version="0.159.3",
-        models=[],
+        slugs=[],
         reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE.value,
-        reported_version=None,
     )
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
 
     assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
-async def _fail_new_release_relist(session, secret_store, users):
-    """An aged list read at a new release, whose relist is queued under that release."""
+async def _new_release_queued(session, secret_store, users):
+    """A good 0.159.3 list, and a listing of 0.161.0 queued as the start pass queues
+    one once the main VM's CLI moved to that release."""
     credential = await _codex_key(session, secret_store, users)
     await _release(session, "codex", "0.159.3", age=20)
     await _release(session, "codex", "0.161.0", age=15)
     await seed_cli_listing(
         session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
     )
-    await _age_entries(session, users["contributor"], "codex")
-    await user_listed_catalog(session, CODEX, credential, version="0.161.0")
+    await request_listing(
+        session,
+        user_id=users["contributor"],
+        harness="codex",
+        kind=CredentialKind.API_KEY,
+        version="0.161.0",
+    )
     return credential
 
 
-async def test_a_failed_relist_at_a_new_release_keeps_the_good_list(
+async def test_a_failed_listing_of_a_new_release_keeps_the_good_list(
     session, secret_store, users
 ) -> None:
     """Review (Gitar, Codex; PR 776): the failure lands under the new release, where
-    no list stood, and must not hide the sign-in's good list from the older one."""
-    credential = await _fail_new_release_relist(session, secret_store, users)
-    await record_listing(
+    no list stood, and must not hide the group's good list from the older one."""
+    credential = await _new_release_queued(session, secret_store, users)
+    await seed_cli_listing(
         session,
-        user_id=users["contributor"],
+        credential,
         harness="codex",
-        credential_id=credential.credential_id,
         version="0.161.0",
-        models=[],
+        slugs=[],
         reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE.value,
-        reported_version=None,
     )
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
 
     assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
-async def test_a_timed_out_relist_keeps_the_list_and_waits(
+async def test_a_timed_out_listing_of_a_new_release_keeps_the_good_list(
     session, secret_store, users
 ) -> None:
-    """Review (Gitar, PR 776): a relist whose leases all expire stamps the kept list,
-    so the next read neither hides it nor asks again at once."""
-    credential = await _fail_new_release_relist(session, secret_store, users)
+    """Review (Gitar, PR 776): a listing whose leases all expire stamps the kept list,
+    so the next read still serves it."""
+    credential = await _new_release_queued(session, secret_store, users)
     for _ in range(3):
         await claim_listings(session, lease=timedelta(seconds=-1), limit=10)
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
 
     assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
 async def test_no_version_reads_the_newest_live_release(
@@ -475,15 +450,8 @@ async def test_a_failed_listing_reads_unavailable_with_its_reason(
     """A failed listing reads unavailable with its reason."""
     credential = await _codex_key(session, secret_store, users)
     await _release(session, "codex", "0.159.3", age=1)
-    await record_listing(
-        session,
-        user_id=users["contributor"],
-        harness="codex",
-        credential_id=credential.credential_id,
-        version="0.159.3",
-        models=[],
-        reason=reason,
-        reported_version=None,
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=[], reason=reason
     )
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
@@ -492,39 +460,60 @@ async def test_a_failed_listing_reads_unavailable_with_its_reason(
     assert catalog.reason == reason
 
 
-async def test_a_failed_entry_being_relisted_reads_listing(
+async def test_a_failed_list_being_listed_again_reads_listing(
     session, secret_store, users
 ) -> None:
-    """After Refresh the launcher polls: a failure the main VM is retrying is
-    `listing`, while a listed entry keeps serving its models until replaced."""
-    from ge_api.services.user_cli_models import request_relisting
-
+    """After Refresh the launcher waits on the list: a failure the main VM is listing
+    again reads `listing` until the new entry lands."""
     credential = await _codex_key(session, secret_store, users)
     await _release(session, "codex", "0.159.3", age=1)
-    await _release(session, "codex", "0.157.1", age=9)
     await seed_cli_listing(
-        session, credential, harness="codex", version="0.157.1", slugs=["gpt-6.1-sol"]
-    )
-    # The failure is the newest entry, so it is what a 0.159.3 read falls back to.
-    await record_listing(
         session,
-        user_id=users["contributor"],
+        credential,
         harness="codex",
-        credential_id=credential.credential_id,
         version="0.159.3",
-        models=[],
-        reason="credential_unusable",
-        reported_version=None,
+        slugs=[],
+        reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE.value,
     )
-    await request_relisting(
-        session, user_id=users["contributor"], credential_id=credential.credential_id
-    )
-
     failed = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
-    listed = await user_listed_catalog(session, CODEX, credential, version="0.157.1")
 
-    assert failed.reason is CatalogUnavailableReason.LISTING
-    assert [m.provider_model_id for m in listed.models] == ["gpt-6.1-sol"]
+    await _refresh(session, credential)
+
+    listing = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+    assert failed.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert listing.reason is CatalogUnavailableReason.LISTING
+
+
+async def test_a_refused_key_reads_its_refusal_while_its_group_list_serves_the_other(
+    session, secret_store, users
+) -> None:
+    """2026-11-17 (orchestrator): a refused sign-in reads `credential_unusable` on its
+    own card, and `listing` while Refresh checks it, as the group's list serves."""
+    await _release(session, "codex", "0.159.3", age=1)
+    good = await _codex_key(session, secret_store, users)
+    dead = await _codex_key(session, secret_store, users, index=1)
+    await seed_cli_listing(
+        session, good, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await seed_cli_listing(
+        session,
+        dead,
+        harness="codex",
+        version="0.159.3",
+        slugs=[],
+        reason="credential_unusable",
+    )
+    refused = await user_listed_catalog(session, CODEX, dead, version="0.159.3")
+    served = await user_listed_catalog(session, CODEX, good, version="0.159.3")
+
+    await _refresh(session, dead)
+
+    checking = await user_listed_catalog(session, CODEX, dead, version="0.159.3")
+    still = await user_listed_catalog(session, CODEX, good, version="0.159.3")
+    assert refused.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert checking.reason is CatalogUnavailableReason.LISTING
+    for catalog in (served, still):
+        assert [m.provider_model_id for m in catalog.models] == ["gpt-6.1-sol"]
 
 
 async def test_with_no_release_cataloged_the_list_is_unsupported(
@@ -536,7 +525,7 @@ async def test_with_no_release_cataloged_the_list_is_unsupported(
     catalog = await user_listed_catalog(session, CODEX, credential, version=None)
 
     assert catalog.reason is CatalogUnavailableReason.LISTING_UNSUPPORTED
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
 async def test_claude_reads_its_one_unversioned_entry(
@@ -565,37 +554,8 @@ async def test_claude_reads_its_one_unversioned_entry(
     listed = await user_listed_catalog(session, CLAUDE, credential, version=None)
 
     assert pending.reason is CatalogUnavailableReason.LISTING
-    assert [
-        r["version"]
-        for r in await _requests(session, users["contributor"], "claude-code")
-    ] == []
+    assert await _asks(session, users["contributor"], "claude-code") == []
     assert [m.provider_model_id for m in listed.models] == ["claude-sonnet-5-5"]
-
-
-async def test_a_request_survives_the_callers_rollback(
-    isolated_engine, secret_store
-) -> None:
-    """Admission refuses (and rolls back) after asking for a listing; the ask stays."""
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
-    from ge_api.db.tables import User
-    from ge_core.models.user import Role
-
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with sessions() as setup, setup.begin():
-        setup.add(User(user_id="refused", role=Role.CONTRIBUTOR))
-        await setup.flush()
-        await _release(setup, "codex", "0.157.1", age=5)
-        credential = await _codex_key(setup, secret_store, {"contributor": "refused"})
-
-    async with sessions() as session:
-        await session.begin()
-        await user_listed_catalog(session, CODEX, credential, version="0.157.1")
-        await session.rollback()
-
-    async with sessions() as check:
-        pending = await _requests(check, "refused", "codex")
-    assert len(pending) == 1
 
 
 def test_no_catalog_service_holds_a_source_for_a_user_listed_row() -> None:
@@ -607,6 +567,41 @@ def test_no_catalog_service_holds_a_source_for_a_user_listed_row() -> None:
 
     for provider_id in ("codex", "claude-code", "agy"):
         assert provider_id not in service._sources
+
+
+@pytest.mark.parametrize(
+    ("provider", "kind", "lists"),
+    [
+        (CredentialProvider.OPENAI, CredentialKind.API_KEY, True),
+        (CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, True),
+        (CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, False),
+        (CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, False),
+    ],
+)
+def test_settings_offers_refresh_models_only_on_a_key_a_cli_lists_with(
+    provider: CredentialProvider, kind: CredentialKind, lists: bool
+) -> None:
+    """Settings shows Refresh models from this flag; a key no CLI lists models with,
+    like an admin key or a DeepSeek key, has no list to refresh."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import UserCredential
+    from ge_api.routers.settings import _read
+
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="reader",
+        provider=provider,
+        kind=kind,
+        label="key",
+        secret_ref="file:0",
+        fingerprint="0",
+        hint="sk-…",
+        is_default=False,
+        created_at=datetime.now(UTC),
+    )
+
+    assert _read(credential).lists_models is lists
 
 
 async def _codex_key_via_api(client, users, index: int = 0) -> str:
@@ -626,11 +621,11 @@ async def _codex_key_via_api(client, users, index: int = 0) -> str:
     return created.json()["credential_id"]
 
 
-async def test_a_card_read_lists_only_the_sign_in_it_names(
+async def test_three_keys_queue_one_listing_and_a_card_read_asks_for_none(
     client, session, users
 ) -> None:
-    """Issue 1784: a read lists the preferred sign-in and the ones it names, never
-    every saved one, so many keys never queue one main-VM listing each."""
+    """2026-11-17 (Dave: "I can have four OpenAI keys. I don't need to query it four
+    times"): three keys queue one listing of their group, and reads add none (#1784)."""
     await _release(session, "codex", "0.159.3", age=1)
     ids = [await _codex_key_via_api(client, users, index) for index in range(1, 4)]
     headers = as_user(users["contributor"])
@@ -653,18 +648,19 @@ async def test_a_card_read_lists_only_the_sign_in_it_names(
     assert catalogs[ids[1]]["reason"] == "listing"
     assert "reason" not in catalogs[ids[0]]
     assert "reason" not in catalogs[ids[2]]
-    pending = await _requests(session, users["contributor"], "codex")
-    assert [request["credential_id"] for request in pending] == [ids[1]]
+    assert await _asks(session, users["contributor"], "codex") == [
+        ("api_key", ids, "0.159.3")
+    ]
 
 
-async def test_the_per_agent_read_lists_at_the_picked_version(
+async def test_the_per_agent_read_of_an_unlisted_pick_asks_for_nothing(
     client, session, users
 ) -> None:
-    """AE1 at the route: a picked version with no list yet reads `listing` and
-    asks once; the version the card picked is the one asked for."""
+    """AE1 at the route: a picked version with no list reads `listing`; the one
+    request is registration's, at the newest release, which the main VM lists."""
     await _release(session, "codex", "0.159.3", age=1)
     await _release(session, "codex", "0.157.1", age=9)
-    await _codex_key_via_api(client, users)
+    key = await _codex_key_via_api(client, users)
 
     reads = [
         await client.get(
@@ -679,8 +675,9 @@ async def test_the_per_agent_read_lists_at_the_picked_version(
         assert read.status_code == 200, read.text
         codex = read.json()["items"][0]
         assert codex["model_catalog"]["reason"] == "listing"
-    pending = await _requests(session, users["contributor"], "codex")
-    assert [r["version"] for r in pending] == ["0.157.1"]
+    assert await _asks(session, users["contributor"], "codex") == [
+        ("api_key", [key], "0.159.3")
+    ]
 
 
 async def test_a_stored_list_is_marked_user_listed_on_the_roster(
@@ -778,6 +775,7 @@ async def test_the_per_agent_read_refuses_an_uncataloged_version(
     await _release(session, "codex", "0.159.3", age=1)
     for index in range(keys):
         await _codex_key_via_api(client, users, index)
+    queued = await _asks(session, users["contributor"], "codex")
 
     response = await client.get(
         "/agents",
@@ -786,7 +784,7 @@ async def test_the_per_agent_read_refuses_an_uncataloged_version(
     )
 
     assert response.status_code == 422, response.text
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == queued
 
 
 async def test_a_version_without_an_agent_is_refused(client, users) -> None:
@@ -800,10 +798,11 @@ async def test_a_version_without_an_agent_is_refused(client, users) -> None:
     assert response.status_code == 422, response.text
 
 
-async def test_refresh_re_requests_that_sign_ins_lists_only(
+async def test_refresh_lists_again_only_the_group_its_sign_in_belongs_to(
     client, session, users
 ) -> None:
-    """Refresh re requests that sign ins lists only."""
+    """Refresh queues the key's group, asked through it; the same provider's
+    subscription group keeps its list unqueued."""
     mine = await _codex_key_via_api(client, users)
     other = await client.post(
         "/settings/credentials",
@@ -816,7 +815,7 @@ async def test_refresh_re_requests_that_sign_ins_lists_only(
         headers=as_user(users["contributor"]),
     )
     assert other.status_code == 201, other.text
-    for version in ("0.157.1", "0.159.3"):  # 0.159.3 listed last, so newest
+    for version in ("0.157.1", "0.159.3"):  # 0.159.3 cataloged last, so newest
         await seed_cli_listing(
             session, mine, harness="codex", version=version, slugs=["gpt-6.1-sol"]
         )
@@ -834,10 +833,35 @@ async def test_refresh_re_requests_that_sign_ins_lists_only(
     )
 
     assert response.status_code == 200, response.text
-    # One listing of the baked CLI re-lists every version this sign-in holds.
+    # One listing of the baked CLI lists the group again for every version it holds.
     assert response.json()["requested"] == [{"harness": "codex", "version": "0.159.3"}]
-    pending = await _requests(session, users["contributor"], "codex")
-    assert [(r["credential_id"], r["version"]) for r in pending] == [(mine, "0.159.3")]
+    assert await _asks(session, users["contributor"], "codex") == [
+        ("api_key", [mine], "0.159.3")
+    ]
+
+
+async def test_refresh_names_the_release_its_group_last_listed_at(
+    client, session, users
+) -> None:
+    """The launcher card waits on the release its list came from, so Refresh names
+    the group's newest list, as main named the sign-in's, not a newer release."""
+    await _release(session, "codex", "0.159.3", age=20)
+    await _release(session, "codex", "0.161.0", age=1)
+    mine = await _codex_key_via_api(client, users)
+    await seed_cli_listing(
+        session, mine, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+
+    response = await client.post(
+        f"/settings/credentials/{mine}/models/refresh",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["requested"] == [{"harness": "codex", "version": "0.159.3"}]
+    assert await _asks(session, users["contributor"], "codex") == [
+        ("api_key", [mine], "0.159.3")
+    ]
 
 
 async def test_refresh_of_an_unknown_sign_in_is_not_found(client, users) -> None:
@@ -867,11 +891,14 @@ async def test_refresh_shares_the_principal_listing_window(client, users, monkey
     assert int(response.headers["retry-after"]) > 0
 
 
-async def test_refresh_of_a_sign_in_with_no_list_queues_nothing(
+async def test_refresh_of_a_sign_in_with_no_list_queues_its_group(
     client, session, users
 ) -> None:
-    """With no stored list, the read already queued its listing; refresh adds none."""
+    """A key added before any codex release was cataloged has no list and no request;
+    its Refresh queues its group, asked through it."""
     mine = await _codex_key_via_api(client, users)
+    await _release(session, "codex", "0.159.3", age=1)
+    before = await _asks(session, users["contributor"], "codex")
 
     response = await client.post(
         f"/settings/credentials/{mine}/models/refresh",
@@ -879,8 +906,32 @@ async def test_refresh_of_a_sign_in_with_no_list_queues_nothing(
     )
 
     assert response.status_code == 200, response.text
+    assert response.json() == {
+        "requested": [{"harness": "codex", "version": "0.159.3"}]
+    }
+    assert before == []
+    assert await _asks(session, users["contributor"], "codex") == [
+        ("api_key", [mine], "0.159.3")
+    ]
+
+
+async def test_refresh_of_a_revoked_sign_in_asks_for_nothing(
+    client, session, users
+) -> None:
+    """A revoked key belongs to no group any more, so its Refresh queues nothing."""
+    await _release(session, "codex", "0.159.3", age=1)
+    mine = await _codex_key_via_api(client, users)
+    headers = as_user(users["contributor"])
+    revoked = await client.delete(f"/settings/credentials/{mine}", headers=headers)
+    assert revoked.status_code == 200, revoked.text
+
+    response = await client.post(
+        f"/settings/credentials/{mine}/models/refresh", headers=headers
+    )
+
+    assert response.status_code == 200, response.text
     assert response.json() == {"requested": []}
-    assert await _requests(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "codex") == []
 
 
 async def test_refresh_of_another_users_sign_in_is_refused(client, users) -> None:

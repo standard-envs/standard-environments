@@ -150,7 +150,7 @@ from ge_api.services.plugin_runs import (
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.se_key_access import grant_se_key
 from ge_api.services.task_qa import artifact_download, conversational_plugin
-from ge_api.services.user_cli_models import request_relisting
+from ge_api.services.user_cli_models import listing_groups, request_sign_in_listings
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import ADMIN_KEY_PROVIDERS, StatedBalance
 from ge_core.gcp_batch.objects import NamedObjectMissing
@@ -467,6 +467,7 @@ def _read(
             else None
         ),
         gateway_env=_gateway_env(credential, gateway_base_url),
+        lists_models=bool(listing_groups(credential.provider, credential.kind)),
         admin_credential_id=credential.admin_credential_id,
         stated_balance=credential.stated_balance,
         stated_balance_on=credential.stated_balance_on,
@@ -789,14 +790,15 @@ async def get_credential_models(
 @router.post(
     "/credentials/{credential_id}/models/refresh",
     response_model=CredentialModelsRefreshRead,
-    summary="Re-list one of your own sign-ins' models at every listed CLI version",
+    summary="List again each model list one of your own sign-ins belongs to",
 )
 async def refresh_credential_models(
     principal: CurrentUser,
     session: DbSession,
     credential_id: UUID,
 ) -> CredentialModelsRefreshRead:
-    """Ask the main VM to list this sign-in again; a good list serves until it lands."""
+    """Ask the main VM to list each group this sign-in belongs to, with it first; a
+    good list serves until the new one lands, and a revoked sign-in asks nothing."""
     try:
         credential = await read_credential(
             session, credential_id=credential_id, user_id=principal.user_id
@@ -812,8 +814,16 @@ async def refresh_credential_models(
             ),
         ) from exc
     _admit_listing(principal.user_id)
-    queued = await request_relisting(
-        session, user_id=principal.user_id, credential_id=credential.credential_id
+    queued = (
+        []
+        if credential.revoked_at is not None
+        else await request_sign_in_listings(
+            session,
+            user_id=principal.user_id,
+            credential_id=credential.credential_id,
+            provider=credential.provider,
+            kind=credential.kind,
+        )
     )
     return CredentialModelsRefreshRead(
         requested=[

@@ -3762,6 +3762,9 @@ class UserCredentialRead(ORMModel):
     #: Variables that reach this saved key through the gateway with an SE key, the
     #: key shown as a placeholder; None when the gateway cannot serve this row.
     gateway_env: dict[str, str] | None = None
+    #: True when a CLI lists models with this sign-in's provider and kind, so
+    #: Settings offers Refresh models on it.
+    lists_models: bool = False
     #: The admin key this API key reads its spend through, when one is assigned.
     admin_credential_id: UUID | None = None
     #: An admin key's entered balance (USD) and the day it was read, when set.

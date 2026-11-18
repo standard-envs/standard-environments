@@ -1,9 +1,9 @@
-"""Read and write `user_cli_models`: readers enqueue listings, the main VM's
-sweep claims and records them, and credential changes drop stale entries."""
+"""Read and write `user_cli_models`: one list per user, CLI and credential kind.
+Sign-in events and the start pass queue listings, which the sweep claims and records."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,36 +15,100 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.clock import database_now
+from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.identity import User
 from ge_api.db.tables.user_cli_models import UserCliModels
+from ge_api.services.harness_releases import is_cataloged, newest_release
+from ge_core.cli_listing import listing_row
+from ge_core.harbor.harness_releases import harness_release
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    CatalogSource,
+    ModelProvider,
+)
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
-    "last_attempt",
     "LISTING_TIMED_OUT",
+    "UNVERSIONED",
     "ListingClaim",
+    "ListingVersionRefused",
     "claim_listings",
-    "drop_credential_listings",
+    "drop_listing_group",
+    "forget_sign_in",
+    "group_entries",
+    "last_attempt",
+    "last_listed_with",
+    "listing_groups",
+    "listing_key",
     "next_listing_delay",
     "read_listing",
     "record_listing",
     "request_listing",
-    "request_relisting",
+    "request_sign_in_listings",
+    "request_unlisted_groups",
+    "unusable_sign_ins",
 ]
 
 #: The reason recorded when every claim of a request expired without a result.
 LISTING_TIMED_OUT = CatalogUnavailableReason.LISTING_TIMED_OUT.value
+#: The version key of a list that does not vary by CLI version (Claude's API).
+UNVERSIONED = "*"
+
+
+class ListingVersionRefused(ValueError):
+    """A picked version that is not a cataloged release of the CLI."""
 
 
 @dataclass(frozen=True, slots=True)
 class ListingClaim:
-    """One leased request the sweep must list and then record."""
+    """One leased group listing the sweep must run and then record."""
 
     user_id: str
     harness: str
-    credential_id: UUID
+    kind: CredentialKind
     version: str
     attempts: int
+    #: The sign-ins whose events queued it, tried first in the order they asked.
+    asked: tuple[UUID, ...] = ()
+
+
+def listing_groups(
+    provider: CredentialProvider, kind: CredentialKind
+) -> tuple[ModelProvider, ...]:
+    """The `USER_LISTED` rows a sign-in of `provider` and `kind` is listed under;
+    each keeps one list per user and kind, shared by every such sign-in."""
+    return tuple(
+        row
+        for row in MODEL_PROVIDERS.values()
+        if row.catalog_source is CatalogSource.USER_LISTED
+        and row.credential_provider is provider
+        and kind in row.catalog_credential_kinds
+    )
+
+
+async def listing_key(
+    session: AsyncSession, provider: ModelProvider, version: str | None
+) -> str | None:
+    """The `versions` key a read of `provider` uses: `*` for an unversioned list,
+    the picked version once it is a cataloged release, else the newest live one."""
+    harness = provider.harness or ""
+    row = listing_row(harness)
+    if row is not None and not row.per_version:
+        return UNVERSIONED
+    if version is None:
+        newest = await newest_release(session, harness)
+        return None if newest is None else newest.version
+    release = harness_release(harness)
+    # Withdrawn releases stay readable, so a retry at its frozen version still lists.
+    if (
+        release is None
+        or not release.admits(version)
+        or not await is_cataloged(session, harness, version)
+    ):
+        raise ListingVersionRefused(f"{harness} has no release {version!r}")
+    return version
 
 
 def _entry(
@@ -54,65 +118,94 @@ def _entry(
     reported_version: str | None,
     listed_at: datetime,
     cause: str | None = None,
+    listed_with: str | None = None,
+    unusable: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """One sign-in's listing at one version, as stored in `versions`."""
+    """One group's listing at one version, as stored in `versions`."""
     return {
         "models": list(models),
         "listed_at": listed_at.isoformat(),
         "reason": reason,
         "cause": cause,
         "reported_version": reported_version,
+        "listed_with": listed_with,
+        "unusable": sorted(set(unusable)),
     }
 
 
 def _with_entry(
-    versions: dict[str, Any], version: str, credential_id: str, entry: dict[str, Any]
+    versions: dict[str, Any], version: str, kind: str, entry: dict[str, Any]
 ) -> dict[str, Any]:
-    """`versions` with this sign-in's entry at `version` set, the rest untouched."""
-    return {**versions, version: {**versions.get(version, {}), credential_id: entry}}
+    """`versions` with this group's entry at `version` set, the rest untouched."""
+    return {**versions, version: {**versions.get(version, {}), kind: entry}}
 
 
 def _checked(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """A kept list stamped with this failed attempt, so readers wait to ask again."""
+    """A kept list with `checked_at` set to the failed attempt's time."""
     return {**entry, "checked_at": now.isoformat()}
 
 
+def group_entries(versions: Mapping[str, Any], kind: str) -> dict[str, dict[str, Any]]:
+    """The group's entry at each version that holds one; a key an older release
+    wrote under a credential id belongs to no group and is skipped."""
+    return {
+        listed: groups[kind] for listed, groups in versions.items() if kind in groups
+    }
+
+
+def unusable_sign_ins(versions: Mapping[str, Any], kind: str) -> frozenset[str]:
+    """The sign-ins refused at the group's most recently tried entry; each reads
+    `credential_unusable` while the others read the group's list."""
+    entries = group_entries(versions, kind).values()
+    newest = max(entries, key=last_attempt, default=None)
+    return frozenset(() if newest is None else newest["unusable"])
+
+
+def last_listed_with(versions: Mapping[str, Any], kind: str) -> str | None:
+    """The sign-in whose run listed the group's newest good list."""
+    good = [
+        entry for entry in group_entries(versions, kind).values() if entry["models"]
+    ]
+    newest = max(good, key=lambda entry: entry["listed_at"], default=None)
+    return None if newest is None else newest["listed_with"]
+
+
 def _kept_list(
-    versions: dict[str, Any], version: str, credential_id: str
+    versions: dict[str, Any], version: str, kind: str
 ) -> tuple[str, dict[str, Any]] | None:
-    """The list a failure at `version` would keep: its own, else the sign-in's newest
+    """The list a failure at `version` keeps: the group's own there, else its newest
     good list at another release, since a relist may be asked under a new release."""
-    own = versions.get(version, {}).get(credential_id)
+    entries = group_entries(versions, kind)
+    own = entries.get(version)
     if own is not None and own["models"]:
         return version, own
-    good = [
-        (listed, sign_ins[credential_id])
-        for listed, sign_ins in versions.items()
-        if credential_id in sign_ins and sign_ins[credential_id]["models"]
-    ]
-    return max(good, key=lambda item: item[1]["listed_at"]) if good else None
+    good = [(listed, entry) for listed, entry in entries.items() if entry["models"]]
+    return max(good, key=lambda item: item[1]["listed_at"], default=None)
 
 
-def _keeps_last_list(previous: dict[str, Any] | None, reason: str | None) -> bool:
-    """True when a failed result leaves the last good list in place; a dead sign-in
-    replaces it, since the user has to act on that."""
-    return (
-        reason is not None
-        and reason != CatalogUnavailableReason.CREDENTIAL_UNUSABLE.value
-        and previous is not None
-        and bool(previous["models"])
-    )
-
-
-def _serves(request: dict[str, Any], credential_id: UUID) -> bool:
-    """True when `request` is this sign-in's; one listing of the CLI the main VM
-    baked answers every version a card asked for (plan revision 2026-10-02)."""
-    return request["credential_id"] == str(credential_id)
+def _serves(request: dict[str, Any], kind: str) -> bool:
+    """True when `request` is this group's and leased: one queued after the lease
+    waits for the next sweep, so an ask made during a listing is not lost."""
+    return request.get("kind") == kind and request["claimed_until"] is not None
 
 
 def last_attempt(entry: dict[str, Any]) -> datetime:
     """When this entry was last listed or, for a kept list, last tried."""
     return datetime.fromisoformat(entry.get("checked_at") or entry["listed_at"])
+
+
+def _without_group(
+    row: UserCliModels, kind: str
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The row's versions and requests with the `kind` group's removed."""
+    versions = {
+        listed: {name: entry for name, entry in groups.items() if name != kind}
+        for listed, groups in row.versions.items()
+    }
+    return (
+        {listed: groups for listed, groups in versions.items() if groups},
+        [request for request in row.requested if request.get("kind") != kind],
+    )
 
 
 async def _locked_row(
@@ -150,29 +243,122 @@ async def request_listing(
     *,
     user_id: str,
     harness: str,
-    credential_id: UUID,
+    kind: CredentialKind,
     version: str,
+    asked: UUID | None = None,
 ) -> bool:
-    """Queue a listing for this sign-in, noting `version`; False when one is already
-    queued for it. Takes the row `FOR UPDATE`, creating it if absent."""
+    """Queue a listing of the user's `kind` group, tried with `asked` first; False
+    when one already waits, which then tries `asked` too. Locks the row."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
-    if any(_serves(r, credential_id) for r in row.requested):
+    mine = [] if asked is None else [str(asked)]
+    waiting = next(
+        (
+            request
+            for request in row.requested
+            if request.get("kind") == kind.value and request["claimed_until"] is None
+        ),
+        None,
+    )
+    if waiting is not None and all(sign_in in waiting["asked"] for sign_in in mine):
         return False
     now = await database_now(session)
-    row.requested = [
-        *row.requested,
-        {
-            "credential_id": str(credential_id),
-            "version": version,
-            "requested_at": now.isoformat(),
-            "claimed_until": None,
-            "attempts": 0,
-        },
-    ]
+    if waiting is not None:
+        row.requested = [
+            {**request, "asked": [*request["asked"], *mine]}
+            if request is waiting
+            else request
+            for request in row.requested
+        ]
+    else:
+        row.requested = [
+            *row.requested,
+            {
+                "kind": kind.value,
+                "asked": mine,
+                "version": version,
+                "requested_at": now.isoformat(),
+                "claimed_until": None,
+                "attempts": 0,
+            },
+        ]
     row.updated_at = now
     await session.flush()
-    return True
+    return waiting is None
+
+
+async def request_sign_in_listings(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    credential_id: UUID,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+) -> list[tuple[str, str]]:
+    """Queue each group this sign-in belongs to, trying it first, at its newest listed
+    release, else the newest cataloged one; returns the (harness, version) pairs."""
+    asked: list[tuple[str, str]] = []
+    for row in listing_groups(provider, kind):
+        harness = row.harness or ""
+        held = await read_listing(session, user_id=user_id, harness=harness)
+        entries = group_entries({} if held is None else held.versions, kind.value)
+        # The launcher waits on the release its card's list came from, as before.
+        version = (
+            max(entries, key=lambda listed: entries[listed]["listed_at"])
+            if entries
+            else await listing_key(session, row, None)
+        )
+        if version is None:
+            continue  # no release is cataloged, so no read could use a list yet
+        await request_listing(
+            session,
+            user_id=user_id,
+            harness=harness,
+            kind=kind,
+            version=version,
+            asked=credential_id,
+        )
+        asked.append((harness, version))
+    return asked
+
+
+async def request_unlisted_groups(
+    session: AsyncSession, *, baked: Mapping[str, str]
+) -> int:
+    """Queue each group with a live sign-in and no entry at the version `baked` maps
+    its harness to (`*` when unversioned) and no waiting request; returns how many."""
+    queued = 0
+    for harness, version in sorted(baked.items()):
+        listed = listing_row(harness)
+        assert listed is not None, f"{harness} has no listing row"
+        row = MODEL_PROVIDERS[listed.provider_id]
+        for kind in row.catalog_credential_kinds:
+            owners = await session.scalars(
+                sa.select(UserCredential.user_id)
+                .distinct()
+                .where(
+                    UserCredential.provider == row.credential_provider,
+                    UserCredential.kind == kind,
+                    UserCredential.revoked_at.is_(None),
+                )
+                .order_by(UserCredential.user_id)
+            )
+            for user_id in list(owners):
+                held = await read_listing(session, user_id=user_id, harness=harness)
+                if held is not None and (
+                    kind.value in held.versions.get(version, {})
+                    or any(r.get("kind") == kind.value for r in held.requested)
+                ):
+                    continue
+                await request_listing(
+                    session,
+                    user_id=user_id,
+                    harness=harness,
+                    kind=kind,
+                    version=version,
+                )
+                queued += 1
+    return queued
 
 
 async def record_listing(
@@ -180,33 +366,43 @@ async def record_listing(
     *,
     user_id: str,
     harness: str,
-    credential_id: UUID,
+    kind: CredentialKind,
     version: str,
     models: Sequence[dict[str, Any]],
     reason: str | None,
     reported_version: str | None,
     cause: str | None = None,
+    listed_with: UUID | None = None,
+    refused: Iterable[UUID] = (),
 ) -> None:
-    """Store this sign-in's list at `version` (a failure keeps a good list) and drop
-    its queued request; takes the row `FOR UPDATE`, after any credential lock."""
+    """Store the group's list at `version` (a failure keeps a good one) and drop its
+    leased request; `refused` joins `unusable` and `listed_with` leaves it."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
     now = await database_now(session)
-    entry = _entry(
-        models=models,
-        reason=reason,
-        reported_version=reported_version,
-        listed_at=now,
-        cause=cause,
-    )
-    kept = _kept_list(row.versions, version, str(credential_id))
-    if kept is not None and _keeps_last_list(kept[1], reason):
-        row.versions = _with_entry(
-            row.versions, kept[0], str(credential_id), _checked(kept[1], now)
-        )
+    group = kind.value
+    lister = None if listed_with is None else str(listed_with)
+    unusable = {
+        sign_in
+        for sign_in in unusable_sign_ins(row.versions, group)
+        if sign_in != lister
+    } | {str(sign_in) for sign_in in refused}
+    kept = _kept_list(row.versions, version, group)
+    if reason is not None and kept is not None:
+        entry = {**_checked(kept[1], now), "unusable": sorted(unusable)}
+        row.versions = _with_entry(row.versions, kept[0], group, entry)
     else:
-        row.versions = _with_entry(row.versions, version, str(credential_id), entry)
-    row.requested = [r for r in row.requested if not _serves(r, credential_id)]
+        entry = _entry(
+            models=models,
+            reason=reason,
+            reported_version=reported_version,
+            listed_at=now,
+            cause=cause,
+            listed_with=lister,
+            unusable=unusable,
+        )
+        row.versions = _with_entry(row.versions, version, group, entry)
+    row.requested = [r for r in row.requested if not _serves(r, group)]
     row.updated_at = now
     await session.flush()
 
@@ -308,6 +504,10 @@ async def claim_listings(
         claimed_row = False
         for request in row.requested:
             leased = request["claimed_until"]
+            if "kind" not in request:
+                # An older release's request names a sign-in, not a group; it is
+                # dropped, and a later start pass queues any group it left unlisted.
+                continue
             if (
                 claimed_row
                 or len(claims) >= limit
@@ -329,29 +529,28 @@ async def claim_listings(
                     ListingClaim(
                         user_id=row.user_id,
                         harness=row.harness,
-                        credential_id=UUID(request["credential_id"]),
+                        kind=CredentialKind(request["kind"]),
                         version=request["version"],
                         attempts=attempts,
+                        asked=tuple(UUID(sign_in) for sign_in in request["asked"]),
                     )
                 )
                 claimed_row = True
         versions = dict(row.versions)
         for request in failed:
-            last = _kept_list(versions, request["version"], request["credential_id"])
-            if last is not None and _keeps_last_list(last[1], LISTING_TIMED_OUT):
-                versions = _with_entry(
-                    versions, last[0], request["credential_id"], _checked(last[1], now)
-                )
+            group = request["kind"]
+            last = _kept_list(versions, request["version"], group)
+            if last is not None:
+                versions = _with_entry(versions, last[0], group, _checked(last[1], now))
                 continue
             timed_out = _entry(
                 models=(),
                 reason=LISTING_TIMED_OUT,
                 reported_version=None,
                 listed_at=now,
+                unusable=unusable_sign_ins(versions, group),
             )
-            versions = _with_entry(
-                versions, request["version"], request["credential_id"], timed_out
-            )
+            versions = _with_entry(versions, request["version"], group, timed_out)
         if kept != row.requested or failed:
             row.requested = kept
             row.versions = versions
@@ -387,60 +586,80 @@ async def next_listing_delay(session: AsyncSession) -> float | None:
     return max(0.0, float(delay)) if delay is not None else None
 
 
-async def drop_credential_listings(
-    session: AsyncSession, *, user_id: str, credential_id: UUID
+async def drop_listing_group(
+    session: AsyncSession, *, user_id: str, harness: str, kind: CredentialKind
 ) -> None:
-    """Remove a sign-in's lists and requests from every one of the user's rows.
-    Locks those rows `FOR UPDATE` in primary-key order."""
+    """Remove a group's lists and requests, as when no live sign-in of it is left;
+    takes the row `FOR UPDATE`."""
+    row = await _locked_row(session, user_id=user_id, harness=harness, create=False)
+    if row is None:
+        return
+    versions, requested = _without_group(row, kind.value)
+    if versions != row.versions or requested != row.requested:
+        row.versions = versions
+        row.requested = requested
+        row.updated_at = await database_now(session)
+    await session.flush()
+
+
+async def forget_sign_in(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    credential_id: UUID,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+) -> None:
+    """Take a revoked or replaced sign-in out of its groups' `unusable` and `asked`;
+    a group with no live sign-in left loses its lists and requests. Locks by harness."""
     key = str(credential_id)
+    group = kind.value
+    live = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(UserCredential)
+        .where(
+            UserCredential.user_id == user_id,
+            UserCredential.provider == provider,
+            UserCredential.kind == kind,
+            UserCredential.revoked_at.is_(None),
+        )
+    )
     rows = await session.scalars(
         sa.select(UserCliModels)
-        .where(UserCliModels.user_id == user_id)
+        .where(
+            UserCliModels.user_id == user_id,
+            UserCliModels.harness.in_(
+                [row.harness for row in listing_groups(provider, kind)]
+            ),
+        )
         .order_by(UserCliModels.harness)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
     for row in rows:
-        versions = {
-            version: {k: v for k, v in sign_ins.items() if k != key}
-            for version, sign_ins in row.versions.items()
-        }
-        versions = {
-            version: entries for version, entries in versions.items() if entries
-        }
-        requested = [r for r in row.requested if r["credential_id"] != key]
+        if not live:
+            versions, requested = _without_group(row, group)
+        else:
+            versions = {
+                listed: {
+                    name: {
+                        **entry,
+                        "unusable": [s for s in entry["unusable"] if s != key],
+                    }
+                    if name == group
+                    else entry
+                    for name, entry in groups.items()
+                }
+                for listed, groups in row.versions.items()
+            }
+            requested = [
+                {**request, "asked": [s for s in request["asked"] if s != key]}
+                if request.get("kind") == group
+                else request
+                for request in row.requested
+            ]
         if versions != row.versions or requested != row.requested:
             row.versions = versions
             row.requested = requested
             row.updated_at = await database_now(session)
     await session.flush()
-
-
-async def request_relisting(
-    session: AsyncSession, *, user_id: str, credential_id: UUID
-) -> list[tuple[str, str]]:
-    """Queue one fresh listing per CLI this sign-in has a list for, noting its newest
-    listed version; returns the `(harness, version)` pairs queued."""
-    # Reviewed (L4 #10): a sign-in with no stored list is skipped on purpose. Its
-    # first read already queued the listing (`user_listed_catalog`), so a refresh
-    # has nothing to add; queuing here would only guess a version for it.
-    key = str(credential_id)
-    listed: list[tuple[str, str]] = []
-    for row in await session.scalars(
-        sa.select(UserCliModels)
-        .where(UserCliModels.user_id == user_id)
-        .order_by(UserCliModels.harness)
-    ):
-        mine = {v: s[key] for v, s in row.versions.items() if key in s}
-        if mine:
-            newest = max(mine, key=lambda version: mine[version]["listed_at"])
-            listed.append((row.harness, newest))
-    for harness, version in listed:
-        await request_listing(
-            session,
-            user_id=user_id,
-            harness=harness,
-            credential_id=credential_id,
-            version=version,
-        )
-    return listed

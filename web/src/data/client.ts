@@ -524,6 +524,7 @@ export const credentialWireSchema = z
     unusable_reason: z.string().min(1).nullable(),
     default_max_concurrency: z.number().int().positive().nullable().optional(),
     gateway_env: z.record(z.string(), z.string()).nullable().optional(),
+    lists_models: z.boolean().optional(),
     admin_credential_id: z.string().uuid().nullable().optional(),
     stated_balance: z.string().nullable().optional(),
     stated_balance_on: z.string().nullable().optional(),
@@ -1727,6 +1728,7 @@ export function credentialFromWire(
       ? { defaultMaxConcurrency: wire.default_max_concurrency }
       : {}),
     ...(wire.gateway_env ? { gatewayEnv: wire.gateway_env } : {}),
+    ...(wire.lists_models ? { listsModels: true } : {}),
     ...(wire.admin_credential_id
       ? { adminCredentialId: wire.admin_credential_id }
       : {}),
@@ -1977,8 +1979,8 @@ const credentialModelsRefreshWireSchema = z.object({
   requested: z.array(z.object({ harness: z.string(), version: z.string() })),
 });
 
-/** Asks the main VM to list this sign-in again at every release it has a list
- *  for; resolves with the `harness`/`version` pairs it queued. */
+/** Asks the main VM to list again each model list this sign-in belongs to, trying
+ *  it first; resolves with the `harness`/`version` pairs it queued. */
 export async function refreshCredentialModels(
   credentialId: string,
 ): Promise<readonly { harness: string; version: string }[]> {

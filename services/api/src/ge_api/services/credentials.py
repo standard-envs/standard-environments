@@ -56,7 +56,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.last_used import stamp_last_used
-from ge_api.services.user_cli_models import drop_credential_listings
+from ge_api.services.user_cli_models import forget_sign_in, request_sign_in_listings
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.config import Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
@@ -1545,6 +1545,15 @@ async def register_credential(
             session.expunge(credential)
         await store.delete(ref)
         raise
+    # Queue a listing of each group it joins, trying it first (2026-11-17: one list
+    # per user, CLI and kind).
+    await request_sign_in_listings(
+        session,
+        user_id=user_id,
+        credential_id=credential.credential_id,
+        provider=provider,
+        kind=kind,
+    )
     return credential
 
 
@@ -1672,10 +1681,21 @@ async def replace_credential_secret(
     if printed == credential.fingerprint:
         return credential, None
 
-    # A different login may see different models; the sweep re-lists on demand.
-    # Before `store.put`, so a failed flush here leaves no new material behind.
-    await drop_credential_listings(
-        session, user_id=user_id, credential_id=credential_id
+    # A different login may be refused or see other models, so its groups are listed
+    # again, trying it first. Before `store.put`, so a failed flush leaves no new blob.
+    await forget_sign_in(
+        session,
+        user_id=user_id,
+        credential_id=credential_id,
+        provider=credential.provider,
+        kind=credential.kind,
+    )
+    await request_sign_in_listings(
+        session,
+        user_id=user_id,
+        credential_id=credential_id,
+        provider=credential.provider,
+        kind=credential.kind,
     )
     replaced = credential.secret_ref
     ref = await store.put(secret)
@@ -1875,10 +1895,15 @@ async def revoke_credential(
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
-    await drop_credential_listings(
-        session, user_id=user_id, credential_id=credential_id
-    )
+    # Flushed first, so `forget_sign_in`'s count of live sign-ins leaves it out.
     await session.flush()
+    await forget_sign_in(
+        session,
+        user_id=user_id,
+        credential_id=credential_id,
+        provider=credential.provider,
+        kind=credential.kind,
+    )
     return credential
 
 
