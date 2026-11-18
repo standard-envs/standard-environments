@@ -216,7 +216,15 @@ def test_a_complete_review_reports_nothing_and_a_missing_result_warns(tmp_path):
 
 @pytest.mark.parametrize(
     "result",
-    [[], {}, {"manifest": None}, {"manifest": [1]}, {"manifest": {"coverage": {"failed": ["x"]}}}],
+    [
+        [],
+        {},
+        {"manifest": None},
+        {"manifest": [1]},
+        {"manifest": {"coverage": {"failed": ["x"]}}},
+        {"status": "complete"},
+        {"status": "complete", "manifest": {"coverage": {"failed": None}}},
+    ],
 )
 def test_a_result_of_any_shape_ends_in_a_warning_and_never_a_traceback(tmp_path, result):
     """The step exists to flag an odd review, so an odd result file is a warning, not a failure."""

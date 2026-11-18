@@ -39,3 +39,23 @@
   status: pass
   method: "Re-read the Its log bullet against the fixed report-unreviewed.sh, the report step's new if in the workflow and action.yml, and the new tests (which fail on the pre-fix sources, checked by stashing them); rest not re-read."
   details: "Review fixes: the report also runs after a failed review step, warns on a malformed result, never fails the job; the card steps run under a committed stub-platform test."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T14:08:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Other repositories bullet against GE's live Actions access (gh api repos/davidbzyk/general-environments/actions/permissions/access: none on 2026-11-18) and the PR's Left out list, and the Its log bullet's malformed-result clause against report-unreviewed.sh and the two new complete-status cases in test_a_result_of_any_shape_ends_in_a_warning_and_never_a_traceback (they fail on the pre-fix script); rest not re-read."
+  details: "PR review (Greptile, Devin): the Actions access is now a required post-merge step, not a done setting; a complete result with no manifest.coverage.failed list now warns."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T14:08:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read row TM-37's Actions-access sentences against GE's live setting (none on 2026-11-18); no other row was re-read."
+  details: "TM-37 states GE's Actions access as a step taken after merge (it was none on 2026-11-18), replacing the claim that it was already set."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T14:08:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md changed row TM-37 again. Searched this note for TM-37, Actions access and access_level: no hits; the note was not re-read."

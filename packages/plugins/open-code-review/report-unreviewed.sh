@@ -24,8 +24,8 @@ if not isinstance(run, dict):
     sys.exit(0)
 manifest = run.get("manifest")
 coverage = manifest.get("coverage") if isinstance(manifest, dict) else None
-failed = coverage.get("failed") if isinstance(coverage, dict) else None
-failed = failed if isinstance(failed, list) else []
+listed = coverage.get("failed") if isinstance(coverage, dict) else None
+failed = listed if isinstance(listed, list) else []
 # Paths come from the pull request; json.dumps keeps one on its own line, so none starts a
 # workflow command.
 for item in failed:
@@ -36,4 +36,7 @@ for item in failed:
     )
 if run.get("status") != "complete" or failed:
     warn(run.get("message") or f"the review ended with status {json.dumps(run.get('status'))}")
+elif not isinstance(listed, list):
+    # The fork always lists failed files on a complete result, so a missing list is unknown coverage.
+    warn(f"the review at {path} says complete but lists no manifest.coverage.failed")
 EOF
