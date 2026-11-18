@@ -23,6 +23,7 @@ from ge_api.performance import (
     SLOW_STEP_CPU_SECONDS,
     RequestTimingMiddleware,
     TimedFastAPI,
+    _count_gc,
     _TimedSteps,
     measure_stage,
     time_loop_steps,
@@ -440,11 +441,12 @@ async def test_a_step_that_holds_the_loop_logs_one_line_naming_its_coroutine(cap
 
     stop = time_loop_steps(asyncio.get_running_loop())
     try:
-        await asyncio.create_task(busy())
+        await asyncio.create_task(busy(), name="busy-task")
     finally:
         stop()
     (line,) = _slow_steps(caplog)
     assert set(line) == {"cpu_ms", "wall_ms", "gc_ms", "task", "route", "coro", "at"}
+    assert line["task"] == "busy-task"
     assert line["coro"].endswith(".busy")
     assert ".busy:" in line["at"][0]
     assert line["cpu_ms"] >= (SLOW_STEP_CPU_SECONDS + 0.05) * 1000
@@ -529,7 +531,7 @@ async def test_a_task_factory_set_before_the_timer_still_builds_tasks_and_comes_
     caplog,
 ):
     """The timer hands each wrapped coroutine to a factory set before it, and stopping
-    the timer restores that factory instead of clearing it (pre-push review)."""
+    the timer restores that factory instead of clearing it."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
     loop = asyncio.get_running_loop()
     built: list[object] = []
@@ -558,7 +560,7 @@ async def test_a_task_factory_set_before_the_timer_still_builds_tasks_and_comes_
 
 async def test_a_slow_step_that_stops_in_a_generator_coroutine_names_its_frame(caplog):
     """The frame chain follows a generator-based coroutine too, so `at` ends where the
-    task really stopped (pre-push review)."""
+    task really stopped."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
 
     @types.coroutine
@@ -583,7 +585,7 @@ async def test_a_slow_step_that_stops_in_a_generator_coroutine_names_its_frame(c
 
 def test_copying_a_timed_coroutine_does_not_recurse():
     """`copy.copy` asks a fresh instance, its slot still unset, for `__setstate__`; the
-    wrapper must answer with AttributeError, not recurse (pre-push review)."""
+    wrapper must answer with AttributeError, not recurse."""
 
     async def idle() -> None:
         """Do nothing; only its frame matters here."""
@@ -594,3 +596,28 @@ def test_copying_a_timed_coroutine_does_not_recurse():
         assert copied.cr_frame is coro.cr_frame
     finally:
         coro.close()
+
+
+async def test_a_second_timer_on_one_loop_leaves_the_first_in_charge(caplog):
+    """Two lifespans on one loop install the timer twice; the second adds nothing, so a
+    slow step logs one line and the GC callback is registered once."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    loop = asyncio.get_running_loop()
+
+    async def busy() -> None:
+        """Hold the loop past the threshold in one step."""
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+
+    stop_first = time_loop_steps(loop)
+    try:
+        stop_second = time_loop_steps(loop)
+        try:
+            await asyncio.create_task(busy())
+            assert gc.callbacks.count(_count_gc) == 1
+        finally:
+            stop_second()
+    finally:
+        stop_first()
+    assert len(_slow_steps(caplog)) == 1
+    assert loop.get_task_factory() is None
+    assert _count_gc not in gc.callbacks

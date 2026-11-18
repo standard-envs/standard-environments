@@ -376,8 +376,9 @@ not its owner. `loop_slow_step` names the task that held the loop.
 
 Since 2026-11-17 the API times every step of every task it starts (`time_loop_steps` in
 `performance.py`). The lifespan installs it before any start-up work and removes it after
-its last cleanup, in a `finally` that runs however start-up or shutdown ends, so start-up
-and shutdown work are timed too.
+its last cleanup, in a `finally` that runs however start-up or shutdown ends. Every task
+started during start-up or shutdown is timed. The lifespan's own steps are not, because
+Uvicorn created its task before the timer existed.
 A step that holds the loop thread for more than `SLOW_STEP_CPU_SECONDS` (0.2 s) of CPU
 logs one `loop_slow_step` record through the same logger at WARNING level. The 0.2 s is a
 logging threshold and limits nothing. The record has these fields:

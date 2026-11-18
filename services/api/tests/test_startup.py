@@ -763,7 +763,7 @@ async def test_the_lifespan_still_times_steps_while_it_shuts_down(
     tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A task shutdown starts, here one inside the engine's disposal, logs a slow step:
-    the timer comes off only after the last cleanup (pre-push review)."""
+    the timer comes off only after the last cleanup."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
     dispose_engine = main_module.dispose_engine
 
@@ -799,7 +799,7 @@ async def test_a_failed_shutdown_still_removes_the_step_timer(
     tmp_path: Path, monkeypatch
 ) -> None:
     """When the engine's disposal raises, the lifespan still restores the task factory
-    and removes its GC callback (PR 2202 review)."""
+    and removes its GC callback."""
 
     async def dispose_fails() -> None:
         """Fail the last cleanup step, as a broken database connection would."""
