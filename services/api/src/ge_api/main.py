@@ -249,6 +249,18 @@ def _operation_id(route: APIRoute) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Run start-up and shutdown with every task step timed, removing the timer however
+    either ends."""
+    stop_timing_steps = time_loop_steps(asyncio.get_running_loop())
+    try:
+        async with _ports_lifespan(app):
+            yield
+    finally:
+        stop_timing_steps()
+
+
+@asynccontextmanager
+async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Build the ports once, log what this deployment cannot do, close them on exit."""
     api_settings: ApiSettings = (
         getattr(app.state, "api_settings", None) or get_api_settings()
@@ -284,8 +296,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     catalog_search: CatalogSearchHolder | None = None
     listener = None
     cpu_line = start_cpu_line()
-    # Installed before the catalog warm-up and every later task, so start-up is timed.
-    stop_timing_steps = time_loop_steps(asyncio.get_running_loop())
     try:
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
@@ -418,8 +428,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     raise first_error
             finally:
                 await dispose_engine()
-                # Last, so a slow step anywhere in shutdown is timed too.
-                stop_timing_steps()
 
 
 async def _validation_error_without_echo(

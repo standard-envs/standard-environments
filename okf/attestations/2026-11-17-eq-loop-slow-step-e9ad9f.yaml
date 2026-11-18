@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for api_request, loop_cpu, loop_slow, event loop, performance.py and task factory: none appears; the note covers usage metering, not request logging. The rest of the note was not re-read."
   details: "No change: nothing in the note depends on the API's request or loop-step log records."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-loop-slow-step"
+  at: "2026-11-18T00:20:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for allowlist, lifespan, data_dir, catalog search and main.py. Its body names no lifespan function and no catalog-search data_dir row; 'allowlist' appears only in earlier attestation entries and in an unrelated lane allowlist. The rest of the note was not re-read."
+  details: "No change: the allowlist row for main.py's catalog-search data_dir now names _ports_lifespan, the function the use moved into; nothing Skill2Env does changed."

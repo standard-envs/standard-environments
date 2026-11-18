@@ -375,8 +375,9 @@ request waited. Requests open at the same time share that figure, so it shows a 
 not its owner. `loop_slow_step` names the task that held the loop.
 
 Since 2026-11-17 the API times every step of every task it starts (`time_loop_steps` in
-`performance.py`). The lifespan installs it at the top and removes it only after its last
-cleanup, so start-up and shutdown work are timed too.
+`performance.py`). The lifespan installs it before any start-up work and removes it after
+its last cleanup, in a `finally` that runs however start-up or shutdown ends, so start-up
+and shutdown work are timed too.
 A step that holds the loop thread for more than `SLOW_STEP_CPU_SECONDS` (0.2 s) of CPU
 logs one `loop_slow_step` record through the same logger at WARNING level. The 0.2 s is a
 logging threshold and limits nothing. The record has these fields:
@@ -393,9 +394,10 @@ logging threshold and limits nothing. The record has these fields:
 
 It carries names and code locations only, never arguments, ids or SQL. It cannot see CPU
 spent outside a task step: asyncpg decoding rows, Uvicorn parsing HTTP, and the SSL
-transport all run as protocol callbacks. A stall in `loop_cpu_ms` with no `loop_slow_step`
-record therefore happened in one of those callbacks, including any GC pass one of them set
-off. SQL text, parameters and actual URLs are not included in either record. Streaming
+transport all run as protocol callbacks. Nor does it log task steps that each stay under
+the threshold, however much CPU they add up to. A stall in `loop_cpu_ms` with no
+`loop_slow_step` record therefore came from those callbacks (or a GC pass one of them set
+off) or from many task steps that were each under 0.2 s. SQL text, parameters and actual URLs are not included in either record. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
 Admission tests use a controlled clock to separate principal and process slot

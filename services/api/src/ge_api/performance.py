@@ -332,8 +332,9 @@ class _TimedSteps(Coroutine[Any, Any, Any]):
 def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
     """Time every step of each task *loop* starts from now on, and the loop thread's GC
     passes; the call it returns undoes both."""
-    # Review finding shown invalid: the lifespan installs this once per process and
-    # calls `stop` once, last in its `finally`; nothing installs it twice at once.
+    # Review finding shown invalid: an API process runs one lifespan, which installs
+    # this once and stops it once. A test running two lifespans on one loop nests two
+    # timers and undoes them in reverse order, timing each step twice meanwhile.
     global _loop_thread
     _loop_thread = threading.get_ident()
     gc.callbacks.append(_count_gc)

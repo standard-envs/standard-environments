@@ -1,6 +1,7 @@
 """The HTTP control plane does not require the optional execution binary."""
 
 import asyncio
+import gc
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
-from ge_api.performance import SLOW_STEP_CPU_SECONDS
+from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -792,3 +793,26 @@ async def test_the_lifespan_still_times_steps_while_it_shuts_down(
     ]
     assert any(coro.endswith(".closing") for coro in coros)
     assert asyncio.get_running_loop().get_task_factory() is None
+
+
+async def test_a_failed_shutdown_still_removes_the_step_timer(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """When the engine's disposal raises, the lifespan still restores the task factory
+    and removes its GC callback (PR 2202 review)."""
+
+    async def dispose_fails() -> None:
+        """Fail the last cleanup step, as a broken database connection would."""
+        raise RuntimeError("dispose failed")
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_fails)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="dispose failed"):
+            async with lifespan(create_app(ApiSettings())):
+                pass
+    finally:
+        get_settings.cache_clear()
+    assert asyncio.get_running_loop().get_task_factory() is None
+    assert _count_gc not in gc.callbacks
