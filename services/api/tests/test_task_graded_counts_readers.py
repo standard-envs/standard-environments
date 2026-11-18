@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_custom_benchmark_rounds_api import _group
+from test_run_list_rows import _asked, _stored
 from test_runs_surface import (
     MEMBER,
     NOW,
@@ -18,9 +22,13 @@ from test_runs_surface import (
     _trial,
 )
 
-from ge_api.db.tables import Job, JobSubmission, RunGroupJob, Task, Trial
+from ge_api.db.tables import Job, JobSubmission, RunGroupJob, RunListRow, Task, Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.services import run_list_reads
+from ge_api.services import run_list_rows as stored
+from ge_api.services.run_list_reads import graded_counts
 from ge_api.services.run_visibility import task_graded_counts
+from ge_api.services.runs import RunFilters, graded_run_conditions
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -135,3 +143,156 @@ async def test_each_reader_counts_the_runs_and_trials_they_can_read(
     assert {
         task.name: counts.get((task.org, task.name), (0, 0)) for task in members
     } == {name: expected[reader] for name, expected in EXPECTED.items()}
+
+
+#: What a visitor reads: the stranger's column, since no grant reaches either.
+VISITOR = {name: cells[STRANGER] for name, cells in EXPECTED.items()}
+READS_LOG = "ge_api.services.run_list_reads"
+#: The one family whose run holds a counted trial not every reader of the run reads.
+MIXED = {("acme", "hidden-trial")}
+
+
+def _counted(members: list[Task], counts: dict[tuple[str, str], tuple[int, int]]):
+    """Each member's `(runs, trials)`, `(0, 0)` for a family with no run."""
+    return {task.name: counts.get((task.org, task.name), (0, 0)) for task in members}
+
+
+@pytest.fixture
+async def built(session: AsyncSession, members: list[Task]) -> list[Task]:
+    """The members with every run stored and the build recorded, as a finished pass."""
+    await _stored(session)
+    await _asked(session)  # as the pass deletes the asks it answers
+    await stored.record_built_shape(session)
+    return members
+
+
+@pytest.fixture
+def live_asked(monkeypatch: pytest.MonkeyPatch) -> list[set[tuple[str, str]]]:
+    """The families each call of the live statement was asked for, in order."""
+    asked: list[set[tuple[str, str]]] = []
+    live = run_list_reads.task_graded_counts
+
+    async def spy(session: AsyncSession, principal: Any, tasks: Any) -> Any:
+        """Record the families, then answer as the live statement does."""
+        tasks = list(tasks)
+        asked.append({(task.org, task.name) for task in tasks})
+        return await live(session, principal, tasks)
+
+    monkeypatch.setattr(run_list_reads, "task_graded_counts", spy)
+    return asked
+
+
+async def test_a_stored_run_counts_its_trials_and_those_every_reader_reads(
+    session: AsyncSession, built: list[Task]
+) -> None:
+    """A run's two counts are its counted trials and the ones all its readers read, for
+    the graded runs a count reads (a purged run is read by none)."""
+    rows = await session.execute(
+        sa.select(Task.name, RunListRow.counted_trials, RunListRow.counted_trials_open)
+        .join(Task, Task.task_id == RunListRow.task_id)
+        .where(RunListRow.graded.is_(True), RunListRow.purged.is_(False))
+    )
+    assert {name: (counted, opened) for name, counted, opened in rows} == {
+        "plain": (2, 2),
+        "hidden-trial": (2, 1),
+        "uncounted-trial": (1, 1),
+        "retried": (1, 1),
+        "purged": (1, 1),
+        "private-group": (1, 1),
+        "private-solo": (1, 1),
+    }
+
+
+@pytest.mark.parametrize("reader", [RUNNER, MEMBER, STRANGER])
+async def test_the_stored_read_counts_what_each_reader_can_read(
+    session: AsyncSession,
+    built: list[Task],
+    live_asked: list[set[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    reader: str,
+) -> None:
+    """Every family's hand-written counts come from the rows but the mixed one, which
+    the live statement answers and the read logs."""
+    principal = Principal(user_id=reader, role=Role.CONTRIBUTOR)
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        counts = await graded_counts(session, principal, built)
+    assert _counted(built, counts) == {n: c[reader] for n, c in EXPECTED.items()}
+    assert live_asked == [MIXED]
+    assert "run_list_live_read reason=mixed" in caplog.text
+
+
+async def test_the_stored_read_counts_what_a_visitor_can_read(
+    session: AsyncSession,
+    built: list[Task],
+    live_asked: list[set[tuple[str, str]]],
+) -> None:
+    """A visitor's counts come from the rows the same way, the mixed family live."""
+    counts = await graded_counts(session, None, built)
+    assert _counted(built, counts) == VISITOR
+    assert live_asked == [MIXED]
+
+
+def test_the_count_gate_is_cached_whatever_families_it_asks() -> None:
+    """One cache key serves the gate for any asked families, so it compiles once."""
+    viewer = run_list_reads.Viewer(None, ["audience:public"], [])
+
+    def key(families: list[tuple[str, str]]) -> object:
+        """The cache key of the gate over *families*."""
+        gate = run_list_reads._moving(
+            run_list_reads._conditions(viewer, RunFilters(graded_only=True)),
+            graded_run_conditions(None),
+            families=run_list_reads._asked_families(families),
+        )
+        return sa.select(gate)._generate_cache_key()
+
+    one, two = key([("acme", "plain")]), key([("acme", "plain"), ("acme", "other")])
+    assert one is not None
+    assert one == two
+
+
+@pytest.mark.parametrize("reader", [RUNNER, STRANGER])
+async def test_a_read_before_a_build_finishes_is_the_live_statements(
+    session: AsyncSession,
+    members: list[Task],
+    live_asked: list[set[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    reader: str,
+) -> None:
+    """With rows stored but no build recorded, every family is asked of the live
+    statement and the read logs why."""
+    await _stored(session)
+    principal = Principal(user_id=reader, role=Role.CONTRIBUTOR)
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        counts = await graded_counts(session, principal, members)
+    assert _counted(members, counts) == {n: c[reader] for n, c in EXPECTED.items()}
+    assert live_asked == [{(task.org, task.name) for task in members}]
+    assert "run_list_live_read reason=building" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"shape": "sha256:older"},
+        {"counted_trials": None},
+        {"counted_trials_open": None},
+    ],
+    ids=["another shape", "no counted trials", "no open trials"],
+)
+async def test_a_run_whose_row_cannot_answer_sends_only_its_family_live(
+    session: AsyncSession,
+    built: list[Task],
+    live_asked: list[set[tuple[str, str]]],
+    change: dict[str, Any],
+) -> None:
+    """One stored run of another shape or with a count unset is answered by the live
+    statement together with the mixed family; the rest stay with the rows."""
+    plain = next(task for task in built if task.name == "plain")
+    await session.execute(
+        sa.update(RunListRow)
+        .where(RunListRow.task_id == plain.task_id)
+        .values(**change)
+    )
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    counts = await graded_counts(session, principal, built)
+    assert _counted(built, counts) == {n: c[RUNNER] for n, c in EXPECTED.items()}
+    assert live_asked == [MIXED | {("acme", "plain")}]

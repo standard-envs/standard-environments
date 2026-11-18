@@ -53,7 +53,11 @@ from ge_api.services.runs import (
     trial_reward_summaries,
     visitor_run_rows,
 )
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    completed_graded_run,
+    counted_trial,
+)
 from ge_api.services.visibility import job_evidence_allowed, public_task_trial_clause
 
 logger = logging.getLogger(__name__)
@@ -62,7 +66,7 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 1
+CALCULATION_VERSION = 2
 #: What a row is written for; worker start asks for a row of any other.
 SHAPE = canonical_run_group_digest(
     [
@@ -82,6 +86,8 @@ _LOCK_CLASS = 1526
 RUN_BATCH = 500
 #: The key an operator holds (`viewer_run_keys`).
 EVIDENCE_KEY = "audience:evidence"
+#: The prefixes of the run's own keys that reach it; its shares come from `_shares`.
+_REACH = ("audience:", "user:")
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.
 OWNER_KEY = "owner"
 
@@ -600,6 +606,7 @@ def _trial_facts(where: sa.ColumnElement[bool]) -> sa.Select[Any]:
             Trial.job_id,
             Trial.submitted_by,
             Trial.owner_only,
+            counted_trial(Trial).label("counted"),
             JobSubmission.submitted_by.label("run_submitter"),
             JobSubmission.purged_at.is_not(None).label("purged"),
             sa.func.coalesce(job_evidence_allowed(None), True).label("open"),
@@ -719,11 +726,16 @@ async def calculate_runs(
         return _shares(job_id, keys, bool(live))
 
     readers = {fact.trial_id: _readers(fact, shares(fact.job_id)) for fact in trials}
+    counted = {fact.trial_id for fact in trials if fact.counted}
     calculated = {}
     for row in rows:
         job, fact = row.job, facts[row.job.job_id]
         everyone: dict[str, float | None] = {}
         parts: dict[str, dict[str, Any]] = {}
+        reach = {k for k in keys[job.job_id] if k.startswith(_REACH)} | shares(
+            job.job_id
+        )
+        held_counted = [readers[trial] for trial in row.trial_ids if trial in counted]
         for trial_id in row.trial_ids:
             if trial_id not in readers or trial_id not in rewards:
                 continue
@@ -785,6 +797,10 @@ async def calculate_runs(
             "grouped": fact.grouped,
             "graded": bool(fact.graded),
             "purged": job.purged_at is not None,
+            "counted_trials": len(held_counted),
+            "counted_trials_open": sum(
+                held is None or reach <= held for held in held_counted
+            ),
             "live_check": fact.live_check,
             "search_text": "\n".join(fact.search_fields),
             "search_fields": fact.search_fields,

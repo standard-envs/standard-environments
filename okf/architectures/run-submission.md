@@ -363,6 +363,8 @@ covers:
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
+  - "services/api/migrations/versions/20261118_run_list_counted_trials.py"
+  - "services/api/src/ge_api/services/run_list_reads.py"
   - "services/api/src/ge_api/services/run_visibility.py"
   - "services/api/src/ge_api/services/trial_records.py"
   - "services/api/src/ge_api/db/tables/trial_records.py"
@@ -2332,7 +2334,8 @@ Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
 2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The
 graded-count statement of `task_graded_counts` runs under `force_custom_plan` for every
 caller: the benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads
-and catalog search. The `candidate_runs` page statement of `POST /runs/by-tasks` runs
+and catalog search, which since 2026-11-18 reach it as the live fallback of
+`graded_counts` ("Member counts" below). The `candidate_runs` page statement of `POST /runs/by-tasks` runs
 under `force_generic_plan`, because its custom plan scans every stored run once per asked
 task; a keyed-window rewrite of that statement also flipped plans (106 to 524 ms at 330
 ids on a local seed, 2026-11-17), so the pin stays. Each pin costs two statements. The
@@ -3342,7 +3345,8 @@ about 100 s.
 row per listed run (a Harbor run that adds no grade). `row` is the `RunRead` every viewer reads.
 The columns beside it are what the runs list filters and sorts on with no join: submitter
 (NULL once the submitting account is deleted), submit time, status and its rank, best reward,
-task, grouped, graded, purged, `live_check`, then the search fields twice: `search_fields`, the
+task, grouped, graded, purged, `live_check`, `counted_trials` and `counted_trials_open` ("Member counts"
+below), then the search fields twice: `search_fields`, the
 `text_search` fields as a `text[]` that the facts statement computes once, and `search_text`,
 those fields joined by newlines under a trigram index. `stored_text_search(q)` matches a run
 when the joined text holds `q` (the index narrows) and one field holds it, so a `q` spanning
@@ -3524,6 +3528,42 @@ statements. The widest single write, one dataset's members, reaches 2,978 runs; 
 them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 10,670 runs,
 the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
 commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
+
+### Member counts (2026-11-18)
+
+`graded_counts` (`services/run_list_reads.py`) gives `task_graded_counts`' per-family graded-run
+and graded-trial counts from the stored rows. The benchmark members list, dataset reads and
+catalog search call it and get the same figures the live statement gives each reader.
+`calculate_runs` writes two columns on each row: `counted_trials`, the run's authoritative
+trials that `counted_trial` accepts, and `counted_trials_open`, those among them that every
+reader of the run reads. A trial is
+open when `_readers` gives it no key set (a public-task trial) or a set holding every key the
+run is reached by: its audience key, its submitter's `user:` key, its `bench:` shares and its
+`live:` key. The read counts the rows each asked `family:` key reaches for the reader
+(`_conditions` with `graded_only`) and sums `counted_trials`, behind the by-tasks gate
+(`_families_live_reason`): with no finished build of `SHAPE`, or a waiting ask that moves a run,
+the whole read is the live statement's and logs `run_list_live_read reason=building` or
+`pending`. A family with a run whose two numbers differ, whose shape is not `SHAPE` or whose
+counts are unset is asked of the live statement alone, and the read logs `reason=mixed`. So a
+trial a reader cannot read never changes a figure. A trial that does not count is in neither
+number, and its run still serves from the rows. In production (census of 2026-11-18: 16
+benchmarks, 519 families, 477 with a graded run) no run holds a counted trial some reader of the
+run cannot read, so no family answers live today; the rule stays for when one does.
+`test_task_graded_counts_readers.py` holds the figures: eight families, three readers and a
+visitor, counts written by hand, run on the live statement and on the rows.
+
+The asked families reach the statements as two `unnest` arrays. A `VALUES` list had no
+SQLAlchemy cache key, so the gate was rebuilt and compiled on every call and added 30 to 50 ms
+of wall time for the owner and a stranger (2026-11-18, local seed);
+`test_the_count_gate_is_cached_whatever_families_it_asks` holds the key.
+
+Revision `3a2668370544` adds both columns as nullable, a catalog change with no table rewrite,
+and `CALCULATION_VERSION` 2 makes worker start ask for every row again. That pass runs on the
+worker, not in a request and not in the deploy. A pass commits 500 runs at a time
+(`RUN_BATCH`): 10,670 production runs took 38.8 s (2026-11-15), and 17,301 rows of the local
+seed took 49 s (2026-11-18). Until the build is recorded, every run-list read, these counts
+included, is the live statement's. The downgrade drops both columns; the older code's shape
+then differs from the rows', so its worker start rebuilds them.
 
 ### The build record and the withheld runs (2026-11-15)
 

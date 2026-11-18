@@ -63,6 +63,10 @@ class RunListRow(Base):
     grouped: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     graded: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     purged: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    #: Counted trials, and those every reader of the run reads; unset until the pass
+    #: writes the row, which a count read takes as not answered.
+    counted_trials: Mapped[int | None] = mapped_column(sa.Integer)
+    counted_trials_open: Mapped[int | None] = mapped_column(sa.Integer)
     #: Its share is answered per reader (`run_live_checks`), not by a key.
     live_check: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     search_text: Mapped[str] = mapped_column(sa.Text, nullable=False)

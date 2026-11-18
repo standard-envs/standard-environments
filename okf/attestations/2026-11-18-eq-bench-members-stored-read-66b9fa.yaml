@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new Member counts section and the edited stored-rows and plan-pin passages against run_list_reads.graded_counts, _stored_counts, _asked_families and _families_live_reason, run_list_rows.calculate_runs (counted_trials, counted_trials_open), migration 3a2668370544 and test_task_graded_counts_readers.py; the rest of the note was not re-read."
+  details: "Stored run rows now carry counted_trials and counted_trials_open, and the benchmark members list, dataset reads and catalog search read their counts from them with a live fallback per family; the figures a reader gets are unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:26Z"
+  kind: reread
+  status: pass
+  method: "Read the member Runs cell sentence on graded counts against custom_benchmarks.list_members and run_list_reads.graded_counts; the rest of the note was not re-read."
+  details: "A member's graded run and trial counts come from the stored run rows once a build has finished, with the live statement's figures for every reader."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for task_graded_counts, graded_counts, counted_trials, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because custom_benchmarks.py, dataset_reads.py, task_catalog_search.py, run_list_rows.py or the run-submission note changed; their text is not affected."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the paragraph on the stored run row consumer: its start ask for rows of another shape still holds with CALCULATION_VERSION 2; the rest of the note was not read."
+  details: "Named because run_list_rows.py changed; no text change needed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T01:54:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the passage on run_visibility.counted_trials and CountedBy marking; this branch does not change that function; the rest of the note was not read."
+  details: "Named because a file it depends on changed; no text change needed."

@@ -100,7 +100,11 @@ async def test_a_member_page_counts_its_runs_in_one_statement(session, users):
 
     assert total == 3
     assert [(row.run_count, row.graded_trial_count) for row in rows] == [(1, 1)] * 3
-    (counting,) = [sql for sql in statements if "trial_rewards" in sql]
+    gates = [sql for sql in statements if "run_list_asks" in sql]
+    (counting,) = [
+        sql for sql in statements if "trial_rewards" in sql and sql not in gates
+    ]
+    assert len(gates) == 1
     assert "canonical_dataset_tasks" not in counting
 
 

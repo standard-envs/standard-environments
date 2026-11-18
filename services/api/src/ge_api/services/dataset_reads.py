@@ -52,7 +52,6 @@ from ge_api.services.run_visibility import (
     job_visible_to,
     pinned_version_of,
     run_family,
-    task_graded_counts,
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
@@ -357,7 +356,10 @@ async def list_publication_tasks(
             .offset(offset)
         )
     ).all()
-    counts = await task_graded_counts(session, principal, (row[1] for row in rows))
+    # `run_list_rows` imports this module, so the stored read is imported where it runs.
+    from ge_api.services.run_list_reads import graded_counts
+
+    counts = await graded_counts(session, principal, (row[1] for row in rows))
     return (
         tuple(
             MembershipRow(
