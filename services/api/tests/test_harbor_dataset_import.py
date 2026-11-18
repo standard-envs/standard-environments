@@ -2598,6 +2598,9 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "analyze_dataset_judge_stats",
         "analyze_dataset_model_stats",
         "analyze_dataset_stats",
+        # Only the site-counts pass writes it (`rebuild_benchmark_facets`), after a
+        # publication commits; deleting a publication cascades to its pairs.
+        "benchmark_facet_pairs",
         "campaigns",
         "cli_job_imports",
         "completed_rounds",

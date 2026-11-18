@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "sonnet1/fix-row-census-red"
+  at: "2026-11-18T04:03:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it lists services/api/tests/test_harbor_dataset_import.py (the polling-guard allow-list at line 158 and the Test polling families paragraph at line 1023). Read those two places and the changed test, test_the_row_census_is_derived_from_the_schema: it is a synchronous check of Base.metadata with no loop, sleep or wait, so neither passage's claim moves. The rest of the note was not re-read."
+  details: "Test-only: one table name added to a set and a comment in a schema-metadata test; no polling or wait behaviour changes."
