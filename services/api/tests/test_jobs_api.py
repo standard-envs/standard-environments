@@ -11058,22 +11058,20 @@ async def test_a_siblings_failed_listing_never_hides_the_launchers_list(
     client, api_app, session, task, tmp_path
 ) -> None:
     """A sibling sign-in's failed listing leaves the launcher's own list admitting."""
-    from ge_api.services.user_cli_models import record_listing
+    from ge_api.testing import seed_cli_listing
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
     refused = await _register_sign_in(
         client, "anthropic", "api_key", "unscoped_org_key"
     )
     launcher = await _register_sign_in(client, "anthropic", "oauth_subscription", "sub")
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id="dev-contributor",
+        refused,
         harness="claude-code",
-        credential_id=UUID(refused),
         version="*",
-        models=[],
+        slugs=[],
         reason="credential_unusable",
-        reported_version=None,
     )
     await _listed(session, launcher, harness="claude-code", slugs=["claude-sonnet-5"])
 
@@ -11088,22 +11086,20 @@ async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
     client, api_app, session, task, tmp_path
 ) -> None:
     """A failed own listing refuses the launch naming the CLI, release and sign-in."""
-    from ge_api.services.user_cli_models import record_listing
+    from ge_api.testing import seed_cli_listing
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
     launcher = await _register_sign_in(
         client, "openai", "oauth_subscription", "main_sub"
     )
     await _listed(session, launcher, harness="codex", slugs=["gpt-5.4-mini"])
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id="dev-contributor",
+        launcher,
         harness="codex",
-        credential_id=UUID(launcher),
         version="0.159.3",
-        models=[],
+        slugs=[],
         reason="credential_unusable",
-        reported_version=None,
     )
 
     response = await _launch(
@@ -11269,15 +11265,15 @@ async def test_an_earlier_runs_suffixed_agy_slug_still_admits(
     assert unlisted.status_code == 409, unlisted.text
 
 
-async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
+async def test_a_launch_with_no_list_yet_is_refused_and_asks_for_nothing(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """With no list yet the launch is refused and a listing is requested."""
+    """With no list yet the launch is refused by name and queues nothing, while the
+    main VM holds the listing the key's registration asked for."""
     from ge_api.db.tables import HarnessReleaseRow
-    from ge_api.services.user_cli_models import read_listing
+    from ge_api.services.user_cli_models import claim_listings, read_listing
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    launcher = await _register_sign_in(client, "openai", "api_key", "fresh_key")
     now = datetime.now(UTC)
     session.add(
         HarnessReleaseRow(
@@ -11290,6 +11286,18 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
         )
     )
     await session.flush()
+    launcher = await _register_sign_in(client, "openai", "api_key", "fresh_key")
+    # Leased, so a second ask would wait beside it instead of merging into it.
+    await claim_listings(session, lease=timedelta(minutes=5), limit=10)
+    row = await read_listing(session, user_id="dev-contributor", harness="codex")
+    assert row is not None
+    [held] = row.requested
+    assert (held["kind"], held["asked"], held["version"]) == (
+        "api_key",
+        [launcher],
+        "0.159.3",
+    )
+    assert held["claimed_until"] is not None
 
     response = await _launch(
         client, task, launcher, agent="codex", model="openai/gpt-5.4-mini"
@@ -11300,9 +11308,8 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
     assert "codex 0.159.3 models for credential 'fresh_key'" in detail
     assert "being listed" in detail
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
-    assert [(r["credential_id"], r["version"]) for r in row.requested] == [
-        (launcher, "0.159.3")
-    ]
+    assert row is not None
+    assert row.requested == [held]
 
 
 async def test_a_single_remote_job_is_refused_while_the_lane_is_not_ready(
@@ -11410,11 +11417,11 @@ async def test_a_zero_cost_agent_cannot_fan_out_attempts(
     assert after == before
 
 
-async def test_a_retry_at_a_frozen_version_with_no_list_is_refused_by_name(
+async def test_a_retry_after_a_relogin_keeps_its_groups_list_while_it_relists(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """AE3: a re-login drops the sign-in's lists; its retry at the version the
-    first run froze waits for the main VM to list that version again."""
+    """AE3, now per group: a re-login keeps the group's list, so the retry at the
+    frozen version is admitted while that version is listed again, it first."""
     from ge_api.services.user_cli_models import read_listing
     from ge_core.ports.runner import RunStatus
 
@@ -11459,13 +11466,11 @@ async def test_a_retry_at_a_frozen_version_with_no_list_is_refused_by_name(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
     )
 
-    assert response.status_code == 409, response.text
-    assert (
-        "codex 0.159.3 models for credential 'retry_key'" in response.json()["detail"]
-    )
+    assert response.status_code == 202, response.text
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
-    assert [(r["credential_id"], r["version"]) for r in row.requested] == [
-        (launcher, "0.159.3")
+    assert row is not None
+    assert [(r["kind"], r["asked"], r["version"]) for r in row.requested] == [
+        ("api_key", [launcher], "0.159.3")
     ]
 
 
