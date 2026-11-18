@@ -40,6 +40,8 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from anyio import lowlevel
+from anyio._backends import _asyncio as asyncio_backend
 from psycopg import errors as pg_errors
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -436,11 +438,21 @@ def migrated_database(database_url: str) -> str:
     return database_url
 
 
+def _release_anyio_root_tasks() -> None:
+    """Drop anyio's cached root task per loop, so a finished test's loop can free."""
+    # anyio before 4.15 never drops it (anyio#1203); a test fails once it does, and
+    # says to delete this.
+    loops, root_task = lowlevel._run_vars, asyncio_backend._root_task
+    for run_vars in loops.values():
+        run_vars.pop(root_task, None)
+
+
 @pytest.fixture(autouse=True)
 def forget_fastapi_callables() -> Iterator[None]:
     """After a test that ran FastAPI, empty its per-callable caches and collect, so its
     finalizers run in its own teardown; a test that never ran FastAPI pays nothing."""
     yield
+    _release_anyio_root_tasks()
     models = sys.modules.get("fastapi.dependencies.models")
     caches = [
         value
