@@ -4,6 +4,7 @@ API's WARNING included, so a slow launch's log names the stage that took its tim
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -11,9 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-# Review note: the import keeps one table of each process's root level (Code rule 3),
-# and importing a sibling test module is how this suite shares fixtures
-# (test_drain_timing imports test_campaign_cells), so the coupling is the suite's own.
+# One table of each process's root level serves the drain and stage-line tests, and
+# importing a sibling test module is how this suite shares such tables
+# (test_drain_timing imports test_campaign_cells).
 from test_drain_timing import PROCESS_ROOT_LEVELS
 
 from ge_api.schemas import SandboxSelection
@@ -34,10 +35,16 @@ def _root_at(level: int | str) -> Iterator[None]:
         root.setLevel(before)
 
 
+#: A stage line's stage, its context, then its elapsed whole ms.
+_STAGE_FIELDS = re.compile(r"(?P<stage>\w+) context=.* elapsed_ms=\d+")
+
+
 def _stages(caplog: pytest.LogCaptureFixture, prefix: str) -> list[str]:
-    """The stage name of each *prefix* line *caplog* holds, in order."""
-    messages = (record.getMessage() for record in caplog.records)
-    return [m.removeprefix(prefix).split()[0] for m in messages if m.startswith(prefix)]
+    """The stage of each INFO *prefix* line *caplog* holds, in order; a line at another
+    level or without its elapsed ms is not counted."""
+    messages = (r.getMessage() for r in caplog.records if r.levelno == logging.INFO)
+    lines = (m.removeprefix(prefix) for m in messages if m.startswith(prefix))
+    return [f["stage"] for f in map(_STAGE_FIELDS.fullmatch, lines) if f]
 
 
 @pytest.mark.parametrize("process", sorted(PROCESS_ROOT_LEVELS))
