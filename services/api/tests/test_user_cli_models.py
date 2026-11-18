@@ -19,6 +19,7 @@ from ge_api.services.user_cli_models import (
     read_listing,
     record_listing,
     request_listing,
+    request_unlisted_groups,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
@@ -636,6 +637,58 @@ async def test_a_failed_relisting_keeps_the_last_good_list(session, reason) -> N
     row = await read_listing(session, user_id=user_id, harness="codex")
     entry = row.versions["0.159.3"]["oauth_subscription"]
     assert (entry["models"], entry["listed_with"]) == (MODELS, str(B))
+
+
+async def _fail_by_listing(session: AsyncSession, user_id: str) -> None:
+    """A listing of the API-key group at a newer release that ran and failed."""
+    await _record(
+        session,
+        user_id=user_id,
+        kind=KEY,
+        version="0.160.0",
+        models=[],
+        reason="provider_timeout",
+    )
+
+
+async def _fail_by_lease(session: AsyncSession, user_id: str) -> None:
+    """A listing of the API-key group at a newer release whose two leases expired."""
+    await _ask(session, user_id=user_id, kind=KEY, version="0.160.0")
+    for _ in range(3):
+        await claim_listings(session, lease=timedelta(seconds=-1), limit=5)
+
+
+@pytest.mark.parametrize(
+    "fail", [_fail_by_listing, _fail_by_lease], ids=["failed", "timed out"]
+)
+async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_release(
+    session, fail
+) -> None:
+    """Review finding (2026-11-18): a failed listing at a newly baked release kept the
+    older list and recorded nothing there, so each start pass queued the group again."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.OPENAI,
+            kind=KEY,
+            label="first",
+            secret_ref="file:first",
+            fingerprint="first",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await _record(session, user_id=user_id, kind=KEY)
+    await fail(session, user_id)
+
+    await request_unlisted_groups(session, baked={"codex": "0.160.0"})
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.requested == []
+    assert row.versions["0.159.3"]["api_key"]["models"] == MODELS
 
 
 async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(

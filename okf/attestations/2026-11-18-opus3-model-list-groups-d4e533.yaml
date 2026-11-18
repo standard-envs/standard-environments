@@ -207,3 +207,38 @@
   status: pass
   method: "Read the CLI listings paragraph against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass), main.serve's run_listing_consumer call, settings.cli_model_listing_concurrency (default 2) and service.list_cli_models (limit 1); the rest of the note was not re-read."
   details: "Review round 1 (2026-11-18): each of the consumer's cli_model_listing_concurrency (2) lanes subscribes before its first read and lists one request at a time, and the start pass runs beside the drains, retrying until it passes once."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:30Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's entry fields and decision 3's start-pass and kept-list sentences against user_cli_models (_checked, _tried, record_listing, claim_listings' lease-expiry path, request_unlisted_groups) and model_catalogs' reader, which is unchanged."
+  details: "Review round 2 (2026-11-18): a failed or timed-out listing that keeps an older good list also stamps it checked_version, the release that listing was asked under, and the start pass counts that as a try, so the group is not queued again at that release."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer's start-pass sentences against request_stale_listings and request_unlisted_groups (_tried) in this diff."
+  details: "Review round 2 (2026-11-18): the start pass queues only a group the baked CLI has not tried; a failed try that kept an older list counts as one through the kept list's checked_version."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer's start-pass sentences against request_stale_listings and request_unlisted_groups (_tried) in this diff."
+  details: "Review round 2 (2026-11-18): the start pass queues only a group the baked CLI has not tried; a failed try that kept an older list counts as one through the kept list's checked_version."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed (the CLI listing start pass now skips a group already tried at the baked release). Searched capacity-model.md for temporal-orchestration, listing, model list and start pass: only its resource link to that note matches; the rest was not re-read."
+  details: "No text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed (one model-list table cell now says not yet tried instead of not yet taken). Searched docs-authoring.md for settings-credentials, docs_seed, model list, Refresh models and CLI version: it lists the seed files and guide structure, none of which changed; the rest was not re-read."
+  details: "No text change."

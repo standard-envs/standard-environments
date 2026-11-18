@@ -73,7 +73,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `listed_with` (the sign-in that listed it) and `unusable` (the group's sign-ins
    whose own listing was refused). `cause` is the `ListingCause` check that failed
    the listing, for reasons that several checks can write; no reader reads it yet.
-   A failed listing that keeps the group's good list adds only `checked_at` to it.
+   A failed listing that keeps the group's good list adds only `checked_at` to it,
+   and since 2026-11-18 `checked_version`, the release that listing was asked under.
    A write replaces the entry in place. Every reader (picker, judges, admission, a
    laptop in Shared mode) reads these rows. Migration `5d3a9e1c7b42` folded the
    per-sign-in entries into groups: per release and kind it keeps the newest good
@@ -108,7 +109,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    beside the drains, so none waits on it, and retries from one second, doubling with
    no ceiling, until it passes once; a baked CLI that reports no version fails it
    after the other CLIs' groups are queued (2026-11-18). A failed
-   entry counts as an entry, so a failed group is listed again only on one of the
+   entry counts as an entry, as does a kept list whose `checked_version` is that
+   baked release (2026-11-18), so a failed group is listed again only on one of the
    four events. The sweep
    tries the asked sign-ins first, then `listed_with`, then the group's other live
    sign-ins, newest first, and those in `unusable` last, and stops at the first good
@@ -116,7 +118,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    own card, or `listing` while its group is queued, and the group's other sign-ins
    read its list. A failed or timed-out listing keeps the group's newest good list from any
    release, so one asked under a new release hides nothing, and stamps it
-   `checked_at`. With no good list, the sweep stores the group's first failure that
+   `checked_at` and `checked_version`. With no good list, the sweep stores the group's first failure that
    is not a refusal, which its other sign-ins read. A failed listing is stored only
    while one of the sign-ins it tried is live (both 2026-11-18). The six-hour `RELIST_AFTER` read (2026-10-07) and #2184's retry of
    an `invalid_response` older than 30 seconds are gone: Refresh models now gives

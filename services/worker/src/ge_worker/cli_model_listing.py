@@ -230,8 +230,8 @@ async def request_stale_listings(
     home_root: Path,
     binary_for: Callable[[ListingRow], Path | None] = baked_binary,
 ) -> int:
-    """The consumer's start pass: queue each group with a live sign-in and no entry
-    at the version this host's CLI reports, then fail if a baked CLI reported none."""
+    """The consumer's start pass: queue each group with a live sign-in and no try at
+    the version this host's CLI reports, then fail if a baked CLI reported none."""
     baked: dict[str, str] = {}
     unprobed: list[str] = []
     # Review (2026-11-18), shown invalid: no two `USER_LISTED` providers share a harness

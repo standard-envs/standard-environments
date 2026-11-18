@@ -627,6 +627,7 @@ async def test_cli_listing_consumer_requires_enabled_control_worker(
 ):
     """Only the enabled control worker owns the private queue and writer."""
     lifecycle.settings.serves = [scope]
+    lifecycle.settings.cli_model_listing_concurrency = 3
     lifecycle.services.settings.cli_model_listing_enabled = enabled
     started = asyncio.Event()
     startup_complete = asyncio.Event()
@@ -634,11 +635,12 @@ async def test_cli_listing_consumer_requires_enabled_control_worker(
         startup_complete.set()
     )
 
-    async def consume(factory, list_pending, stop, *, start):
+    async def consume(factory, list_pending, stop, *, start, lanes):
         """Check the consumer dependencies and remain alive until worker shutdown."""
         assert factory is lifecycle.sessionmaker
         assert list_pending is lifecycle.service.list_cli_models
         assert start is lifecycle.service.request_stale_cli_lists
+        assert lanes == 3
         started.set()
         await stop.wait()
 

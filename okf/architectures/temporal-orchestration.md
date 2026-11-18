@@ -592,7 +592,7 @@ is true. Each of its `cli_model_listing_concurrency` (2) lanes subscribes to
 reconnect, and calls the existing `list_cli_models` writer for one request at a time
 (2026-11-18). Beside the drains, its one start pass
 (`request_stale_cli_lists`, 2026-11-17) queues each model-list group the baked CLI
-has not listed, retrying until it passes once; no drain waits on it (2026-11-18).
+has not yet tried, retrying until it passes once; no drain waits on it (2026-11-18).
 SQL insert, delete and `requested` changes notify at commit; this covers credential
 registration and replacement, Refresh models, lease claims and completed results.
 The consumer waits without holding a database session. An empty queue has no timer;

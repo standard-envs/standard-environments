@@ -140,9 +140,19 @@ def _with_entry(
     return {**versions, version: {**versions.get(version, {}), kind: entry}}
 
 
-def _checked(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """A kept list with `checked_at` set to the failed attempt's time."""
-    return {**entry, "checked_at": now.isoformat()}
+def _checked(entry: dict[str, Any], now: datetime, version: str) -> dict[str, Any]:
+    """A kept list stamped with the failed attempt's time and the release that attempt
+    was asked under, which the start pass reads as that release's listing (`_tried`)."""
+    return {**entry, "checked_at": now.isoformat(), "checked_version": version}
+
+
+def _tried(versions: Mapping[str, Any], kind: str, version: str) -> bool:
+    """True when the group holds an entry at `version`, or kept a list after a listing
+    at `version` failed."""
+    return any(
+        listed == version or entry.get("checked_version") == version
+        for listed, entry in group_entries(versions, kind).items()
+    )
 
 
 def group_entries(versions: Mapping[str, Any], kind: str) -> dict[str, dict[str, Any]]:
@@ -369,8 +379,8 @@ async def request_sign_in_listings(
 async def request_unlisted_groups(
     session: AsyncSession, *, baked: Mapping[str, str]
 ) -> int:
-    """Queue each group with a live sign-in and no entry at the version `baked` maps
-    its harness to (`*` when unversioned) and no waiting request; returns how many."""
+    """Queue each group with a live sign-in, no waiting request and no try at the
+    version `baked` maps its harness to (`*` when unversioned); returns how many."""
     queued = 0
     for harness, version in sorted(baked.items()):
         listed = listing_row(harness)
@@ -389,12 +399,12 @@ async def request_unlisted_groups(
             )
             for user_id in list(owners):
                 held = await read_listing(session, user_id=user_id, harness=harness)
-                # Review (2026-11-18), shown invalid: a failed entry counts as listed;
-                # a failed group is listed again only on Refresh models, a sign-in
-                # added or replaced, or a newer CLI (ADR-0012). The claim folds a
-                # request queued before groups into the group's request (`_grouped`).
+                # Review (2026-11-18), shown invalid: a failed attempt counts as listed
+                # (`_tried`); a failed group is listed again only on Refresh models, a
+                # sign-in added or replaced, or a newer CLI (ADR-0012). The claim folds
+                # a request queued before groups into the group's request (`_grouped`).
                 if held is not None and (
-                    kind.value in held.versions.get(version, {})
+                    _tried(held.versions, kind.value, version)
                     or any(r.get("kind") == kind.value for r in held.requested)
                 ):
                     continue
@@ -441,7 +451,7 @@ async def record_listing(
     } | {str(sign_in) for sign_in in refused}
     kept = _kept_list(row.versions, version, group)
     if reason is not None and kept is not None:
-        entry = {**_checked(kept[1], now), "unusable": sorted(unusable)}
+        entry = {**_checked(kept[1], now, version), "unusable": sorted(unusable)}
         row.versions = _with_entry(row.versions, kept[0], group, entry)
     else:
         entry = _entry(
@@ -606,7 +616,8 @@ async def claim_listings(
             group = request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:
-                versions = _with_entry(versions, last[0], group, _checked(last[1], now))
+                checked = _checked(last[1], now, request["version"])
+                versions = _with_entry(versions, last[0], group, checked)
                 continue
             timed_out = _entry(
                 models=(),

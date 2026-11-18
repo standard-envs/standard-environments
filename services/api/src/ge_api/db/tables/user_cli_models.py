@@ -40,12 +40,12 @@ class UserCliModels(Base):
         primary_key=True,
     )
     harness: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    #: `{version: {credential_id: {models, listed_at, reason, reported_version}}}`;
+    #: `{version: {kind: entry}}`, an entry with the fields ADR-0012 decision 1 lists;
     #: a CLI listed over an API rather than per version keys its one entry `"*"`.
     versions: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
     )
-    #: `[{credential_id, version, requested_at, claimed_until, attempts}]`.
+    #: `[{kind, asked, version, requested_at, claimed_until, attempts}]`.
     requested: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
     )
