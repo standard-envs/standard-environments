@@ -49,10 +49,10 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    graded_counts,
     job_visible_to,
     pinned_version_of,
     run_family,
-    task_graded_counts,
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
@@ -357,7 +357,7 @@ async def list_publication_tasks(
             .offset(offset)
         )
     ).all()
-    counts = await task_graded_counts(session, principal, (row[1] for row in rows))
+    counts = await graded_counts(session, principal, (row[1] for row in rows))
     return (
         tuple(
             MembershipRow(

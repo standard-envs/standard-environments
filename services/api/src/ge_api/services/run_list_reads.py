@@ -4,7 +4,7 @@ ask moves a run into or out of a page, the live queries answer the page instead.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -36,6 +36,7 @@ from ge_api.services.run_list_rows import (
 )
 from ge_api.services.run_visibility import (
     run_family,
+    task_graded_counts,
     viewer_run_extras,
     viewer_run_keys,
     withheld_runs,
@@ -454,18 +455,27 @@ def _last_fetched(fetched: Sequence[Any], limit: int) -> tuple[datetime, UUID] |
     return last.submitted_at, last.job_id
 
 
-async def _graded_live_reason(
-    session: AsyncSession, viewer: Viewer, task_ids: Sequence[UUID]
+async def _families_live_reason(
+    session: AsyncSession, viewer: Viewer, families: sa.Subquery
 ) -> str | None:
-    """Why the by-tasks read of *task_ids* comes from the live queries, read in one
+    """Why a graded read of *families* comes from the live queries, read in one
     statement; None when the rows serve it (`_live_reason`)."""
     moving = _moving(
         _conditions(viewer, RunFilters(graded_only=True)),
         graded_run_conditions(viewer.principal),
-        families=_requested_families(viewer.principal, task_ids),
+        families=families,
     )
     shape, moved = (await session.execute(sa.select(*_served(moving)))).one()
     return _live_reason(shape, moved)
+
+
+async def _graded_live_reason(
+    session: AsyncSession, viewer: Viewer, task_ids: Sequence[UUID]
+) -> str | None:
+    """Why the by-tasks read of *task_ids* comes from the live queries."""
+    return await _families_live_reason(
+        session, viewer, _requested_families(viewer.principal, task_ids)
+    )
 
 
 def _graded_page(
@@ -562,3 +572,90 @@ async def graded_runs_by_tasks(
         if seen[run.requested_id] <= limit and run.job_id in reads:
             held[run.requested_id].append(reads[run.job_id])
     return {task_id: (held[task_id], seen[task_id] > limit) for task_id in requested}
+
+
+def _asked_families(families: Sequence[tuple[str, str]]) -> sa.Subquery:
+    """The `org`, `name` and `family:` key of each of *families*, from arrays so the
+    statement keeps a cache key; `_requested_families` gives them for tasks."""
+    asked = (
+        sa.func.unnest(
+            text_array([org for org, _ in families]),
+            text_array([name for _, name in families]),
+        )
+        .table_valued(sa.column("org", sa.Text), sa.column("name", sa.Text))
+        .render_derived()
+    )
+    return sa.select(
+        asked.c.org, asked.c.name, _family_key(asked.c).label("key")
+    ).subquery("requested_families")
+
+
+def _stored_counts(viewer: Viewer, keys: Sequence[str]) -> sa.Select[Any]:
+    """Per `family:` key of *keys*: the graded runs the viewer reads, their counted
+    trials, and how many of those cannot answer for every reader or wait on an ask."""
+    family = aliased(RunListKey, name="family_key")
+    unsure = sa.or_(
+        RunListRow.shape != SHAPE,
+        RunListRow.counted_trials.is_(None),
+        RunListRow.counted_trials_open.is_(None),
+        RunListRow.counted_trials != RunListRow.counted_trials_open,
+        _asked(RunListRow.__table__),
+    )
+    # Review finding (an added-grade job is a run to the live count, none to the rows)
+    # shown invalid: every trial of such a job is non-authoritative, so the live count
+    # has no run for it either; held by
+    # `test_another_judges_added_grade_is_no_run_to_either_count`.
+    return (
+        sa.select(
+            family.key,
+            sa.func.count(),
+            sa.func.sum(RunListRow.counted_trials),
+            sa.func.count().filter(unsure),
+        )
+        .select_from(family)
+        .join(RunListRow, RunListRow.job_id == family.job_id)
+        .where(
+            family.key == sa.any_(text_array(keys)),
+            *_conditions(viewer, RunFilters(graded_only=True)),
+        )
+        .group_by(family.key)
+    )
+
+
+async def graded_counts(
+    session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """`task_graded_counts` from the stored rows once a build finished; a family with a
+    run that cannot answer for all readers, or waits on an ask, is answered live."""
+    asked = list(tasks)
+    families = sorted({(task.org, task.name) for task in asked})
+    if not families:
+        return {}
+    viewer = await _viewer(session, principal)
+    if reason := await _families_live_reason(
+        session, viewer, _asked_families(families)
+    ):
+        _read_live(reason)
+        return await task_graded_counts(session, principal, asked)
+    named = {f"family:{org}/{name}": (org, name) for org, name in families}
+    # Review findings (pre-push, no plan pin; more round trips than one live statement)
+    # shown invalid: on the seed the member's and operator's statement ran no generic
+    # plan in 24 reads and DB time fell for all four readers ("Member counts", okf).
+    # Review finding (a run graded between the gate and this read is omitted) shown
+    # invalid: the answer equals a read just before that grade, and the next gate sees
+    # its ask and goes live; `graded_runs_by_tasks` has the same gate-then-read pair.
+    rows = (await session.execute(_stored_counts(viewer, list(named)))).all()
+    counts = {named[key]: (runs, int(trials or 0)) for key, runs, trials, _ in rows}
+    live = {named[key] for key, _runs, _trials, unsure in rows if unsure}
+    if live:
+        _read_live("mixed")
+        for family in live:
+            counts.pop(family, None)
+        counts.update(
+            await task_graded_counts(
+                session,
+                principal,
+                [task for task in asked if (task.org, task.name) in live],
+            )
+        )
+    return counts
