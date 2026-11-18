@@ -88,8 +88,7 @@ def test_only_the_stage_lines_are_raised_to_info() -> None:
 async def test_the_gcpbatch_lane_check_logs_its_contract_check(
     session, caplog, monkeypatch, process
 ) -> None:
-    """The remote lane's readiness check, its registry call, logs a line under each
-    process's root level."""
+    """The whole remote-lane readiness check logs its line under each root level."""
 
     async def ready(_services: object, _session: object) -> list[str]:
         """No refusal reasons, so the lane is ready."""

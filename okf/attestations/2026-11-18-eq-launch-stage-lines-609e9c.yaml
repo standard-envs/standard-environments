@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the edited paragraph against sandbox._stage_line and _timed_stage, run_group_lanes._stage_line and remote_lane_reasons' try/finally, and the new tests in test_launch_stage_lines.py. The rest of the note was not re-read."
   details: "Review fixes: the stage lines go through each module's own .stage info_line logger, so the modules' other INFO calls stay below the WARNING root, and the contract-check line is written in a finally."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T11:16:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentence against run_group_lanes.remote_lane_reasons and _gcpbatch_reasons (contract_reason runs only when preflight_reasons returns none). The rest of the note was not re-read."
+  details: "CodeRabbit round 1: the contract_check line is described as timing the whole remote-lane readiness check, which includes GCP Batch's registry call only when its settings do not refuse the lane first."

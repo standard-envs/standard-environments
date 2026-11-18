@@ -1771,7 +1771,8 @@ GCP charge candidate bytes through the same ledger before retaining task facts.
 A launch logs one INFO line per pre-flight stage with its elapsed ms:
 `run-group preflight stage=` for `admission_files`, `image_map` and `publish_start`
 (`sandbox._timed_stage`), and `lane preflight stage=contract_check` for a remote
-lane's readiness check, GCP Batch's registry call (`run_group_lanes.remote_lane_reasons`).
+lane's whole readiness check (`run_group_lanes.remote_lane_reasons`); for GCP Batch that
+time includes the registry call only when the lane's settings do not refuse it first.
 Each module writes them through its own `.stage` logger opened by
 `ge_core.process_logging.info_line`, so they reach the log under the API's WARNING root
 while the modules' other INFO calls stay below it; until 2026-11-18 the API dropped
