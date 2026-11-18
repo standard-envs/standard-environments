@@ -1,16 +1,24 @@
 """A finished test leaves no engine behind, so a long suite's memory stays flat."""
 
+import asyncio
 import gc
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import weakref
+from importlib import metadata
 from pathlib import Path
 
+import anyio.to_thread
 import httpx
+import pytest
 import sqlalchemy as sa
+from anyio import lowlevel
+from anyio._backends import _asyncio as asyncio_backend
 from fastapi import Depends, FastAPI
+from packaging.version import Version
 
 from ge_api import testing
 
@@ -128,3 +136,54 @@ async def test_a_test_that_ran_fastapi_has_its_garbage_collected_in_its_teardown
         assert ref() is None
     finally:
         gc.enable()
+
+
+def _finished_root_task() -> weakref.ref[asyncio.Task[int]]:
+    """Run a task that used anyio's thread pool on a loop it closes; return a ref."""
+    threads = set(threading.enumerate())
+    loop = asyncio.new_event_loop()
+    try:
+        # sniffio detects asyncio from asyncio.current_task, which is set while the
+        # loop runs this task, so run_sync needs no anyio.run.
+        task = loop.create_task(anyio.to_thread.run_sync(int))
+        loop.run_until_complete(task)
+    finally:
+        loop.close()
+    # A worker thread holds its root task until it exits; wait for the ones it started.
+    for worker in set(threading.enumerate()) - threads:
+        worker.join(timeout=5)
+    return weakref.ref(task)
+
+
+def test_a_finished_loops_root_task_is_freed_in_its_tests_teardown() -> None:
+    """A task that used anyio's thread pool is freed once its test is torn down."""
+    freed = _finished_root_task()
+    _tear_down()
+    gc.collect()
+
+    assert freed() is None
+
+
+@pytest.mark.parametrize(
+    ("module", "name"), [(lowlevel, "_run_vars"), (asyncio_backend, "_root_task")]
+)
+def test_the_root_task_step_fails_when_an_anyio_internal_is_gone(
+    module: object, name: str
+) -> None:
+    """A renamed anyio internal breaks every test's teardown, never a silent no-op."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delattr(module, name)
+
+        with pytest.raises(AttributeError, match=name):
+            _tear_down()
+
+
+def test_the_root_task_step_goes_when_anyio_frees_the_root_task_itself() -> None:
+    """Goes red once the pinned anyio is 4.15 or later, when the step is dead."""
+    assert Version(metadata.version("anyio")).release[:2] < (4, 15), (
+        "anyio 4.15+ frees a finished run's root task itself (anyio#1203): delete "
+        "_release_anyio_root_tasks from ge_api/testing.py, this test and "
+        "test_the_root_task_step_fails_when_an_anyio_internal_is_gone; keep "
+        "test_a_finished_loops_root_task_is_freed_in_its_tests_teardown, which then "
+        "checks anyio's own release."
+    )
