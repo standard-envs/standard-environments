@@ -302,6 +302,17 @@ that step's activity". Steps are `JobService` methods wrapped by
 commits. Nothing about a job lives only in workflow history, so a lost server or
 a terminated workflow is recovered from the row.
 
+A finished job, plugin run and conversation revoke their gateway keys in a step of their own
+after finish, so a refused revoke retries that step and never repeats the copies or the filing.
+`job_release_gateway` follows `job_finish` (`_STEP_RETRY`: 2 s doubling to 1 min, 10 min an
+attempt); `plugin_run_release_gateway` and `task_qa_release_gateway` follow their finish with
+Temporal's default activity retry (1 s doubling to 100 s, no attempt limit, 5 min an attempt).
+Each is behind its own `workflow.patched` id (`release-gateway-after-finish-v1`,
+`plugin-run-release-gateway-after-finish-v1`, `task-qa-release-gateway-after-finish-v1`), so a
+history recorded before it replays the old path. A key the gateway keeps refusing fails the
+step again on each attempt and logs `gateway key for … not revoked`. The gateway-route sweep and
+log-context purge rows still run until the follow-up removes them.
+
 ## Ownership and fencing
 
 A workflow chain owns its row once `job_bind` writes the chain's

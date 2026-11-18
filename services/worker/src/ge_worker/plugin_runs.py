@@ -922,7 +922,7 @@ async def release_route(
     deps: PluginRunDeps, session: AsyncSession, run_id: str
 ) -> list[str]:
     """`release_gateway` inside the caller's transaction, so a caller already holding a
-    connection never waits on the pool; each role's key on its own; live roles back."""
+    connection never waits on the pool; revokes each key alone; returns live roles."""
     live: list[str] = []
     routes = list(
         await session.scalars(
@@ -951,7 +951,7 @@ async def release_route(
             live.append(route.role)
             continue
         route.released_at = datetime.now(UTC)
-    # The login's entry goes with its last key, when its login ended.
+    # The login's entry goes with its last key once its login is revoked or re-keyed.
     if deps.gateway is not None:
         await forget_released_login_models(session, deps.gateway, routes)
     return live

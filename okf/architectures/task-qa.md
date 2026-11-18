@@ -212,7 +212,10 @@ key for the CLI's model into the generation secret, revoking the previous genera
 The order carries `gateway_base_url`, and the runtime sets the CLI's gateway address from it.
 A price older than admission allows is fetched again at launch. Finish revokes the key only
 when its generation is still current, under the session lock the next launch takes
-(`okf/architectures/platform-gateway.md`).
+(`okf/architectures/platform-gateway.md`). A release step after finish (`task_qa_release_gateway`,
+behind `task-qa-release-gateway-after-finish-v1`) repeats the revoke and raises while a key is
+live, so a refused revoke retries that step alone. Once the key is released, the login entry its
+revoke or re-key made stale goes with it.
 The conversation itself is not an evaluation task or a run-analysis report.
 Repository-backed benchmarks use prompt workspaces; ordinary private collections
 use their tasks' drafts and do not require a GitHub connection.

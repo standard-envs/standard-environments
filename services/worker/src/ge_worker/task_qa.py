@@ -393,8 +393,8 @@ class TaskQaActivities:
                 )
 
     async def _release_gateway(self, session_id: str, generation: int) -> list[str]:
-        """Revoke the generation's gateway key unless a later generation's launch,
-        which holds this lock while it mints, already replaced it; live roles back."""
+        """Revoke the generation's gateway key unless a later generation's launch, which
+        holds this lock while it mints, already replaced it; returns live roles."""
         assert self.deps is not None
         async with self.deps.sessions() as db, db.begin():
             row = await db.get(TaskQaSession, UUID(session_id), with_for_update=True)
