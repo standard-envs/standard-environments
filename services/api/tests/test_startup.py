@@ -816,3 +816,26 @@ async def test_a_failed_shutdown_still_removes_the_step_timer(
         get_settings.cache_clear()
     assert asyncio.get_running_loop().get_task_factory() is None
     assert _count_gc not in gc.callbacks
+
+
+async def test_a_failed_start_up_still_removes_the_step_timer(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """When start-up raises before the lifespan yields, the step timer still comes off:
+    the task factory is restored and the GC callback removed."""
+
+    def fail_artifact_storage(_settings):
+        """Fail the first start-up step, as a bad storage setting would."""
+        raise RuntimeError("artifact storage build failed")
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="artifact storage build failed"):
+            async with lifespan(create_app(ApiSettings())):
+                pass
+    finally:
+        get_settings.cache_clear()
+    assert asyncio.get_running_loop().get_task_factory() is None
+    assert _count_gc not in gc.callbacks

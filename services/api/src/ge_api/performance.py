@@ -32,7 +32,7 @@ VIEW_SHAPE = re.compile(r"^[a-z0-9-]+$")
 
 
 #: A task step holding the loop thread for more CPU than this logs `loop_slow_step`; a
-#: logging threshold that limits nothing (stalls of 1.4-2.4 s measured 2026-11-17).
+#: logging threshold that limits nothing, well under the stalls it exists to name.
 SLOW_STEP_CPU_SECONDS = 0.2
 
 
