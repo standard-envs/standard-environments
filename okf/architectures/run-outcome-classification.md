@@ -1710,7 +1710,10 @@ ge-analyze plan's later layers.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is
-materialized once per request. A live read waits for admission before it computes: one
+materialized once per request. The missing-task page excludes the round's covered tasks
+with an uncorrelated `NOT IN`, which Postgres hashes once. An anti join or `NOT EXISTS`
+would rescan the round's trials once per dataset task, and `test_missing_task_window.py`
+fails if a scan of them repeats. A live read waits for admission before it computes: one
 request per principal and four per API process may enter. There is no deadline and no
 `503`; a saved group's stored page takes no slot.
 
