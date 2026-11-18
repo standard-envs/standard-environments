@@ -61,6 +61,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.routers import runs as runs_router
 from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
@@ -74,7 +75,7 @@ from ge_api.services.runs import (
     config_agents,
     config_reasoning_efforts,
 )
-from ge_api.testing import as_user
+from ge_api.testing import as_user, plan_modes_seen
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -85,6 +86,7 @@ RUNNER = "dev-contributor"
 #: The stranger. Holds `can_review`, so a leak through the review capability
 #: would show up here rather than hiding behind an ordinary viewer.
 STRANGER = "dev-reviewer"
+MEMBER = "dev-lab"
 ADMIN = "dev-admin"
 
 #: Shaped like the path a real `harbor_job_config` carries. Nothing may project
@@ -2855,6 +2857,61 @@ async def test_task_trial_count_distinguishes_five_trials_from_one_job(
     assert members.status_code == 200, members.text
     assert members.json()["items"][0]["run_count"] == 1
     assert members.json()["items"][0]["graded_trial_count"] == 5
+
+
+async def test_the_graded_counts_statement_is_planned_for_its_values(
+    session, corpus
+) -> None:
+    """Its generic plan is slower than its custom one, so `auto` must not move it there;
+    this asserts the mode in force as the statement is sent."""
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    with plan_modes_seen(session, "graded_jobs") as modes:
+        await task_graded_counts(session, principal, [corpus["private_task"]])
+    assert modes == ["force_custom_plan"]
+    assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "auto"
+
+
+async def test_the_members_read_gives_each_reader_their_own_rows_and_counts(
+    client, session, corpus
+) -> None:
+    """The owner, a share grantee and a stranger read one public benchmark in its saved
+    order; only the owner counts the private run (a share opens run groups only)."""
+    trial = corpus["succeeded_trial"]
+    trial.finished_at = NOW
+    trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    stats = await session.get(Job, corpus["private_succeeded"].job_id)
+    stats.n_total_trials = stats.n_completed_trials = 1
+    benchmark = await _custom_benchmark(
+        session, RUNNER, corpus["private_task"], corpus["benchmark_task"]
+    )
+    benchmark.visibility, benchmark.published_at, benchmark.published_by = (
+        "public",
+        NOW,
+        ADMIN,
+    )
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id, user_id=MEMBER, granted_by=RUNNER
+        )
+    )
+    await session.flush()
+    expected = {
+        RUNNER: [("private-task", 1, 1), ("benchmark-task", 0, 0)],
+        MEMBER: [("private-task", 0, 0), ("benchmark-task", 0, 0)],
+        STRANGER: [("private-task", 0, 0), ("benchmark-task", 0, 0)],
+    }
+    for user, rows in expected.items():
+        response = await client.get(
+            f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+            headers=as_user(user),
+        )
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert [
+            (item["task"]["name"], item["run_count"], item["graded_trial_count"])
+            for item in page["items"]
+        ] == rows, user
+        assert page["total"] == len(rows), user
 
 
 async def test_trial_summary_keeps_promoted_tokens_when_inventory_is_absent(

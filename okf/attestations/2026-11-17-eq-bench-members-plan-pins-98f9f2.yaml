@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-bench-members-plan-pins"
+  at: "2026-11-17T22:11:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the comparison paragraph (the means SELECT pin) against services/campaign_comparison.py (plan_as inside begin_nested) and ge_api/db/plan_mode.py; ran tests/test_campaign_comparison.py::test_only_comparison_means_force_custom_planning (all parametrizations pass) and tests/test_plan_cache_mode.py. Did not re-read the rest of the note."
+  details: "The comparison's pin now goes through the shared plan_as helper; the savepoint, exact prior-mode restore and rollback behavior are unchanged."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/eq-bench-members-plan-pins"
+  at: "2026-11-17T22:11:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plan_cache_mode paragraphs against ge_api/db/plan_mode.py, services/campaign_comparison.py, services/run_visibility.py (task_graded_counts) and services/run_list_reads.py (graded_runs_by_tasks); the production figures quoted (1,687 vs 1,035 ms; 3,411 vs 130 ms) come from the orchestrator's read-only probe output in the seat's plans folder, not re-measured. Did not re-read the rest of the runbook."
+  details: "Three statements now pin their plan through plan_as: the campaign means SELECT, the task_graded_counts statement (custom) and the by-tasks page statement (generic); the revert is stated."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-plan-pins"
+  at: "2026-11-17T22:11:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task-row-across-versions paragraph and the stored-read statement-count paragraph against services/run_visibility.py (task_graded_counts), services/run_list_reads.py (graded_runs_by_tasks) and ge_api/db/plan_mode.py; ran tests/test_run_list_pages.py (by-tasks budget now 11, plus the generic-plan test) and the new counts-plan and three-reader members tests in tests/test_runs_surface.py. Did not re-read the rest of the note."
+  details: "Adds the plan-pin paragraph and changes by-tasks from nine to eleven statements for a signed-in account (two statements pin the page statement's plan)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-bench-members-plan-pins"
+  at: "2026-11-17T22:11:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for run_visibility, task_graded_counts, graded_jobs, plan_cache, job_visible_to and trial_visible_to: the only hit is the source list entry for run_visibility.py and older stamps; no passage describes the graded-count statement or planning. The rest of the note was not read."
+  details: "run_visibility.py's task_graded_counts statement runs under force_custom_plan; results, visibility rules and signatures are unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-bench-members-plan-pins"
+  at: "2026-11-17T22:11:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for plan_cache, force_custom, generic plan, custom plan and cloud-sql-database-cutover: the only hits are the runbook's two source-list entries (frontmatter lines 24 and 81); no passage describes plan modes or pinned statements. The rest of the note was not read."
+  details: "The cutover runbook's plan_cache_mode paragraph now names three pinned statements through plan_as; nothing the note states about the control plane changed."

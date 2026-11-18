@@ -2328,6 +2328,20 @@ nothing, and an asked id resolves to its family only when the caller can see tha
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
 (`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
 
+Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
+2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The
+graded-count statement of `task_graded_counts` runs under `force_custom_plan` for every
+caller: the benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads
+and catalog search. The `candidate_runs` page statement of `POST /runs/by-tasks` runs
+under `force_generic_plan`, because its custom plan scans every stored run once per asked
+task; a keyed-window rewrite of that statement also flipped plans (106 to 524 ms at 330
+ids on a local seed, 2026-11-17), so the pin stays. Each pin costs two statements. The
+live fallback `list_graded_runs_by_tasks` is not pinned: on a local 330-task seed it took
+85 s as sent and over 120 s as a generic plan (2026-11-17), so neither plan helps it. It
+answers only while no run-list build has finished, a shape is stale or a run's ask waits.
+The other reads of `GET /runs` were not measured. `okf/runbooks/cloud-sql-database-cutover.md` holds the production figures and
+the pins' revert.
+
 ## Campaign contributions (2026-10-31)
 
 `POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. Since 2026-11-01 a campaign starts `filling`: the launch happens as above, but `claim_readiness_conditions` in the worker holds the group's jobs at admission until the commit that pledges the last open task fires the campaign, on every lane (`okf/architectures/campaigns.md`). A start that sets `run_immediately` (2026-11-06) is written `open` with `fired_at` in the launch's own commit instead, so nothing is held. A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
@@ -3436,8 +3450,9 @@ reads no trial and no job total outside the checks over asked runs, because the 
 whether a run is graded. After the caller is authenticated a page sends two statements to a
 visitor, two to an operator (three when the page holds their own runs) and six to a signed-in
 account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
-nine to a signed-in account: those five less the total, one statement that reads the build
-and the asked runs, and the three of `task_run_totals`. A budget test holds each route to these
+eleven to a signed-in account: those five less the total, one statement that reads the build
+and the asked runs, the two that pin its plan (`plan_as`, below), and the three of
+`task_run_totals`. A budget test holds each route to these
 counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
 the row's columns, the order `list_runs` uses.
 

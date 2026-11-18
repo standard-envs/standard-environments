@@ -37,7 +37,7 @@ from ge_api.services.runs import (
     list_runs,
     run_read,
 )
-from ge_api.testing import as_user
+from ge_api.testing import as_user, plan_modes_seen
 from ge_core.ports.runner import RunStatus
 
 READS_LOG = "ge_api.services.run_list_reads"
@@ -49,7 +49,7 @@ HEADERS = {
     "operator": as_user(ADMIN),
 }
 #: The statements each read sends after the caller is authenticated.
-BUDGET = {"/runs": 6, "/runs/active": 6, "/runs/by-tasks": 9}
+BUDGET = {"/runs": 6, "/runs/active": 6, "/runs/by-tasks": 11}
 PAGING = {"sort", "order", "limit", "offset"}
 
 
@@ -399,7 +399,7 @@ async def test_a_runs_read_stays_inside_its_statement_budget(
     client, session, users, who, path
 ) -> None:
     """After the caller is authenticated a page sends at most six statements and
-    by-tasks nine, however many tasks it names, whoever asks."""
+    by-tasks eleven, however many tasks it names, whoever asks."""
     ctx = await _built_corpus(session, "published")
     if who == "visitor" and path == "/runs/active":
         pytest.skip("a visitor has no runs in flight to read")
@@ -421,6 +421,26 @@ async def test_a_runs_read_stays_inside_its_statement_budget(
     assert response.status_code == 200, response.text
     read = _read_by_the_route(seen)
     assert len(read) <= BUDGET[path], "\n".join(read)
+
+
+@pytest.mark.usefixtures("visitors")
+async def test_the_by_tasks_page_statement_is_planned_generically(
+    client, session, users
+) -> None:
+    """Its custom plan scans every stored run once per asked task, so it runs under the
+    generic plan from its first execution."""
+    ctx = await _built_corpus(session, "published")
+    session.info["score_projector"] = False
+    task_ids = sorted({str(j.task_id) for j in ctx.jobs.values() if j.task_id})
+    with plan_modes_seen(session, "candidate_runs") as modes:
+        response = await client.post(
+            "/runs/by-tasks",
+            json={"task_ids": task_ids, "limit": 50},
+            headers=HEADERS["owner"],
+        )
+    assert response.status_code == 200, response.text
+    assert modes == ["force_generic_plan"]
+    assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "auto"
 
 
 @pytest.mark.usefixtures("visitors")
