@@ -1767,6 +1767,19 @@ remain subject to the retained-reference budget before publication.
 Group facts retain bounded reference strings and approved maps, not task views.
 `sandbox_image_admission` owns the compact facts and shared accounting; Docker and
 GCP charge candidate bytes through the same ledger before retaining task facts.
+
+A launch logs one INFO line per pre-flight stage with its elapsed ms:
+`run-group preflight stage=` for `admission_files`, `image_map` and `publish_start`
+(`sandbox._timed_stage`), and `lane preflight stage=contract_check` for a remote
+lane's whole readiness check (`run_group_lanes.remote_lane_reasons`); for GCP Batch that
+time includes the registry call only when the lane's settings do not refuse it first.
+Each module writes them through its own `.stage` logger opened by
+`ge_core.process_logging.info_line`, so they reach the log under the API's WARNING root
+while an INFO call on either module's own logger stays below it; until 2026-11-18 the API dropped
+them, and a 20 s campaign launch logged no stage. The contract-check line is written in
+a `finally`, so a registry call that raises still logs its time.
+Test: `services/api/tests/test_launch_stage_lines.py`.
+
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the

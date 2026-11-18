@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import os
 import shutil
 import time
@@ -23,9 +22,12 @@ from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
+from ge_core.process_logging import info_line
 from ge_core.runner_images import repairable
 
-logger = logging.getLogger(__name__)
+#: The contract-check line reaches the log under the API's WARNING root, as
+#: sandbox's stage lines do.
+_stage_line = info_line(f"{__name__}.stage")
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
 _DOCKER_REAP_SECONDS = 1.0
@@ -186,12 +188,14 @@ async def remote_lane_reasons(
         return []
     lane = lane_for(provider)
     started = time.monotonic()
-    reasons = await lane.readiness(services, session)
-    logger.info(
-        "lane preflight stage=contract_check context=%s elapsed_ms=%d",
-        lane.provider,
-        round((time.monotonic() - started) * 1000),
-    )
+    try:
+        reasons = await lane.readiness(services, session)
+    finally:
+        _stage_line.info(
+            "lane preflight stage=contract_check context=%s elapsed_ms=%d",
+            lane.provider,
+            round((time.monotonic() - started) * 1000),
+        )
     return [] if LaneStatus(lane, reasons).can_prepare else reasons
 
 
