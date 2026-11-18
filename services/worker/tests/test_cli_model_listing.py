@@ -17,8 +17,9 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import User, UserCredential
+from ge_api.db.tables import HarnessReleaseRow, User, UserCredential
 from ge_api.services.credentials import register_credential, revoke_credential
+from ge_api.services.model_catalogs import user_listed_catalog
 from ge_api.services.user_cli_models import (
     claim_listings,
     read_listing,
@@ -27,7 +28,9 @@ from ge_api.services.user_cli_models import (
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.credentials.oauth_refresh import jwt_expiry
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.user import Role
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
 
 FIXTURES = (
@@ -182,6 +185,7 @@ async def _seed(
     user_id: str = "lister",
     request: bool = True,
     kind: CredentialKind = CredentialKind.OAUTH_SUBSCRIPTION,
+    label: str | None = None,
 ) -> UUID:
     """Register a sign-in and, with `request`, queue its listing."""
     async with sessions() as session, session.begin():
@@ -196,7 +200,7 @@ async def _seed(
             kind=kind,
             secret=secret,
             salt=SALT,
-            label=f"{harness} sign-in",
+            label=label or f"{harness} sign-in",
             # As registration records it: the access token's own expiry.
             expires_at=_access_expiry(secret),
         )
@@ -480,6 +484,79 @@ async def test_a_codex_listing_that_rotated_its_sign_in_publishes_it(
     assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
     entry = row.versions["0.159.3"][str(credential_id)]
     assert entry["reason"] is None and entry["models"]
+
+
+async def _catalog(session, harness: str, version: str) -> None:
+    """Catalog `harness` `version` as published a day ago, so reads resolve it."""
+    published = datetime.now(UTC) - timedelta(days=1)
+    session.add(
+        HarnessReleaseRow(
+            harness=harness,
+            version=version,
+            published_at=published,
+            source="npm",
+            first_seen_at=published,
+            last_seen_at=published,
+        )
+    )
+    await session.flush()
+
+
+async def test_a_group_listing_moves_past_a_failed_sign_in_and_serves_the_group(
+    isolated_engine, sessions, store, tmp_path, http
+) -> None:
+    """2026-11-17 (Dave): one list per user, CLI and kind, from one listing; a sign-in
+    that cannot list hands it to the next and keeps reading its own failure."""
+    first = await _seed(
+        sessions,
+        store,
+        harness="codex",
+        version="0.169.1",
+        provider=CredentialProvider.OPENAI,
+        secret=_codex_auth("rt-first"),
+    )
+    second = await _seed(
+        sessions,
+        store,
+        harness="codex",
+        version="0.169.1",
+        provider=CredentialProvider.OPENAI,
+        secret=_codex_auth("rt-second"),
+        request=False,
+        label="second codex sign-in",
+    )
+    bundled = FIXTURES / "codex-0.159.3-debug-models-bundled.json"
+    account = FIXTURES / "codex-0.159.3-debug-models-account.json"
+    # The first sign-in's account list fails, so codex prints its built-in list.
+    cli = FakeCli(
+        tmp_path,
+        'if grep -q rt-first "$HOME/.codex/auth.json"; then\n'
+        f"  cat {shlex.quote(str(bundled))}; exit 0\n"
+        "fi\n"
+        'echo {} > "$HOME/.codex/models_cache.json"\n'
+        f"cat {shlex.quote(str(account))}",
+        "codex-cli 0.169.1",
+    )
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    async with sessions() as session, session.begin():
+        await _catalog(session, "codex", "0.169.1")
+        reads = {
+            credential_id: await user_listed_catalog(
+                session,
+                MODEL_PROVIDERS["codex"],
+                await session.get(UserCredential, credential_id),
+                version=None,
+            )
+            for credential_id in (first, second)
+        }
+        row = await read_listing(session, user_id="lister", harness="codex")
+    assert reads[second].freshness is CatalogFreshness.FRESH and reads[second].models
+    assert reads[first].reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert row.requested == []
+    [group] = row.versions["0.169.1"].values()
+    assert group["listed_with"] == str(second)
 
 
 async def test_a_sweep_leaves_no_cli_home_behind_whether_a_listing_ran_or_failed(
