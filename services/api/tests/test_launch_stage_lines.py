@@ -12,9 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-# One table of each process's root level serves the drain and stage-line tests, and
-# importing a sibling test module is how this suite shares such tables
-# (test_drain_timing imports test_campaign_cells).
+# test_drain_timing holds the one table of process root levels; this suite shares
+# such tables by importing sibling test modules (it imports test_campaign_cells).
 from test_drain_timing import PROCESS_ROOT_LEVELS
 
 from ge_api.schemas import SandboxSelection
