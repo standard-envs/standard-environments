@@ -517,9 +517,6 @@ def migrated_database(database_url: str) -> str:
     return database_url
 
 
-_used_engine = False
-
-
 def _release_anyio_root_tasks() -> None:
     """Drop anyio's cached root task per loop, so a finished test's loop can free.
     anyio 4.15 drops it (anyio#1203); once pinned, a test fails and says delete this."""
@@ -531,46 +528,38 @@ def _release_anyio_root_tasks() -> None:
         run_vars.pop(root_task, None)
 
 
-def _release_start_pass_sessions() -> bool:
-    """Clear start-pass sessionmakers on loaded rebuild or drain modules."""
+def _release_module_sessionmakers() -> bool:
+    """Drop module-level sessionmakers left on `ge_api.services.*` by start passes."""
     released = False
-    for module_name, reset_name in (
-        ("ge_api.services.analyze_rebuild", "set_rebuild_starter"),
-        ("ge_api.services.score_drain", "set_score_drain_starter"),
-    ):
-        module = sys.modules.get(module_name)
-        if module is not None and (
-            getattr(module, "_sessions", None) is not None
-            or getattr(module, "_starter", None) is not None
-        ):
-            getattr(module, reset_name)(None)
-            released = True
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith("ge_api.services."):
+            continue
+        for attr, value in list(vars(module).items()):
+            if isinstance(value, async_sessionmaker):
+                setattr(module, attr, None)
+                released = True
     return released
 
 
 @pytest.fixture(autouse=True)
 def forget_fastapi_callables() -> Iterator[None]:
-    """After a test that ran FastAPI or an engine, clear caches and collect so
-    finalizers run in teardown; one that used neither does not collect."""
-    global _used_engine
-    try:
-        yield
-    finally:
-        used_engine, _used_engine = _used_engine, False
-        _release_anyio_root_tasks()
-        released_sessions = _release_start_pass_sessions()
-        models = sys.modules.get("fastapi.dependencies.models")
-        caches = [
-            value
-            for value in (vars(models).values() if models else ())
-            if callable(getattr(value, "cache_clear", None))
-        ]
-        had_fastapi = any(cache.cache_info().currsize for cache in caches)
-        if had_fastapi:
-            for cache in caches:
-                cache.cache_clear()
-        if had_fastapi or used_engine or released_sessions:
-            gc.collect()
+    """After a test that ran FastAPI or armed a start pass, clear caches and collect so
+    finalizers run in teardown; one that did neither does not collect."""
+    yield
+    _release_anyio_root_tasks()
+    released_sessions = _release_module_sessionmakers()
+    models = sys.modules.get("fastapi.dependencies.models")
+    caches = [
+        value
+        for value in (vars(models).values() if models else ())
+        if callable(getattr(value, "cache_clear", None))
+    ]
+    had_fastapi = any(cache.cache_info().currsize for cache in caches)
+    if had_fastapi:
+        for cache in caches:
+            cache.cache_clear()
+    if had_fastapi or released_sessions:
+        gc.collect()
 
 
 @pytest.fixture
@@ -578,8 +567,6 @@ async def isolated_engine(
     database_url: str,
 ) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
     """A migrated physical database for tests that commit or alter schema."""
-    global _used_engine
-    _used_engine = True
     with temporary_migrated_database(database_url, purpose="destructive") as url:
         isolated = create_async_engine(url, poolclass=sa.pool.NullPool)
         try:
@@ -613,8 +600,6 @@ class SuiteSession:
 @pytest.fixture
 async def engine(migrated_database: str) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
     """A per-test async engine with no connection pooling."""
-    global _used_engine
-    _used_engine = True
     engine = create_async_engine(migrated_database, poolclass=sa.pool.NullPool)
     try:
         yield engine

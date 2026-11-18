@@ -26,6 +26,7 @@ from ge_api import testing
 from ge_api.adapters.harbor_roster import load_native_agent_definitions
 from ge_api.db import background
 from ge_api.services import analyze_rebuild, score_drain
+from ge_core.harbor import import_environment
 from ge_core.harbor.import_environment import serialized_harbor_imports
 
 REPO = Path(__file__).resolve().parents[3]
@@ -223,6 +224,7 @@ def test_a_stored_import_error_during_harbor_discovery_keeps_no_caller_frame(
         "except ImportError as exc:\n"
         "    SAVED = exc\n"
     )
+    monkeypatch.setitem(sys.modules, "nemo_fabric", None)
     monkeypatch.delitem(sys.modules, "harbor.agents.installed.fabric", raising=False)
     monkeypatch.delitem(sys.modules, module_name, raising=False)
 
@@ -236,6 +238,39 @@ def test_a_stored_import_error_during_harbor_discovery_keeps_no_caller_frame(
     assert fabric._FABRIC_IMPORT_ERROR.__traceback__ is None
     assert probe.SAVED.__traceback__ is None
     assert probe.SAVED.__cause__.__traceback__ is None
+    assert any("missing shared library" in n for n in probe.SAVED.__cause__.__notes__)
+
+
+def test_harbor_import_in_except_block_keeps_caller_traceback_and_scans_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nested imports scan once and preserve an outer `except` block's traceback."""
+    module_name = "_ge_except_context_probe"
+    (tmp_path / f"{module_name}.py").write_text(
+        "SAVED = None\ntry:\n    raise ImportError('missing optional')\n"
+        "except ImportError as exc:\n    SAVED = exc\n"
+    )
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    scans: list[int] = []
+    real_drop = import_environment._drop_stored_import_tracebacks
+
+    def count_scans(*args: object) -> None:
+        """Record each outermost scan."""
+        scans.append(1)
+        real_drop(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        import_environment, "_drop_stored_import_tracebacks", count_scans
+    )
+    try:
+        raise RuntimeError("caller failure")
+    except RuntimeError as active:
+        with serialized_harbor_imports(), serialized_harbor_imports():
+            importlib.import_module(module_name)
+        assert active.__traceback__ is not None
+    assert len(scans) == 1
+    assert sys.modules[module_name].SAVED.__context__ is None
 
 
 async def _arm_start_passes(
@@ -253,9 +288,14 @@ async def _arm_start_passes(
 
 
 async def test_start_pass_sessions_are_cleared_in_teardown_so_no_engine_stays_alive(
-    migrated_database: str,
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Teardown resets rebuild and score-drain start-pass sessions and frees engines."""
+    """Teardown drops start-pass sessionmakers without wiping an active `_starter`."""
+
+    async def keep_starter(_kind: str, _owner_id: object, _done: bool) -> None:
+        """Stand in for a starter owned by a wider fixture."""
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", keep_starter)
     gc.disable()
     try:
         _tear_down()
@@ -264,32 +304,9 @@ async def test_start_pass_sessions_are_cleared_in_teardown_so_no_engine_stays_al
 
         _tear_down()
 
+        assert analyze_rebuild._starter is keep_starter
         assert analyze_rebuild._sessions is None
         assert score_drain._sessions is None
         assert freed() is None
-    finally:
-        gc.enable()
-
-
-async def _run_engine_only(migrated_database: str) -> None:
-    """Enter and tear down the `engine` fixture without running FastAPI."""
-    fixture = testing.engine.__wrapped__(migrated_database)
-    await anext(fixture)
-    await fixture.aclose()
-
-
-async def test_a_database_test_without_fastapi_collects_its_garbage_in_teardown(
-    migrated_database: str,
-) -> None:
-    """A test that opened an engine collects in teardown even without FastAPI."""
-    gc.disable()
-    try:
-        _tear_down()
-        ref = weakref.ref(_Cycle())
-        _tear_down()
-        assert ref() is not None
-        await _run_engine_only(migrated_database)
-        _tear_down()
-        assert ref() is None
     finally:
         gc.enable()
