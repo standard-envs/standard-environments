@@ -155,6 +155,8 @@ class PluginRunWorkflow:
                 start_to_close_timeout=_STEP_TIMEOUT,
             )
             # Its own step, so a refused revoke retries alone, not the filing.
+            # Review: no retry limit; a live key is retried until it is revoked, as the
+            # sweep did, and a limit with no incident behind it is a cap (Code rule 12).
             if workflow.patched(RELEASE_GATEWAY):
                 await workflow.execute_activity(
                     "plugin_run_release_gateway",

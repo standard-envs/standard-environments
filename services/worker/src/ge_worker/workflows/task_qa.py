@@ -72,6 +72,7 @@ class TaskQaWorkflow:
                 start_to_close_timeout=timedelta(minutes=5),
             )
             # Its own step, so a refused revoke retries alone, not the retirement.
+            # Review: no retry limit, as in the plugin run workflow (Code rule 12).
             if workflow.patched(RELEASE_GATEWAY):
                 await workflow.execute_activity(
                     "task_qa_release_gateway",

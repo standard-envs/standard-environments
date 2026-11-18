@@ -266,6 +266,8 @@ async def forget_released_login_models(
         if route.released_at is not None and route.deployment_alias
     }
     # The session does not autoflush, so the sweep's in-use check needs the releases.
+    # Review: one sweep per alias, not one query for all; a release holds a few keys,
+    # and each entry found costs one gateway delete either way.
     await session.flush()
     return sum(
         [

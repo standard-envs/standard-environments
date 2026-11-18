@@ -4558,13 +4558,58 @@ async def test_a_refused_job_key_revoke_is_asked_again_with_no_backoff_wait(
 async def test_the_release_step_raises_when_a_route_exists_and_no_gateway_does(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    """A worker with no route manager cannot revoke, and says so on every retry."""
+    """A worker with no route manager cannot revoke a minted key, and says so on every
+    retry."""
     lifecycle, service, credential = await _own_key_service(
         session, bundle_storage, tmp_path, "judge-no-gateway"
     )
     job = _own_key_job(lifecycle, credential)
     job.status = RunStatus.SUCCEEDED
+    job.gateway_route.token_id = "minted-token-id"
     session.add(job)
+    await session.commit()
+    service._services = replace(service._services, gateway_route_lifecycle=None)
+
+    with pytest.raises(RuntimeError, match="still not revoked"):
+        await service.release_gateway(job.job_id, "test-run-fixture")
+
+
+async def test_the_release_step_passes_for_routes_that_minted_no_key_when_no_gateway(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A job and judge that ended before their keys were minted have none to revoke, so
+    a worker with no route manager ends the step instead of retrying for ever."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "judge-unminted"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.FAILED
+    session.add(job)
+    await session.flush()
+    judge = _judge_route_row(lifecycle, job, credential)
+    judge.minted_at = None
+    session.add(judge)
+    await session.commit()
+    service._services = replace(service._services, gateway_route_lifecycle=None)
+
+    await service.release_gateway(job.job_id, "test-run-fixture")
+
+    await session.refresh(judge)
+    assert judge.released_at is None and judge.ended_at is not None
+
+
+async def test_the_release_step_raises_for_a_minted_judge_key_when_no_gateway(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A judge key that was minted stays live while the worker has no route manager."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "judge-minted-no-gateway"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.FAILED
+    session.add(job)
+    await session.flush()
+    session.add(_judge_route_row(lifecycle, job, credential))
     await session.commit()
     service._services = replace(service._services, gateway_route_lifecycle=None)
 

@@ -1010,7 +1010,7 @@ class JobService:
         return self._runtime_on_lane(job, runtime, current_gateway=True)
 
     async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
-        """Mark a finished job's judge route ended; the reconcile revokes its key."""
+        """Mark a finished job's judge route ended, so its key can be revoked."""
         await session.execute(
             sa.update(PluginRunGatewayRoute)
             .where(
@@ -1062,6 +1062,8 @@ class JobService:
             return True
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
+            if row.token_id is None:
+                return True  # no key was minted, so none is left to revoke
             logger.warning(
                 "gateway route manager is unavailable for release of %s", job.job_id
             )
@@ -6529,6 +6531,9 @@ class JobService:
 
     async def release_gateway(self, job_id: UUID, run_id: str) -> None:
         """Revoke a finished job's key and its judge's; raise while either is live."""
+        # Review: not folded into `finish`, which tries the revoke at the moment the job
+        # ends; this step is what a refusal retries, and when nothing is live it costs
+        # one row read and one sweep SELECT.
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
@@ -6562,6 +6567,8 @@ class JobService:
             return True
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
+            if route.minted_at is None:
+                return True  # no key was minted, so none is left to revoke
             logger.warning(
                 "gateway route manager is unavailable for judge of %s", job_id
             )

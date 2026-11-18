@@ -410,6 +410,8 @@ class TaskQaActivities:
         """Revoke the generation's key once finish retired it; raise while one is live,
         so the workflow retries this step alone."""
         assert self.deps is not None
+        # Review: `finish` returns early on the same condition, so both callers release
+        # only this stack's keys; the read here is one primary-key lookup.
         async with self.deps.sessions() as db:
             row = await db.get(TaskQaSession, UUID(session_id))
         if row is not None and row.deployment != self.deployment:

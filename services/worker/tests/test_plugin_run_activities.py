@@ -3004,6 +3004,42 @@ async def test_the_release_step_leaves_another_stacks_run_alone(
     assert route is not None and route.ended_at is None
 
 
+async def test_the_release_step_passes_for_a_run_that_minted_no_key_when_no_gateway(
+    sessions, store, tmp_path
+) -> None:
+    """A run that ended before its launch minted nothing, so a worker with no gateway
+    has no key to revoke and the step ends instead of retrying for ever."""
+    analysis_id = await _seed(sessions, store)
+    await _route(sessions, analysis_id, FakeGateway())
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=None
+    )
+
+    await PluginRunActivities(deps).release_gateway(str(analysis_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.ended_at is not None and route.minted_at is None
+
+
+async def test_the_release_step_raises_for_a_minted_key_when_no_gateway_can_revoke(
+    sessions, store, tmp_path
+) -> None:
+    """A key that was minted stays live while the worker has no gateway, so the step
+    says so on every retry."""
+    analysis_id = await _seed(sessions, store)
+    await _route(sessions, analysis_id, FakeGateway())
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+        route.minted_at = datetime.now(UTC)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=None
+    )
+
+    with pytest.raises(RuntimeError, match="not revoked"):
+        await PluginRunActivities(deps).release_gateway(str(analysis_id))
+
+
 async def test_a_stopped_runs_key_is_revoked_even_when_filing_fails(
     sessions, store, tmp_path, monkeypatch
 ) -> None:
