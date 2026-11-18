@@ -145,3 +145,6 @@ async def grant_benchmark(
             set_={"can_edit": can_edit, "granted_by": principal.user_id},
         )
     )
+    from ge_api.services.run_visibility import store_viewer_keys
+
+    await store_viewer_keys(session, [users[0].user_id])

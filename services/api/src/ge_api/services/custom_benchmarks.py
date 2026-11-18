@@ -182,6 +182,9 @@ async def create_custom_benchmark(
             await _append_members(session, benchmark, tasks)
         # Even with no members: the legacy group exists, and its board says it is empty.
         await _mark_member_boards(session, benchmark)
+        from ge_api.services.run_visibility import store_viewer_keys
+
+        await store_viewer_keys(session, [principal.user_id])
     return benchmark
 
 
@@ -554,7 +557,12 @@ async def refresh_listings(
 async def publication_changed(session: AsyncSession) -> None:
     """Ask every listing for a pass once a benchmark opens or closes to every reader: a
     published benchmark lends its groups' runs to any listing holding the same tasks."""
+    from ge_api.services.run_visibility import store_viewer_keys
+
     await refresh_listings(session, sa.true())
+    # Every account's `bench:` key for a published benchmark changes with it.
+    await session.flush()
+    await store_viewer_keys(session)
 
 
 async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:

@@ -120,6 +120,7 @@ from ge_api.services.round_completion import (
     require_launchable,
 )
 from ge_api.services.run_groups import RunGroupRefused
+from ge_api.services.run_visibility import store_viewer_keys
 from ge_api.services.stored_leaderboard import stored_groups_summary
 from ge_api.services.task_reads import task_reads
 from ge_api.services.watched_groups import benchmark_group, is_watched, set_watched
@@ -1332,4 +1333,5 @@ async def remove_benchmark_share(
             CustomBenchmarkShare.user_id == user_id,
         )
     )
+    await store_viewer_keys(session, [user_id])
     await session.commit()

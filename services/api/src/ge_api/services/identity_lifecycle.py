@@ -139,6 +139,14 @@ class IdentityLifecycle:
                     )
                     .on_conflict_do_nothing()
                 )
+            if rows:
+                from ge_api.services.run_visibility import store_viewer_keys
+
+                deleted = sa.select(Identity.user_id).where(
+                    Identity.provider == self._provider,
+                    Identity.subject.in_([row.data.id for row in rows]),
+                )
+                await store_viewer_keys(session, list(await session.scalars(deleted)))
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)
                 session.add(cursor)

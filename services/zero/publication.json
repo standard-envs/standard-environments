@@ -234,6 +234,13 @@
         "display_scrub_generation",
         "user_id"
       ]
+    },
+    {
+      "table": "viewer_keys",
+      "columns": [
+        "key",
+        "viewer"
+      ]
     }
   ]
 }

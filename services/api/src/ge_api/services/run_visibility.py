@@ -11,6 +11,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -30,6 +31,8 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
     TrialGrade,
+    User,
+    ViewerKey,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
@@ -291,6 +294,40 @@ async def viewer_run_keys(
     keys += [f"bench_owner:{benchmark}" for benchmark in sorted(owned_ids)]
     keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | set(read))]
     return keys
+
+
+async def store_viewer_keys(
+    session: AsyncSession, viewers: Iterable[str] | None = None
+) -> None:
+    """Make each viewer's `viewer_keys` rows `viewer_run_keys` (none once disabled),
+    writing only the difference; *viewers* None is every account."""
+    from ge_api.services.identity import DatabasePrincipalRepository
+
+    if viewers is None:
+        viewers = await session.scalars(sa.select(User.user_id))
+    # Locked in order, then read: a writer committing first is seen, not overwritten.
+    for viewer in sorted(set(viewers)):
+        await session.execute(
+            sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"vk:{viewer}")))
+        )
+        principal = await DatabasePrincipalRepository.read_principal(session, viewer)
+        want = set(await viewer_run_keys(session, principal)) if principal else set()
+        held = set(
+            await session.scalars(
+                sa.select(ViewerKey.key).where(ViewerKey.viewer == viewer)
+            )
+        )
+        if held - want:
+            await session.execute(
+                sa.delete(ViewerKey).where(
+                    ViewerKey.viewer == viewer, ViewerKey.key.in_(held - want)
+                )
+            )
+        if want - held:
+            rows = [{"viewer": viewer, "key": key} for key in sorted(want - held)]
+            await session.execute(
+                insert(ViewerKey).values(rows).on_conflict_do_nothing()
+            )
 
 
 def keyed_runs_visible(

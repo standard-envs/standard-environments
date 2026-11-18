@@ -22,6 +22,8 @@ from scripts.time_board_rebuild import ASYNC_SCHEMES, _load_sources
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_eq_15"
 #: The revision before PR 15's migration, and the number of blocks and writes each.
 BEFORE, PAIRS, WRITES = "cfba8154769b", 3, 50
+#: Models seeded on 330 tasks: 10 is `time_board_rebuild.py`'s; 45 is about production.
+MODELS = int(os.environ.get("GE_EQ15_SEED_MODELS", "10"))
 
 
 def _migrate(url: str, target: str) -> None:
@@ -106,7 +108,7 @@ async def _held(session: Any) -> bool:
 
 
 async def _seed(url: str) -> dict[str, int]:
-    """Seed the 10 by 330 benchmark `time_board_rebuild.py` times; returns counts."""
+    """Seed `MODELS` models on 330 tasks of one benchmark; returns the row counts."""
     import sqlalchemy as sa
     from leaderboard_groups_support import seed_board_evidence
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -119,7 +121,7 @@ async def _seed(url: str) -> dict[str, int]:
     try:
         async with sessions() as session:
             await cast(Any, testing.users).__wrapped__(session)
-            await seed_board_evidence(session, 10, 330)
+            await seed_board_evidence(session, MODELS, 330)
             await session.commit()
             counts = {}
             for table in ("job_submissions", "trials", "run_groups", "run_list_asks"):

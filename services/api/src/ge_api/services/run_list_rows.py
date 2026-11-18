@@ -437,19 +437,24 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
-def _walk(seeds: str, into: str = "run_list_asks", made_in: str = "asked_in") -> str:
-    """Ask for every run *seeds* selects and every run its steps reach, at once and once
-    per run in the commit: a share follows a lineage down, a regrade moves it up."""
+def _lineage(seeds: str) -> str:
+    """The `lineage` CTE: every run *seeds* selects and every run its steps reach."""
     return f"""WITH RECURSIVE lineage(job_id) AS (
         SELECT seed.job_id FROM ({seeds}) AS seed(job_id)
         UNION
         SELECT step.job_id FROM lineage walked
         CROSS JOIN LATERAL ({_LINEAGE_STEP}) AS step(job_id)
         WHERE step.job_id IS NOT NULL
-    )
-    INSERT INTO {into} (job_id)
+    )"""
+
+
+def _walk(seeds: str) -> str:
+    """Ask for every run *seeds* selects and every run its steps reach, at once and once
+    per run in the commit: a share follows a lineage down, a regrade moves it up."""
+    return f"""{_lineage(seeds)}
+    INSERT INTO run_list_asks (job_id)
     SELECT job_id FROM lineage WHERE job_id IS NOT NULL
-    ON CONFLICT (job_id, {made_in}) DO NOTHING"""
+    ON CONFLICT (job_id, asked_in) DO NOTHING"""
 
 
 #: Per `ASK_TABLES` table, the events and updated columns that can narrow who reads a
@@ -472,10 +477,16 @@ NARROWING: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 
 def hold_sql(table: str, seeds: str) -> tuple[str, ...]:
     """The table's hold function and row triggers: a narrowing write holds the runs its
-    ask reaches, read from the row before it (after it, for an insert)."""
+    ask reaches (row before it; after, for an insert) and deletes their keys."""
     events, columns = NARROWING[table]
     side = "CASE WHEN TG_OP = 'INSERT' THEN NEW ELSE OLD END"
-    body = _walk(seeds.format(r="written"), "run_list_holds", "held_in")
+    # Deleting keys, not a held-runs filter: Zero 1.11.5's client refuses not(exists()).
+    body = f"""{_lineage(seeds.format(r="written"))}, held AS (
+        INSERT INTO run_list_holds (job_id)
+        SELECT job_id FROM lineage WHERE job_id IS NOT NULL
+        ON CONFLICT (job_id, held_in) DO NOTHING
+    )
+    DELETE FROM run_list_keys WHERE job_id IN (SELECT job_id FROM lineage)"""
     triggers = []
     for event in events:
         when = ""
@@ -1035,17 +1046,28 @@ async def _answer(
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         runs = {job_id for _ask, job_id in asked}
         # Read before the calculation: a hold committed after it stays, with its ask.
-        held = list(
-            await session.scalars(
-                sa.select(RunListHold.hold_id).where(RunListHold.job_id == _bound(runs))
+        held = (
+            await session.execute(
+                sa.select(RunListHold.hold_id, RunListHold.job_id).where(
+                    RunListHold.job_id == _bound(runs)
+                )
             )
-        )
+        ).all()
+        if held:
+            # A hold deleted the run's keys; no digest is "", so the store rewrites it.
+            await session.execute(
+                sa.update(RunListRow)
+                .where(RunListRow.job_id == _bound([j for _, j in held]))
+                .values(digest="")
+            )
         await store_with_floors(session, runs, store_runs)
         if held:
             await session.execute(
                 sa.delete(RunListHold).where(
                     RunListHold.hold_id
-                    == sa.any_(sa.literal(held, sa.ARRAY(sa.BigInteger)))
+                    == sa.any_(
+                        sa.literal([h for h, _ in held], sa.ARRAY(sa.BigInteger))
+                    )
                 )
             )
         await session.execute(

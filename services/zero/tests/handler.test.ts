@@ -473,14 +473,14 @@ async function runsAsts(asked: {name: string; args: unknown}[],
 const requiredKeys = (ast: QueryAST): unknown[] => conjuncts(ast.where).filter(condition => condition.type === 'correlatedSubquery'
   && condition.related?.subquery.table === 'run_list_keys').map(condition => (condition.related!.subquery.where as Predicate).right?.value);
 
-/** Require the one `or` that opens a run to the viewer's keys or to a live share in its extras, and its withheld runs left out of both. */
-function requireOpenTo(ast: QueryAST, keys: string[], extras: string[], withheld: string[] = []): void {
+/** Require the one `or` that opens a run to a key *viewer*'s `viewer_keys` rows hold or to a live share in its extras (PR 15). */
+function requireOpenTo(ast: QueryAST, viewer: string, extras: string[]): void {
   const open = conjuncts(ast.where).find(condition => condition.type === 'or');
   assert.ok(open, `${ast.table} must be open only to the viewer's keys or extras`);
   const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: open.conditions}};
   requireScalar(detached, 'job_id', 'IN', extras);
-  requireScalar(requireExists(detached, 'run_list_keys', ['job_id'], ['job_id']), 'key', 'IN', keys);
-  requireScalar(ast, 'job_id', 'NOT IN', withheld);
+  const keys = requireExists(detached, 'run_list_keys', ['job_id'], ['job_id']);
+  requireScalar(requireExists(keys, 'viewer_keys', ['key'], ['key']), 'viewer', '=', viewer);
 }
 
 /** One endpoint round trip per batch, so a page's three runs queries cost one authorization. */
@@ -498,32 +498,32 @@ test('a selection extractor that reads a field its schema lacks does not compile
   assert.equal(typeof mismatched.select, 'function');
 });
 
-/** The endpoint's answer is the whole grant: no runs query opens a row by anything else. */
-test('a runs query is open to the keys and live shares the endpoint answered, less its withheld runs, and nothing else', async () => {
+/** PR 15: the account's `viewer_keys` rows are the grant, so the answered keys and withheld runs reach no runs query. */
+test('a runs query is open to the keys its account holds as rows, or its live shares, and nothing the answer listed', async () => {
   const keys = ['audience:public', 'user:verified-account', `bench:${benchmarkId}`];
   const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
     {allowed: [{kind: 'run_extra', id: deniedId}, {kind: 'run_benchmark_filter', id: benchmarkId}, {kind: 'run_withheld', id: taskId}], run_keys: keys});
   for (const ast of asts) {
     assert.equal(ast.table, 'run_list_rows');
-    requireOpenTo(ast, keys, [deniedId], [taskId]);
+    requireOpenTo(ast, 'verified-account', [deniedId]);
+    const where = JSON.stringify(ast.where);
+    for (const key of keys) assert.ok(!where.includes(key), `${ast.table} must not open a run by the answered key ${key}`);
+    assert.ok(!where.includes('NOT IN'), `${ast.table} leaves held runs to their deleted keys, not a withheld list`);
   }
 });
 
 /** A malformed answer fails closed in the query's shape; `run-paging.test.ts` runs the same case on rows. */
-test('an endpoint answer with no run keys opens no run, so a missing field cannot widen a runs query', async () => {
+test('an endpoint answer with no run keys still opens a run only through its account rows', async () => {
   const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
     {omitKeys: true});
-  for (const ast of asts) requireOpenTo(ast, [], []);
+  for (const ast of asts) requireOpenTo(ast, 'verified-account', []);
 });
 
-/** The endpoint's floors reach every runs query as a bound on the row's `computedAt`; with none the query holds no such bound. */
-test('each run floor the endpoint answers bounds its run by computedAt in every runs query', async () => {
+/** PR 15: a hold deletes the run's keys in the narrowing commit, so an answered floor bounds no runs query. */
+test('a run floor the endpoint answers bounds no runs query, since holds replace floors', async () => {
   const asked = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}];
   const {asts} = await runsAsts(asked, {run_keys: ['audience:public'], run_floors: [{id: taskId, at: 1700000000000}]});
-  const bound = JSON.stringify({type: 'simple', op: '>=', left: {type: 'column', name: 'computed_at'}, right: {type: 'literal', value: 1700000000000}});
-  for (const ast of asts) assert.ok(JSON.stringify(ast.where).includes(bound), `${ast.table} must bound computed_at by the floor`);
-  const {asts: none} = await runsAsts(asked, {run_keys: ['audience:public']});
-  for (const ast of none) assert.ok(!JSON.stringify(ast.where).includes('computed_at'), `${ast.table} holds no floor`);
+  for (const ast of asts) assert.ok(!JSON.stringify(ast.where).includes('computed_at'), `${ast.table} holds no floor`);
 });
 
 /** A benchmark scope narrows only by a grant the endpoint gave, never by the caller's say-so. */

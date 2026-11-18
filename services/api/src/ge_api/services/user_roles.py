@@ -68,6 +68,10 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     user.role = role
     if role in _AUTHORING_ROLES:
         await provision_contributor(session, user_id)
+    from ge_api.services.run_visibility import store_viewer_keys
+
+    await session.flush()
+    await store_viewer_keys(session, [user_id])
     return before
 
 

@@ -177,6 +177,9 @@ class DatabasePrincipalRepository:
                     ]
                 )
                 await session.flush()
+                from ge_api.services.run_visibility import store_viewer_keys
+
+                await store_viewer_keys(session, [user.user_id])
             user_id = identity.user_id
             if email is not None:
                 # The signed token supplies the account email before optional recovery.

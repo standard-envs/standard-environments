@@ -95,18 +95,12 @@ export const RUN_WINDOW = 51;
 type RunRows = Query<'runList', Schema>;
 /** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
 const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
-/** The rows this viewer's keys open or whose id is a live share, less those withheld; a client has no keys and keeps what the server synced. */
+/** The rows holding a key this viewer's `viewerKeys` rows hold, or whose id is a live share; a client keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
-  // The server always sets the keys (the endpoint answer defaults them to [], pinned in handler.test.ts), so only a client lacks them.
-  const keys = ctx.runKeys;
-  // One term per narrowing pass, since a pass floors all its runs at one time; none when the viewer has no floor.
-  const passes = new Map<number, string[]>();
-  for (const {id, at} of ctx.runFloors ?? []) passes.set(at, [...passes.get(at) ?? [], id]);
-  return keys ? rows.where(({and, or, exists, cmp}) => and(
-    or(exists('keys', held => held.where('key', 'IN', keys)), cmp('jobId', 'IN', ctx.runExtras ?? [])),
-    cmp('jobId', 'NOT IN', ctx.runWithheld ?? []),
-    ...(passes.size ? [or(cmp('jobId', 'NOT IN', [...passes.values()].flat()),
-      ...[...passes].map(([at, ids]) => and(cmp('jobId', 'IN', ids), cmp('computedAt', '>=', at))))] : []))) : rows;
+  // PR 15 proof: a hold deletes a run's keys, since the 1.11.5 client refuses not(exists()) (rocicorp 3438), so no withheld list or floor.
+  return ctx.runKeys ? rows.where(({or, exists, cmp}) => or(
+    exists('keys', held => held.whereExists('viewers', viewer => viewer.where('viewer', ctx.userId))),
+    cmp('jobId', 'IN', ctx.runExtras ?? []))) : rows;
 }
 /** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
