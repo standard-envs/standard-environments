@@ -580,7 +580,6 @@ OWN_EVENT_ROWS = frozenset(
         "gateway-sync-asks",
         "human-review-repair",
         "image-build-progress",
-        "live-preview-sweep",
         "log-context-purge",
         "round-registry",
         "usage-close",

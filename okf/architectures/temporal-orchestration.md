@@ -556,7 +556,7 @@ status sweep
 30 s: `retry_held_preparation`), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
 decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
-campaign in one statement and publishes the complete ones), live-preview sweep, orphan
+campaign in one statement and publishes the complete ones), orphan
 reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
 dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs
@@ -585,7 +585,13 @@ when a lock on its run group, its current-execution rows or its own row skipped 
 the decision's commit and before the trial copies and reviews. The activity's retry, which has no
 attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copies and reviews wait
 while the lock is held. A control worker also decides the failed sources no finish decided, from before
-the move or a workflow that ended first, once at start (`sweep_automatic_retries`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+the move or a workflow that ended first, once at start (`sweep_automatic_retries`). The live-preview
+sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
+(`docker`, `gke`; `gcpbatch` ships its output to its bucket, so its worker keeps no entry, task or
+wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status
+triggers send that subject on `ge_live_changes`; each notice, and each listener reconnect, reads
+the row, and a row that is no longer running with no terminal status, or is gone, retires the
+watcher. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`

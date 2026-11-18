@@ -192,7 +192,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
         assert row.every_ticks * seconds <= cadence[row.method]
     ticks = {row.method: row.every_ticks for row in request.rows}
     assert ticks["sweep_batch_status"] == 1
-    assert ticks["sweep_live_previews"] == 3
+    assert "sweep_live_previews" not in ticks
     assert ticks["prepare_human_reviews"] == 6
     assert ticks["refresh_credentials"] == 30
     assert ticks["sync_harness_releases"] == 360

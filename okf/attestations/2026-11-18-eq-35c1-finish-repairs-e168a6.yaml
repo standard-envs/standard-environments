@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
   details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T12:07:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added live-preview paragraph and the removed row mention against ge_worker.service._schedule_live_preview, _retire_when_not_live, _job_is_live, the retire task's wait cancel, schedules.housekeeping (live-preview-sweep removed) and the live_change_job_submissions triggers on the migrated test database; did not read the docker and gke runner adapters beyond their lane names."
+  details: "35c1 live preview: the 30 s sweep row is gone; a worker holding a host-lane preview waits on the job's job:<id> notice (ge_live_changes) and retires the watcher when the row is not running or is gone; gcpbatch keeps no entry, task or wait."

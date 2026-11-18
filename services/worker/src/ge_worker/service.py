@@ -761,9 +761,10 @@ class JobService:
         configure_runner_publications(services)
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         # Review note: `job_terminalize` runs in another process, so it never clears
-        # this map; `_sweep_live_previews` does within 30 s, because compose gives the
-        # worker that polls the `control` scope too (`GE_WORKER_SERVES`).
+        # this map; `_retire_when_not_live` does, on the job row's notice.
         self._preview_outputs: dict[UUID, Path] = {}
+        #: One wait per previewed job, until its row stops being live.
+        self._preview_waits: dict[UUID, asyncio.Task[None]] = {}
         self._retiring_previews: set[UUID] = set()
         #: 233c-2 review finding 1: one background build at a time, tracked so
         #: `close()` can wait for it instead of leaving it orphaned.
@@ -5074,8 +5075,7 @@ class JobService:
 
     async def _refresh_live_previews(self, job: JobSubmission) -> None:
         """Best-effort telemetry using the exact job credential scrubber."""
-        if not job.output_dir or job.environment in REMOTE_PHASE_LANES:
-            # 445: a batch VM publishes to its bucket and the API reads it there.
+        if not job.output_dir:
             return
         try:
             async with self._sessionmaker() as session:
@@ -5250,8 +5250,21 @@ class JobService:
 
         task.add_done_callback(discard)
 
+    def _track_preview_wait(self, job_id: UUID, task: asyncio.Task[None]) -> None:
+        """Keep the job's wait until it ends, then forget it."""
+        self._preview_waits[job_id] = task
+
+        def discard(finished: asyncio.Task[None]) -> None:
+            """Drop the entry unless a newer wait replaced it."""
+            if self._preview_waits.get(job_id) is finished:
+                self._preview_waits.pop(job_id, None)
+
+        task.add_done_callback(discard)
+
     def _schedule_live_preview(self, job: JobSubmission) -> None:
-        if not job.output_dir:
+        if not job.output_dir or job.environment in REMOTE_PHASE_LANES:
+            # 445: a batch VM publishes to its bucket and the API reads it there, so
+            # this worker keeps no entry, task or wait for the job.
             return
         current = self._preview_tasks.get(job.job_id)
         if current is not None and not current.done():
@@ -5259,8 +5272,52 @@ class JobService:
         if len(self._preview_tasks) >= self._settings.max_running_jobs:
             return
         self._preview_outputs[job.job_id] = Path(job.output_dir)
+        if job.job_id not in self._preview_waits:
+            wait = asyncio.create_task(self._retire_when_not_live(job.job_id))
+            self._track_preview_wait(job.job_id, wait)
         task = asyncio.create_task(self._refresh_live_previews(job))
         self._track_preview_task(job.job_id, task)
+
+    async def _retire_when_not_live(self, job_id: UUID) -> None:
+        """Retire this worker's preview of a job once its row stops being live; each
+        notice on the row, and a reconnected listener, reads it again."""
+        # Not `wait_until`: it raises while the listener is down, which would end this
+        # best-effort wait; a reconnect wakes this one to read the row again.
+        with worker_wakes.subscription([f"job:{job_id}"]) as changed:
+            while job_id in self._preview_outputs:
+                changed.clear()
+                try:
+                    live = await self._job_is_live(job_id)
+                except Exception as exc:  # noqa: BLE001 -- telemetry is best effort
+                    logger.warning(
+                        "live trial preview wait could not read %s (%s)",
+                        job_id,
+                        type(exc).__name__,
+                    )
+                    await changed.wait()
+                    continue
+                if not live:
+                    if (output_dir := self._preview_outputs.get(job_id)) is not None:
+                        self._schedule_live_retirement_for(job_id, output_dir)
+                    return
+                await changed.wait()
+
+    async def _job_is_live(self, job_id: UUID) -> bool:
+        """Whether the row is still running with no terminal status; a deleted row is
+        not live."""
+        async with self._sessionmaker() as session:
+            row = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.status, JobSubmission.terminal_status
+                    ).where(JobSubmission.job_id == job_id)
+                )
+            ).one_or_none()
+        return (
+            row is not None
+            and row.status is RunStatus.RUNNING
+            and row.terminal_status is None
+        )
 
     def _schedule_live_retirement(self, job: JobSubmission) -> None:
         output_dir = (
@@ -5294,33 +5351,12 @@ class JobService:
             finally:
                 if retired and self._preview_outputs.get(job_id) == output_dir:
                     self._preview_outputs.pop(job_id, None)
+                    # The wait has nothing left to retire once this worker did.
+                    if (wait := self._preview_waits.get(job_id)) is not None:
+                        wait.cancel()
                 self._retiring_previews.discard(job_id)
 
         self._track_preview_task(job_id, asyncio.create_task(retire()))
-
-    async def _sweep_live_previews(self, session: AsyncSession) -> None:
-        """Retire local watchers whose durable job is no longer live.
-
-        Another worker may own terminalization or lease exhaustion, so local
-        cleanup cannot depend solely on seeing that worker's poll outcome.
-        """
-        if not self._preview_outputs:
-            return
-        rows = await session.execute(
-            sa.select(
-                JobSubmission.job_id,
-                JobSubmission.status,
-                JobSubmission.terminal_status,
-            ).where(JobSubmission.job_id.in_(tuple(self._preview_outputs)))
-        )
-        live = {
-            job_id
-            for job_id, status, terminal_status in rows
-            if status is RunStatus.RUNNING and terminal_status is None
-        }
-        for job_id, output_dir in tuple(self._preview_outputs.items()):
-            if job_id not in live:
-                self._schedule_live_retirement_for(job_id, output_dir)
 
     def _retire_live_if_terminal(
         self, job: JobSubmission, outcome: PollOutcome
@@ -6921,11 +6957,6 @@ class JobService:
             )
         return result
 
-    async def sweep_live_previews(self) -> None:
-        async with self._sessionmaker() as session:
-            await self._sweep_live_previews(session)
-            await session.commit()
-
     # -- admission, run by the dispatcher ---------------------------------------
 
     async def admit(self) -> list[UUID]:
@@ -7166,6 +7197,8 @@ class JobService:
         self._studio_load_jobs.clear()
         if self._bundle_sweep_later is not None:
             self._bundle_sweep_later.cancel()
+        for wait in list(self._preview_waits.values()):
+            wait.cancel()
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

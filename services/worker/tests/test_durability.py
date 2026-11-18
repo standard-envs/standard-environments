@@ -54,6 +54,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     request_job_cancellation,
 )
+from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
 from ge_api.testing import SuiteSession, local_trial_dir, ship_local_run
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
@@ -2956,10 +2957,11 @@ async def test_running_poll_skips_preview_when_bound_secret_is_missing(
     assert watcher.calls == []
 
 
-async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
+async def test_worker_retires_its_preview_when_another_worker_finishes_job(
     session, users, runner, worker_settings
 ) -> None:
-    """Terminal ownership on worker A must retire worker B's local watcher."""
+    """Terminal ownership on worker A must retire worker B's local watcher, on the
+    job row's notice and with no sweep; A's own retirement is not repeated."""
     watcher_a = RecordingTrialWatcher()
     watcher_b = RecordingTrialWatcher()
     service_a = make_service(session, runner, worker_settings, trial_watcher=watcher_a)
@@ -2972,6 +2974,8 @@ async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
     await service_b.poll(session, job)
     await _drain_live_previews(service_a)
     await _drain_live_previews(service_b)
+    wait_a = service_a._preview_waits[job.job_id]
+    wait_b = service_b._preview_waits[job.job_id]
 
     runner.status_value = RunStatus.SUCCEEDED
     outcome = await service_a.poll(session, job)
@@ -2979,13 +2983,61 @@ async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
     await _drain_live_previews(service_a)
     assert outcome.status is RunStatus.SUCCEEDED
     assert watcher_a.retired == [Path(job.output_dir)]
+    # A retired its own preview, so its wait ends with it instead of outliving the job.
+    await asyncio.wait({wait_a}, timeout=2)
+    assert wait_a.done() and job.job_id not in service_a._preview_waits
 
-    await drive(service_b)
+    # What the live-change trigger sends once the row's terminal state commits.
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    await asyncio.wait_for(wait_b, timeout=5)
     await _drain_live_previews(service_b)
 
     # The idle build poll rolls back and expires this fixture's shared session.
     await session.refresh(job)
     assert watcher_b.retired == [Path(job.output_dir)]
+    assert watcher_a.retired == [Path(job.output_dir)]
+    assert service_b._preview_outputs == {} and service_b._preview_waits == {}
+
+
+async def test_a_notice_for_a_job_still_running_retires_no_preview(
+    session, users, runner, worker_settings
+) -> None:
+    """The waiter reads the row after each notice and retires only a job that is no
+    longer live; a notice about a running one leaves the watcher and the wait."""
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    waiter = service._preview_waits[job.job_id]
+
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    await asyncio.wait({waiter}, timeout=0.2)
+
+    assert not waiter.done()
+    assert watcher.retired == []
+    assert job.job_id in service._preview_outputs
+
+
+async def test_a_lane_that_ships_its_output_keeps_no_preview_state(
+    session, users, runner, worker_settings
+) -> None:
+    """A batch VM publishes to its bucket and the API reads it there, so the polling
+    worker holds no entry, task or wait for the job."""
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(), output_dir="/runs/out", environment="gcpbatch"
+    )
+
+    service._schedule_live_preview(job)  # type: ignore[arg-type]
+
+    assert service._preview_outputs == {}
+    assert service._preview_tasks == {}
+    assert service._preview_waits == {}
 
 
 async def test_live_preview_failure_never_interrupts_the_poll(
@@ -4465,12 +4517,16 @@ async def test_giving_up_on_an_interrupted_launch_discards_the_material(
 
     await service.poll(session, job)
     await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
 
     job.attempts = job.max_attempts
     job.external_ref = None
     await session.flush()
 
     await drive(service)
+    # The notice the job row's own write sends once recovery commits it as failed.
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    await asyncio.wait_for(wait, timeout=5)
     await _drain_live_previews(service)
 
     await session.refresh(job)

@@ -139,13 +139,6 @@ def housekeeping(
             Kind.OWN_EVENT,
             "A build's finish seals its progress stream; this seals a missed one.",
         ),
-        Sweep(
-            "live-preview-sweep",
-            timedelta(seconds=30),
-            "sweep_live_previews",
-            Kind.OWN_EVENT,
-            "A job's end retires its preview watcher, on any worker.",
-        ),
         # Failure-only retry for a held runner image: no event says a registry is back.
         Sweep(
             "held-preparation-retry",
