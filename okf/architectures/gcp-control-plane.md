@@ -375,7 +375,8 @@ request waited. Requests open at the same time share that figure, so it shows a 
 not its owner. `loop_slow_step` names the task that held the loop.
 
 Since 2026-11-17 the API times every step of every task it starts (`time_loop_steps` in
-`performance.py`, installed at the top of the lifespan, so it covers start-up work too).
+`performance.py`). The lifespan installs it at the top and removes it only after its last
+cleanup, so start-up and shutdown work are timed too.
 A step that holds the loop thread for more than `SLOW_STEP_CPU_SECONDS` (0.2 s) of CPU
 logs one `loop_slow_step` record through the same logger at WARNING level. The 0.2 s is a
 logging threshold and limits nothing. The record has these fields:
@@ -384,10 +385,11 @@ logging threshold and limits nothing. The record has these fields:
 - `gc_ms`: the time the loop thread spent in GC passes inside the step, from
   `gc.callbacks`.
 - `task`: the task's name.
-- `route`: the request's route template, or `null` for a task no request started.
+- `route`: the route template of the request that started the task, `"unmatched"`
+  before the request matched one, or `null` for a task no request started.
 - `coro`: the task coroutine's qualified name.
 - `at`: the coroutine frames the task stopped in, outermost first, each as
-  `module.qualname:line`.
+  `module.qualname:line`. It is empty when the slow step ended the task.
 
 It carries names and code locations only, never arguments, ids or SQL. It cannot see CPU
 spent outside a task step: asyncpg decoding rows, Uvicorn parsing HTTP, and the SSL

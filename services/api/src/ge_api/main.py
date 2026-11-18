@@ -379,7 +379,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         cpu_line.set()
-        stop_timing_steps()
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
@@ -419,6 +418,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     raise first_error
             finally:
                 await dispose_engine()
+                # Last, so a slow step anywhere in shutdown is timed too.
+                stop_timing_steps()
 
 
 async def _validation_error_without_echo(

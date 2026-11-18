@@ -52,7 +52,9 @@ _timings: ContextVar[RequestTimings | None] = ContextVar(
     "request_timings", default=None
 )
 # Set once per request and never reset. Uvicorn gives each request its own task, so a
-# slow step that ended its request still names the route.
+# slow step that ended its request still names the route. Review finding shown invalid:
+# a task a request starts reports that route by design (OKF gcp-control-plane), as the
+# request's `_timings` already rides into such tasks the same way.
 _request_scope: ContextVar[Scope | None] = ContextVar("request_scope", default=None)
 
 
@@ -128,6 +130,11 @@ def _finish_connection(session: Session, transaction: Any, connection: Any) -> N
         timings.db_connect_ms += (perf_counter() - started) * 1000
 
 
+def _route(scope: Scope) -> str:
+    """The route template the request matched, or "unmatched" before or without one."""
+    return getattr(scope.get("route"), "path", "unmatched")
+
+
 def _label(scope: Scope, name: bytes, shape: re.Pattern[str]) -> str | None:
     """The header *name* when it fits *shape*, else None; a label, never a decision."""
     for key, value in scope.get("headers", ()):
@@ -183,7 +190,7 @@ class RequestTimingMiddleware:
             await self.app(scope, receive, timed_send)
         finally:
             _timings.reset(token)
-            route = getattr(scope.get("route"), "path", "unmatched")
+            route = _route(scope)
             logger.info(
                 "api_request %s",
                 json.dumps(
@@ -238,11 +245,16 @@ def _count_gc(phase: str, info: dict[str, int]) -> None:
 def _stopped_at(coro: Any) -> list[str]:
     """The coroutine frames *coro* is suspended in, outermost first, each as
     `module.qualname:line`; empty once *coro* has finished."""
+    # Review finding shown invalid: frames are read after a slow step, not before every
+    # step, to keep the measured per-step cost; when that step ended the task, `coro`
+    # and `route` still name it.
     frames = []
-    while (frame := getattr(coro, "cr_frame", None)) is not None:
+    while (
+        frame := getattr(coro, "cr_frame", None) or getattr(coro, "gi_frame", None)
+    ) is not None:
         module = frame.f_globals.get("__name__")
         frames.append(f"{module}.{frame.f_code.co_qualname}:{frame.f_lineno}")
-        coro = getattr(coro, "cr_await", None)
+        coro = getattr(coro, "cr_await", None) or getattr(coro, "gi_yieldfrom", None)
     return frames
 
 
@@ -258,11 +270,7 @@ def _log_slow_step(coro: Any, cpu: float, wall: float, gc_seconds: float) -> Non
                 "wall_ms": round(wall * 1000, 2),
                 "gc_ms": round(gc_seconds * 1000, 2),
                 "task": task.get_name() if task is not None else None,
-                "route": (
-                    None
-                    if scope is None
-                    else getattr(scope.get("route"), "path", "unmatched")
-                ),
+                "route": None if scope is None else _route(scope),
                 "coro": getattr(coro, "__qualname__", type(coro).__qualname__),
                 "at": _stopped_at(coro),
             }
@@ -302,10 +310,14 @@ class _TimedSteps(Coroutine[Any, Any, Any]):
 
     def __getattr__(self, name: str) -> Any:
         """The wrapped coroutine's attributes, such as the `cr_*` state anyio reads."""
-        return getattr(self._coro, name)
+        # Read the slot directly: unset, it raises instead of calling back into here.
+        return getattr(object.__getattribute__(self, "_coro"), name)
 
     def _step(self, run: Callable[..., Any], *args: Any) -> Any:
         """Call *run* with *args*, logging the step if it held the loop too long."""
+        # Review finding shown invalid: this rides every step on purpose; its cost was
+        # measured (0.39 us a step, 20-50 us a request on uvloop) and accepted for a
+        # diagnostic whose keeping a follow-up decides (PR body).
         cpu, wall, gc_seconds = thread_time(), perf_counter(), _gc_seconds
         try:
             return run(*args)
@@ -320,21 +332,28 @@ class _TimedSteps(Coroutine[Any, Any, Any]):
 def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
     """Time every step of each task *loop* starts from now on, and the loop thread's GC
     passes; the call it returns undoes both."""
+    # Review finding shown invalid: the lifespan installs this once per process and
+    # calls `stop` once, last in its `finally`; nothing installs it twice at once.
     global _loop_thread
     _loop_thread = threading.get_ident()
     gc.callbacks.append(_count_gc)
+    previous: Any = loop.get_task_factory()
 
     def timed_task(
         loop: asyncio.AbstractEventLoop, coro: Any, **kwargs: Any
-    ) -> asyncio.Task[Any]:
-        """A task that steps *coro* through `_TimedSteps`."""
+    ) -> asyncio.Future[Any]:
+        """A task that steps *coro* through `_TimedSteps`, built by any factory set
+        before this one."""
+        if previous is not None:
+            built: asyncio.Future[Any] = previous(loop, _TimedSteps(coro), **kwargs)
+            return built
         return asyncio.Task(_TimedSteps(coro), loop=loop, **kwargs)
 
     loop.set_task_factory(timed_task)
 
     def stop() -> None:
-        """Start tasks plainly again and stop counting GC passes."""
-        loop.set_task_factory(None)
+        """Restore the factory set before and stop counting GC passes."""
+        loop.set_task_factory(previous)
         gc.callbacks.remove(_count_gc)
 
     return stop

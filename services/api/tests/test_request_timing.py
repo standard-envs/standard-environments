@@ -1,12 +1,14 @@
 """Request timing stays isolated and never buffers a streaming response."""
 
 import asyncio
+import copy
 import gc
 import json
 import logging
 import subprocess
 import sys
 import time
+import types
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +23,7 @@ from ge_api.performance import (
     SLOW_STEP_CPU_SECONDS,
     RequestTimingMiddleware,
     TimedFastAPI,
+    _TimedSteps,
     measure_stage,
     time_loop_steps,
 )
@@ -520,3 +523,74 @@ async def test_a_slow_step_inside_a_request_names_its_route_template(caplog):
     (line,) = _slow_steps(caplog)
     assert line["route"] == "/things/{thing_id}"
     assert "thing-7f3a" not in json.dumps(line)
+
+
+async def test_a_task_factory_set_before_the_timer_still_builds_tasks_and_comes_back(
+    caplog,
+):
+    """The timer hands each wrapped coroutine to a factory set before it, and stopping
+    the timer restores that factory instead of clearing it (pre-push review)."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    loop = asyncio.get_running_loop()
+    built: list[object] = []
+
+    def factory(loop, coro, **kwargs):
+        """Record each coroutine it is handed, then build the task as asyncio would."""
+        built.append(coro)
+        return asyncio.Task(coro, loop=loop, **kwargs)
+
+    async def busy() -> None:
+        """Hold the loop past the threshold in one step."""
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+
+    loop.set_task_factory(factory)
+    try:
+        stop = time_loop_steps(loop)
+        await asyncio.create_task(busy())
+        stop()
+        assert loop.get_task_factory() is factory
+    finally:
+        loop.set_task_factory(None)
+    assert [type(coro) for coro in built] == [_TimedSteps]
+    (line,) = _slow_steps(caplog)
+    assert line["coro"].endswith(".busy")
+
+
+async def test_a_slow_step_that_stops_in_a_generator_coroutine_names_its_frame(caplog):
+    """The frame chain follows a generator-based coroutine too, so `at` ends where the
+    task really stopped (pre-push review)."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    @types.coroutine
+    def pause():
+        """Yield to the loop once, as a generator-based coroutine does."""
+        yield
+
+    async def busy() -> None:
+        """Hold the loop past the threshold, then stop inside `pause`."""
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+        await pause()
+
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(busy())
+    finally:
+        stop()
+    (line,) = _slow_steps(caplog)
+    assert ".busy:" in line["at"][0]
+    assert ".pause:" in line["at"][-1]
+
+
+def test_copying_a_timed_coroutine_does_not_recurse():
+    """`copy.copy` asks a fresh instance, its slot still unset, for `__setstate__`; the
+    wrapper must answer with AttributeError, not recurse (pre-push review)."""
+
+    async def idle() -> None:
+        """Do nothing; only its frame matters here."""
+
+    coro = idle()
+    try:
+        copied = copy.copy(_TimedSteps(coro))
+        assert copied.cr_frame is coro.cr_frame
+    finally:
+        coro.close()

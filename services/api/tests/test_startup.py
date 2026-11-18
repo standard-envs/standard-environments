@@ -756,3 +756,39 @@ async def test_the_lifespan_times_the_steps_of_every_task_started_under_it(
     ]
     assert any(coro.endswith(".busy") for coro in coros)
     assert asyncio.get_running_loop().get_task_factory() is None
+
+
+async def test_the_lifespan_still_times_steps_while_it_shuts_down(
+    tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A task shutdown starts, here one inside the engine's disposal, logs a slow step:
+    the timer comes off only after the last cleanup (pre-push review)."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    dispose_engine = main_module.dispose_engine
+
+    async def closing() -> None:
+        """Hold the loop past the threshold in one step, as a slow cleanup would."""
+        until = time.thread_time() + SLOW_STEP_CPU_SECONDS + 0.05
+        while time.thread_time() < until:
+            pass
+
+    async def dispose_after_a_slow_task() -> None:
+        """Run a slow task during shutdown, then dispose of the engine as usual."""
+        await asyncio.create_task(closing())
+        await dispose_engine()
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_after_a_slow_task)
+    get_settings.cache_clear()
+    try:
+        async with lifespan(create_app(ApiSettings())):
+            pass
+    finally:
+        get_settings.cache_clear()
+    coros = [
+        json.loads(record.getMessage().removeprefix("loop_slow_step "))["coro"]
+        for record in caplog.records
+        if record.getMessage().startswith("loop_slow_step ")
+    ]
+    assert any(coro.endswith(".closing") for coro in coros)
+    assert asyncio.get_running_loop().get_task_factory() is None
