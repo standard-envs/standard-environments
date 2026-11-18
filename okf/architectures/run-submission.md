@@ -3561,6 +3561,9 @@ it, so its row is stored as open and no reader counts it. The same file holds th
 cases (a run that stays graded, and one that leaves the graded set, which logs `pending`) and
 compares the rows' counts with the live statement for every viewer and share state over the
 `test_run_audience_keys` corpus, where it pins the two live-checked runs' open counts by hand.
+The live and stored counts are equal by design, so only a statement capture can see which one a
+read uses: the same file asserts that `list_members` and `search_catalog` each run the count
+gate once, and `test_catalog_query_work.py` asserts it for `list_publication_tasks`.
 
 The stored read costs more statements than the live one: the owner's and a stranger's counts
 call runs 5 against the live 3, the member's and the operator's 2. On the local seed DB time

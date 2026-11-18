@@ -152,3 +152,10 @@
   status: pass
   method: "Read the edited stored-read cost paragraph (the timing and acceptance sentences) against the 2026-11-18 three-variant timing run (measure_series drops each reader's first request, 20 warm requests on one engine, machine load 17 to 26) and the orchestrator's accepted target; the rest of the note was not re-read."
   details: "The cost paragraph now says the local timings are warm and no cold-cache timing was taken, gives the cost with 20 asks waiting and with none, and states the production target (median at most 500 ms for dev-admin over 7 warm requests, not yet measured)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T08:01:20Z"
+  kind: reread
+  status: pass
+  method: "Read the added test sentence in the Member counts section against test_the_members_list_counts_through_the_gate and test_the_catalog_search_counts_through_the_gate (each asserts one run_list_asks statement) and test_a_member_page_counts_its_runs_in_one_statement for list_publication_tasks, and ran each new test red under a live-statement break of its consumer and green on the unbroken code. Did not re-read the rest of the section; its stamp from this PR still stands."
+  details: "Added one sentence saying a statement capture is the only way to see which count a read uses, and which tests hold that for the members list, the catalog search and the dataset page."

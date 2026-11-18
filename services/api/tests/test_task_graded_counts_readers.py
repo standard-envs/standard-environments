@@ -23,6 +23,7 @@ from test_runs_surface import (
     _task,
     _trial,
 )
+from test_task_catalog_search import _catalog
 
 from ge_api.db.tables import (
     Job,
@@ -33,7 +34,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare, CustomBenchmarkTask
 from ge_api.db.tables.jobs import ADDITIONAL_GRADING
 from ge_api.services import (
     custom_benchmarks,
@@ -281,6 +282,57 @@ async def test_the_front_door_counts_from_the_stored_rows(
     counts = await run_visibility.graded_counts(session, _as(RUNNER), built)
     assert _counted(built, counts) == {n: c[RUNNER] for n, c in EXPECTED.items()}
     assert live_asked == [MIXED]
+
+
+async def _gate_statements(session: AsyncSession, call: Any) -> list[str]:
+    """The statements *call* runs that read `run_list_asks`, the count gate."""
+    statements: list[str] = []
+    connection = await session.connection()
+
+    def capture(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        """Retain each statement the call runs."""
+        statements.append(statement)
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        await call()
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    return [sql for sql in statements if "run_list_asks" in sql]
+
+
+async def test_the_members_list_counts_through_the_gate(
+    session: AsyncSession, members: list[Task]
+) -> None:
+    """`list_members` calls the front door: its page runs the count gate once."""
+    benchmark_id = await session.scalar(
+        sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == members[0].task_id
+        )
+    )
+    assert benchmark_id is not None
+    gates = await _gate_statements(
+        session,
+        lambda: custom_benchmarks.list_members(
+            session, _as(RUNNER), benchmark_id, limit=50, offset=0
+        ),
+    )
+    assert len(gates) == 1
+
+
+async def test_the_catalog_search_counts_through_the_gate(
+    session: AsyncSession, users: Any
+) -> None:
+    """`search_catalog` calls the front door: its page runs the count gate once."""
+    await _catalog(session, 2)
+    await session.flush()
+    gates = await _gate_statements(
+        session,
+        lambda: task_catalog_search.search_catalog(
+            session, task_catalog_search.CatalogFilters(), seed="s", limit=50, offset=0
+        ),
+    )
+    assert len(gates) == 1
 
 
 def test_the_count_gate_is_cached_whatever_families_it_asks() -> None:
