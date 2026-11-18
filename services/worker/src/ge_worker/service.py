@@ -334,6 +334,7 @@ from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.plugin_runs import (
     GatewayActivation,
     activate_gateway,
+    escalate_stuck_release,
     plugin_gateway_route,
 )
 from ge_worker.run_group_concurrency import (
@@ -6546,10 +6547,12 @@ class JobService:
             released = await self._release_gateway_route(row)
             await session.flush()  # the job's route row first, as in `finish`
             await self._end_judge_route(session, job_id)
-            released = await self._revoke_judge_route(session, job_id) and released
+            judge_released = await self._revoke_judge_route(session, job_id)
             await self._forget_released_entries(session, row)
             await session.commit()
-        if not released:
+        if not judge_released:
+            escalate_stuck_release(f"judge of job {job_id}", [JUDGE_ROLE])
+        if not (released and judge_released):
             raise RuntimeError(f"gateway key for job {job_id} still not revoked")
 
     async def _forget_released_entries(

@@ -42,6 +42,7 @@ from ge_worker.plugin_runs import (
     PluginRunDeps,
     Seen,
     activate_gateway,
+    escalate_stuck_release,
     release_route,
 )
 
@@ -417,6 +418,7 @@ class TaskQaActivities:
         if row is not None and row.deployment != self.deployment:
             return
         if live := await self._release_gateway(session_id, generation):
+            escalate_stuck_release(f"conversation {session_id}", live)
             raise RuntimeError(
                 f"gateway key for conversation {session_id} not revoked: "
                 f"{', '.join(live)}"

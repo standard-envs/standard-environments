@@ -4512,6 +4512,41 @@ async def test_a_refused_judge_revoke_is_asked_again_until_the_gateway_answers(
     assert judge.released_at is not None
 
 
+async def test_a_judge_key_live_at_the_release_steps_ceiling_logs_one_error(
+    session, users, bundle_storage, tmp_path, caplog
+) -> None:
+    """The sixth try (after waits of 2, 4, 8, 16 and 32 s) logs the one ERROR for a
+    judge key the gateway keeps refusing, though the job's own key is released."""
+    from temporalio.testing import ActivityEnvironment
+
+    lifecycle, service, credential = await _own_key_service(
+        session,
+        bundle_storage,
+        tmp_path,
+        "judge-stuck",
+        lifecycle=_JudgeRefusingRoutes(refusals=1_000),
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.FAILED
+    session.add(job)
+    await session.flush()
+    session.add(_judge_route_row(lifecycle, job, credential))
+    await session.commit()
+    await service.finish(job.job_id, "test-run-fixture")
+    env, errors_after = ActivityEnvironment(), []
+    caplog.clear()
+    for attempt in range(1, 9):
+        env.info = replace(env.info, attempt=attempt)
+        with pytest.raises(RuntimeError, match="still not revoked"):
+            await env.run(service.release_gateway, job.job_id, "test-run-fixture")
+        errors_after.append(sum(r.levelno == logging.ERROR for r in caplog.records))
+
+    assert errors_after == [0, 0, 0, 0, 0, 1, 1, 1]
+    error = next(r for r in caplog.records if r.levelno == logging.ERROR)
+    assert "requires operator attention" in error.getMessage()
+    assert f"judge of job {job.job_id}" in error.getMessage()
+
+
 async def test_a_refused_job_key_revoke_is_asked_again_with_no_backoff_wait(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

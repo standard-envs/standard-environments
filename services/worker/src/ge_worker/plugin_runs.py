@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
@@ -120,6 +121,7 @@ from ge_worker.metering import (
     cloud_run_recorder,
     plugin_run_attempt_key,
 )
+from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
 logger = logging.getLogger(__name__)
 
@@ -770,6 +772,7 @@ class PluginRunActivities:
         async with deps.sessions() as session, session.begin():
             live = await release_route(deps, session, analysis_id)
         if live:
+            escalate_stuck_release(f"run {analysis_id}", live)
             raise RuntimeError(
                 f"gateway key for run {analysis_id} not revoked: {', '.join(live)}"
             )
@@ -909,6 +912,18 @@ def _key_is_live(route: PluginRunGatewayRoute) -> bool:
         and route.released_at is None
         and route.minted_at > datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS)
     )
+
+
+def escalate_stuck_release(subject: str, live: Sequence[str]) -> None:
+    """Log one ERROR when a release step is refused on the try where `STEP_RETRY`'s
+    wait stops growing."""
+    ceiling = attempts_to_ceiling(STEP_RETRY)
+    if activity.in_activity() and activity.info().attempt == ceiling:
+        logger.error(
+            "gateway release requires operator attention for %s: %s",
+            subject,
+            ", ".join(live),
+        )
 
 
 async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
@@ -1329,5 +1344,6 @@ __all__ = [
     "NO_ROUTE",
     "PluginRunUnavailable",
     "Seen",
+    "escalate_stuck_release",
     "plugin_run_workflow_id",
 ]

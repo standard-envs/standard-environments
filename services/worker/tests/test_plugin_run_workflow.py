@@ -11,7 +11,11 @@ from uuid import uuid4
 
 import pytest
 from temporalio import activity
-from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
+from temporalio.client import (
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowHistory,
+)
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
@@ -20,6 +24,7 @@ from temporalio.worker import Worker
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_worker.plugin_runs import STARTED_CANCELLED, STARTED_FAILURE, Launched, Seen
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
+from ge_worker.workflows.retry import STEP_RETRY
 
 LAUNCHED = Launched(
     execution="projects/p/locations/r/jobs/ge-plugin-run/executions/e1",
@@ -219,6 +224,104 @@ async def test_a_refused_gateway_release_is_retried_without_filing_again() -> No
     assert [name for name, _ in calls].count("finish") == 1
     assert fake.finishes_seen_at_release == [1, 1]
     assert fake.released == ["a1"]
+
+
+def _release_policy(
+    history: WorkflowHistory, release: str
+) -> tuple[timedelta, float, timedelta]:
+    """The initial wait, growth and longest wait the server recorded when it scheduled
+    the activity named *release*."""
+    scheduled = [
+        event.activity_task_scheduled_event_attributes
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+    policy = next(a.retry_policy for a in scheduled if a.activity_type.name == release)
+    return (
+        policy.initial_interval.ToTimedelta(),
+        policy.backoff_coefficient,
+        policy.maximum_interval.ToTimedelta(),
+    )
+
+
+_STEP_SCHEDULE = (
+    STEP_RETRY.initial_interval,
+    STEP_RETRY.backoff_coefficient,
+    STEP_RETRY.maximum_interval,
+)
+
+
+async def test_a_plugin_runs_release_step_is_scheduled_on_the_job_steps_retry() -> None:
+    """The release step retries 2 s doubling to 1 min as a job's does, not on
+    Temporal's default."""
+    empty = Launched(execution="", secret_version="", secret_ref="")
+    fake = FakeRun(launched=empty)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.finish, fake.release_gateway],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+
+    assert _release_policy(history, "plugin_run_release_gateway") == _STEP_SCHEDULE
+
+
+class FakeConversation:
+    """Conversation activities that launch nothing, so the workflow goes straight to
+    its finish and release steps."""
+
+    @activity.defn(name="task_qa_launch")
+    async def launch(self, session_id: str, generation: int) -> str:
+        """Start no execution."""
+        return ""
+
+    @activity.defn(name="task_qa_finish")
+    async def finish(
+        self, session_id: str, generation: int, execution: str, error: str
+    ) -> None:
+        """Accept the retirement."""
+
+    @activity.defn(name="task_qa_release_gateway")
+    async def release_gateway(self, session_id: str, generation: int) -> None:
+        """Accept the release."""
+
+
+async def test_a_conversations_release_step_is_scheduled_on_the_job_steps_retry() -> (
+    None
+):
+    """The release step retries 2 s doubling to 1 min as a job's does, not on
+    Temporal's default."""
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = FakeConversation()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=[fake.launch, fake.finish, fake.release_gateway],
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["s1", 1],
+                id=f"task-qa-{uuid4()}",
+                task_queue=queue,
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+
+    assert _release_policy(history, "task_qa_release_gateway") == _STEP_SCHEDULE
 
 
 async def test_a_launch_that_fails_is_still_filed_and_its_secret_deleted() -> None:

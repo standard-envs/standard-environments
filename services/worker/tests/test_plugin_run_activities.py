@@ -3024,6 +3024,49 @@ async def test_a_refused_release_keeps_the_time_the_route_first_ended(
     assert route.ended_at == first_ended
 
 
+async def test_a_key_live_at_the_release_steps_ceiling_logs_one_error(
+    sessions, store, tmp_path, caplog
+) -> None:
+    """The sixth try (after waits of 2, 4, 8, 16 and 32 s) logs the one ERROR for a key
+    the gateway keeps refusing; the tries around it log warnings."""
+    import logging
+    from dataclasses import replace
+
+    from temporalio.testing import ActivityEnvironment
+
+    class Unreachable(FakeGateway):
+        """A gateway whose revoke always fails."""
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Fail the revoke."""
+            raise OSError("gateway unavailable")
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Unreachable()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+    env, errors_after = ActivityEnvironment(), []
+    caplog.clear()
+    for attempt in range(1, 9):
+        env.info = replace(env.info, attempt=attempt)
+        with pytest.raises(RuntimeError, match="not revoked"):
+            await env.run(activities.release_gateway, str(analysis_id))
+        errors_after.append(sum(r.levelno == logging.ERROR for r in caplog.records))
+
+    assert errors_after == [0, 0, 0, 0, 0, 1, 1, 1]
+    error = next(r for r in caplog.records if r.levelno == logging.ERROR)
+    assert "requires operator attention" in error.getMessage()
+    assert str(analysis_id) in error.getMessage()
+
+
 async def test_the_release_step_leaves_another_stacks_run_alone(
     sessions, store, tmp_path
 ) -> None:

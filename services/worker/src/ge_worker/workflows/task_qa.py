@@ -8,7 +8,7 @@ from temporalio import workflow
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
     from ge_worker.plugin_runs import Seen
-    from ge_worker.workflows.retry import ONE_ATTEMPT
+    from ge_worker.workflows.retry import ONE_ATTEMPT, STEP_RETRY
 
 
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
@@ -78,4 +78,5 @@ class TaskQaWorkflow:
                     "task_qa_release_gateway",
                     args=[session_id, generation],
                     start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=STEP_RETRY,
                 )

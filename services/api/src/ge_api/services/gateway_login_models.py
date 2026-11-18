@@ -269,6 +269,8 @@ async def forget_released_login_models(
     # Review: one sweep per alias, not one query for all; a release holds a few keys,
     # and each entry found costs one gateway delete either way.
     await session.flush()
+    # Review: a refused delete is not retried here; the entry waits for the next
+    # `sweep_stale_login_models` pass, which `sweep_gateway_routes` runs every tick.
     return sum(
         [
             await sweep_stale_login_models(session, lifecycle, alias=alias)

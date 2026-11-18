@@ -18,7 +18,7 @@ with workflow.unsafe.imports_passed_through():
         Launched,
         Seen,
     )
-    from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE
+    from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE, STEP_RETRY
 
 #: Staging authorizes and lists every trial; a run of a whole round takes minutes.
 # Review (unbounded staging retries, PR 1409): by decision, no cap or attempt budget.
@@ -162,6 +162,7 @@ class PluginRunWorkflow:
                     "plugin_run_release_gateway",
                     analysis_id,
                     start_to_close_timeout=_STEP_TIMEOUT,
+                    retry_policy=STEP_RETRY,
                 )
 
     async def _wait(self) -> None:
