@@ -388,44 +388,66 @@ def test_a_clone_outlasts_the_servers_statement_timeout(
 
 def _table_autovacuum_state(
     database_url: str,
-) -> list[tuple[str, float, list[str] | None]]:
-    """Return `(relname, reltuples, reloptions)` for every ordinary public table."""
-    engine = sa.create_engine(database_url.replace("+asyncpg", "+psycopg"))
+) -> list[tuple[str, float, list[str] | None, bool, bool, bool]]:
+    """Return table statistics and autovacuum state for every ordinary public table."""
+    engine = sa.create_engine(
+        database_url.replace("+asyncpg", "+psycopg"), poolclass=sa.pool.NullPool
+    )
     try:
         with engine.connect() as connection:
             rows = connection.execute(
                 sa.text(
-                    "SELECT c.relname, c.reltuples, c.reloptions "
+                    "SELECT c.relname, c.reltuples, c.reloptions, "
+                    "s.last_analyze IS NOT NULL, s.last_autoanalyze IS NOT NULL, "
+                    "s.last_autovacuum IS NOT NULL "
                     "FROM pg_class c "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid "
                     "WHERE n.nspname = 'public' AND c.relkind = 'r' "
                     "ORDER BY c.relname"
                 )
             ).all()
-            return [(name, float(tuples), options) for name, tuples, options in rows]
+            return [
+                (name, float(tuples), options, analyzed, autoanalyzed, autovacuumed)
+                for name, tuples, options, analyzed, autoanalyzed, autovacuumed in rows
+            ]
     finally:
         engine.dispose()
 
 
 def _assert_autovacuum_disabled(
-    database_url: str, *, require_unanalyzed: bool = True
-) -> None:
-    """Assert every public table disables autovacuum and stays never analyzed."""
+    database_url: str,
+    *,
+    require_unanalyzed: bool = True,
+    expected_tuples: dict[str, float] | None = None,
+) -> dict[str, float]:
+    """Assert every public table disables autovacuum and stays un-autoanalyzed."""
     rows = _table_autovacuum_state(database_url)
     assert rows
     missing = [
         name
-        for name, _tuples, options in rows
+        for name, _tuples, options, _analyzed, _autoanalyzed, _autovacuumed in rows
         if "autovacuum_enabled=false" not in (options or ())
     ]
     assert missing == []
+    tuples_by_table = {name: tuples for name, tuples, *_rest in rows}
     if require_unanalyzed:
-        analyzed = {
-            name: tuples
-            for name, tuples, _options in rows
-            if tuples != -1.0 and name != "score_refresh_queue"
-        }
-        assert analyzed == {}
+        auto = [
+            name
+            for name, _tuples, _options, _analyzed, autoanalyzed, autovacuumed in rows
+            if autoanalyzed or autovacuumed
+        ]
+        assert auto == []
+        if expected_tuples is not None:
+            assert tuples_by_table == expected_tuples
+        else:
+            analyzed = {
+                name: tuples
+                for name, tuples, _options, manually_analyzed, _aa, _av in rows
+                if tuples != -1.0 and not manually_analyzed
+            }
+            assert analyzed == {}
+    return tuples_by_table
 
 
 def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
@@ -435,23 +457,30 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
     _assert_autovacuum_disabled(migrated_database, require_unanalyzed=False)
 
     base = sa.engine.make_url(migrated_database)
-    probe_base = base.set(database=f"{base.database}_avprobe").render_as_string(
-        hide_password=False
-    )
+    assert base.database is not None
+    probe_name = f"{base.database[:40]}_avprobe"
+    probe_base = base.set(database=probe_name).render_as_string(hide_password=False)
     worker_url = testing.worker_database_url(probe_base, "gw99")
     worker_name = sa.engine.make_url(worker_url).database
     assert worker_name is not None
+    stale_template = f"{testing._template_stem(probe_name)}_tpl_000000000000"
     admin = sa.create_engine(
         base.set(database="postgres", drivername="postgresql+psycopg"),
         isolation_level="AUTOCOMMIT",
+        poolclass=sa.pool.NullPool,
     )
     try:
+        with admin.connect() as connection:
+            testing._create_database(connection, stale_template)
         testing.recreate_worker_database(worker_url, "gw99")
         testing.migrate_test_database(sa.engine.make_url(worker_url))
-        _assert_autovacuum_disabled(worker_url)
+        expected_tuples = _assert_autovacuum_disabled(worker_url)
 
         with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
-            _assert_autovacuum_disabled(cloned)
+            _assert_autovacuum_disabled(cloned, expected_tuples=expected_tuples)
+        assert not _database_exists(
+            base.set(database=stale_template).render_as_string(hide_password=False)
+        )
     finally:
         with admin.connect() as connection:
             testing._drop(connection, worker_name)

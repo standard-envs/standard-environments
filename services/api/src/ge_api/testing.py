@@ -189,21 +189,35 @@ def recreate_worker_database(url: str, worker: str) -> None:
     ensure_database(url)
 
 
+_TEST_DATABASE_RE = re.compile(r"ge_test[a-z0-9_]*")
+#: Bumped when template setup options change so cached templates rebuild once.
+_TEMPLATE_OPTIONS_TAG = b"autovacuum=false\0"
+
+
+def _require_test_database(url: sa.URL, message: str) -> str:
+    """Return *url*'s database name or raise ValueError if outside `ge_test*`."""
+    name = url.database
+    if not name or _TEST_DATABASE_RE.fullmatch(name) is None:
+        raise ValueError(message)
+    return name
+
+
 def _disable_autovacuum(url: sa.URL) -> None:
     """Turn off autovacuum and autoanalyze on every ordinary test table."""
-    name = url.database
-    if not name or re.fullmatch(r"ge_test[a-z0-9_]*", name) is None:
-        raise ValueError("only a ge_test database disables autovacuum")
+    _require_test_database(url, "only a ge_test database disables autovacuum")
     engine = sa.create_engine(
         url.set(drivername="postgresql+psycopg"),
         isolation_level="AUTOCOMMIT",
         poolclass=sa.pool.NullPool,
     )
     try:
-        preparer = engine.dialect.identifier_preparer
         with engine.connect() as connection:
-            tables = connection.execute(
+            connection.execute(
                 sa.text(
+                    "DO $$ "
+                    "DECLARE rec record; "
+                    "BEGIN "
+                    "FOR rec IN "
                     "SELECT n.nspname, c.relname "
                     "FROM pg_class c "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -212,23 +226,21 @@ def _disable_autovacuum(url: sa.URL) -> None:
                     "AND n.nspname NOT LIKE 'pg_toast%' "
                     "AND NOT COALESCE("
                     "'autovacuum_enabled=false' = ANY(c.reloptions), false) "
-                    "ORDER BY n.nspname, c.relname"
+                    "ORDER BY n.nspname, c.relname "
+                    "LOOP "
+                    "EXECUTE format("
+                    "'ALTER TABLE %I.%I SET (autovacuum_enabled = false)', "
+                    "rec.nspname, rec.relname); "
+                    "END LOOP; "
+                    "END $$;"
                 )
-            ).all()
-            for schema, table in tables:
-                qualified = (
-                    f"{preparer.quote_identifier(schema)}."
-                    f"{preparer.quote_identifier(table)}"
-                )
-                connection.execute(
-                    sa.text(f"ALTER TABLE {qualified} SET (autovacuum_enabled = false)")
-                )
+            )
     finally:
         engine.dispose()
 
 
 def _upgrade_to_head(url: sa.URL) -> None:
-    """Upgrade *url* to Alembic head and disable autovacuum on its tables."""
+    """Upgrade *url* to Alembic head."""
     from alembic import command
     from alembic.config import Config
 
@@ -240,7 +252,6 @@ def _upgrade_to_head(url: sa.URL) -> None:
     config.set_main_option("sqlalchemy.url", sync_url)
     config.cmd_opts = Namespace(x=[f"url={sync_url}"])
     command.upgrade(config, "head")
-    _disable_autovacuum(url)
 
 
 #: Postgres errors an upgrade raises on a schema another migration chain built:
@@ -266,6 +277,7 @@ def migrate_test_database(url: sa.URL) -> None:
             raise
         first = exc
     else:
+        _disable_autovacuum(url)
         return
     try:
         _rebuild(url)
@@ -274,14 +286,13 @@ def migrate_test_database(url: sa.URL) -> None:
         raise refusal from first
     # A second failure, on a database built from nothing, is this checkout's own.
     _upgrade_to_head(url)
+    _disable_autovacuum(url)
 
 
 def _rebuild(url: sa.URL) -> None:
     """Refuse occupied test databases; ordinary DROP handles autovacuum workers.
     Every other backend still counts as a user of the database."""
-    name = url.database
-    if not name or re.fullmatch(r"ge_test[a-z0-9_]*", name) is None:
-        raise ValueError("only a ge_test database is ever rebuilt")
+    name = _require_test_database(url, "only a ge_test database is ever rebuilt")
     engine = _admin_engine(url)
     try:
         with engine.connect() as connection:
@@ -312,8 +323,7 @@ def _migrations_digest() -> str:
     for path in sorted(root.rglob("*.py")):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
-    # Salt once so existing templates built without autovacuum_enabled=false rebuild.
-    digest.update(b"autovacuum=false\0")
+    digest.update(_TEMPLATE_OPTIONS_TAG)
     return digest.hexdigest()[:12]
 
 
@@ -364,9 +374,9 @@ def migrated_template(base_url: str) -> str:
     """A migrated template per base database and migrations hash, built under a
     scratch name and renamed once fully migrated, so a partial build is never cloned."""
     base = sa.engine.make_url(base_url)
-    if not base.database or re.fullmatch(r"ge_test[a-z0-9_]*", base.database) is None:
-        raise ValueError("a migrated template requires a ge_test database")
-    stem = _template_stem(base.database)
+    stem = _template_stem(
+        _require_test_database(base, "a migrated template requires a ge_test database")
+    )
     name = f"{stem}_tpl_{_migrations_digest()}"
     if _TEMPLATES.get(base_url) == name:
         return name
@@ -388,7 +398,9 @@ def migrated_template(base_url: str) -> str:
                 build = f"{stem}_tpb_{uuid4().hex[:12]}"
                 _create_database(connection, build)
                 try:
-                    _upgrade_to_head(base.set(database=build))
+                    target = base.set(database=build)
+                    _upgrade_to_head(target)
+                    _disable_autovacuum(target)
                     _terminate(connection, build)
                     connection.execute(
                         sa.text(f'ALTER DATABASE "{build}" RENAME TO "{name}"')
@@ -406,15 +418,18 @@ def migrated_template(base_url: str) -> str:
 def temporary_migrated_database(base_url: str, *, purpose: str) -> Iterator[str]:
     """Yield a migrated sibling database and always destroy it afterward."""
     base = sa.engine.make_url(base_url)
-    if (
-        not base.database
-        or re.fullmatch(r"ge_test[a-z0-9_]*", base.database) is None
-        or re.fullmatch(r"[a-z0-9-]{1,42}", purpose) is None
-    ):
+    database = (
+        _require_test_database(
+            base, "temporary database requires a database and safe purpose"
+        )
+        if re.fullmatch(r"[a-z0-9-]{1,42}", purpose) is not None
+        else None
+    )
+    if database is None:
         raise ValueError("temporary database requires a database and safe purpose")
     template = migrated_template(base_url)
     suffix = f"_{purpose.replace('-', '_')}_{uuid4().hex[:12]}"
-    database_name = f"{base.database[: 63 - len(suffix)]}{suffix}"
+    database_name = f"{database[: 63 - len(suffix)]}{suffix}"
     temporary = base.set(database=database_name)
     admin_engine = _admin_engine(base)
     created = False
