@@ -106,8 +106,8 @@ async def _analyzed(session: AsyncSession, statement: sa.Select[Any]) -> dict[st
 async def test_the_scoped_trials_are_read_once_not_once_per_trial(
     session, users
 ) -> None:
-    """2026-11-18: the root check rescanned `scoped_trials` for every trial (1.2 s of a
-    1.4 s rounds read at 10,626 tasks); now no scan of it runs more than once."""
+    """No scan of `scoped_trials` runs more than once: a rescan per trial makes the
+    rounds read grow with the square of the scope's trials."""
     lineages = await _lineages(session)
     eligible = eligible_round_trials(community_scope(lineages.dataset))
 
@@ -119,6 +119,6 @@ async def test_the_scoped_trials_are_read_once_not_once_per_trial(
         if node.get("CTE Name") == "scoped_trials"
     ]
     # Review (2026-11-18, brittle on a small fixture): the CTE is estimated at 1 row at
-    # any size, so this plans as production does; before the fix, loops were [1, 3].
+    # any size, so this fixture plans as production does: a rescan shows as loops > 1.
     assert loops, plan
     assert max(loops) <= 1, (loops, plan)
