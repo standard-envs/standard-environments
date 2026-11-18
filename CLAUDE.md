@@ -16,6 +16,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 10. Polling is forbidden in every layer, including timers, timed waits and hidden dependency behavior that repeatedly read unchanged state; a page, job, run or row waits for an event, and the only recurring state-recovery timer is one bounded batched reconcile per application deployment, shared across its jobs and rows.
 11. Failure-only backoff, lease and activity keepalives, one-shot deadlines and expiry, batching after an event, and resource sampling needed for safety are waits rather than polling when they do not repeatedly read unchanged application state; Zero's authorization timers remain only until a server-side invalidation hook passes revocation and expiry checks, and they retry no Analyze-board rebuild, which only the marking write asks for, its process retries on failure, and each process's start pass recovers (`okf/architectures/live-events.md`).
 12. Never add a cap (a limit on size, count, length or rate) unless a measured or actually experienced incident needs it, named with its date beside the constant; a cap with no such record is removed, never built around.
+13. No API or worker process holds application data in memory across requests: it reads the stored row that owns the data, and a change reaches it as an event, because a value held in memory is as wrong as a REST read where an event exists.
 
 ## UI
 
