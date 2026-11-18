@@ -145,3 +145,10 @@
   status: unknown
   method: "Dependency-only: searched the note for task_graded_counts, graded_counts, counted_trials, RunListAsk, run_list_asks, CALCULATION_VERSION, run_list_rows and run_list_reads and found one mention, run_list_rows in the paragraph on the stored run row consumer (line 465), which this review round does not change; the rest of the note was not read."
   details: "Named by the impact check because the run-submission note changed again in review round 1; its text is not affected."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T07:20:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited stored-read cost paragraph (the timing and acceptance sentences) against the 2026-11-18 three-variant timing run (measure_series drops each reader's first request, 20 warm requests on one engine, machine load 17 to 26) and the orchestrator's accepted target; the rest of the note was not re-read."
+  details: "The cost paragraph now says the local timings are warm and no cold-cache timing was taken, gives the cost with 20 asks waiting and with none, and states the production target (median at most 500 ms for dev-admin over 7 warm requests, not yet measured)."

@@ -3566,9 +3566,19 @@ The stored read costs more statements than the live one: the owner's and a stran
 call runs 5 against the live 3, the member's and the operator's 2. On the local seed DB time
 fell for all four readers (median per request, live to stored, 20 requests each: owner 69 to
 37 ms, member 68 to 23, stranger 50 to 37, operator 64 to 25) and wall time for three; the
-stranger's rose 7 ms (2026-11-18). The live statement costs about 1.0 s in production
-(`EXPLAIN` 981 to 1,077 ms, 330 members, 2026-11-18). The stored statements are not pinned
-with `plan_as`: the member's and the operator's count statement ran no generic plan in 24
+stranger's rose 7 ms (2026-11-18). Those timings are warm (the first request per reader was
+dropped and the local buffers were warm); no cold-cache timing was taken. A waiting ask adds
+one `EXISTS` per stored row and sends its family to a second live statement. With 20 asks
+waiting and no worker answering, the owner's request was worse than live (DB +8 percent, wall
++64 percent) and a stranger's was worse on wall time (+15 percent) but better on DB time (-6
+percent). The member's and the operator's stayed under live. With none waiting all four were
+under live. These figures are from the local seed on 2026-11-18, with the machine at load 17
+to 26, so compare each reader's stored figure only with that reader's live one. The live
+statement costs about 1.0 s in production (`EXPLAIN` 981 to 1,077 ms, 330 members,
+2026-11-18). The production target is a median of at most 500 ms for the counts step of
+`dev-admin` on the 330-member benchmark over 7 warm requests, with a byte-identical body; the
+stored read has not run there yet. The stored statements are not pinned with `plan_as`: the
+member's and the operator's count statement ran no generic plan in 24
 reads on one connection (`pg_prepared_statements`, 2026-11-18). The owner's and a stranger's
 statement is not listed there, and production is not measured.
 

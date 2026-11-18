@@ -641,6 +641,9 @@ async def graded_counts(
     # Review findings (pre-push, no plan pin; more round trips than one live statement)
     # shown invalid: on the seed the member's and operator's statement ran no generic
     # plan in 24 reads and DB time fell for all four readers ("Member counts", okf).
+    # Review finding (a run graded between the gate and this read is omitted) shown
+    # invalid: the answer equals a read just before that grade, and the next gate sees
+    # its ask and goes live; `graded_runs_by_tasks` has the same gate-then-read pair.
     rows = (await session.execute(_stored_counts(viewer, list(named)))).all()
     counts = {named[key]: (runs, int(trials or 0)) for key, runs, trials, _ in rows}
     live = {named[key] for key, _runs, _trials, unsure in rows if unsure}
