@@ -614,6 +614,11 @@ committed after admission is seen before the job row exists. A plugin-run or
 conversation launch takes the same lock shared before it reads the vault
 (`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch,
 then reads the credential's current `secret_ref` and health, as the launch's own check does.
+Given the ref the launch prepared, the claim also refuses a replaced refreshable sign-in that is
+due inside the lead the first transaction uses (`preflight_lead`): it raises `CredentialUnusable`
+("start it again") instead of refreshing, so it takes no lock beyond the shared scope and calls no
+provider, and the next attempt's first transaction refreshes it. An unchanged ref, an API key and
+a replacement with token to spare are handed over as before.
 
 ## Task secrets and the verifier handoff (2026-10-29)
 
@@ -1324,7 +1329,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
   after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
-  is no timed resume. A held row keeps its runner-image proof while paused: the
+  is no timed resume. Since a pause has no deadline, a paused group's queued jobs no longer
+  count as going for Analyze boards and the public listing (2026-11-17), so only a job it
+  launched keeps it going. The pause locks the group's current jobs after its row, as a
+  cancel does. When a job was still open and nothing it launched is still going, the
+  pause's commit builds what the boards held for the run and asks each listed benchmark's
+  listing pass. Otherwise one later event asks once, as a run's end does: the last launched
+  job's end or return to the queue, or the automatic retry decision on a failed one. A resume holds them again until the run ends ("A pause ends a run for
+  its boards" in `okf/architectures/analyze-board.md`). A held row keeps its runner-image proof while paused: the
   admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
   `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a
   worker release no longer wakes each held row to re-prepare; the first pass after the
@@ -2315,6 +2327,20 @@ nothing, and an asked id resolves to its family only when the caller can see tha
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
 (`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
+
+Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
+2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The
+graded-count statement of `task_graded_counts` runs under `force_custom_plan` for every
+caller: the benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads
+and catalog search. The `candidate_runs` page statement of `POST /runs/by-tasks` runs
+under `force_generic_plan`, because its custom plan scans every stored run once per asked
+task; a keyed-window rewrite of that statement also flipped plans (106 to 524 ms at 330
+ids on a local seed, 2026-11-17), so the pin stays. Each pin costs two statements. The
+live fallback `list_graded_runs_by_tasks` is not pinned: on a local 330-task seed it took
+85 s as sent and over 120 s as a generic plan (2026-11-17), so neither plan helps it. It
+answers only while no run-list build has finished, a shape is stale or a run's ask waits.
+The other reads of `GET /runs` were not measured. `okf/runbooks/cloud-sql-database-cutover.md` holds the production figures and
+the pins' revert.
 
 ## Campaign contributions (2026-10-31)
 
@@ -3424,10 +3450,17 @@ reads no trial and no job total outside the checks over asked runs, because the 
 whether a run is graded. After the caller is authenticated a page sends two statements to a
 visitor, two to an operator (three when the page holds their own runs) and six to a signed-in
 account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
-nine to a signed-in account: those five less the total, one statement that reads the build
-and the asked runs, and the three of `task_run_totals`. A budget test holds each route to these
+eleven to a signed-in account: those five less the total, one statement that reads the build
+and the asked runs, the two that pin its plan (`plan_as`, below), and the three of
+`task_run_totals`. A budget test holds each route to these
 counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
 the row's columns, the order `list_runs` uses.
+
+`GET /runs/active` takes a `cursor` and returns `next_cursor` (`ActiveRunPage`). The cursor
+holds the submit time and job id of the last run the page fetched, taken before the live rule
+drops any run it re-reads. So a short page can still name a next page, and a null `next_cursor`
+ends the walk. `read_runs_page` returns that key; `read_runs` keeps its `(items, total)` return
+for `GET /runs` and the other callers.
 
 Until a build is recorded (next section) these routes answer from `list_runs` and
 `list_graded_runs_by_tasks`, as before, and log `run_list_live_read reason=building`. Once it

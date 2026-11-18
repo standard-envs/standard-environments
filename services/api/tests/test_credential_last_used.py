@@ -15,9 +15,11 @@ from test_credentials import (
     FAKE_ANTHROPIC_KEY_2,
     FAKE_HF_TOKEN,
     SALT,
+    _codex_auth_json,
 )
 
 from ge_api.db.tables import User, UserCredential
+from ge_api.services import credentials
 from ge_api.services.credentials import (
     CredentialUnusable,
     claim_credential_use,
@@ -376,3 +378,178 @@ async def test_a_stamp_that_waited_for_the_lock_does_not_write_over_the_holders(
             )
         )
     assert stored == holders
+
+
+async def _committed_sign_in(factory, store, exp: int) -> tuple[UUID, str]:  # noqa: ANN001
+    """A committed sign-in of OWNER's whose access token ends at *exp*, with its
+    credential and ref."""
+    async with factory() as seed, seed.begin():
+        if await seed.get(User, OWNER) is None:
+            seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+            await seed.flush()
+        row = await register_credential(
+            seed,
+            store,
+            user_id=OWNER,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            label=f"sign-in-{exp}",
+            secret=_codex_auth_json(exp=exp),
+            salt=SALT,
+            expires_at=datetime.fromtimestamp(exp, UTC),
+        )
+        return row.credential_id, row.secret_ref
+
+
+async def _edit(factory, store, credential_id: UUID, exp: int) -> str:  # noqa: ANN001
+    """Commit an edit giving the credential a sign-in ending at *exp*; the new ref."""
+    async with factory() as editor, editor.begin():
+        edited, _ = await replace_credential_secret(
+            editor,
+            store,
+            credential_id=credential_id,
+            user_id=OWNER,
+            secret=_codex_auth_json(exp=exp, refresh_token=f"rt-edited-{exp}"),
+            salt=SALT,
+        )
+        return edited.secret_ref
+
+
+async def _stored(factory, credential_id: UUID) -> UserCredential:  # noqa: ANN001
+    """The committed row of *credential_id*."""
+    async with factory() as check:
+        return await check.get_one(UserCredential, credential_id)
+
+
+async def test_a_claim_refuses_a_due_sign_in_an_edit_replaced_after_the_launch_read_it(
+    isolated_engine, store
+) -> None:
+    """An edit after the launch prepared its sign-in can bring one with minutes left;
+    the claim refuses it before it stamps, so the launch starts again and refreshes."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = int(datetime.now(UTC).timestamp())
+    credential_id, prepared = await _committed_sign_in(factory, store, now + 864_000)
+    edited_ref = await _edit(factory, store, credential_id, now + 600)
+
+    with pytest.raises(CredentialUnusable, match="start it again"):
+        async with factory() as claimer, claimer.begin():
+            await claim_credential_use(claimer, credential_id, prepared_ref=prepared)
+
+    row = await _stored(factory, credential_id)
+    assert (row.secret_ref, row.last_used_at) == (edited_ref, None)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a replacement with days left",
+        "a replacement due only under another provider's lead",
+        "an unchanged due ref",
+        "an API key",
+    ],
+)
+async def test_a_claim_hands_over_what_the_prepare_would_not_have_refreshed(
+    isolated_engine, store, case
+) -> None:
+    """A replacement with plenty of token or only another provider's lead to spare, a
+    ref the launch already saw and an API key are handed over as before, and stamped."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = int(datetime.now(UTC).timestamp())
+    if case == "an API key":
+        async with factory() as seed, seed.begin():
+            credential_id = await _credential(seed, store, ANTHROPIC)
+        prepared = (await _stored(factory, credential_id)).secret_ref
+        async with factory() as editor, editor.begin():
+            await replace_credential_secret(
+                editor,
+                store,
+                credential_id=credential_id,
+                user_id=OWNER,
+                secret=FAKE_ANTHROPIC_KEY_2,
+                salt=SALT,
+            )
+    elif case == "an unchanged due ref":
+        credential_id, prepared = await _committed_sign_in(factory, store, now + 600)
+    else:
+        credential_id, prepared = await _committed_sign_in(
+            factory, store, now + 864_000
+        )
+        # Three hours is due under xAI's five-hour lead but not under OpenAI's one.
+        left = 10_800 if "another" in case else 864_001
+        await _edit(factory, store, credential_id, now + left)
+
+    async with factory() as claimer, claimer.begin():
+        claimed = await claim_credential_use(
+            claimer, credential_id, prepared_ref=prepared
+        )
+
+    row = await _stored(factory, credential_id)
+    assert claimed == row.secret_ref and row.last_used_at is not None
+    assert (claimed == prepared) == (case == "an unchanged due ref")
+
+
+async def test_a_claim_decides_due_at_its_own_moment(isolated_engine, store) -> None:
+    """The due check uses the claim's moment, as its health gate does: a replacement due
+    at that moment but not now is refused, and handed over at the real time."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    exp = int(datetime.now(UTC).timestamp()) + 864_000
+    credential_id, prepared = await _committed_sign_in(factory, store, exp)
+    await _edit(factory, store, credential_id, exp)
+
+    with pytest.raises(CredentialUnusable, match="start it again"):
+        async with factory() as claimer, claimer.begin():
+            await claim_credential_use(
+                claimer,
+                credential_id,
+                datetime.fromtimestamp(exp, UTC) - timedelta(minutes=30),
+                prepared_ref=prepared,
+            )
+    async with factory() as claimer, claimer.begin():
+        claimed = await claim_credential_use(
+            claimer, credential_id, prepared_ref=prepared
+        )
+
+    assert claimed == (await _stored(factory, credential_id)).secret_ref
+
+
+async def test_a_claim_takes_no_lock_beyond_its_shared_scope_and_calls_no_provider(
+    isolated_engine, store, monkeypatch
+) -> None:
+    """Refused or handed over, a claim takes the shared admission scope and no other
+    lock, locks no row, and neither stages a refresh nor reaches the registry."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = int(datetime.now(UTC).timestamp())
+    credential_id, prepared = await _committed_sign_in(factory, store, now + 864_000)
+    await _edit(factory, store, credential_id, now + 600)
+
+    async def forbidden(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """What a claim must not call: a refresh, a publish or the registry lock."""
+        raise AssertionError("the claim reached a provider or the registry")
+
+    for name in (
+        "_stage_credential_refresh",
+        "_publish_credential_refresh",
+        "lock_secret_registry",
+    ):
+        monkeypatch.setattr(credentials, name, forbidden)
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *rest) -> None:  # noqa: ANN001
+        """Collect each statement sent to the database."""
+        statements.append(statement)
+
+    event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        with pytest.raises(CredentialUnusable):
+            async with factory() as claimer, claimer.begin():
+                await claim_credential_use(
+                    claimer, credential_id, prepared_ref=prepared
+                )
+        current = (await _stored(factory, credential_id)).secret_ref
+        async with factory() as claimer, claimer.begin():
+            await claim_credential_use(claimer, credential_id, prepared_ref=current)
+    finally:
+        event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    locks = [s for s in statements if "pg_advisory" in s or "FOR UPDATE" in s.upper()]
+    assert locks and all("pg_advisory_xact_lock_shared" in s for s in locks)

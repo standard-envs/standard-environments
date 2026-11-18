@@ -149,7 +149,7 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
     h.batch.set_state(name, "QUEUED", at=h.now)
     handle = await h.runner.status(handle)
     assert handle.external_ref is not None
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     assert GcpBatchRunner.batch_look(handle.external_ref, views, settled=False) is None
 
     h.batch.set_state(
@@ -158,9 +158,57 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
         at=h.now + timedelta(seconds=30),
         description="Quota checking process decided to delay scheduling for the job",
     )
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     look = GcpBatchRunner.batch_look(handle.external_ref, views, settled=False)
     assert look == BatchLook(False, h.now + timedelta(seconds=30))
+
+
+async def test_a_handle_with_no_job_yet_or_that_ended_is_neither_read_nor_looked_at(
+    tmp_path: Path,
+) -> None:
+    """Both looks skip a handle whose live phase has no job yet or that has ended,
+    by the one rule `batch_views` and `batch_look` share."""
+    h = Harness(tmp_path)
+    handle = await h.launch(h.spec())
+    typed = _typed(handle)
+    held = typed.agent.model_copy(update={"job_name": None, "created_at": None})
+    unplaced = typed.model_copy(update={"agent": held}).model_dump_json()
+    ended = typed.model_copy(
+        update={"terminal_status": RunStatus.SUCCEEDED.value}
+    ).model_dump_json()
+    h.batch.got.clear()
+    views = await h.runner.batch_views([unplaced, ended])
+    assert views == {} and h.batch.got == []
+    for ref in (unplaced, ended):
+        for settled in (False, True):
+            assert GcpBatchRunner.batch_look(ref, views, settled=settled) is None
+
+
+async def test_the_reads_for_one_look_overlap(tmp_path: Path) -> None:
+    """The reads for one look overlap, so a pass does not wait for each running row's
+    read in turn."""
+    h = Harness(tmp_path)
+    refs = []
+    for _ in range(2):
+        handle = await h.launch(h.spec())
+        assert handle.external_ref is not None
+        refs.append(handle.external_ref)
+    h.batch.yield_on_get, h.batch.most_gets_in_flight = True, 0
+    assert len(await h.runner.batch_views(refs)) == 2
+    assert h.batch.most_gets_in_flight == 2
+
+
+async def test_two_handles_naming_one_job_cost_one_read(tmp_path: Path) -> None:
+    """The look reads each named job once, however many handles name it."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    assert handle.external_ref is not None
+    name = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.got.clear()
+    views = await h.runner.batch_views([handle.external_ref, handle.external_ref])
+    assert list(views) == [name]
+    assert h.batch.got == [name]
 
 
 async def test_an_ended_job_is_left_to_its_event_until_the_reconcile(
@@ -173,13 +221,13 @@ async def test_an_ended_job_is_left_to_its_event_until_the_reconcile(
     assert handle.external_ref is not None
     name = h.job_name(spec.job_id, BatchPhase.AGENT)
     h.batch.set_state(name, "SUCCEEDED", at=h.now + timedelta(minutes=5))
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     assert GcpBatchRunner.batch_look(handle.external_ref, views, settled=False) is None
     assert GcpBatchRunner.batch_look(
         handle.external_ref, views, settled=True
     ) == BatchLook(False, h.now + timedelta(minutes=5))
 
     del h.batch.jobs[name]
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     missing = GcpBatchRunner.batch_look(handle.external_ref, views, settled=True)
     assert missing == BatchLook(True, _typed(handle).agent.created_at)

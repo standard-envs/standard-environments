@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -118,7 +119,7 @@ def test_a_dirty_checkout_is_refused_before_the_registry_or_alpine_is_read(
     monkeypatch.setattr(mod, "_refuse_if_dirty", dirty)
     monkeypatch.setattr(mod, "pushed_reference", lambda tag: ran.append(tag))
     monkeypatch.setattr(
-        mod, "alpine_version", lambda image, _name: ran.append(image) or "1"
+        mod, "alpine_package_digest", lambda image, _name: ran.append(image) or "1"
     )
     release = "--image-version=sha-" + "a" * 40
     with pytest.raises(SystemExit, match="dirty tree"):
@@ -532,8 +533,16 @@ def test_the_build_resolves_baked_rows_from_the_registries(tmp_path: Path) -> No
     script = _load()
     text = asyncio.run(script._resolve_baked_clis(httpx.MockTransport(registries)))
 
+    from ge_core.pinned_clis import pinned_cli
+
+    cursor = pinned_cli("cursor")
+    assert cursor is not None
     rows = {row["name"]: row["version"] for row in tomllib.loads(text)["cli"]}
-    assert rows == {"codex": "0.156.1", "agy": "1.2.14"}
+    assert rows == {
+        "codex": "0.156.1",
+        "agy": "1.2.14",
+        "cursor": cursor.version,
+    }
 
 
 def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
@@ -1079,7 +1088,10 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
     )
     assert "COPY services/zero/src ./src" in dockerfile
     tag = "r.example/p/ge/zero:sha-abc"
-    command = mod.build_command(mod.IMAGES["zero"], tag, "abc", tmp_path, push=True)
+    offered = {"ca-certificates-bundle": "a" * 64}
+    command = mod.build_command(
+        mod.IMAGES["zero"], tag, "abc", tmp_path, push=True, offered=offered
+    )
     assert command[-1] == str(tmp_path) and tag in command
 
 
@@ -1140,9 +1152,9 @@ def _commit(repo: Path, path: str, text: str) -> None:
     _git(repo, "commit", "-qm", path)
 
 
-def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str]) -> Path:
+def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str] | None) -> Path:
     """A repository holding Zero's real build inputs, standing in for the checkout;
-    *bundle* holds the CA bundle version Alpine's index offers."""
+    *bundle*, unless None, labels the CA bundle file, which the stub hashes."""
     import shutil
 
     repo = tmp_path / "repo"
@@ -1165,9 +1177,13 @@ def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str]) -> Path:
             **{**vars(row), "dockerfile": repo / "services" / "zero" / "Dockerfile"}
         ),
     )
-    monkeypatch.setattr(
-        mod, "alpine_version", lambda _image, _name: bundle[0], raising=False
-    )
+    if bundle is not None:
+        served: list[str] = bundle
+        monkeypatch.setattr(
+            mod,
+            "alpine_package_digest",
+            lambda _image, _name: hashlib.sha256(served[0].encode()).hexdigest(),
+        )
     return repo
 
 
@@ -1322,6 +1338,20 @@ def test_an_uncommitted_dockerfile_or_ignore_edit_names_a_new_image(
     assert _printed_tag(mod, capsys) == clean
 
 
+# Review note (PR 2111: "remove review-history labels from test docstrings"): a
+# `PR <n> review:` prefix is how this file marks a test added for a review finding
+# (Code rule 1), and the PR number it names cannot go stale. This one note covers
+# every such docstring in the file (Code rule 3: state a fact once).
+def test_a_zero_command_without_its_bundle_digest_is_refused(tmp_path: Path) -> None:
+    """PR 2111 review: the bundle step refuses a build without its file's SHA-256, so
+    build_command refuses to write a Zero command that lacks one."""
+    mod = _load()
+    tag = "r.example/p/ge/zero:content-abc"
+
+    with pytest.raises(ValueError, match="ca-certificates-bundle"):
+        mod.build_command(mod.IMAGES["zero"], tag, "abc", tmp_path, push=True)
+
+
 def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> None:
     """Zero's build arg is the content version instead of the commit, so a new Alpine
     bundle, which changes that version, reruns the Dockerfile's CA refresh."""
@@ -1335,9 +1365,11 @@ def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> 
         tmp_path,
         push=True,
         release="r/ge/zero:sha-f00d",
+        offered={"ca-certificates-bundle": "b" * 64},
     )
 
     assert "GE_CONTENT_VERSION=content-abc" in command
+    assert f"GE_APK_SHA256_CA_CERTIFICATES_BUNDLE={'b' * 64}" in command
     assert not [arg for arg in command if "GE_SOURCE_COMMIT" in arg]
     assert command[command.index("--tag") : command.index("--tag") + 4] == [
         "--tag",
@@ -1463,43 +1495,71 @@ def test_a_reuse_with_no_release_version_tags_nothing(
     assert added == []
 
 
-def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> None:
-    """The search runs in the final stage's base; the stub prints what apk-tools 3.0.8
-    printed there on 2026-11-16, when that image itself held 20260909-r0."""
+def test_new_bundle_bytes_under_the_same_version_name_a_new_image(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """PR 2081 review: Alpine serving other bytes under the same CA bundle version
+    names a new image, so reuse cannot keep a build of the old bytes."""
     mod = _load()
-    asked: list[list[str]] = []
+    _zero_repo(tmp_path, monkeypatch, mod, None)
+    served = [b"bundle bytes"]
     real_run = mod.subprocess.run
 
     def run(command, *args, **kwargs):
-        """Answer `docker run` with bundle 20261020-r0; other commands run for real."""
+        """Answer apk's search with one version and its fetch with *served*; other
+        commands run for real."""
+        if command[:2] != ["docker", "run"]:
+            return real_run(command, *args, **kwargs)
+        # Review note: the code no longer searches; this gives both files one version,
+        # so a tag that hashed the version alone would fail the assert below.
+        if "search" in command:
+            printed = "ca-certificates-bundle-20261020-r0\n"
+            return mod.subprocess.CompletedProcess(command, 0, printed, "")
+        return mod.subprocess.CompletedProcess(command, 0, served[0], b"")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    first = _printed_tag(mod, capsys)
+    served[0] = b"other bundle bytes"
+
+    assert _printed_tag(mod, capsys) != first
+
+
+def test_the_bundle_file_is_fetched_in_the_last_stages_base(monkeypatch) -> None:
+    """The fetch runs in the final stage's base with that image's own apk; the stub
+    returns a gzip stream, as the real fetch there did on 2026-11-16."""
+    mod = _load()
+    asked: list[list[str]] = []
+    real_run = mod.subprocess.run
+    served = b"\x1f\x8b\x08\x00 bundle"
+
+    def run(command, *args, **kwargs):
+        """Answer `docker run` with the bundle file; other commands run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
         asked.append(command)
-        printed = "ca-certificates-bundle-20261020-r0\n"
-        return mod.subprocess.CompletedProcess(command, 0, printed, "")
+        return mod.subprocess.CompletedProcess(command, 0, served, b"")
 
     monkeypatch.setattr(mod.subprocess, "run", run)
-    base, upgrades = mod.final_stage(mod.IMAGES["zero"].dockerfile)
+    base, fetched = mod.final_stage(mod.IMAGES["zero"].dockerfile)
 
-    assert upgrades == ["ca-certificates-bundle"]
+    assert fetched == ["ca-certificates-bundle"]
 
     assert base.startswith("ghcr.io/rocicorp/zero:")
-    assert mod.alpine_version(base, "ca-certificates-bundle") == "20261020-r0"
-    assert asked[0][-7:] == ["--entrypoint", "apk", base, "--no-cache", "search"] + [
-        "-x",
+    digest = mod.alpine_package_digest(base, "ca-certificates-bundle")
+    assert digest == hashlib.sha256(served).hexdigest()
+    assert asked[0][-7:] == ["--entrypoint", "apk", base, "--no-cache", "fetch"] + [
+        "--stdout",
         "ca-certificates-bundle",
     ]
     assert asked[0][asked[0].index("--platform") + 1] == "linux/amd64"
 
 
-@pytest.mark.parametrize(
-    ("code", "printed"), [(0, ""), (1, "ca-certificates-bundle-20261020-r0\n")]
-)
-def test_an_unreadable_bundle_version_stops_the_build(
-    monkeypatch, code: int, printed: str
+@pytest.mark.parametrize(("code", "printed"), [(0, b""), (1, b"\x1f\x8b partial")])
+def test_an_unreadable_bundle_stops_the_build(
+    monkeypatch, code: int, printed: bytes
 ) -> None:
-    """With no version, or one printed by an apk that then failed, the tag cannot cover
-    the bundle, so the build stops."""
+    """With no bytes, or bytes from an apk that then failed, the tag cannot cover the
+    bundle, so the build stops."""
     mod = _load()
     real_run = mod.subprocess.run
 
@@ -1508,26 +1568,132 @@ def test_an_unreadable_bundle_version_stops_the_build(
         run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
-        said = (
-            "WARNING: fetching https://dl-cdn.alpinelinux.org/...: DNS lookup error\n"
-        )
+        said = b"WARNING: fetching https://dl-cdn.alpinelinux.org/...: DNS lookup error"
         return mod.subprocess.CompletedProcess(command, code, printed, said)
 
     monkeypatch.setattr(mod.subprocess, "run", run)
 
     with pytest.raises(SystemExit, match="DNS lookup error"):
-        mod.alpine_version("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
+        mod.alpine_package_digest("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
+
+
+def test_the_bundle_step_installs_only_the_file_its_build_arg_names(
+    tmp_path: Path,
+) -> None:
+    """PR 2111 review: run with a stand-in apk, the Dockerfile's bundle step refuses a
+    file whose SHA-256 differs from its build arg and installs one that matches."""
+    mod = _load()
+    stage = ("\n" + mod.IMAGES["zero"].dockerfile.read_text()).rsplit("\nFROM ", 1)[1]
+    lines = iter(stage.splitlines())
+    step = [next(line for line in lines if line.startswith("RUN apk fetch "))[4:]]
+    while step[-1].endswith("\\"):
+        step.append(next(lines))
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    apk = tools / "apk"
+    apk.write_text(
+        '#!/bin/sh\n[ "$1" = fetch ] && printf "bundle bytes" || echo "$*" >> added\n'
+    )
+    apk.chmod(0o755)
+    arg = mod.digest_arg("ca-certificates-bundle")
+    assert f"\nARG {arg}\n" in stage
+
+    def run(served: bytes) -> int:
+        """Run the step with its build arg set to the SHA-256 of *served*."""
+        env = {
+            **os.environ,
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+            arg: hashlib.sha256(served).hexdigest(),
+        }
+        done = subprocess.run(
+            ["sh", "-ec", "\n".join(step)], cwd=tmp_path, env=env, capture_output=True
+        )
+        return done.returncode
+
+    assert run(b"other bytes") != 0
+    assert not (tmp_path / "added").exists()
+    assert run(b"bundle bytes") == 0
+    assert (tmp_path / "added").read_text().split() == [
+        "add",
+        "--no-cache",
+        "./ca-certificates-bundle.apk",
+    ]
+
+
+def _builds_after_refusals(
+    monkeypatch, mod, served: list[str], refused: int
+) -> tuple[int, list[list[str]]]:
+    """Zero's main() status and buildx commands while Alpine serves *served* in turn
+    and the first *refused* builds fail as the bundle step does."""
+    digests = iter(served)
+    monkeypatch.setattr(mod, "alpine_package_digest", lambda *_a: next(digests))
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "pushed_reference", lambda _tag: None)
+    monkeypatch.setattr(mod, "local_image_id", lambda _tag: None)
+    monkeypatch.setattr(mod, "drop_older_local_copies", lambda *_a: None)
+    builds: list[list[str]] = []
+    push = _pushing_build(mod, "sha256:" + "c" * 64)
+
+    def build(command: list[str]) -> int:
+        """Refuse the first *refused* builds as the bundle step does; push the rest."""
+        builds.append(command)
+        return 1 if len(builds) <= refused else push(command)
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+    status = mod.main(
+        ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--reuse"]
+    )
+    return status, builds
+
+
+def test_a_bundle_replaced_mid_build_is_read_again_and_built_once_more(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """PR 2111 review: when the bundle step refuses a file Alpine replaced after the tag
+    was named, the script reads it again and builds once with the new hash and tag."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, None)
+
+    status, builds = _builds_after_refusals(monkeypatch, mod, ["a" * 64, "b" * 64], 1)
+
+    arg = mod.digest_arg("ca-certificates-bundle")
+    assert status == 0
+    assert len(builds) == 2
+    assert f"{arg}={'a' * 64}" in builds[0]
+    assert f"{arg}={'b' * 64}" in builds[1]
+    first, second = (command[command.index("--tag") + 1] for command in builds)
+    assert first != second
+
+
+@pytest.mark.parametrize(
+    ("served", "built"), [(["a" * 64, "b" * 64], 2), (["a" * 64, "a" * 64], 1)]
+)
+def test_a_second_refusal_or_an_unchanged_bundle_builds_no_more(
+    tmp_path: Path, monkeypatch, served: list[str], built: int
+) -> None:
+    """PR 2111 review: one rebuild at most, and only for a bundle that changed; after a
+    second refusal, or a failure with the same bundle, main() fails."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, None)
+
+    status, builds = _builds_after_refusals(monkeypatch, mod, served, refused=2)
+
+    assert status != 0
+    assert len(builds) == built
 
 
 def test_a_release_already_tagged_is_reused_without_reading_alpine(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Review of PR 09b: Deploy finds the `sha-` tag Build images pushed and reuses it
+    """PR 2081 review: Deploy finds the `sha-` tag Build images pushed and reuses it
     as before, so it needs neither Alpine's index nor another tag write."""
     mod = _load()
     _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
-    monkeypatch.setattr(mod, "alpine_version", lambda *_a: pytest.fail("read Alpine"))
+    monkeypatch.setattr(
+        mod, "alpine_package_digest", lambda *_a: pytest.fail("read Alpine")
+    )
     monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
     _registry(monkeypatch, mod, {"r.example/p/ge/zero:sha-abc": "sha256:" + "e" * 64})
     added = _tagging(monkeypatch, mod)
@@ -1542,19 +1708,21 @@ def test_a_release_already_tagged_is_reused_without_reading_alpine(
     assert record["ref"] == f"r.example/p/ge/zero@sha256:{'e' * 64}"
 
 
-def test_the_last_stage_names_its_base_and_upgrades_past_from_flags(
+def test_the_last_stage_names_its_base_and_fetched_packages_past_from_flags(
     tmp_path: Path,
 ) -> None:
-    """Review of PR 09b: `FROM --platform=...` still yields the base, and the packages
-    come from the last stage's own `apk upgrade`, so no hand list can drift from it."""
+    """PR 2081 review: `FROM --platform=...` still yields the base, and the packages
+    come from the last stage's `apk fetch` steps, so no hand list can drift from it."""
     mod = _load()
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text(
-        "FROM python:3.13 AS node\nRUN apk upgrade --no-cache ignored\n"
+        "FROM python:3.13 AS node\nRUN apk fetch --no-cache --stdout ignored > i.apk\n"
         "FROM --platform=linux/amd64 alpine:3.23 AS app\n"
-        "RUN apk upgrade --no-cache ca-certificates-bundle musl\n"
+        "RUN apk fetch --no-cache --stdout ca-certificates-bundle > c.apk \\\n"
+        "    && apk add --no-cache ./c.apk\n"
+        "RUN apk fetch --no-cache --stdout musl > m.apk\n"
     )
 
-    base, upgrades = mod.final_stage(dockerfile)
+    base, fetched = mod.final_stage(dockerfile)
 
-    assert (base, upgrades) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])
+    assert (base, fetched) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])

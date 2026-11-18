@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from parser_install import parser_setup  # noqa: F401 -- the one shared fixture
 
 from scripts.polling_guard.javascript import (
     LexicalAnalysis,
@@ -16,14 +17,7 @@ from scripts.polling_guard.javascript import (
     analyze_batch,
 )
 
-
-@pytest.fixture(scope="session", autouse=True)
-def parser_setup() -> None:
-    """Provision the parser package from its frozen lock for these tests."""
-    root = Path(__file__).resolve().parents[2]
-    subprocess.run(
-        ["sh", str(root / "scripts/polling_guard/parser/setup.sh")], check=True
-    )
+pytestmark = pytest.mark.usefixtures("parser_setup")
 
 
 def analyze(source: str, mode: Mode = "tsx") -> LexicalAnalysis:

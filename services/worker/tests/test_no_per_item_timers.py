@@ -27,6 +27,15 @@ ALLOWED = {
     "workflows/analyze_rebuild.py:AnalyzeBoardRebuildWorkflow._wait_out_the_gap": (
         "one owner's rebuild gap after a pass, so job ends in it share the next pass"
     ),
+    # Review (PR 04b, the date and PR are stale history) does not hold: the lane asked
+    # for the reason's incident and date, as Code rule 12 dates its constants, and a
+    # dated fact does not go stale.
+    "workflows/retry.py:wait_after_failure": (
+        "one rebuild owner's or the score drain's failure-only backoff after a failed "
+        "pass, doubling, ended by an ask (Code rule 11); since 2026-11-16 (#2109) no "
+        "read asks for the rerun, and since 2026-11-17 (#2145) no clock asks for the "
+        "drain: each process's start pass starts one a dead process lost"
+    ),
     "workflows/catalog_search.py:CatalogSearchIndexWorkflow.run": (
         "one builder's gap after a catalog change, so a burst shares one snapshot"
     ),

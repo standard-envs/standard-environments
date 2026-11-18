@@ -1,0 +1,98 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:20Z"
+  kind: reread
+  status: pass
+  method: "Read each passage that named a removed row (live-events.md: the compute usage, CLI listing, gateway-sync and display consumers; temporal-orchestration.md: the housekeeping row list and the CLI listing paragraph; worker-loop.md: the CLI listing, compute usage and display consumers; compute-usage-metering.md: the ask paragraph; prepared-display-reads.md and adr-0012: the one line each) against schedules.py, activities.py, service.py, compute_usage_stored.py, display_preparation.py, cli_model_listing.py and user_cli_models.py; searched each whole note for compute-usage-asks, display-preparation-asks, cli-listing-asks and their wake functions, so the only matches left are the sentences this PR wrote; the rest of each note was not re-read."
+  details: "The compute usage, display preparation and CLI listing consumers have no reconcile row: each ask's own insert sends the notice, the consumer drains at start and retries a failed pass on a doubling backoff, and the next ask ends a long wait. gateway-sync-asks stays. Every row names a kind (OWN_EVENT, OUTSIDE_SYSTEM, KNOWN_TIME as a flag set) and a reason, and housekeeping writes one INFO line per run."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:20Z"
+  kind: reread
+  status: pass
+  method: "Read each passage that named a removed row (live-events.md: the compute usage, CLI listing, gateway-sync and display consumers; temporal-orchestration.md: the housekeeping row list and the CLI listing paragraph; worker-loop.md: the CLI listing, compute usage and display consumers; compute-usage-metering.md: the ask paragraph; prepared-display-reads.md and adr-0012: the one line each) against schedules.py, activities.py, service.py, compute_usage_stored.py, display_preparation.py, cli_model_listing.py and user_cli_models.py; searched each whole note for compute-usage-asks, display-preparation-asks, cli-listing-asks and their wake functions, so the only matches left are the sentences this PR wrote; the rest of each note was not re-read."
+  details: "The compute usage, display preparation and CLI listing consumers have no reconcile row: each ask's own insert sends the notice, the consumer drains at start and retries a failed pass on a doubling backoff, and the next ask ends a long wait. gateway-sync-asks stays. Every row names a kind (OWN_EVENT, OUTSIDE_SYSTEM, KNOWN_TIME as a flag set) and a reason, and housekeeping writes one INFO line per run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:20Z"
+  kind: reread
+  status: pass
+  method: "Read each passage that named a removed row (live-events.md: the compute usage, CLI listing, gateway-sync and display consumers; temporal-orchestration.md: the housekeeping row list and the CLI listing paragraph; worker-loop.md: the CLI listing, compute usage and display consumers; compute-usage-metering.md: the ask paragraph; prepared-display-reads.md and adr-0012: the one line each) against schedules.py, activities.py, service.py, compute_usage_stored.py, display_preparation.py, cli_model_listing.py and user_cli_models.py; searched each whole note for compute-usage-asks, display-preparation-asks, cli-listing-asks and their wake functions, so the only matches left are the sentences this PR wrote; the rest of each note was not re-read."
+  details: "The compute usage, display preparation and CLI listing consumers have no reconcile row: each ask's own insert sends the notice, the consumer drains at start and retries a failed pass on a doubling backoff, and the next ask ends a long wait. gateway-sync-asks stays. Every row names a kind (OWN_EVENT, OUTSIDE_SYSTEM, KNOWN_TIME as a flag set) and a reason, and housekeeping writes one INFO line per run."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:20Z"
+  kind: reread
+  status: pass
+  method: "Read each passage that named a removed row (live-events.md: the compute usage, CLI listing, gateway-sync and display consumers; temporal-orchestration.md: the housekeeping row list and the CLI listing paragraph; worker-loop.md: the CLI listing, compute usage and display consumers; compute-usage-metering.md: the ask paragraph; prepared-display-reads.md and adr-0012: the one line each) against schedules.py, activities.py, service.py, compute_usage_stored.py, display_preparation.py, cli_model_listing.py and user_cli_models.py; searched each whole note for compute-usage-asks, display-preparation-asks, cli-listing-asks and their wake functions, so the only matches left are the sentences this PR wrote; the rest of each note was not re-read."
+  details: "The compute usage, display preparation and CLI listing consumers have no reconcile row: each ask's own insert sends the notice, the consumer drains at start and retries a failed pass on a doubling backoff, and the next ask ends a long wait. gateway-sync-asks stays. Every row names a kind (OWN_EVENT, OUTSIDE_SYSTEM, KNOWN_TIME as a flag set) and a reason, and housekeeping writes one INFO line per run."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:20Z"
+  kind: reread
+  status: pass
+  method: "Read each passage that named a removed row (live-events.md: the compute usage, CLI listing, gateway-sync and display consumers; temporal-orchestration.md: the housekeeping row list and the CLI listing paragraph; worker-loop.md: the CLI listing, compute usage and display consumers; compute-usage-metering.md: the ask paragraph; prepared-display-reads.md and adr-0012: the one line each) against schedules.py, activities.py, service.py, compute_usage_stored.py, display_preparation.py, cli_model_listing.py and user_cli_models.py; searched each whole note for compute-usage-asks, display-preparation-asks, cli-listing-asks and their wake functions, so the only matches left are the sentences this PR wrote; the rest of each note was not re-read."
+  details: "The compute usage, display preparation and CLI listing consumers have no reconcile row: each ask's own insert sends the notice, the consumer drains at start and retries a failed pass on a doubling backoff, and the next ask ends a long wait. gateway-sync-asks stays. Every row names a kind (OWN_EVENT, OUTSIDE_SYSTEM, KNOWN_TIME as a flag set) and a reason, and housekeeping writes one INFO line per run."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:20Z"
+  kind: reread
+  status: pass
+  method: "Read each passage that named a removed row (live-events.md: the compute usage, CLI listing, gateway-sync and display consumers; temporal-orchestration.md: the housekeeping row list and the CLI listing paragraph; worker-loop.md: the CLI listing, compute usage and display consumers; compute-usage-metering.md: the ask paragraph; prepared-display-reads.md and adr-0012: the one line each) against schedules.py, activities.py, service.py, compute_usage_stored.py, display_preparation.py, cli_model_listing.py and user_cli_models.py; searched each whole note for compute-usage-asks, display-preparation-asks, cli-listing-asks and their wake functions, so the only matches left are the sentences this PR wrote; the rest of each note was not re-read."
+  details: "The compute usage, display preparation and CLI listing consumers have no reconcile row: each ask's own insert sends the notice, the consumer drains at start and retries a failed pass on a doubling backoff, and the next ask ends a long wait. gateway-sync-asks stays. Every row names a kind (OWN_EVENT, OUTSIDE_SYSTEM, KNOWN_TIME as a flag set) and a reason, and housekeeping writes one INFO line per run."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md or temporal-orchestration.md changed. Searched each for housekeeping, reconcile row, compute usage, display preparation, cli listing, ask wake, wake_, _asks and Sweep(: no match in either. Neither was re-read."
+  details: "No text in these notes describes the housekeeping rows, their kinds or the three consumers' wakes this PR changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T07:40:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md or temporal-orchestration.md changed. Searched each for housekeeping, reconcile row, compute usage, display preparation, cli listing, ask wake, wake_, _asks and Sweep(: no match in either. Neither was re-read."
+  details: "No text in these notes describes the housekeeping rows, their kinds or the three consumers' wakes this PR changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
+  details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
+  details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
+  details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:24:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph in live-events.md (row counts and the Sweep signature) against schedules.housekeeping, counting 16 rows with defaults and 19 with every gated row on, and the Sweep example in workos-identity-lifecycle.md against its row in schedules.py; searched okf for every other Sweep( mention and row count. The rest of each note was not re-read."
+  details: "The registry paragraph now says 13 unconditional rows and six gated, and both notes show the Sweep signature with kind and reason."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:24:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph in live-events.md (row counts and the Sweep signature) against schedules.housekeeping, counting 16 rows with defaults and 19 with every gated row on, and the Sweep example in workos-identity-lifecycle.md against its row in schedules.py; searched okf for every other Sweep( mention and row count. The rest of each note was not re-read."
+  details: "The registry paragraph now says 13 unconditional rows and six gated, and both notes show the Sweep signature with kind and reason."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:25:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because workos-identity-lifecycle.md changed. Searched this note for Sweep(, housekeeping, reconcile row, workos-identity, sync_workos, identity sync and OUTSIDE_SYSTEM: five matches, all naming the identity sync cadence (300 s) or the workos-identity row, none stating the Sweep signature, a kind or a row count. The note was not re-read beyond those matches."
+  details: "No text in this note describes the Sweep signature or the registry's row shape that this PR changed."

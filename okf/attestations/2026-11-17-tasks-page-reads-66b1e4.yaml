@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/tasks-page-reads"
+  at: "2026-11-17T20:18:21Z"
+  kind: reread
+  status: pass
+  method: "Read the GET /orgs bullet and the Members section against services/orgs.py list_orgs, _members_by_org, _present and _view, and against test_each_listed_org_carries_only_its_own_members and test_the_org_list_reads_the_same_whatever_the_number_of_orgs. The org_refusal rules and the rest of the Settings section were not re-read against code."
+  details: "GET /orgs now reads every listed org's members in two queries (named, GitHub-linked) instead of one or two per org; the response is unchanged."

@@ -134,7 +134,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 ## Core Execution Lifecycle
 
 ### Phase 1: The Agent Virtual Machine
-1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415). Since 2026-11-14 (#1785) a named disk replaces that default as the floor of the derived disk below, so the VM gets the larger of the named disk and what the task needs; before, it replaced the derived disk even when smaller. The settled disk is stored as `GcpBatchHandle.boot_disk_gb` (the job's own disk travels as `job_submissions.sandbox_disk_gib`), and both phases' Batch requests and the runner's `SSD_TOTAL_GB` placement fit read it; retries keep the source job's disk. Since 2026-11-14 (#1890) the worker's group-sizing path counts the same disk. A run group's seeding sibling asks `GcpBatchRunner.launch_boot_disk(spec)`, which runs `submit`'s own shape rule; when that shape is refused it counts the job's `disk_gb`, and `submit` then refuses with the reason. The observer's re-pick reads the deciding job's handle through `handle_boot_disk`. Before, both counted the job's `disk_gb` or the 50 GB default. Both still count every sibling at that one job's disk, though each sibling's launch derives its own (#1898). A baked image must be baked at or below the disk it will boot on. With `GcpBatchSettings.external_ip` (`GE_GCPBATCH__EXTERNAL_IP`, off by default, on in the deployment since 2026-11-10) the VM takes a temporary public address and its traffic skips Cloud NAT; it then draws one address from the region's `IN_USE_ADDRESSES` row, which the same placement fit counts. Ingress is denied by the VPC either way, and Skill2Env's phase VMs follow the same setting.
+1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415). Since 2026-11-14 (#1785) a named disk replaces that default as the floor of the derived disk below, so the VM gets the larger of the named disk and what the task needs; before, it replaced the derived disk even when smaller. The settled disk is stored as `GcpBatchHandle.boot_disk_gb` (the job's own disk travels as `job_submissions.sandbox_disk_gib`), and both phases' Batch requests and the runner's `SSD_TOTAL_GB` placement fit read it; retries keep the source job's disk. Since 2026-11-14 (#1890) the worker's group-sizing path counts the same disk, and since 2026-11-16 (#1898) each sibling's own: `GcpBatchRunner.launch_need(spec)` runs `submit`'s own shape rule and returns the agent phase's need and the settled disk, which the worker stores once per child job in `job_launch_needs` and sums per quota row (`worker-loop.md`, "Run-group placement waves"). A sibling with no kept need (its shape refused, or a read fallen back) counts on the group's type at the deciding job's disk: the disk its handle names on a re-pick (`handle_boot_disk`), its kept need's on the seed, else its `disk_gb`; a refused one's `submit` then refuses it with the reason. Before, the seed counted every sibling at the seeding job's derived disk (`launch_boot_disk`) and the re-pick every sibling at the deciding job's handle disk. A baked image must be baked at or below the disk it will boot on. With `GcpBatchSettings.external_ip` (`GE_GCPBATCH__EXTERNAL_IP`, off by default, on in the deployment since 2026-11-10) the VM takes a temporary public address and its traffic skips Cloud NAT; it then draws one address from the region's `IN_USE_ADDRESSES` row, which the same placement fit counts. Ingress is denied by the VPC either way, and Skill2Env's phase VMs follow the same setting.
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes, four times when the
    task's separate verifier environment is built on the grader VM, + declared
@@ -370,7 +370,10 @@ tree. A trial from before 2026-10-15 has no records: since 2026-10-18 (harbor-pa
 separate steps are regraded, so it is no longer refused. The grader-phase evidence check (`batch_evidence._trial_reason`) then
 requires that the regraded source trial is the agent's own run of the task it
 recorded, and that the grader ran a task version the job's config names (live
-ingest passes `results._configured_task_digests`; a caller without them keeps the
+ingest passes `results._configured_task_digests`, which maps each named manifest to
+its version's Harbor digest, reading the stored manifest when a fork Update has since
+stored that version's modes onto another one (`_stored_task_digest`), and keeps only
+digests some version holds; a caller without them keeps the
 grader-equals-agent rule), so the grader may run another version, and it compares
 every step's `steps/<name>/artifacts/manifest.json` for a multi-step trial
 (`regrade_policy.recorded_units`). A
@@ -710,7 +713,17 @@ without another source write. Other watcher callers retain isolated-failure resu
 Each wake drains the current bounded transcript input before waiting again; a fully
 read unfinished turn waits for new input rather than repeating projection work.
 An empty exhausted agent source receives one follow-up to select verifier output;
-an empty verifier then waits for its next native change.
+an empty verifier then waits for its next native change. When verifier output exists
+but the agent-txt tail still holds read lines (a usage waiting for its call, or a turn
+with an unanswered call), that follow-up first folds them into steps as the stored fold
+does, and the poll after it selects verifier output. Phase exit folds them the same
+way with no verifier output: `finish` ticks once more with `final=True`, so held lines
+reach steps before the last push the API builds the final document from. Both folds also
+take a last record with no end yet as it stands, as the stored fold does, once every byte
+of the file is read, less a character the end of the file cuts short (the stored fold
+refuses such a log; see [the worker loop](../runbooks/worker-loop.md)).
+A tick before phase exit holds a prose line cut inside a character until the agent's next
+write and publishes what it would without that line, as the worker loop does.
 Native subscriptions retry a disappearing parent against its surviving ancestor.
 Unsupported or failed native subscriptions log that live publication is unavailable
 and cannot fail a completed Harbor phase; the final snapshot remains authoritative.
@@ -924,9 +937,17 @@ worker stores it as the row's `due_at`. `RunHandle.placement_held` marks a phase
 live Batch job, waiting for capacity or a runner image, including a zone hop that still carries
 its ended job's name until the next job exists; no event can wake such a phase, so the
 `held_heads` sweep retries it. `PhaseRecord.events_seen` counts the status events `_merge_view` has
-read, and `batch_views()` with `batch_look(external_ref, views, settled)` reports a job whose
-listing shows events its handle has not seen, which the batch status sweep and the reconcile
-use to wake its row (`temporal-orchestration.md`, Schedules).
+read. `batch_views(external_refs)` reads the job each running handle names, by name and
+concurrently. `batch_look(external_ref, views, settled)` then reports a job whose view shows
+events its handle has not seen, and the batch status sweep and the reconcile wake that job's
+row (`temporal-orchestration.md`, Schedules). The lists these reads replace took seconds
+whatever they returned. On 2026-11-17, with 10 jobs live, listing the 8,451 kept jobs took up
+to 14.7 s, and the list filtered to live states took up to 9.9 s. A job Batch no longer has is
+absent from the views, and any other failed read fails the pass, as a failed list did. On the
+`gcpbatch` lane, a job in a region since dropped from the settings is now read by name. The
+list covered only the regions the settings name, so the reconcile counted that job missing.
+`BatchPluginJobs.executions`, the look for plugin runs on Batch, reads each wanted job by name
+the same way.
 
 ## Skill2Env client sharing
 

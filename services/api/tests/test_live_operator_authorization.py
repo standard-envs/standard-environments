@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from types import SimpleNamespace
@@ -170,6 +171,62 @@ async def _stream(
     return factory, wakes, response.body_iterator
 
 
+@dataclass
+class _Rechecks:
+    """The stream's later re-checks, held until `release` is set; `entered` marks one
+    started and `narrowed` the subscription cut to an answer."""
+
+    entered: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+    narrowed: asyncio.Event = field(default_factory=asyncio.Event)
+
+    # Review finding shown invalid: each test installs the hold after its ready frame
+    # and makes one re-check before answer(), so the first events are that re-check's.
+    async def answer(self, pending: asyncio.Task[str]) -> None:
+        """Release the re-check once it starts; no frame goes out before it narrows."""
+        await asyncio.wait_for(self.entered.wait(), timeout=_HANG_GUARD_S)
+        assert not pending.done()
+        self.release.set()
+        await asyncio.wait_for(self.narrowed.wait(), timeout=_HANG_GUARD_S)
+        assert not pending.done()
+
+
+def _rechecks(monkeypatch, wakes: LiveWakes) -> _Rechecks:
+    """Hold the open stream's re-checks from here on and mark each narrowing."""
+    held = _Rechecks()
+    refresh, restrict = live_router.refresh_privileged_subjects, wakes.restrict
+
+    async def gated(*args, **kwargs):
+        """Wait for the test's release, then run the real re-check."""
+        held.entered.set()
+        await held.release.wait()
+        return await refresh(*args, **kwargs)
+
+    def marked(stream, subjects):
+        """Narrow the subscription, then mark that it happened."""
+        restrict(stream, subjects)
+        held.narrowed.set()
+
+    monkeypatch.setattr(live_router, "refresh_privileged_subjects", gated)
+    monkeypatch.setattr(wakes, "restrict", marked)
+    return held
+
+
+def _account_answered(monkeypatch, identity) -> asyncio.Event:
+    """Return an event set once the stream's account lookup on `identity` answers."""
+    answered = asyncio.Event()
+    lookup = identity.principal_for
+
+    async def marked(*args):
+        """Run the real account lookup, then mark that it answered."""
+        principal = await lookup(*args)
+        answered.set()
+        return principal
+
+    monkeypatch.setattr(identity, "principal_for", marked)
+    return answered
+
+
 @pytest.mark.parametrize("change", ["demoted", "inactive", "deleted", "tombstoned"])
 async def test_operator_admission_is_fresh_when_ready_is_sent(
     isolated_engine, monkeypatch, change
@@ -261,22 +318,56 @@ async def test_rejected_private_notices_preserve_the_existing_heartbeat_deadline
 
     monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", 0.4)
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
-    await anext(frames)
-    await _revoke(factory, change)
     loop = asyncio.get_running_loop()
-    started = loop.time()
-    notices = [
-        loop.call_later(delay, wakes.notify, "docs_drafts") for delay in (0.1, 0.2, 0.3)
-    ]
+    armed = asyncio.Event()
+    handles: list[asyncio.TimerHandle] = []
+    deadlines: list[float] = []
+    ticks: list[int] = []
+    timer, wake_all, call_at = wakes._wake_on_timer, wakes.wake_all, loop.call_at
+
+    def scheduled(when, callback, *args, **kwargs):
+        """Schedule as the loop does, noting each deadline the shared timer sets."""
+        if asyncio.current_task() is wakes._timer:
+            deadlines.append(when)
+        return call_at(when, callback, *args, **kwargs)
+
+    async def armed_timer() -> None:
+        """Start the real shared timer once the test arms it, after setup."""
+        await armed.wait()
+        await timer()
+
+    def tick() -> None:
+        """Count the deadlines the timer set before this wake, quiet it, then wake."""
+        ticks.append(len(deadlines))
+        monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", _QUIET_TIMER_S)
+        wake_all()
+
+    monkeypatch.setattr(loop, "call_at", scheduled)
+    monkeypatch.setattr(wakes, "_wake_on_timer", armed_timer)
+    monkeypatch.setattr(wakes, "wake_all", tick)
+    await anext(frames)
+    held = _rechecks(monkeypatch, wakes)
+    await _revoke(factory, change)
+    pending = asyncio.create_task(anext(frames))
     try:
-        assert (
-            await asyncio.wait_for(anext(frames), timeout=0.55)
-            == "event: heartbeat\ndata: {}\n\n"
+        armed.set()
+        # Taken no later than the timer's start, so each falls due inside its period.
+        handles.extend(
+            loop.call_later(delay, wakes.notify, "docs_drafts")
+            for delay in (0.1, 0.2, 0.3)
         )
-        assert loop.time() - started >= 0.2
+        frame = await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
+        # One wake, from the one deadline the timer set when it started.
+        assert ticks == [1]
+        assert frame == "event: heartbeat\ndata: {}\n\n"
+        pending = asyncio.create_task(anext(frames))
+        await held.answer(pending)
     finally:
-        for notice in notices:
-            notice.cancel()
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        for handle in handles:
+            handle.cancel()
         await frames.aclose()
 
 
@@ -291,12 +382,13 @@ async def test_an_operator_only_stream_silently_loses_its_last_subject(
         subjects=["docs_drafts", "other_operator"],
     )
     await anext(frames)
+    held = _rechecks(monkeypatch, wakes)
     await _revoke(factory, "demoted")
     pending = asyncio.create_task(anext(frames))
     try:
         wakes.notify("docs_drafts")
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        await held.answer(pending)
+        assert wakes._by_subject == {}
         wakes.resync()
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
@@ -504,13 +596,17 @@ async def test_original_operator_key_is_reauthenticated_before_private_frames(
         if when == "ready":
             assert await anext(frames) == "event: ready\ndata: []\n\n"
         else:
+            held = _rechecks(monkeypatch, wakes)
             pending = asyncio.create_task(anext(frames))
             if when == "resync":
+                answered = _account_answered(monkeypatch, identity)
                 wakes.resync()
+                # The account check answers first, while every subject is still open.
+                await asyncio.wait_for(answered.wait(), timeout=_HANG_GUARD_S)
             else:
                 wakes.notify("docs_drafts")
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+            await held.answer(pending)
+            assert wakes._by_subject == {}
             wakes.notify("docs")
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
@@ -539,18 +635,19 @@ async def test_configured_oidc_stream_rechecks_the_original_token_expiry(
             "datetime",
             SimpleNamespace(now=lambda tz: datetime.now(tz) + timedelta(hours=1)),
         )
+    held = _rechecks(monkeypatch, wakes)
     pending = asyncio.create_task(anext(frames))
     try:
         wakes.notify("docs_drafts")
         if expired:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+            await held.answer(pending)
             wakes.wake_all()
             assert (
                 await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == "event: heartbeat\ndata: {}\n\n"
             )
         else:
+            held.release.set()
             assert (
                 await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == 'data: ["docs_drafts"]\n\n'
@@ -572,12 +669,13 @@ async def test_reauthentication_cannot_transfer_a_stream_to_another_account(
         isolated_engine, monkeypatch, Role.CONTRIBUTOR, identity=identity
     )
     await anext(frames)
+    held = _rechecks(monkeypatch, wakes)
     identities["operator"] = Principal(user_id="another_account", role=Role.ADMIN)
     pending = asyncio.create_task(anext(frames))
     try:
         wakes.notify("docs_drafts")
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        await held.answer(pending)
+        assert wakes._by_subject == {}
         wakes.notify("docs")
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)

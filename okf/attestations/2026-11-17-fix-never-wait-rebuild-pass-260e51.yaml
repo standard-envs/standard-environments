@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-never-wait-rebuild-pass"
+  at: "2026-11-17T07:54:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'A rebuild fails' (about lines 232-240) against analyze_stats._rebuild_marked, rebuild_benchmark and rebuild_dataset (RebuildPass(again, failed), remarked | setups), leaderboard_model_refresh.rebuild_model_group_settings and ge_worker.analyze_rebuild (rebuilt.failed raises, the workflow reruns); and the BOARD_OWNERS paragraph (about lines 311-314) against analyze_stats.BoardOwner and BOARD_OWNERS (_holdings with rebuild_benchmark, _dataset_holdings with rebuild_dataset) and analyze_rebuild.rebuild_owner. The rest of the note was not re-read."
+  details: "No change to the note: only tests changed. The never-wait tests compare RebuildPass by value, and the third-kind registry test's fake returns RebuildPass(); a rebuild still reports RebuildPass(again, failed) and a new kind of board is still one BOARD_OWNERS row."

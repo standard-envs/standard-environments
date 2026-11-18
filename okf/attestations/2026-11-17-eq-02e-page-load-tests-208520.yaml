@@ -1,0 +1,6 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/eq-02e-page-load-tests"
+  at: "2026-11-17T17:15:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/prompts-workspace.test.tsx, one of its listed sources, changed: the page_load mark matrix moved out to prompts-workspace-page-load.test.tsx, with no source file, assertion or behavior changed. Searched the note for page_load, useMarkContent, queryView, mark-cases, markCases, mark table, page view and content mark: no hits except line 23, an older record of this test file passing, and line 69, the sources entry. Did not read the rest of the note against the code."

@@ -77,7 +77,8 @@ from one reserved address (`terraform output main_vm_egress_ip`, 2026-10-02) and
 only IAP SSH; there is no Cloud NAT. Compose runs the API, web, the main worker (the shared, control and imports queues), `score-worker` and `finish-worker` (one queue each)
 from the two images built on beast. The WorkOS identity sync is a row of the main worker's reconcile loop, with no container of its own. The API and every worker each open Cloud SQL
 in-process with IAM login (`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy
-or socket; web talks only to the API. The worker
+or socket; web talks only to the API. The login's token calls run in a thread, and each
+connection opened logs a `cloud_sql_connect` line (`okf/architectures/gcp-control-plane.md`). The worker
 reaches the Temporal server over VPC peering. A Cloudflare tunnel on the host is
 the only way in from the internet, and SSH goes through IAP with OS Login.
 Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
@@ -89,7 +90,7 @@ is commented out; a pilot reports on when explicitly enabled with a usable signi
 The static report also applies the token route's signing-key gate and reports its
 refusal when the key is absent or too short; it does not prove replica health.
 
-`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Production runs the pilot. `infra/control-plane/dev/dev.auto.tfvars` sets `zero_enabled = true` and the repository variable `NEXT_PUBLIC_GE_ZERO_URL` is set (both 2026-10-19, #1086). Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. See [pilot operations](../../infra/zero/README.md).
+`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Production runs the pilot. `infra/control-plane/dev/dev.auto.tfvars` sets `zero_enabled = true` and the repository variable `NEXT_PUBLIC_GE_ZERO_URL` is set (both 2026-10-19, #1086). Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. The poller runs `docker image prune -af` before each pull and after each healthy swap's report, so the VM holds the running image and the one it is swapping to; a failed prune is logged and never fails the swap. On 2026-11-16 it had removed none: 362 images filled the 20 GiB boot disk, the pull of Zero 1.11.5 ended `no space left on device`, and Deploy 43978726847 stopped at its Zero step. A merge runs neither of the two steps a poller change needs to reach `ge-dev-zero`, a `terraform apply` of its metadata and a rerun of its startup script; the commands are in [pilot operations](../../infra/zero/README.md).
 
 The web build stages `services/zero/src` whole, as the Zero image does, so a shared
 file the web starts importing (the handler, `kinds.ts`) needs no list edit; Next builds
@@ -98,12 +99,21 @@ the Zero image (Deploy's `zero.json`); until both land, the browser reads over R
 
 Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build reads (the
 files its stage ships at the commit, its Dockerfile and ignore file as checked out) and of the
-`ca-certificates-bundle` version Alpine's index offers when the build runs. A merge that leaves
-those alone finds that tag with `--reuse` and only adds its own `sha-<commit>` to the digest, so
-the Zero VM, already running it, keeps its container. Deploy then finds that `sha-` tag and reuses it
-as it does a commit-named image, reading no Alpine index. On 2026-11-15 all 46 releases recreated it,
-each about 30 seconds from `Recreate` to `Healthy` (`journalctl -t ge-zero-release` on the VM).
-A new Alpine bundle changes the hash, so the next release builds and swaps Zero even when no Zero file changed.
+`ca-certificates-bundle` file Alpine's index serves when the build runs, read with the base image's
+own `apk fetch --stdout`. A merge that leaves those alone finds that tag with `--reuse` and only
+adds its own `sha-<commit>` to the digest, so the Zero VM, already running it, keeps its container.
+Deploy then finds that `sha-` tag and reuses it as it does a commit-named image, reading no Alpine
+index. On 2026-11-15 all 46 releases recreated it, each about 30 seconds from `Recreate` to
+`Healthy` (`journalctl -t ge-zero-release` on the VM). A new Alpine bundle changes the hash, even
+one republished under the same version, so the next release builds and swaps Zero even when no
+Zero file changed. The build installs only that file: the Dockerfile fetches it again and checks
+its SHA-256 against the one the tag hashed (the `GE_APK_SHA256_CA_CERTIFICATES_BUNDLE` build arg)
+before `apk add`, so the image holds the bundle its tag names. If Alpine replaces the file between
+the script's read and the build's, the check fails the build; the script reads the file again and
+builds once more under the new tag, and a second failure fails the Zero build. Build images only
+warns about a failed Zero build, and Deploy builds Zero again; if that build fails too while Zero
+is on, Deploy stops at its Zero step without releasing the web, and the next merge's release tries
+again.
 
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the
@@ -459,12 +469,18 @@ its own fixed `e2-standard-8` row; the principal pointed out the lanes size dyna
 in `infra/main-vm/env.example` and go in the env secret).
 
 It also carries `codex` and `agy` in `/usr/local/bin`, root-owned so they never
-self-update, each at its newest release when the image was built. `build_hosted_image.py`
+self-update, each at its newest release when the image was built, and `cursor`
+from the digest-pinned package in `pinned_clis.toml` because its channel
+names a version and no digest. `build_hosted_image.py`
 resolves those releases from npm and GitHub (`ge_core/baked_clis.py`, the harness
 release catalog's newest-live rule) into `baked_clis.toml`, and the image installs,
 digest-checks and version-checks them in their own layer above the wheels, which is
 reused until a CLI releases; nothing triggers a build, so a release is baked at the
-next image build ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)). The
+next image build ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)). Every
+artifact download sends the client name `pinned-cli-fetch/1.0` (`pinned_clis.USER_AGENT`),
+because `downloads.cursor.com` answers HTTP 403 to Python's default client name (measured
+2026-11-17). The verifier image's `install_judge_clis.py` repeats the name, and
+`test_pinned_clis.py` keeps the two equal. The
 worker's `cli-model-listing` sweep, on while `GE_CLI_MODEL_LISTING_ENABLED=true`
 (a production-only switch), lists users' models with these baked CLIs in a fresh
 home per call under `/run/ge`, removed when the call returns; it installs nothing.
@@ -517,7 +533,7 @@ Three workflows run in turn for every merge:
 |---|---|---|
 | Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image under its content tag and the commit's `sha-` tag, reusing an unchanged one (a warning, not a failure, if it fails) |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A Zero build that later releases reused carries each one's `sha-` tag, and both holds read every tag on it (2026-11-16). The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A Zero build that later releases reused carries each one's `sha-` tag, and both holds read every tag on it (2026-11-16). The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
 
 Each merge moves production's code and schema together: Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →
@@ -815,6 +831,14 @@ runs `release.sh` for the newest pending commit; a listing failure restarts the 
 warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
 an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. Workflows
 the worker registers are classified in `test_beast_release_defer.py`.
+
+The deploy's listing is tried again when it fails: four tries, waiting 2, 4 and 8 s between
+them. Each failed try prints one stderr line with its number and the CLI's error. After the
+fourth, `release.sh` prints `tailscale status --peers=false` and `tailscale ping -c 1 <endpoint
+host>` (when `tailscale` is on the PATH) and exits 70. Deploys 43986114007 and 44003231752
+(2026-11-17) each lost the call to a 5 s `context deadline exceeded` that Temporal's server
+never saw. The cause of those stalls is not found. The unit's own release keeps one try,
+because its exit 70 restarts the unit, and a missing `temporal` is not tried again.
 
 It reaches the hosted server over the tailnet with its own `beast-orchestrator` pair
 (`tls.sh client beast-orchestrator ~/.config/ge/temporal`). Put the overrides in

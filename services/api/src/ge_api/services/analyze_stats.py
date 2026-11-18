@@ -77,13 +77,12 @@ from ge_api.services.analyze_parts import (
     hold_mark,
     mark_boards,
     marks_of,
-    owes_a_pass,
     read_documents,
     read_groups,
     scored_changes,
     store_parts,
 )
-from ge_api.services.analyze_rebuild import request_rebuilds, start_rebuilds
+from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
 from ge_api.services.analyze_sectors import LABELS, board_sectors
 from ge_api.services.analyze_statistics import (
     TrialValue,
@@ -1517,10 +1516,11 @@ async def store_model_setup(
     viewer: Principal | None,
     page: BenchmarkLeaderboardPage | None,
     compared: Sequence[UUID] = (),
+    *,
+    windows: Mapping[UUID, tuple[int, int]],
 ) -> None:
-    """Store a model setup's page over its *compared* tasks and the board over its
-    groups, as *viewer* (the benchmark's owner, the creator, or None for a public setup)
-    sees them; no page drops the row, whose delete trigger drops its parts."""
+    """Store a setup's page (*compared* tasks) and board (group *windows*) for *viewer*
+    (owner, creator, None if public); no page drops the row and its parts by trigger."""
     kind = setup_kind(settings)
     table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
@@ -1563,7 +1563,7 @@ async def store_model_setup(
             "default": True,
             "kind": "model",
         },
-        await _group_windows(session, settings.id),
+        windows,
         kept.board_id if kept else None,
     )
     covered, named = _carried(trials, page.items)
@@ -2017,18 +2017,20 @@ async def mark_member_boards(
 
 
 async def _owner_marks(
-    session: AsyncSession, boards: sa.Select[Any]
+    session: AsyncSession, boards: sa.Select[Any], owed: bool = False
 ) -> tuple[list[Any], dict[UUID, tuple[str, str]]]:
-    """The (group, board) rows *boards* selects and the marks those boards carry."""
+    """The (group, board) rows *boards* selects and their marks; *owed* keeps only the
+    marks owing a pass."""
     rows = list((await session.execute(boards)).all())
-    return rows, await marks_of(session, [row.board_id for row in rows])
+    return rows, await marks_of(session, [row.board_id for row in rows], owed)
 
 
 async def _remarked(
     session: AsyncSession, boards: sa.Select[Any], seen: Mapping[UUID, tuple[str, str]]
 ) -> bool:
-    """Whether a board of this owner carries a mark newer than the digest *seen*."""
-    rows, marks = await _owner_marks(session, boards)
+    """Whether a board of this owner carries an owed mark newer than the digest *seen*;
+    a going run's held score waits for its run's end, which marks the board owed."""
+    rows, marks = await _owner_marks(session, boards, owed=True)
     return any(
         marks[row.board_id][0] != seen.get(row.board_id, (None,))[0]
         for row in rows
@@ -2043,9 +2045,9 @@ async def _rebuild_step(
     refresh: Callable[[AsyncSession], Awaitable[None]],
     boards: Iterable[UUID],
     marks: Mapping[UUID, tuple[str, str]],
-) -> None:
+) -> bool:
     """Run one rebuild step in its own commit, clearing the marks it saw only if their
-    digest is still there; a held board keeps its mark, and a failure keeps them all."""
+    digest is still there; True when it failed, which leaves all its boards marked."""
     held = list(boards)
     kept: set[UUID] = set()
     try:
@@ -2070,6 +2072,14 @@ async def _rebuild_step(
             type(exc).__name__,
             exc,
         )
+        # A judge pairing runs on its groups' marks, which their steps cleared: mark
+        # its boards, so the rerun after this failure runs the step again.
+        unmarked = [board for board in held if board not in marks]
+        if unmarked:
+            async with sessions() as session, session.begin():
+                await mark_boards(session, unmarked)
+        return True
+    return False
 
 
 async def _rebuild_marked(
@@ -2080,9 +2090,9 @@ async def _rebuild_marked(
     refresh_group: Callable[[Any, AsyncSession], Awaitable[None]],
     refresh_judge: Callable[[AsyncSession], Awaitable[None]],
     judge_always: bool = False,
-) -> bool:
+) -> RebuildPass:
     """Rebuild an owner's marked or missing group boards one commit each, then its judge
-    pairing; True when a mark arrived meanwhile, so the caller runs one more."""
+    pairing, saying whether a mark arrived meanwhile and whether a step failed."""
     groups, judges = boards
     async with sessions() as session:
         rows, marks = await _owner_marks(session, groups)
@@ -2093,6 +2103,7 @@ async def _rebuild_marked(
     held: dict[UUID, list[UUID]] = {}
     for row in rows:
         held.setdefault(row.group_id, []).append(row.board_id)
+    failed = False
     for group in saved:
         ids = held.get(group.group_id, [])
         if ids and not any(board in marks for board in ids):
@@ -2102,18 +2113,21 @@ async def _rebuild_marked(
         # still counts; `partitions` below `groups` is how its line shows one.
         pass_count("groups")
         with pass_lap("groups"):
-            await _rebuild_step(sessions, owner, group.group_id, refresh, ids, marks)
+            step = _rebuild_step(sessions, owner, group.group_id, refresh, ids, marks)
+            failed = await step or failed
     if marks or judge_marks or not judge_rows or judge_always:
         ids = [row.board_id for row in judge_rows]
         with pass_lap("judge"):
-            await _rebuild_step(
+            step = _rebuild_step(
                 sessions, owner, "judge", refresh_judge, ids, judge_marks
             )
+            failed = await step or failed
     seen = {**marks, **judge_marks}
     async with sessions() as session:
-        return await _remarked(session, groups, seen) or await _remarked(
+        again = await _remarked(session, groups, seen) or await _remarked(
             session, judges, seen
         )
+    return RebuildPass(again, failed)
 
 
 async def _refresh_benchmark_group(
@@ -2132,9 +2146,9 @@ async def _refresh_benchmark_group(
 
 async def rebuild_benchmark(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
-) -> bool:
-    """Rebuild a custom benchmark's marked or missing group boards, each in its own
-    commit, then its judge pairing; True when a mark arrived meanwhile."""
+) -> RebuildPass:
+    """Rebuild a custom benchmark's model setups, then its marked or missing group
+    boards, each in its own commit, then its judge pairing; a listing reads a setup."""
 
     async def read_saved(session: AsyncSession) -> list[Any]:
         """The benchmark's saved groups by id, none once it is gone."""
@@ -2152,6 +2166,17 @@ async def rebuild_benchmark(
         if current is not None:
             await _refresh_judge(session, current)
 
+    # Setups first: a setup's build reads no group or judge board, and its stamp asks
+    # the listing's refresh, which a hung group step after it no longer delays (#2008).
+    # Review (PR 07, a failed setup read now skips the group boards) does not hold:
+    # a failed read in the group step skipped the setups before; items fail alone.
+    # Review (PR 07, the listing reads boards built after the stamp) does not hold: it
+    # reads only the setup's board (`_stored_measures`) and live rows.
+    # Review (PR 07, a score landing in a hung group step waits for its setup) does not
+    # hold as a defect: the hung attempt ends at its 30-minute limit and the next one
+    # builds setups first; the private pass's own speed is outside PR 07's spec.
+    with pass_lap("setups"):
+        setups = await rebuild_model_group_settings(sessions, "benchmark", benchmark_id)
     remarked = await _rebuild_marked(
         sessions,
         ("benchmark", benchmark_id),
@@ -2167,11 +2192,7 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
-    with pass_lap("setups"):
-        model_remarked = await rebuild_model_group_settings(
-            sessions, "benchmark", benchmark_id
-        )
-    return remarked or model_remarked
+    return remarked | setups
 
 
 async def _refresh_dataset_group_locked(
@@ -2193,7 +2214,7 @@ async def _refresh_dataset_group_locked(
 
 async def rebuild_dataset(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
-) -> bool:
+) -> RebuildPass:
     """As `rebuild_benchmark` for a public dataset: its marked or missing group boards,
     each in its own commit, then drop unsaved groups' boards and re-pair the judge."""
 
@@ -2236,10 +2257,8 @@ async def rebuild_dataset(
         judge_always=unpublished,
     )
     with pass_lap("setups"):
-        model_remarked = await rebuild_model_group_settings(
-            sessions, "dataset", dataset_id
-        )
-    return remarked or model_remarked
+        setups = await rebuild_model_group_settings(sessions, "dataset", dataset_id)
+    return remarked | setups
 
 
 @dataclass(frozen=True, slots=True)
@@ -2256,9 +2275,8 @@ class BoardOwner:
     affected: Callable[
         [AsyncSession, UUID, set[Family], CountedBy | None], Awaitable[list[UUID]]
     ]
-    #: Rebuild the owner's marked boards, each in its own commit; True when a mark
-    #: arrived meanwhile.
-    rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
+    #: Rebuild the owner's marked boards, each in its own commit.
+    rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[RebuildPass]]
     #: The kind's stored tables, the one holding its Standard pages first.
     tables: tuple[Any, ...]
     owner_column: str
@@ -2444,45 +2462,6 @@ async def marked_owners(
     return owners
 
 
-async def start_marked(session: AsyncSession, board_ids: Iterable[UUID]) -> None:
-    """Ask for the rebuild of every owner holding a marked board among these; the
-    permission pass and the reads call it after their read rule has passed."""
-    # A held board asks for nothing: its pass stored its page, and the next score or
-    # its run's end asks, where the 5 s access check would rebuild it each time.
-    start_rebuilds(await marked_owners(session, board_ids, owed=True))
-
-
-async def start_marked_pages(session: AsyncSession, page_ids: Iterable[UUID]) -> None:
-    """As `start_marked`, for the boards of these stored leaderboard pages; one read
-    finds the marked ones, so an unmarked page costs no owner scan."""
-    ids = list(page_ids)
-    if not ids:
-        return
-    tables = (
-        AnalyzeGroupStats,
-        AnalyzeDatasetStats,
-        *(setup.table for setup in SETUP_KINDS.values()),
-    )
-    boards = sa.union_all(
-        *(sa.select(table.board_id).where(table.page_id.in_(ids)) for table in tables)
-    ).subquery()
-    marked = await session.scalars(
-        sa.select(AnalyzeBoardPart.board_id).where(
-            AnalyzeBoardPart.part == MARK,
-            AnalyzeBoardPart.board_id.in_(sa.select(boards.c.board_id)),
-        )
-    )
-    await start_marked(session, list(marked))
-
-
-def owner_of(row: StoredBoard) -> tuple[str, UUID]:
-    """The (kind, owner) a stored board row belongs to."""
-    for kind in BOARD_OWNERS:
-        if isinstance(row, kind.tables):
-            return kind.kind, getattr(row, kind.owner_column)
-    raise TypeError(f"not a stored board: {type(row).__name__}")
-
-
 async def family_owners(
     session: AsyncSession, families: Iterable[Family]
 ) -> set[tuple[str, UUID]]:
@@ -2516,9 +2495,10 @@ async def mark_family_boards(
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     jobs: Iterable[UUID] | None = None,
+    held_only: bool = False,
 ) -> list[tuple[str, UUID]]:
-    """Mark the boards holding these families or a returned fork's parent (a score mark
-    with its *changes*), with *jobs* only those that may count them; returns owners."""
+    """Mark the boards of these families or a returned fork's parent (a score mark with
+    *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
     changed = await _with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
     # every reader, so such a run would show another account's activity (issue 1830).
@@ -2543,6 +2523,10 @@ async def mark_family_boards(
                 # about, so the trial's change is the board's to recalculate.
                 stored = await _storing(session, kind, owner_id, counted)
                 boards = list(dict.fromkeys([*boards, *stored]))
+            if held_only and boards:
+                # A pause builds only what a score mark holds (`release_paused`).
+                marks = await marks_of(session, boards)
+                boards = [b for b in boards if b in marks and marks[b][1] == SCORE]
             # A score mark reaches only the setups that saved a changed family.
             models = await mark_model_group_settings(
                 session,
@@ -2552,6 +2536,7 @@ async def mark_family_boards(
                 changes,
                 families=changed if why == SCORE else None,
                 counted=counted,
+                held_only=held_only,
             )
             if boards:
                 await mark_boards(session, boards, why, changes)
@@ -3120,9 +3105,6 @@ async def _status(
     boards = [stored.board_id, *([judge.board_id] if judge else [])]
     marks = await marks_of(session, boards)
     marked = bool(marks)
-    # A board held for a run asks for no pass: the next score or the run's end does.
-    if marks and await owes_a_pass(session, boards):
-        start_rebuilds([owner_of(stored)])
     return {
         "board_id": str(stored.board_id),
         "judge_board_id": str(judge.board_id) if judge else None,

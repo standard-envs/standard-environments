@@ -1,5 +1,6 @@
 "use client";
 
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import Link from "next/link";
 
 import { type FormEvent, useState } from "react";
@@ -23,6 +24,7 @@ export function People() {
   const { isDevelopment } = useIdentity();
   const people = usePeople();
   const setRole = useSetPersonRole();
+  useMarkContent(queryView(people, { keepsData: true }) === "content");
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">

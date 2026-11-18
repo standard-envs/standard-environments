@@ -20,6 +20,7 @@ import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { buttonVariants } from "@/components/ui/button";
+import { useMarkContent } from "@/lib/page-reads";
 
 const emptyContext: QaContext = {
   task_ids: [],
@@ -105,6 +106,8 @@ export function TaskQaWorkspace({
   if (startedIssue && !issueId) setStartedIssue(null);
   // An issue waiting to start takes the panel: its start, or what blocks one.
   const issuePending = Boolean(issueId && benchmarkId && startedIssue !== issueId);
+  // A restored conversation marks once its history loads; every other panel is its own content.
+  useMarkContent(!(sessionId && !issuePending && !precreate));
   const issueStart = useQuery({
     queryKey: ["task-qa-issue-start", identity.userId, benchmarkId, issueId],
     enabled: open && Boolean(benchmarkId && issueId),

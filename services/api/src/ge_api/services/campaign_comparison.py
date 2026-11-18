@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -103,17 +104,8 @@ async def read_campaign_comparison(
             .group_by(*by_task, graded)
         )
     # Plan this pool read for its values; a failed read rolls its setting back too.
-    async with session.begin_nested():
-        previous = await session.scalar(
-            sa.select(sa.func.current_setting("plan_cache_mode"))
-        )
-        await session.execute(
-            sa.select(sa.func.set_config("plan_cache_mode", "force_custom_plan", True))
-        )
+    async with session.begin_nested(), plan_as(session, "force_custom_plan"):
         rows = await session.execute(means)
-        await session.execute(
-            sa.select(sa.func.set_config("plan_cache_mode", previous, True))
-        )
     others: dict[str, CampaignComparisonRow] = {}
     outside_trials = 0
     fetched = rows.all()

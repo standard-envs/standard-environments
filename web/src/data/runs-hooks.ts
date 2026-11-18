@@ -32,6 +32,7 @@ import {
   type Run,
   type RunPage,
   type RunQuery,
+  type RunSort,
   type RunTrialSummary,
 } from "./runs-client";
 import { createRunTrialSummaryLoader } from "./run-trial-summary-loader";
@@ -150,9 +151,31 @@ function runListSubjects(devUserId: string, query: RunQuery) {
   return movesWithStatus(query) ? [liveSubject.user(devUserId), liveSubject.userRuns(devUserId)] : [liveSubject.userRuns(devUserId)];
 }
 
+/** What reorders a page sorted this way once its runs are listed: nothing (a submit time never moves), a status moving (heard on `user:` and each active run),
+ *  or a regrade rewriting a finished run's reward (heard only on that job's stage). A sort added to `RunSort` fails `tsc` here until it is classified. */
+const SORT_REORDERED_BY: Record<RunSort, "nothing" | "status" | "reward"> = { submitted_at: "nothing", status: "status", reward: "reward" };
+
+/** What reorders the query's page once its runs are listed; the server sorts by submit time when none is given. */
+function reorderedBy(query: RunQuery) {
+  return SORT_REORDERED_BY[query.sort ?? "submitted_at"];
+}
+
 /** Whether a run's status moving changes which runs the query lists or their order: a filter to an active status, or a sort by status. */
 function movesWithStatus(query: RunQuery) {
-  return query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
+  return reorderedBy(query) === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
+}
+
+// Review (#2172 round 2), shown invalid: saying the replica-answered case is unproven is what this follow-up exists to put at the code;
+// when a real regrade attests it, this clause and the sentence in `okf/architectures/live-events.md` change together.
+/** Every listed run's stage subject under a sort a regrade reorders, while REST reads the page: another viewer hears a regrade only as that job's stage event,
+ *  so a run off the page, regraded into it by its new reward, is heard on no subject. A list the replica answers holds none, and showed one such run at once in one walk: observed, not proven. */
+function orderStageSubjects(query: RunQuery, rest: RunPage | null | undefined) {
+  return reorderedBy(query) === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId)) : [];
+}
+
+/** The stage subjects a search holds while `runs.byIds` answers or is awaited: under a status filter or sort, each run still active in the page. */
+function searchStageSubjects(query: RunQuery, rest: RunPage | null | undefined) {
+  return movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
 }
 
 /** The runs a stored row set holds as REST lists them; undefined where a row the web code cannot parse leaves the page to REST. */
@@ -250,11 +273,13 @@ export function useRuns(
   if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
-  // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a reward
-  // sort every listed run's, since a regrade rewrites a finished run's reward; a list keeps each moving run's subject.
-  const searchStages = !searchLive ? [] : query.sort === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId))
-    : movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
-  useLiveSubjects(viaRest ? [...(enabled ? runListSubjects(devUserId, query) : []), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
+  // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a list keeps each moving run's subject.
+  // A page sorted by reward, search or list, also keeps every listed run's, while REST reads the page, since a regrade rewrites a finished run's reward.
+  // Review findings (the order subjects follow `rest`, which `placeholderData` keeps from the previous query; they overlap `activeJobSubjects`), shown invalid:
+  // the other sets read the same `rest`, and dropping subjects while a page loads reopens the stream twice per change; filtering to finished runs would drop the
+  // active runs' stage subjects from a reward-sorted search the replica answers, where `searchStageSubjects` holds none, and `useLiveReads` already de-duplicates.
+  const searchStages = searchLive ? searchStageSubjects(query, rest) : [];
+  useLiveSubjects(viaRest ? [...(enabled ? runListSubjects(devUserId, query) : []), ...orderStageSubjects(query, rest), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
   const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);
   const restData = useMemo(() => (searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data), [searchLive, rest, searched, deliveredIds, live.data]);
   // Same result object with the window or the replica's statuses laid over it; the data's type is unchanged.

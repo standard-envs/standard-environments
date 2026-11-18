@@ -1,0 +1,40 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-search-stage-subjects"
+  at: "2026-11-17T05:54:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replica-answers-a-list paragraph (lines 378-384) and the REST list rule it points back to (lines 366-376) against useRuns, runListSubjects, orderStageSubjects, searchStageSubjects and SORT_REORDERED_BY in web/src/data/runs-hooks.ts and the eleven new tests in web/src/data/runs-hooks.test.tsx; the extra stage subjects are at most RUN_PAGE_SIZE (50) and the full-page tests count 51 subjects against 1 before. The rest of the note was not re-read."
+  details: "A page REST reads sorted by reward, a search or a list, now holds a job_stage subject for every run it lists whoever answers its rows; the sentence that held them only while runs.byIds answered or was awaited is replaced, and SORT_REORDERED_BY is named as the one place each sort is classified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-search-stage-subjects"
+  at: "2026-11-17T05:54:30Z"
+  kind: reread
+  status: pass
+  method: "Read the source-path list (lines 160-178, which names web/src/data/runs-hooks.ts), the reward-sorting sentence (lines 190-195, the server query, unchanged) and the live-listening passage (lines 1422-1436) against useRuns and orderStageSubjects; searched the body for runs-hooks, job_stage, reward sort, search, sort and useRuns and read each hit. The rest of the 2,260-line note was not re-read."
+  details: "The shared Runs hook's live-listening passage gains the sentence that a page sorted by reward also hears the stage of each finished run it lists."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-search-stage-subjects"
+  at: "2026-11-17T05:54:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it lists okf/architectures/live-events.md as a resource (line 9), which this PR edits. Searched the body for runs-hooks, job_stage, reward, search, live-events and useRuns: the hits are the documentation pages' own search text and the resource line; no passage about run subscriptions exists. The rest of the note was not read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq-search-stage-subjects"
+  at: "2026-11-17T05:55:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because okf/architectures/run-outcome-classification.md, which this PR edits, lists it as a source. Searched the body for runs-hooks, job_stage, regrade, live event, subscription, useRuns, stage subject and sort: no hits. It surveys how graders score reward, not how the Runs page listens for changes. The rest of the note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-search-stage-subjects"
+  at: "2026-11-17T05:57:49Z"
+  kind: reread
+  status: pass
+  method: "Read the source list (lines 15-23) and the Initial guides section (lines 49-70) against services/api/src/ge_api/docs_seed/runs.json and ran services/api/tests/test_docs_seed.py and test_docs_seed_content.py (42 passed). Searched the body for runs guide, runs-list, runs.json, regrade and reward: no passage describes the Runs guide's live-update text, so none needed a change. docs_seed.py and the docs router were not read, and the rest of the note was not re-read."
+  details: "The Runs guide's runs-list-live paragraph gains one sentence: a page sorted by reward that is read from the server is read again as any run it lists is regraded. No check or option is added to the seed or its tests."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-search-stage-subjects"
+  at: "2026-11-17T06:32:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replica-answers-a-list paragraph again after adding the clause that a run off the page, regraded into it, is heard on no subject. Checked it against LIVE_KINDS in services/api/src/ge_api/services/live_changes.py (job_stage is per job, user_runs is the viewer's own, scores is open) and the live_job_stage trigger in migrations/versions/20261107_live_job_stage.py (one pg_notify of job_stage:<job id> per job_submissions update); searched live_changes.py and the live-change migrations for a list-level or reward subject and found only scores, which fires from score_refresh_queue failed_at. Did not read the regrade write path in the ingest code, and did not run a regrade."
+  details: "The paragraph gains the limit: job_stage names one job and user_runs reaches only the run's owner, so a run off the page that is regraded into it is heard on no subject and shows at the next re-read."

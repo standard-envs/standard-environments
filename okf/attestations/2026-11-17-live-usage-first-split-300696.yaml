@@ -1,0 +1,63 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T05:18:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet against UniversalProjector.flush_idle, _flush, _flush_prose, feed(finalize=True), has_pending and committed_tokens; live/native_tail RawTextNativeTailer._feed_structured (commits on has_pending, flush_idle at the end of the file, final=True folds through feed(finalize=True)), NativeTailResult.holds_pending and source_exhausted; and LiveTrialPublisher._tail and drain (the final agent poll runs only when verifier output exists and the tail holds read lines). Checked by a drain probe over the Cline fixture's first four usage cuts (22 steps, no usage-only step) and by test_a_cline_log_ending_on_a_usage_shows_it_before_the_verifier. Did not re-read the rest of the note against the code."
+  details: "Narrowed the counters-sum sentence to except a turn with content that reports two usages; flush_idle now holds a usage with no content until the content that follows, the next usage, prose or finalize, and a poll with no new line keeps holding it; once verifier output exists the publisher makes one final agent poll that folds what the tail holds before handing off; recorded the old behaviour and that a content turn shown before its boundary usage still splits live."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T05:18:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on VM live publication (wakes, drain, empty exhausted agent source, verifier follow-up) against VmLivePublication.run and tick, TrialWatcher.watch_job, LiveTrialPublisher.drain and _tail, and RawTextNativeTailer's source_exhausted and holds_pending; test_one_drain_reaches_verifier_output_after_an_empty_agent still passes with its two agent tails. Did not re-read the rest of the note."
+  details: "Added that when verifier output exists but the agent-txt tail still holds read lines, the follow-up first folds them into steps as the stored fold does, and the poll after it selects verifier output."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T06:19:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet against UniversalProjector.flush_idle, _flush, feed(finalize=True), has_pending and committed_tokens; RawTextNativeTailer._feed_structured and NativeTailResult.holds_pending; LiveTrialPublisher._tail, drain and publish (final folds the held agent lines with or without verifier output); TrialWatcher.watch_job and reconcile_job (drain with final=True before publish_terminal) and VmLivePublication.tick and finish (final=True). Checked by test_a_cancelled_trial_ending_on_a_usage_keeps_its_step_and_tokens, test_finish_folds_a_usage_the_agent_tail_still_holds and a probe of both paths with no earlier tick. Did not re-read the rest of the note against the code."
+  details: "Added that the agent phase also ends with no verifier output: reconcile_job drains with final=True before publish_terminal seals, and VmLivePublication.finish ticks with final=True before its last push, so a usage held when a run is cancelled, fails or Harbor exits keeps its step and its tokens."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T06:19:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on VM live publication against VmLivePublication.tick and finish, TrialWatcher.watch_job (final passed to drain) and LiveTrialPublisher._tail; test_finish_folds_a_usage_the_agent_tail_still_holds and the 27 tests in test_live_vm.py pass. Did not re-read the rest of the note."
+  details: "Added that phase exit folds held agent lines with no verifier output: finish ticks once more with final=True, so they reach steps before the last push the API builds the final document from."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T06:56:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's hand-off and terminal-fold sentences against LiveTrialPublisher._tail (read_all: holds_pending with no unread input counts as exhausted), RawTextNativeTailer._feed_structured (at_eof and final folds state.partial as an unterminated last line), NativeTailResult.holds_pending (a held last record counts) and services/api trial_artifacts._fold_stream (feeds the unterminated last line like any line, then finalizes). Checked by the 'half a record' cases of the cancelled-trial, VM finish and verifier hand-off tests, which assert the live steps equal the stored fold's. Did not re-read the rest of the note against the code."
+  details: "Added that a last record with no end yet, from a run stopped mid-write, does not hold the hand-off or terminal fold back: once every byte is read the fold takes it as it stands, as the stored fold does, so live and stored steps stay equal."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T06:56:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM live publication paragraph's verifier follow-up and phase-exit sentences against LiveTrialPublisher._tail and RawTextNativeTailer._feed_structured; test_finish_folds_a_usage_the_agent_tail_still_holds[half a record] passes with stored-fold parity. Did not re-read the rest of the note."
+  details: "Added that both folds take a last record with no end yet as it stands, as the stored fold does, once every byte of the file is read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T07:02:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's terminal-fold sentences against LiveTrialPublisher._tail (final now reaches the initial _tail_agent poll; the verifier branch folds held lines only when verifier output exists), RawTextNativeTailer._feed_structured (at_eof and final folds the projector and a last record with no end) and trial_artifacts._fold_stream. Checked by test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has and test_finish_seals_the_steps_and_total_the_stored_fold_has over five stops (a usage; with half a record; only a usage and half a record; mid-delta; an unanswered call), each as the first poll and after a live poll, and by seven mutations of the fix, each caught. Did not re-read the rest of the note against the code."
+  details: "Stated that the agent poll of the terminal drain that reads to the end of the file folds everything held, even as the trial's first poll, so a usage, a delta in flight or an unanswered call keeps its steps and tokens."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T08:19:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bullet's last-record sentences against RawTextNativeTailer._feed_structured (with final, only the unterminated last line goes through decode_final_record; every other line and the non-final path decode strictly), decode_final_record (an incremental UTF-8 decoder with final=False: a cut-short last character is dropped, any other invalid byte raises) and services/api trial_artifacts._fold_stream and read_single_step_transcript_source as they stand on main (strict decode; the ValueError makes the projection None, so the raw view stays). Checked by the 'a usage, a record cut mid-character' stop of the cancelled-trial, VM finish and hand-off tests against the stored fold of the same bytes less that character, red on 4beec3e98, by test_a_final_record_loses_only_a_character_its_end_cuts_short, and by a strict-decode and a lenient-decode mutation, each caught. Did not re-read the rest of the note against the code."
+  details: "Added that when the file ends inside a character the live fold drops that character and seals the records before it, that any other byte that is not UTF-8 still fails the fold, and that the stored projected transcript still refuses such a log and shows the raw view, so the live trace has steps the stored view lacks."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T08:19:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM live publication paragraph's phase-exit sentence against RawTextNativeTailer._feed_structured and decode_final_record, and trial_artifacts._fold_stream as it stands on main; test_finish_seals_the_steps_and_total_the_stored_fold_has[a usage, a record cut mid-character-*] passes against the stored fold of the same bytes less the cut character. Did not re-read the rest of the note."
+  details: "Added that the last record is taken less a character the end of the file cuts short, and that the stored fold refuses such a log, linking the worker-loop runbook."

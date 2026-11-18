@@ -136,16 +136,53 @@ async def test_cancel_stops_the_job() -> None:
     assert batch.cancelled == [name]
 
 
-async def test_executions_lists_only_the_wanted_plugin_jobs() -> None:
-    """The listing filters on the plugin-run label and keeps only the names asked."""
+async def test_executions_read_each_wanted_job_by_name() -> None:
+    """The look reads each wanted job by name and never lists every job with the
+    plugin-run label; a job Batch no longer has is absent."""
     batch = FakeBatch()
     jobs = _jobs(batch)
     first = await jobs.run({}, timeout_seconds=60, record=_ignore)
     await jobs.run({}, timeout_seconds=60, record=_ignore)
-    found = await jobs.executions([first])
+    gone = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    del batch.jobs[gone]
+    batch.got.clear()
+    found = await jobs.executions([first, gone])
     assert list(found) == [first]
-    assert batch.listed_filters == [f'labels."{LABEL}"="true"']
+    assert batch.listed_filters == []
+    assert sorted(batch.got) == sorted([first, gone])
     assert await jobs.executions([]) == {}
+    assert len(batch.got) == 2
+
+
+async def test_executions_read_the_wanted_jobs_at_once() -> None:
+    """The reads for one plugin-lane look overlap, as the trial lane's do."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    names = [await jobs.run({}, timeout_seconds=60, record=_ignore) for _ in range(2)]
+    batch.yield_on_get, batch.most_gets_in_flight = True, 0
+    assert len(await jobs.executions(names)) == 2
+    assert batch.most_gets_in_flight == 2
+
+
+async def test_a_job_wanted_twice_costs_one_read() -> None:
+    """The plugin lane reads each wanted job once, as the trial lane does."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.got.clear()
+    assert list(await jobs.executions([name, name])) == [name]
+    assert batch.got == [name]
+
+
+async def test_a_failed_read_other_than_missing_fails_the_look() -> None:
+    """Only a job Batch no longer has is absent; any other failed read raises, as a
+    failed listing did."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    first = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.fail_get = True
+    with pytest.raises(RuntimeError, match="api down"):
+        await jobs.executions([first])
 
 
 @pytest.mark.parametrize(

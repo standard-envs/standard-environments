@@ -1,0 +1,102 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parts this diff changes against the branch's code: the score-mark list (watched_groups.ask_after_retry_decisions, run_groups.request_group_cancel), the hold section from 'A board under a score mark keeps its statistics' through the run-end marks (score_projection._drain, analyze_parts.mark_boards, hold_mark, marks_of, OWED, analyze_stats._remarked, leaderboard_model_refresh.mark_setups, stored_leaderboard._build_pending), the setup stamp and ask paragraphs (_stamp_built, request_rebuilds, ask_owed_rebuilds, REBUILD_GAP), and the new rule under 'Rules that hide or relabel results'. The rest of the note was not re-read."
+  details: "PR 05: a going run's score mark is written held and asks nothing; the run's end asks once (its last job's drain, a retry decision, or a cancel that ends it); a going run's score leaves the setup clean; _remarked counts owed marks only; the stored page, its page columns and the public listing wait for the run's end, stated as a hide rule for every lane."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the held-part paragraph of 'The public site's listing' against ge_worker/analyze_rebuild.py (refresh_listed runs only in the pass's finally), cli.py's _run_asked_passes and score_projection._drain on this branch. The rest of the note was not re-read."
+  details: "Two sentences: since 2026-11-17 a going run's scores ask no pass, so the public leaderboard part keeps its figures until the run ends, unless another event's pass refreshes the listing."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched it for rebuild, pass, score mark, held, stored page, live and Zero: the campaign board follows runs through the score drain (campaign_cells._attempts) and its 'leaderboard can count' is trial eligibility, neither moved by this diff. The rest was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:04:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because two guide files changed. The diff edits prose inside three existing blocks (analyze-metrics-note, analyze-metrics-run, custom-benchmarks-public-page-reading); no block id, target, source_refs entry or seed format moved; test_docs_seed.py (27) and test_docs_seed_content.py (15) pass. The note itself was not read beyond its sources list."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T06:33:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two cancel sentences (the score-mark list and the hold section) against run_groups.request_group_cancel, watched_groups.ask_at_commit and ask_settled_on_commit, and the before_commit and after_rollback listeners in db/session.py; did not re-read the rest of the note, which the earlier stamp covers."
+  details: "Review fix: a cancel that ends a run now asks at its commit (ask_at_commit, a before_commit listener), so a campaign's end or a benchmark's deletion, which cancel group after group, take every job lock before any board mark."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:37:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parts this round changes against the branch's code: the new paragraph 'A pause ends a run for its boards', the hold section's unsettled sentence, the score-mark list's cancel and pause sentence, the public sectors line, and the cancel paragraph's ask_at_commit reference, against run_group_reruns (_unsettled, unsettled, run_going_on), watched_groups (_closed_runs, _launch_group), run_groups (pause_run_group, _lock_for_run_end, request_group_cancel), db/session.py (ask_at_commit and its listeners), comparison_verdicts.measure_comparison, and the run_going_on callers in analyze_stats and public_benchmarks. The rest of the note was not re-read this round."
+  details: "Review round 2: a paused group no longer counts as going for its boards (_unsettled with paused=False in _closed_runs and run_going_on); the pause locks the group's current jobs after its row and asks at commit when a job was open; each launched job asks as it ends; a resume holds the run again; a paused run's scores enter the statistics and the public analysis and measures parts at the pause, on every lane; ask_at_commit now lives in db.session."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:38:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the held-part sentences of 'The public site's listing' that this round changes against public_benchmarks (the run_going_on call that holds the analysis and measures parts), run_group_reruns.run_going_on and _unsettled, and ge_worker/analyze_rebuild.py (refresh_listed after each benchmark pass). The rest of the note was not re-read this round."
+  details: "run_going_on now skips a paused group; a pause asks the listing's pass as a run's end does, each job the run had launched asks again as it ends, and a resume holds the parts again until the run ends."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:38:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pause paragraph ('A run-group pause holds the queue') against run_groups.pause_run_group, resume_run_group and _lock_for_run_end, and the paragraph's own account of store.held_from_admission; the rest of the note was not re-read."
+  details: "Added one sentence: a paused group no longer counts as going for Analyze boards and the public listing; the pause locks the group's current jobs after its row, its commit asks the boards' pass when a job was open, and a resume holds them again until the run ends."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:38:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/runs.json changed. The edit changes the words of one table cell, the Pause row of runs-section-0-table; no block id, target or source_refs changed. Searched docs-authoring.md for table, targets and block id: it describes the Getting started and Run setup tables and block-id preservation, and says nothing of the runs guide's table. The note was not re-read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T09:34:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the board-marking bullet, the held-board paragraph and 'A pause ends a run for its boards' against run_groups.pause_run_group, db.session.release_at_commit, watched_groups.release_paused and ask_settled_on_commit, analyze_stats.mark_family_boards(held_only), leaderboard_model_refresh.mark_model_group_settings(held_only), and the rebuild workflow's gap in ge_worker/workflows/analyze_rebuild.py."
+  details: "Review round 5: a pause names its run to its commit (release_at_commit), which marks data only the boards and setups a score mark holds and asks them at once, plus one gapped listing pass per listed benchmark; a pause with nothing scored since builds nothing, so pause/resume loops start no build. The board-marking bullet no longer lists the pause among ask_after_retry_decisions' callers."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T09:34:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The public site's listing' pause sentence against watched_groups.release_paused (the PublicBenchmark-filtered gapped ask and the held-only marks) and public_benchmarks.refresh_listed, which every benchmark pass runs."
+  details: "Review round 5: a pause with a job still open asks each listed benchmark holding one of the run's families for one pass after the rebuild's gap, and at once where a score mark held a board."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T09:34:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group pause bullet against run_groups.pause_run_group and watched_groups.release_paused; the rest of the note was not re-read for this change."
+  details: "Review round 5: the pause's commit builds what the boards held for the run and asks each listed benchmark's listing pass when a job was still open."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T09:44:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded sentences of 'A pause ends a run for its boards' (how the pause names its run, the pause-and-resume loop, the listing pass and its bound) against watched_groups.release_paused, watched_groups._closed_runs, ge_worker/workflows/analyze_rebuild.py (AnalyzeBoardRebuildWorkflow, REBUILD_GAP = timedelta(seconds=30)) and analyze_stats._rebuild_marked and scored_changes."
+  details: "Review round 5 wording: the pause names its run itself where _closed_runs needs a finished job; a pause-and-resume loop rebuilds no board; each pause asks one listing pass per listed benchmark, which the rebuild workflow merges after its gap, and the asks bound it rather than a cap."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T10:25:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing sentences of 'A pause ends a run for its boards' and the first and fourth bullets of the listing refresh's 'Four kinds of event' list against watched_groups.release_paused (refresh_listings, asked with no run_finished), custom_benchmarks.refresh_listings, public_benchmarks.ask_listings_on_commit, db/session.py's before_commit registration order (_project_scores, _ask_for_settled_runs, _ask_listings) and temporal_control's start of AnalyzeBoardRebuildWorkflow as analyze-rebuild-{kind}-{owner_id} with REBUILD_GAP = timedelta(seconds=30); the rest of the note was not re-read for this change."
+  details: "Review round 6 (rebase onto #2150): a pause asks each listed benchmark's own listing refresh (owner kind listing) after the listing's gap with no board pass, as a rename does, and _ask_listings, registered after _ask_for_settled_runs, asks it at once beside a held board's pass; the listing's event list names that registration order and the pause's listing-alone ask."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T10:25:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pause sentences of 'The public site's listing' against watched_groups.release_paused, custom_benchmarks.refresh_listings and public_benchmarks.ask_listings_on_commit; the rest of the note was not re-read for this change."
+  details: "Review round 6: a pause with a job still open asks each listed benchmark's listing refresh after the listing's gap, as a rename does, or at once when a score mark held a board, since that board's pass asks the listing too."

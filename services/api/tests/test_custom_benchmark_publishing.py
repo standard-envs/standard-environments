@@ -29,7 +29,7 @@ from ge_api.db.tables import (
 from ge_api.profile_schemas import ProfileWrite
 from ge_api.routers.custom_benchmarks import benchmark_fields
 from ge_api.schemas import CustomBenchmarkWrite
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_listed
 from ge_api.services.custom_benchmarks import (
     PUBLISHED_LOCKED,
@@ -637,13 +637,13 @@ async def test_an_admin_lists_a_published_benchmark_and_a_pass_fills_it(
 async def test_listing_asks_for_a_rebuild_so_nobody_has_to_view_it(
     client, session, users
 ) -> None:
-    """The first documents arrive from a worker pass, once the listing commits."""
+    """The first documents arrive from the listing's own refresh, once it commits."""
     benchmark_id = UUID(str(await _published_setup(session, client)))
     session.sync_session.info.pop(REBUILD_KEY, None)
     await set_listed(
         session, Principal(user_id=ADMIN, role=Role.ADMIN), benchmark_id, listed=True
     )
-    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+    assert session.sync_session.info[REBUILD_KEY] == {(LISTING, benchmark_id)}
 
 
 async def test_listing_it_again_changes_nothing(client, session, users) -> None:
@@ -663,7 +663,7 @@ async def test_listing_it_again_asks_for_another_pass(client, session, users) ->
     await set_listed(
         session, Principal(user_id=ADMIN, role=Role.ADMIN), benchmark_id, listed=True
     )
-    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+    assert session.sync_session.info[REBUILD_KEY] == {(LISTING, benchmark_id)}
 
 
 async def test_renaming_a_listed_benchmark_asks_for_a_pass(
@@ -687,7 +687,7 @@ async def test_renaming_a_listed_benchmark_asks_for_a_pass(
     await set_listed(session, admin, benchmark_id, listed=True)
     session.sync_session.info.pop(REBUILD_KEY, None)
     await rename("renamed again")
-    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+    assert session.sync_session.info[REBUILD_KEY] == {(LISTING, benchmark_id)}
 
 
 async def test_an_owner_renaming_themselves_asks_for_their_listings_pass(
@@ -702,7 +702,7 @@ async def test_an_owner_renaming_themselves_asks_for_their_listings_pass(
     await save_profile(
         session, OWNER, ProfileWrite(first_name="Ada", last_name="Lovelace")
     )
-    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+    assert session.sync_session.info[REBUILD_KEY] == {(LISTING, benchmark_id)}
 
 
 async def test_only_an_admin_lists(client, session, users) -> None:

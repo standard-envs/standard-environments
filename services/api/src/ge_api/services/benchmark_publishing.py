@@ -14,7 +14,7 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     PublicBenchmark,
 )
-from ge_api.services.analyze_rebuild import request_rebuilds
+from ge_api.services.analyze_rebuild import LISTING, request_rebuilds
 from ge_api.services.benchmark_sharing import require_approved_members
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -74,7 +74,7 @@ async def set_listed(
         )
     )
     if listing_id is not None:
-        request_rebuilds(session, [("benchmark", benchmark_id)])
+        request_rebuilds(session, [(LISTING, benchmark_id)])
         return benchmark
     require_live(benchmark)
     if not is_published(benchmark):
@@ -94,8 +94,7 @@ async def set_listed(
         )
     )
     await session.flush()
-    # Review (PR 1529, persist the first refresh), kept: a start that fails after this
-    # commit loses the ask, as score_projection's PR 1381 note records; the admin sees
-    # no refresh time on the listing and presses List again, which asks once more.
-    request_rebuilds(session, [("benchmark", benchmark_id)])
+    # Review (PR 1529, persist the first refresh) still holds: the start pass and its
+    # retry start a listing with no refresh time (`behind_listings`).
+    request_rebuilds(session, [(LISTING, benchmark_id)])
     return benchmark

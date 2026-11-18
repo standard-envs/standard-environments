@@ -31,6 +31,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import analyze_cells, analyze_stats, public_benchmarks
 from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_rebuild import LISTING
 from ge_api.services.analyze_stats import BoardSource, _document, _group_windows
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.public_benchmarks import MEASURES, SHAPE, refresh_listing
@@ -342,9 +343,7 @@ async def test_a_listing_stored_before_the_part_is_asked_one_pass_that_builds_it
     )
     await session.flush()
     await session.refresh(listing)
-    assert await _startup(session, monkeypatch) == {
-        ("benchmark", benchmark.benchmark_id)
-    }
+    assert await _startup(session, monkeypatch) == {(LISTING, benchmark.benchmark_id)}
     await drain_score_queue(session)
     await _pass(session, listing, benchmark)
     assert MEASURES in await _parts(session, listing)

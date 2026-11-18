@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import { FailedRuns } from "./failed-runs";
 
@@ -268,4 +270,23 @@ describe("FailedRuns", () => {
 
     expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
   });
+});
+
+/** How each row of the shared mark table puts the purge form in its state. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "form shown, no read made": async () => {
+    mount();
+    await screen.findByRole("button", { name: "Preview" });
+  },
+};
+
+it("has an arrangement for every settings-failed-runs row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-failed-runs").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-failed-runs"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=failed-runs");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

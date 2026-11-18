@@ -649,6 +649,33 @@ def test_the_image_install_fails_closed_on_what_it_cannot_read(
     assert reason in capsys.readouterr().err
 
 
+def test_the_image_downloads_under_the_client_name_pinned_clis_sends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The installer cannot import ge_core, so it repeats the client name
+    `pinned_clis` sends in place of Python's default, which some hosts refuse."""
+    import io
+
+    from ge_core import pinned_clis
+
+    installer = _installer()
+    sent: list[object] = []
+
+    # Code rule 2: every function gets a docstring, stubs included.
+    def urlopen(request: object, timeout: float) -> io.BytesIO:
+        """Record the request and serve a canned artifact."""
+        sent.append(request)
+        return io.BytesIO(b"artifact")
+
+    monkeypatch.setattr(installer.urllib.request, "urlopen", urlopen)
+
+    assert installer.fetch("https://downloads.example.test/a.tar.gz") == b"artifact"
+
+    (request,) = sent
+    assert isinstance(request, installer.urllib.request.Request), "bare URL"
+    assert request.get_header("User-agent") == pinned_clis.USER_AGENT
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()

@@ -363,11 +363,11 @@ def park_claim(module, monkeypatch):  # noqa: ANN001, ANN201
     real = module.claim_credential_use
     reached, release = asyncio.Event(), asyncio.Event()
 
-    async def parked(session, credential_id, *rest) -> str:  # noqa: ANN001
+    async def parked(session, credential_id, *rest, **kwargs) -> str:  # noqa: ANN001, ANN002, ANN003
         """Hold the launch between its transactions, then claim as it would."""
         reached.set()
         await release.wait()
-        return await real(session, credential_id, *rest)
+        return await real(session, credential_id, *rest, **kwargs)
 
     monkeypatch.setattr(module, "claim_credential_use", parked)
     return reached, release
@@ -1980,6 +1980,46 @@ async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
     (entry,) = json.loads(handed).values()
     assert entry["key"] == "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig"
     assert "refresh_token" not in entry
+
+
+@pytest.mark.parametrize("hours_left", [3, 20])
+async def test_a_grok_launch_refuses_a_due_session_an_edit_replaced_before_its_claim(
+    sessions, store, tmp_path, monkeypatch, hours_left
+) -> None:
+    """A session an edit commits between the launch's transactions with under five
+    hours left (grok's lead, not OpenAI's one) is refused; one with more is run."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed_grok(
+        sessions, store, datetime.now(UTC) + timedelta(hours=10)
+    )
+    async with sessions() as db:
+        credential_id = (await db.get_one(Analysis, analysis_id)).credential_id
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    def launch():  # noqa: ANN202
+        """The launch, parked before its claim by `launch_after_edit`."""
+        return launch_after_edit(
+            plugin_runs,
+            monkeypatch,
+            sessions,
+            store,
+            credential_id,
+            _grok_session(datetime.now(UTC) + timedelta(hours=hours_left)),
+            lambda: activities.launch(str(analysis_id), "cas:x/y"),
+        )
+
+    if hours_left == 3:
+        with pytest.raises(CredentialUnusable, match="start it again"):
+            await launch()
+        assert (jobs.runs, secrets.versions) == ([], {})
+        return
+    launched = await launch()
+    async with sessions() as db:
+        current = await db.get_one(UserCredential, credential_id)
+    assert launched.secret_ref == current.secret_ref
+    assert len(jobs.runs) == 1
 
 
 async def test_private_override_owner_is_checked_before_secret_materialization(

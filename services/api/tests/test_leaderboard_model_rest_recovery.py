@@ -15,7 +15,7 @@ from ge_api.leaderboard_model_schemas import (
 )
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_rebuild import REBUILD_KEY, RebuildPass
 from ge_api.testing import as_user, drain_score_queue, setup_page, worker_sessions
 from ge_core.ports.identity import Principal, Role
 
@@ -83,10 +83,11 @@ def _rest_commits(api_app, session, monkeypatch):
 
 
 @pytest.mark.parametrize("audience", ["benchmark", "public", "custom"])
-async def test_rest_read_retries_failed_saved_preparation(
+async def test_a_failed_saved_preparation_is_retried_by_its_pass_not_the_read(
     client, api_app, session, users, monkeypatch, audience
 ):
-    """A failed worker stops; REST answers Building and commits one owner retry."""
+    """A failed pass reports its failure, so its workflow runs it again; REST answers
+    Building and commits no ask, and the next pass builds the setup."""
     context, _, url, params, expected = await _saved(session, audience)
     sessions, started = _rest_commits(api_app, session, monkeypatch)
     owner = (
@@ -101,7 +102,9 @@ async def test_rest_read_retries_failed_saved_preparation(
         raise RuntimeError("transient model preparation failure")
 
     monkeypatch.setattr(groups, "score_samples", transient_failure)
-    assert not await analyze_rebuild.rebuild_owner(sessions, *owner)
+    assert await analyze_rebuild.rebuild_owner(sessions, *owner) == RebuildPass(
+        failed=True
+    )
     await session.refresh(context.row)
     assert context.row.dirty and context.row.updated_at == updated_at
     assert await setup_page(session, context.row) is None
@@ -114,13 +117,12 @@ async def test_rest_read_retries_failed_saved_preparation(
     assert live.json()["building"] is True
     assert live.json()["items"] == []
     assert live.json()["computed_at"] is None
-    assert started == [{owner}]
+    assert started == []
     await session.refresh(context.row)
     assert context.row.dirty
     assert context.row.updated_at == updated_at
 
-    started.clear()
-    assert not await analyze_rebuild.rebuild_owner(sessions, *owner)
+    assert await analyze_rebuild.rebuild_owner(sessions, *owner) == RebuildPass()
     await session.refresh(context.row)
     assert not context.row.dirty
     assert await setup_page(session, context.row) is not None

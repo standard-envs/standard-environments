@@ -75,7 +75,11 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
-from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
+from ge_api.services.analyze_rebuild import (
+    LISTING,
+    rebuild_owner,
+    set_rebuild_starter,
+)
 from ge_api.services.analyze_stats import mark_default_effort_pages
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
@@ -177,6 +181,7 @@ from ge_api.services.docker_output_backfill import (
     remove_shipped_docker_run_outputs,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
@@ -233,8 +238,7 @@ from ge_api.services.ingest import (
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_api.services.pass_timing import pass_lap, timed_pass
-from ge_api.services.public_benchmarks import refresh_listed
+from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
     backfill_reasoning_efforts,
@@ -819,8 +823,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-soft-refusals",
         action="store_true",
         help=(
-            "Run only the soft-refusal pass: a Claude Code trial whose retained stream "
-            "holds a safety-stop event scores 0 under its requested model."
+            "Run only the soft-refusal pass: a trial Harbor typed a safety stop, on "
+            "any harness, or whose retained agent output Harbor reads as one, on a "
+            "harness that separates its errors from model text, scores 0 under its "
+            "requested model."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
@@ -1901,7 +1907,13 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             # Not a stack trace: the message *is* the finding, and it is the
             # one thing about this run anybody needs to read.
             print(f"\nSTOPPED -- digest verification failed\n\n{exc}", file=sys.stderr)
+            if not args.commit_every:
+                await session.rollback()  # one transaction: a stopped run saves nothing
             return 2
+        if not args.commit_every and report.repaired_task_ids:
+            # One transaction, committed by this block: revalidate once it is durable.
+            await session.commit()
+            await revalidate_returns(session, report.repaired_task_ids)
     _print_dataset_report(report)
     return 1 if report.failed else 0
 
@@ -5570,35 +5582,39 @@ def _print_job_report(report: JobIngestReport) -> None:
             print(f"  {outcome.trial_name}  task_digest={outcome.task_digest}")
 
 
-#: Benchmarks this command's commits asked a pass for; a CLI starts no workflow.
-_asked_passes: set[UUID] = set()
+#: Owners this command's commits asked a pass for; a CLI starts no workflow.
+_asked_passes: set[tuple[str, UUID]] = set()
 
 
 async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None:
-    """Keep a benchmark's asked pass for the end of the command; *run_finished* only
-    shortens the worker's wait, which a refresh here does not have."""
+    """Keep an owner's asked pass for the end of the command; *run_finished* only
+    shortens the worker's wait, which a pass here does not have."""
     del run_finished
-    if kind == "benchmark":
-        _asked_passes.add(owner)
+    _asked_passes.add((kind, owner))
 
 
-async def _refresh_asked_listings() -> None:
-    """Run each benchmark pass this command's commits asked for, as the worker's does:
-    rebuild the marked boards the listing reads, then refresh the listing."""
+async def _run_asked_passes() -> None:
+    """Run each pass this command's commits asked for, as the worker's does; a listing's
+    refresh runs last, so it reads the boards the other passes stored."""
     await drain_beside()
-    for owner in sorted(_asked_passes):
+    # Review (PR 07, a stamp's listing ask during these passes is dropped) does not
+    # hold: a stamp asks only a listed benchmark's listing, and the commit that asked
+    # its pass already put that listing here (`ask_listings_on_commit`).
+    last = sorted(_asked_passes, key=lambda asked: (asked[0] == LISTING, asked))
+    for kind, owner in last:
         try:
-            with timed_pass("benchmark", owner) as tally:
-                again = await rebuild_owner(get_sessionmaker(), "benchmark", owner)
-                tally.counts["again"] = int(again)
-                with pass_lap("listing"):
-                    await refresh_listed(get_sessionmaker(), owner)
+            with timed_pass(kind, owner) as tally:
+                rebuilt = await rebuild_owner(get_sessionmaker(), kind, owner)
+                tally.counts["again"] = int(rebuilt.again)
+            if rebuilt.failed:
+                raise RuntimeError("a rebuild step failed and kept its marks")
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
             # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:
             # this recovers as every lost ask does (set_listed); the warning says how.
             logging.getLogger(__name__).warning(
-                "listing refresh for benchmark %s failed"
-                " (Refresh public page retries): %s",
+                "%s pass for %s failed (kept marks wait for the next write or process"
+                " start; Refresh public page retries a listing): %s",
+                kind,
                 owner,
                 exc,
             )
@@ -5711,7 +5727,7 @@ async def _main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
-        await _refresh_asked_listings()
+        await _run_asked_passes()
         set_rebuild_starter(None)
         await dispose_engine()
 

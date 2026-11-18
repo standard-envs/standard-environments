@@ -94,7 +94,7 @@ uv run python scripts/migrations_report.py "$@"
 """
 
 [tasks."dev:db"]
-description = "Create and migrate this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
+description = "Create, migrate and seed the dev identities of this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
 shell = "bash -c"
 run = """
 set -euo pipefail
@@ -104,8 +104,22 @@ admin="postgresql://ge:ge@localhost:5432/postgres"
   || psql "$admin" -qc "create database ${name}"
 url="postgresql+asyncpg://ge:ge@localhost:5432/${name}"
 (cd services/api && GE_MIGRATE_DATABASE_URL="$url" uv run python scripts/migrate.py)
+uv run python scripts/dev_db.py "$url"
 echo "GE_API_DATABASE_URL=${url}"
 """
+
+[tasks."dev:zero"]
+description = "zero-cache for this stack's own ge_test database, ports following PORT (logs/zero-<date>.log)"
+shell = "bash -c"
+run = """
+set -o pipefail
+mkdir -p logs
+uv run python scripts/dev_zero.py start 2>&1 | tee -a "logs/zero-$(date +%F).log"
+"""
+
+[tasks."dev:zero:drop"]
+description = "Drop this stack's Zero replication slot and replica; run it before dropping the database"
+run = "uv run python scripts/dev_zero.py drop"
 
 [tasks.temporal]
 description = "Temporal dev server on :7233, UI on :8233 (logs/temporal-<date>.log)"

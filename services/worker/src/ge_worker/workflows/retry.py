@@ -3,8 +3,11 @@ lives here only, and `RESTART_EXEMPT` names each activity using one, with the re
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import suppress
 from datetime import timedelta
 
+from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 #: Retries through restarts and transient faults until the step succeeds or the
@@ -17,8 +20,26 @@ RESTART_SAFE = RetryPolicy(
 #: One attempt; each activity on it gives its reason in `RESTART_EXEMPT` (a second paid
 #: execution, the job's own recovery, or the next scheduled sweep).
 ONE_ATTEMPT = RetryPolicy(maximum_attempts=1)
-#: Three attempts for passes and reads whose failure the next run or ask repairs.
+#: Three attempts for passes and reads whose failure the next run, the next ask or the
+#: workflow's own wait after a failed pass repairs.
 THREE_ATTEMPTS = RetryPolicy(maximum_attempts=3)
+#: The wait after a pass that failed, before the pass runs again.
+FIRST_FAILURE_WAIT = timedelta(seconds=30)
+#: A timer's range: protobuf's Duration ends at 315,576,000,000 s, and a doubled wait
+#: past it waits for an ask with no timer, since `timedelta` overflows soon after.
+LONGEST_TIMER = timedelta(seconds=315_576_000_000)
+
+
+async def wait_after_failure(failed: int, asked: Callable[[], bool]) -> None:
+    """Wait `FIRST_FAILURE_WAIT`, doubled for each earlier failed pass in a row, before
+    the pass runs again; an ask ends it, and past the longest timer only an ask does."""
+    doubled = 2 ** (failed - 1)
+    endless = doubled > LONGEST_TIMER / FIRST_FAILURE_WAIT
+    with suppress(TimeoutError):
+        await workflow.wait_condition(
+            asked, timeout=None if endless else FIRST_FAILURE_WAIT * doubled
+        )
+
 
 #: Activities on a capped policy, each with why losing an attempt to a restart is safe.
 RESTART_EXEMPT: dict[str, str] = {
@@ -35,7 +56,8 @@ RESTART_EXEMPT: dict[str, str] = {
     ),
     "housekeeping": "the next scheduled run of the same sweep is the retry",
     "analyze_rebuild_pass": (
-        "a board that fails keeps its rebuild mark, and the next ask runs it again"
+        "a board that fails keeps its rebuild mark, and the workflow runs the pass "
+        "again after a wait that doubles"
     ),
     "score_drain_pass": (
         "a failed family keeps its queued row, and the next score change asks for "
@@ -55,4 +77,12 @@ RESTART_EXEMPT: dict[str, str] = {
     ),
 }
 
-__all__ = ["ONE_ATTEMPT", "RESTART_EXEMPT", "RESTART_SAFE", "THREE_ATTEMPTS"]
+__all__ = [
+    "FIRST_FAILURE_WAIT",
+    "LONGEST_TIMER",
+    "ONE_ATTEMPT",
+    "RESTART_EXEMPT",
+    "RESTART_SAFE",
+    "THREE_ATTEMPTS",
+    "wait_after_failure",
+]

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,8 @@ import type {
 } from "@/data/dataset-pipeline-client";
 import { DatasetPipelineRequestError } from "@/data/dataset-pipeline-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import { DatasetImports } from "./dataset-imports";
 
@@ -291,4 +293,36 @@ describe("DatasetImports", () => {
       "catalog_readiness:blocked",
     );
   });
+});
+
+/** A list read as its hook returns it: *items* with the failure a reread left, or still waiting when there are none. */
+const answer = (items: readonly unknown[] | undefined, limit: number, error: Error | null = null) => ({
+  data: items && { items, total: items.length, limit, offset: 0 },
+  isLoading: items === undefined && !error,
+  error,
+});
+
+/** How each row of the mark table is arranged: the reads answer as the row names. */
+const MARK_STATES: Record<string, () => void> = {
+  "definitions pending": () => mocks.definitions.mockReturnValue(answer(undefined, 50)),
+  "runs pending": () => mocks.runs.mockReturnValue(answer(undefined, 25)),
+  "definitions cached with a retained failure": () => mocks.definitions.mockReturnValue(answer([definition()], 50, new Error("definitions unavailable"))),
+  "runs cached with a retained failure": () => mocks.runs.mockReturnValue(answer([run()], 25, new Error("runs unavailable"))),
+  "no definitions or runs": () => undefined,
+  "definitions and runs read": () => {
+    setDefinitions([definition()]);
+    setRuns([run()]);
+  },
+};
+
+it("has an arrangement for every dataset-imports row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("dataset-imports").map((row) => row.state).sort());
+});
+
+it.each(markCases("dataset-imports"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=dataset-imports");
+  MARK_STATES[state]!();
+  render(<DatasetImports />);
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

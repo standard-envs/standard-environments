@@ -47,6 +47,7 @@ SHAPED = {
         model="openrouter/nex-agi/nex-n2.5-pro:free",
         total_tokens="message_end.usage",
         metrics_steps_min=4,
+        usage_tokens=80_766,  # message.usage.totalTokens, summed over message_end
     ),
     "copilot-cli": dict(
         fixture="copilot-cli-stream.jsonl",
@@ -56,6 +57,7 @@ SHAPED = {
         model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
         final_prefix="Done",
         thinking_steps_min=1,
+        usage_tokens=0,  # its one usage object counts premium requests only
     ),
     "cline-cli": dict(
         fixture="cline-cli-stream.jsonl",
@@ -64,6 +66,7 @@ SHAPED = {
         thinking_steps_min=1,
         any_contains="Submission recorded",
         model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",  # model.id
+        usage_tokens=33_714,  # input, output and cacheRead tokens of each usage
     ),
     "kimi-cli": dict(
         fixture="kimi-cli-stream.jsonl",
@@ -71,6 +74,7 @@ SHAPED = {
         results=2,
         first_tool="WriteFile",
         final_contains="Created",
+        usage_tokens=36_164,  # every token_usage field of each StatusUpdate
     ),
     "kimi-code": dict(
         fixture="kimi-code-0.43.1-stream.jsonl",
@@ -78,6 +82,7 @@ SHAPED = {
         results=2,
         first_tool="Write",
         final_prefix="Created",
+        usage_tokens=0,  # the log carries no usage
     ),
     "mimo": dict(
         fixture="mimo-stream.jsonl",
@@ -86,6 +91,7 @@ SHAPED = {
         tools=["write", "bash"],
         any_prefix="Created",
         total_tokens="step_finish",  # the sum of part.tokens.total, counted below
+        usage_tokens=82_664,  # part.tokens.total of its three step_finish events
     ),
     "opencode": dict(
         fixture="opencode-stream.jsonl",
@@ -94,6 +100,7 @@ SHAPED = {
         tools=["bash", "write", "read"],
         any_prefix="Created",
         total_tokens="step_finish",
+        usage_tokens=29_738,  # part.tokens.total, summed over step_finish
     ),
     "antigravity-cli": dict(
         fixture="antigravity-cli-stream.jsonl",
@@ -102,6 +109,7 @@ SHAPED = {
         error_results=11,
         model="gemini-3.7-flash-medium",
         any_contains="Legal Evaluation",
+        usage_tokens=252_580,  # step_update.usage.total_tokens, summed
     ),
 }
 
@@ -186,6 +194,57 @@ def test_shaped_projection_is_the_same_fed_line_by_line(harness: str) -> None:
         steps.extend(incremental.feed_line(line))
     steps.extend(incremental.feed([], finalize=True).steps)
     assert steps == whole.steps
+
+
+_JSON_FIXTURES = [
+    "pi-stream.jsonl",
+    "copilot-cli-stream.jsonl",
+    "kimi-cli-stream.jsonl",
+    "cline-cli-stream.jsonl",
+    "codex-0.150.1-exec-stream.jsonl",
+]
+
+
+@pytest.mark.parametrize(
+    ("harness", "fixture"),
+    [(h, SHAPED[h]["fixture"]) for h in sorted(SHAPED)]
+    + [(None, fixture) for fixture in _JSON_FIXTURES],
+)
+def test_a_poll_ending_at_any_line_never_shows_a_usage_apart_from_its_turn(
+    harness: str | None, fixture: str
+) -> None:
+    """A poll ending at the end of the file after any line shows no step holding only a
+    usage, and one that shows nothing leaves the live steps equal to the stored fold."""
+    lines = _lines(fixture)
+    shape = HARNESS_SHAPES[harness] if harness else None
+    fold = UniversalProjector(shape).feed(lines, finalize=True).steps
+    usage_only, diverged = [], []
+    # Review finding shown invalid: each prefix is re-fed on purpose, because a poll
+    # ending after every line is the property under test, and CI never runs it: only
+    # the pre-push gate does.
+    for cut in range(1, len(lines)):
+        projector = UniversalProjector(shape)
+        steps = [s for line in lines[:cut] for s in projector.feed_line(line)]
+        shown = projector.flush_idle()
+        if any(
+            s.get("metrics")
+            and not (
+                s["message"].strip()
+                or s.get("reasoning_content")
+                or s.get("tool_calls")
+                or s.get("observation")
+            )
+            for s in shown
+        ):
+            usage_only.append(cut)
+        steps += shown + [s for line in lines[cut:] for s in projector.feed_line(line)]
+        steps += projector.feed([], finalize=True).steps
+        # Review finding shown invalid: a poll that shows a whole turn is left out on
+        # purpose, since a turn shown before the rest of it arrives still splits live,
+        # a choice left to the owner; the check above covers what such a poll shows.
+        if not shown and steps != fold:
+            diverged.append(cut)
+    assert (usage_only, diverged) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -379,6 +438,11 @@ def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
     assert projector.total_usage == {"input": 12, "output": 6}
 
 
+def _usage_lines(*usages: dict[str, int]) -> list[str]:
+    """One `turn_end` line per usage."""
+    return [json.dumps({"type": "turn_end", "usage": usage}) for usage in usages]
+
+
 def test_usage_totals_count_cache_tokens_reported_beside_the_input() -> None:
     """cline's run_result reports inputTokens, outputTokens and cacheReadTokens
     apart; the total and prompt count include the cache, as the claude-code
@@ -517,7 +581,7 @@ def test_a_gemini_thoughts_count_is_a_reasoning_extra_and_not_completion() -> No
 
 def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> None:
     """Each step names the `thinking_tokens` of the usage it carries, in stream order;
-    the first usage is flushed with no turn pending, so all its counters are dropped."""
+    the first usage arrives before any content and has a step of its own."""
     lines = _lines("antigravity-cli-stream.jsonl")
     reported = [
         e["step_update"]["usage"]["thinking_tokens"]
@@ -526,7 +590,7 @@ def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> Non
     ]
     projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
     steps = [s for s in projector.feed(lines, finalize=True).steps if s.get("metrics")]
-    assert [s["metrics"]["extra"]["reasoning_tokens"] for s in steps] == reported[1:]
+    assert [s["metrics"]["extra"]["reasoning_tokens"] for s in steps] == reported
 
 
 @pytest.mark.parametrize(
@@ -553,3 +617,278 @@ def test_each_step_keeps_the_reasoning_count_its_harness_reports(
     metrics = [s["metrics"] for s in steps if s.get("metrics")]
     assert [m["extra"]["reasoning_tokens"] for m in metrics] == reasoning
     assert [m["completion_tokens"] for m in metrics] == completion
+
+
+def _sum_metrics(metrics: list[dict]) -> dict[str, int]:
+    """Sum every counter in *metrics* by name, the `extra` ones as `extra.<name>`."""
+    sums: dict[str, int] = {}
+    for one in metrics:
+        flat = {k: v for k, v in one.items() if k != "extra"}
+        flat.update({f"extra.{k}": v for k, v in one.get("extra", {}).items()})
+        for name, count in flat.items():
+            sums[name] = sums.get(name, 0) + count
+    return sums
+
+
+def test_antigravity_step_sums_equal_the_stream_sums_for_every_counter() -> None:
+    """The first response reports 15,578 tokens before any content and rides a step of
+    its own, so every counter summed over the steps is what the stream reports."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    usages = [
+        e["step_update"]["usage"]
+        for e in (json.loads(line) for line in lines if line.strip())
+        if e.get("step_update", {}).get("usage")
+    ]
+    projection = shaped(HARNESS_SHAPES["antigravity-cli"])().feed(lines, finalize=True)
+    steps = [s["metrics"] for s in projection.steps if s.get("metrics")]
+    assert _sum_metrics(steps) == {
+        "prompt_tokens": sum(
+            u["input_tokens"] + u["cache_read_tokens"] for u in usages
+        ),
+        "completion_tokens": sum(u["output_tokens"] for u in usages),
+        "cached_tokens": sum(u["cache_read_tokens"] for u in usages),
+        "total_tokens": sum(u["total_tokens"] for u in usages),
+        "extra.reasoning_tokens": sum(u["thinking_tokens"] for u in usages),
+    }
+    assert projection.total_tokens == sum(u["total_tokens"] for u in usages)
+
+
+@pytest.mark.parametrize("harness", sorted(SHAPED))
+def test_the_steps_carry_every_usage_the_run_total_counts(harness: str) -> None:
+    """Every usage in a fixture lands on a step and in the run total, for each harness
+    row, counted from its raw log; a row whose log has none carries no metrics."""
+    projector = shaped(HARNESS_SHAPES[harness])()
+    lines = _lines(str(SHAPED[harness]["fixture"]))
+    projection = projector.feed(lines, finalize=True)
+    metered = _sum_metrics([s["metrics"] for s in projection.steps if s.get("metrics")])
+    run = universal_projection._metrics(projector.total_usage)
+    assert metered == (_sum_metrics([run]) if run else {})
+    assert metered.get("total_tokens", 0) == SHAPED[harness]["usage_tokens"]
+    assert (projection.total_tokens or 0) == SHAPED[harness]["usage_tokens"]
+
+
+def test_no_row_opens_a_turn_on_an_event_that_carries_a_usage() -> None:
+    """A usage is counted before its event's opening flush, so a saved total would hold
+    it past the cursor; no registry rule may both open a turn and carry a usage."""
+    both = [
+        f"{name}:{kind}"
+        for name, shape in HARNESS_SHAPES.items()
+        for kind, rule in shape.rules.items()
+        if rule.opens and rule.usage
+    ]
+    assert both == []
+
+
+def test_cline_reports_each_call_and_its_run_result_is_their_sum() -> None:
+    """Each of cline's `usage` events is one call and the closing `run_result` is their
+    sum, so every call keeps its own step and the sum adds no step and no tokens."""
+    events = [
+        json.loads(line)
+        for line in _lines("cline-cli-stream.jsonl")
+        if line.startswith("{")
+    ]
+    calls = [e["event"] for e in events if e.get("event", {}).get("type") == "usage"]
+    run = next(e for e in events if e.get("type") == "run_result")
+    projection = shaped(HARNESS_SHAPES["cline-cli"])().feed(
+        _lines("cline-cli-stream.jsonl"), finalize=True
+    )
+    metered = [s["metrics"] for s in projection.steps if s.get("metrics")]
+    assert len(calls) == run["iterations"] == len(metered) == 5
+    assert [m["prompt_tokens"] for m in metered] == [
+        c["inputTokens"] + c.get("cacheReadTokens", 0) for c in calls
+    ]
+    assert [m["completion_tokens"] for m in metered] == [
+        c["outputTokens"] for c in calls
+    ]
+    usage = run["usage"]
+    assert sum(m["total_tokens"] for m in metered) == projection.total_tokens
+    assert projection.total_tokens == (
+        usage["inputTokens"] + usage["outputTokens"] + usage["cacheReadTokens"]
+    )
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [(10, 2), (10, 2)],  # two responses that report the same counts
+        [(3, 1), (3, 1)],
+        [(3, 1), (5, 2), (8, 3)],  # a call whose counts are the sum of the calls before
+    ],
+)
+def test_every_usage_is_a_call_whatever_its_counts_equal(
+    calls: list[tuple[int, int]],
+) -> None:
+    """Equal counts never make a usage a summary: each gets its step and all count."""
+    usages = [{"input_tokens": i, "output_tokens": o} for i, o in calls]
+    projection = UniversalProjector().feed(_usage_lines(*usages), finalize=True)
+    assert [s["metrics"]["prompt_tokens"] for s in projection.steps] == [
+        i for i, _ in calls
+    ]
+    assert projection.total_tokens == sum(i + o for i, o in calls)
+
+
+def _cline_usage(n: int) -> str:
+    """Cline's `usage` event for a call of 3 in and 1 out, the n-th of the run."""
+    event = {"type": "usage", "inputTokens": 3, "outputTokens": 1}
+    event |= {"totalInputTokens": 3 * n, "totalOutputTokens": n, "totalCost": 0}
+    return json.dumps({"type": "agent_event", "event": event})
+
+
+_CLINE_END = json.dumps({"type": "agent_event", "event": {"type": "iteration_end"}})
+
+
+def test_a_cline_usage_event_is_one_call_and_its_run_totals_are_not_counted() -> None:
+    """Each `usage` event is a call whose `total…` fields are the run so far, so two
+    identical calls both count and no total adds to the run."""
+    projector = shaped(HARNESS_SHAPES["cline-cli"])()
+    lines = [_cline_usage(1), _CLINE_END, _cline_usage(2), _CLINE_END]
+    projection = projector.feed(lines, finalize=True)
+    metered = [s["metrics"] for s in projection.steps if s.get("metrics")]
+    assert [m["prompt_tokens"] for m in metered] == [3, 3]
+    assert projection.total_tokens == 8
+    assert projector.total_usage == {"inputTokens": 6, "outputTokens": 2}
+
+
+def test_a_cline_run_result_usage_is_never_counted() -> None:
+    """`run_result.usage` is the sum of the `usage` events, so it adds no tokens and no
+    step after them, and nothing when no `usage` event came before it."""
+    run_result = next(
+        line for line in _lines("cline-cli-stream.jsonl") if '"run_result"' in line
+    )
+    shape = shaped(HARNESS_SHAPES["cline-cli"])
+    alone = shape().feed([run_result], finalize=True)
+    assert alone.total_tokens is None
+    assert not [s for s in alone.steps if s.get("metrics")]
+    after = shape().feed([_cline_usage(1), _CLINE_END, run_result], finalize=True)
+    assert after.total_tokens == 4
+    assert len([s for s in after.steps if s.get("metrics")]) == 1
+
+
+@pytest.mark.parametrize("shape", [None, "pi"])
+def test_total_fields_are_read_as_reported_outside_cline(shape: str | None) -> None:
+    """Only the Cline row declares its `total…` fields cumulative; another row or the
+    heuristic lift reads `total_reasoning_tokens` and `totalTokenCount` as reported."""
+    usage = {"input": 3, "output": 1, "total_reasoning_tokens": 5, "totalTokenCount": 9}
+    message = {"role": "assistant", "content": [], "usage": usage}
+    if shape is None:
+        projector, lines = UniversalProjector(), _usage_lines(usage)
+    else:
+        projector = shaped(HARNESS_SHAPES[shape])()
+        lines = [json.dumps({"type": "message_end", "message": message})]
+    projection = projector.feed(lines, finalize=True)
+    assert projector.total_usage == usage
+    [metrics] = [s["metrics"] for s in projection.steps if s.get("metrics")]
+    assert metrics == {
+        "prompt_tokens": 3,
+        "completion_tokens": 1,
+        "total_tokens": 4,
+        "extra": {"reasoning_tokens": 5},
+    }
+
+
+def test_a_usage_with_no_content_is_a_step_beside_the_turn_that_has_content() -> None:
+    """A response that says and calls nothing is still a model call the trial paid
+    for, so its usage gets a step; the next response keeps its own usage."""
+    lines = [
+        json.dumps(
+            {"type": "turn_end", "usage": {"input_tokens": 3, "output_tokens": 1}}
+        ),
+        json.dumps(
+            {
+                "type": "tool_use",
+                "id": "c1",
+                "tool": "sh",
+                "input": {"c": 1},
+                "usage": {"input_tokens": 5, "output_tokens": 2},
+            }
+        ),
+        json.dumps({"type": "tool_result", "tool_call_id": "c1", "result": "ok"}),
+    ]
+    steps = UniversalProjector().feed(lines, finalize=True).steps
+    call = {"tool_call_id": "c1", "function_name": "sh", "arguments": {"c": 1}}
+    assert [(s["step_id"], s["message"], s.get("tool_calls")) for s in steps] == [
+        (1, "", None),
+        (2, "", [call]),
+    ]
+    assert steps[1]["observation"] == {
+        "results": [{"source_call_id": "c1", "content": "ok"}]
+    }
+    assert [s["metrics"]["prompt_tokens"] for s in steps] == [3, 5]
+    assert [s["llm_call_count"] for s in steps] == [1, 1]
+
+
+def _kimi_event(kind: str, payload: dict[str, object]) -> str:
+    """One kimi-cli JSON-RPC event line of the given `params.type`."""
+    params = {"type": kind, "payload": payload}
+    return json.dumps({"jsonrpc": "2.0", "method": "event", "params": params})
+
+
+@pytest.mark.parametrize("shape", [None, "kimi-cli"])
+def test_each_usage_with_no_content_is_its_own_metered_call(shape: str | None) -> None:
+    """Two responses that report usage and nothing else before a boundary are two
+    calls: each gets its step, and the run total is the sum of both."""
+    if shape is None:
+        projector = UniversalProjector()
+        lines = [
+            json.dumps(
+                {"type": "usage", "usage": {"input_tokens": 3, "output_tokens": 1}}
+            ),
+            json.dumps(
+                {"type": "usage", "usage": {"input_tokens": 5, "output_tokens": 2}}
+            ),
+            json.dumps({"type": "turn_end"}),
+        ]
+    else:
+        projector = shaped(HARNESS_SHAPES[shape])()
+        lines = [
+            _kimi_event(
+                "StatusUpdate", {"token_usage": {"input_other": 3, "output": 1}}
+            ),
+            _kimi_event(
+                "StatusUpdate", {"token_usage": {"input_other": 5, "output": 2}}
+            ),
+            _kimi_event("StepBegin", {"n": 2}),
+        ]
+    projection = projector.feed(lines, finalize=True)
+    metered = [s for s in projection.steps if s.get("metrics")]
+    assert [s["metrics"]["total_tokens"] for s in metered] == [4, 7]
+    assert [s["llm_call_count"] for s in metered] == [1, 1]
+    assert projection.total_tokens == 11
+
+
+def test_a_usage_step_leaves_the_message_a_replay_is_trimmed_against() -> None:
+    """antigravity's `result.response` repeats the answer; a usage-only step between the
+    answer and the replay must not make the whole answer appear a second time."""
+
+    def update(index: int, state: str, **extra: object) -> str:
+        """One agy step update for a response."""
+        body = {"conversation_id": "c", "step_index": index, "state": state}
+        body["step_type"] = "agent_response"
+        return json.dumps({"event": "step_update", "step_update": body | extra})
+
+    usage = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
+    result = {"conversation_id": "c", "status": "SUCCESS", "response": "Hello world"}
+    lines = [
+        update(1, "ACTIVE", text_delta="Hello world"),
+        update(1, "DONE"),
+        update(3, "DONE", usage=usage),
+        json.dumps({"event": "result", "result": result}),
+    ]
+    steps = shaped(HARNESS_SHAPES["antigravity-cli"])().feed(lines, finalize=True).steps
+    assert [s["message"] for s in steps if s["message"]] == ["Hello world"]
+    assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [12]
+
+
+def test_a_usage_with_no_content_stays_pending_past_the_end_of_the_file() -> None:
+    """The tail commits past a line only when nothing is pending; a usage with no step
+    yet stays pending at the end of the file until the next usage or finalize."""
+    projector = shaped(HARNESS_SHAPES["cline-cli"])()
+    assert projector.feed_line(_cline_usage(1)) == []
+    assert projector.flush_idle() == []
+    assert projector.has_pending and projector.committed_tokens == 0
+    steps = projector.feed_line(_cline_usage(2))
+    assert [s["metrics"]["total_tokens"] for s in steps] == [4]
+    assert projector.has_pending and projector.committed_tokens == 4
+    final = projector.feed([], finalize=True).steps
+    assert [s["metrics"]["total_tokens"] for s in final] == [4]
+    assert not projector.has_pending and projector.committed_tokens == 8

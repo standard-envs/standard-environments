@@ -30,8 +30,9 @@ from ge_api.services import (
     leaderboard_model_groups,
     leaderboard_model_refresh,
     pass_timing,
+    public_benchmarks,
 )
-from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_rebuild import LISTING, RebuildPass, rebuild_all_marked
 from ge_api.testing import drain_score_queue, worker_sessions
 
 #: The pass's one line, every field present.
@@ -455,37 +456,36 @@ async def test_a_setup_whose_build_fails_still_counts_with_the_time_it_took(
     assert (fields["setups"], fields["setups_ms"]) == (1, 3000)
 
 
-async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
+async def test_the_cli_logs_the_worker_line_for_the_board_then_the_listing(
     session, users, caplog, monkeypatch
 ) -> None:
-    """The command's own refresh of an asked benchmark logs the worker's line, its
-    listing refresh counted as listing_ms."""
+    """The command's own passes log the worker's line each: the board's groups, then the
+    listing's refresh counted as listing_ms."""
     benchmark = await _marked_benchmark(session)
+    owner = benchmark.benchmark_id
     now = _fake_clock(monkeypatch)
-    listings = _slow(monkeypatch, cli, "refresh_listed", now, 3)
+    listings = _slow(monkeypatch, public_benchmarks, "refresh_listed", now, 3)
     real_rebuild = cli.rebuild_owner
 
     async def mark_arrived(*args):  # noqa: ANN002, ANN202
         """Run the real pass, then report that a mark arrived during it."""
         await real_rebuild(*args)
-        return True
+        return RebuildPass(again=True)
 
     monkeypatch.setattr(cli, "rebuild_owner", mark_arrived)
     monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
-    monkeypatch.setattr(cli, "_asked_passes", {benchmark.benchmark_id})
+    monkeypatch.setattr(cli, "_asked_passes", {(LISTING, owner), ("benchmark", owner)})
     caplog.clear()
 
-    await cli._refresh_asked_listings()
+    await cli._run_asked_passes()
 
-    fields = _the_pass(caplog)
+    board, listing = (_fields(line) for line in _lines(caplog))
     assert len(listings) == 1
-    assert (fields["kind"], fields["owner"]) == (
-        "benchmark",
-        str(benchmark.benchmark_id),
-    )
-    assert (fields["listing_ms"], fields["total_ms"], fields["groups"]) == (
+    assert (board["kind"], board["groups"], board["listing_ms"]) == ("benchmark", 1, 0)
+    assert (listing["kind"], listing["owner"]) == (LISTING, str(owner))
+    assert (listing["listing_ms"], listing["total_ms"], listing["groups"]) == (
         3000,
         3000,
-        1,
+        0,
     )
-    assert fields["again"] == 1
+    assert listing["again"] == 1

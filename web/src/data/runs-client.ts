@@ -91,6 +91,7 @@ export const RUN_PARAM = {
   order: "order",
   limit: "limit",
   offset: "offset",
+  cursor: "cursor",
 } as const;
 
 export const RUN_STATUSES = [
@@ -258,6 +259,7 @@ const runPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
+  next_cursor: z.string().nullish(),
 });
 
 const configurationTotalWireSchema = z.object({
@@ -426,6 +428,8 @@ export interface RunPage {
   readonly offset: number;
   /** The cursor row the next page starts after; only a window read from Zero holds one, and its presence is what says a next page exists. */
   readonly next?: ZeroRunCursor;
+  /** REST's `/runs/active` cursor for the page after this one; null or absent on the last page. */
+  readonly nextCursor?: string | null;
 }
 
 /** One task version's configuration totalled by the server over every visible run. */
@@ -475,6 +479,8 @@ export interface RunQuery {
   readonly order?: RunSortOrder;
   readonly limit?: number;
   readonly offset?: number;
+  /** The `next_cursor` the page before gave: the page starts after the run it names. Only `/runs/active` reads it. */
+  readonly cursor?: string;
 }
 
 export class RunRequestError extends Error {
@@ -525,10 +531,14 @@ async function runsJson(
   return payload;
 }
 
-/** `undefined` means "this route is not deployed"; everything else throws. */
+/**
+ * `undefined` means "this route is not deployed"; everything else throws. `requireCursor`
+ * refuses an answer without `next_cursor`, so an older server cannot end a walk early.
+ */
 async function runsPage(
   path: string,
   signal?: AbortSignal,
+  requireCursor = false,
 ): Promise<RunPage | undefined> {
   let payload: unknown;
   try {
@@ -540,11 +550,15 @@ async function runsPage(
     throw error;
   }
   const wire = runPageWireSchema.parse(payload);
+  if (requireCursor && wire.next_cursor === undefined) {
+    throw new Error("GET /runs/active sent no next_cursor: the API is older than this client");
+  }
   return {
     items: wire.items.map(runFromWire),
     total: wire.total,
     limit: wire.limit,
     offset: wire.offset,
+    ...(wire.next_cursor === undefined ? {} : { nextCursor: wire.next_cursor }),
   };
 }
 
@@ -656,10 +670,15 @@ export function runListZeroArgs(query: RunQuery, start?: ZeroRunCursor): ZeroRun
   return args;
 }
 
-/** What `runs.active` takes for a RunQuery, the fields `/runs/active` reads; undefined where the replica takes no such query (a search, a page size or an offset). */
+/** Whether the query reads one page of the runs in flight: a page size, an offset or a cursor, none of which the replica lists. */
+function pagesInFlight(query: RunQuery): boolean {
+  return query.limit !== undefined || Boolean(query.offset) || query.cursor !== undefined;
+}
+
+/** What `runs.active` takes for a RunQuery, the fields `/runs/active` reads; undefined where the replica takes no such query (a search, a page size, an offset or a cursor). */
 export function runActiveZeroArgs(query: RunQuery): ZeroRunActiveArgs | undefined {
   const scope = zeroScope(query);
-  if (!scope || query.q || query.limit !== undefined || query.offset) return undefined;
+  if (!scope || query.q || pagesInFlight(query)) return undefined;
   return query.submittedBy ? { scope, submittedBy: query.submittedBy } : { scope };
 }
 
@@ -684,10 +703,10 @@ export function runListRefusal(query: RunQuery, start: ZeroRunCursor | null | un
   return query.offset && start === undefined ? LIST_PAGE_START : undefined;
 }
 
-/** Why the page asks nothing for an in-flight query: both benchmarks, or, with a replica to list its scope, a page size or an offset. */
+/** Why the page asks nothing for an in-flight query: both benchmarks, or, with a replica to list its scope, a page size, an offset or a cursor. */
 export function runActiveRefusal(query: RunQuery, replica: boolean): Error | undefined {
   if (query.dataset && query.customBenchmark) return BOTH_BENCHMARKS;
-  return replica && zeroScope(query) && !query.q && (query.limit !== undefined || query.offset) ? ACTIVE_PAGED : undefined;
+  return replica && zeroScope(query) && !query.q && pagesInFlight(query) ? ACTIVE_PAGED : undefined;
 }
 
 /** The filters `GET /runs` reads, as the server reads them. */
@@ -718,6 +737,13 @@ export function runQueryString(query: RunQuery): string {
   if (query.order) params.set(RUN_PARAM.order, query.order);
   params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? RUN_PAGE_SIZE, MAX_RUN_PAGE)));
   params.set(RUN_PARAM.offset, String(query.offset ?? 0));
+  return params.toString();
+}
+
+/** The `/runs/active` query: the filters both routes read, plus the cursor only that route reads. */
+function activeQueryString(query: RunQuery): string {
+  const params = new URLSearchParams(runQueryString(query));
+  if (query.cursor) params.set(RUN_PARAM.cursor, query.cursor);
   return params.toString();
 }
 
@@ -813,8 +839,12 @@ export function fetchActiveRuns(
     q: query.q,
     limit: query.limit,
     offset: query.offset,
+    cursor: query.cursor,
   };
-  if (query.limit !== undefined || query.offset) return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+  // A limit, an offset or a cursor each reads one page; the caller continues from that page's nextCursor.
+  if (pagesInFlight(query)) {
+    return runsPage(`/runs/active?${activeQueryString(active)}`, signal, true);
+  }
   return everyActiveRun(active, signal);
 }
 
@@ -822,21 +852,22 @@ export function fetchActiveRuns(
 async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<RunPage | undefined> {
   const items: Run[] = [];
   const seen = new Set<string>();
-  // Each step is the rows the server gave, which it may clamp below the size asked (`settings.max_page_size`).
+  // Each page starts after the run the server's `next_cursor` names; a null cursor is the last page.
   // Review (#2004, Codex security), shown invalid: bounding this read is a cap with no recorded incident, which Code rule 12
   // forbids; Zero's `runs.active` lists the same whole set, so the fallback adds no reach the replica lacks.
-  for (let offset = 0; ; ) {
-    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, offset })}`, signal);
+  // Review (round 1), shown invalid: the cursor always advances (it names the last row fetched, and the next page
+  // starts strictly after it), so a repeated cursor needs a server defect; an abort reaches the fetch through `signal`.
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await runsPage(`/runs/active?${activeQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal, true);
     if (!page) return undefined;
     for (const run of page.items) {
       if (seen.has(run.jobId)) continue;
       seen.add(run.jobId);
       items.push(run);
     }
-    if (page.items.length === 0 || offset + page.items.length >= page.total) {
-      return { items, total: items.length, limit: items.length, offset: 0 };
-    }
-    offset += page.items.length;
+    if (!page.nextCursor) return { items, total: items.length, limit: items.length, offset: 0 };
+    cursor = page.nextCursor;
   }
 }
 

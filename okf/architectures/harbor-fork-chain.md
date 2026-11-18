@@ -785,3 +785,36 @@ Upstream's base did not move, and `packages/rewardkit` is identical at both comm
   cases for the two new events fail: a timeout after either one is recorded as
   `AgentTimeoutError` and graded 1, and a run that exits 0 after either one does not raise. The
   fallback cases and the controls pass.
+
+## 2026-11-17 pin move for provider safety stops on every harness
+
+The pin moved from `5f779de2d` to `3aa7ede39`, the head of harbor-patches#101. That branch
+carries the two `cursor-auth-file` commits already pinned, so nothing Cursor does changes.
+Upstream's base did not move, and `packages/rewardkit` is identical at both commits.
+
+- #101: the safety-stop row of `ERROR_PATTERNS` is held once as `SAFETY_STOP_PATTERN`, and
+  OpenAI's "flagged for possible <category> risk" sentence now matches any category, not only
+  cybersecurity. Before it, a Codex biology stop on gpt-6.1-sol raised `NonZeroAgentExitCodeError`
+  and was graded.
+- `BaseInstalledAgent.harness_error_events()` returns the part of an agent's teed output that its
+  harness wrote: Codex `turn.failed`/`error` events, and Claude Code `error` and failed `result`
+  events. `refusal_in_output()` reads only that part. `refused_in_logs()` is now defined once on the
+  base class, so a Codex timeout after a stop scores 0 as a Claude Code one does. Every other agent
+  names no filter and keeps False there.
+- `test_harbor_pin_refusals.py` adds two Codex cases: a live biology stop raises the refusal, and a
+  timeout whose synced `codex.txt` holds it scores 0 without the verifier. Both fail on `5f779de2d`
+  with the `NonZeroAgentExitCodeError` trial 43f664db recorded.
+
+## 2026-11-17 pin move for a Cursor lab version
+
+The pin moved from `01f41f181` to `5f779de2d` (`cursor-auth-file`). Upstream's base did
+not move. `cursor_cli.install` downloads `downloads.cursor.com/lab/<version>/...` when
+a version is set, and still runs `https://cursor.com/install` when it is not.
+
+## 2026-11-16 pin move for a Cursor login file
+
+The pin moved from `d81a1977` to `01f41f181` (`cursor-auth-file` on the fork, not yet the
+tip of `patched/v0.25.0`). Upstream's base did not move. The diff is
+`cursor_cli.py` and `test_cursor_cli_auth.py`: a trial with `CURSOR_AUTH_JSON_PATH` and
+no `CURSOR_API_KEY` seeds `~/.config/cursor/auth.json`; a key still wins when both are
+set. `packages/rewardkit` is unchanged at the two commits.

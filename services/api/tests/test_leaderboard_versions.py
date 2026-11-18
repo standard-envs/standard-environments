@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
+import logging
+import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -25,10 +30,14 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.services import pass_timing
 from ge_api.services.completed_rounds import register_completed_rounds
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_core.config import TemporalSettings
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
+from ge_worker.activities import JobActivities
+from ge_worker.service import JobService
 
 FIRST = datetime(2026, 9, 20, tzinfo=UTC)
 
@@ -349,3 +358,46 @@ async def _register(session):
     """Project queued families, then run the round sweep, as the worker does."""
     await drain_score_queue(session)
     return await register_completed_rounds(session)
+
+
+async def test_a_round_registry_run_logs_each_step_and_what_it_read(
+    session,
+    two_publications,  # noqa: F811 (the imported fixture)
+    monkeypatch,
+    caplog,
+) -> None:
+    """The round registry's housekeeping line adds the trials its re-key read, the
+    datasets and rounds it checked, and each step's milliseconds."""
+    old = await _first_alpha_tasks(session, two_publications["alpha"])
+    await _complete_round(session, old, at=datetime.now(UTC))
+    await drain_score_queue(session)
+    await session.flush()
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = worker_sessions(session)
+    activities = JobActivities(
+        service,
+        object(),  # type: ignore[arg-type]
+        TemporalSettings(),
+        host_queue=None,
+    )
+    # One millisecond per read of the clock, so a step that ran reads above 0.
+    ticks = itertools.count()
+    monkeypatch.setattr(
+        pass_timing, "time", SimpleNamespace(monotonic=lambda: next(ticks) / 1000)
+    )
+
+    with caplog.at_level(logging.INFO, logger="ge_worker.activities"):
+        await activities.housekeeping("register_completed_rounds")
+
+    (line,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("housekeeping row=")
+    ]
+    steps = ("rekey", "datasets", "lock", "rounds", "stored", "apply", "flush")
+    ran = "".join(rf" {step}_ms=[1-9]\d*" for step in (*steps, "commit"))
+    assert re.fullmatch(
+        r"housekeeping row=register_completed_rounds ms=\d+ result=1"
+        rf" trials=3 datasets=2 rounds=1{ran}",
+        line,
+    ), line

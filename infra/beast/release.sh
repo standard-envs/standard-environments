@@ -53,6 +53,36 @@ in_flight() {
     | select(($awaited | contains(" " + $run.runId + " ")) | not)
     | "\($run.workflowId)\t\($run.runId)"' <<<"${listing}"
 }
+# The deploy's listing tries 4 times, waiting 2 s and doubling: Deploys 43986114007 and
+# 44003231752 (2026-11-17, UTC) each lost a call to a 5 s stall (cause not found). Failure-only.
+listing_tries=4 # blind on purpose: the server never saw those calls, and no cause is found
+listing_wait=2
+# What tailscale sees of the Temporal endpoint; printed once the last try fails.
+listing_evidence() {
+  local host
+  command -v tailscale >/dev/null || return 0
+  host="$(env_value ENDPOINT || true)"
+  { tailscale status --peers=false; tailscale ping -c 1 "${host%:*}"; } >&2 2>&1 || true
+}
+# in_flight, tried again on failure with one stderr line per failed try. The apply unit's
+# release gets one try (its exit 70 is the unit's retry); a missing temporal gets one too.
+in_flight_retried() {
+  local try=1 pause="${listing_wait}" err
+  [[ -z "${GE_RELEASE_APPLYING:-}" ]] && command -v temporal >/dev/null || { in_flight; return; }
+  # fd 3 is this function's stdout, so the listing passes through while stderr is captured.
+  until err="$(in_flight 2>&1 >&3)"; do
+    echo "release.sh: listing try ${try} of ${listing_tries} failed: ${err//$'\n'/ }" >&2
+    if ((try == listing_tries)); then
+      listing_evidence
+      return 1
+    fi
+    # polling-allowed: retry <shell>.in_flight_retried failure-only backoff of 2, 4 and 8 s, three retries
+    sleep "${pause}"
+    pause=$((pause * 2))
+    try=$((try + 1))
+  done 3>&1
+  [[ -z "${err}" ]] || echo "${err}" >&2
+}
 
 if [[ "${1:-}" == "--apply" ]]; then
   # Each wait ends when a workflow closes; a `result` error on an open run exits 1, so
@@ -108,7 +138,7 @@ fi
 # A run opened after this listing loses seconds to the restart and Temporal retries it.
 # The listing trusts Temporal's mTLS peers, who can already start any workflow; FORCE overrides.
 if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
-  ids="$(in_flight)" || exit 70
+  ids="$(in_flight_retried)" || exit 70
   if [[ -n "${ids}" ]]; then
     [[ -z "${GE_RELEASE_APPLYING:-}" ]] || exit 75
     echo "${commit}" >"${pending}.new"

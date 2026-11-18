@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the soft-refusal section against soft_refusal_backfill.py (refusal_readers, the candidate query, the per-harness file read and refusal_in_output) and Harbor 3aa7ede3's base.py/codex.py/claude_code.py; the rest of the note was not re-read."
+  details: "Provider stops on every harness: OpenAI's category-agnostic sentence since harbor-patches#101, the five unrepaired trials, and the backfill's candidates now every harness in refusal_readers() not already labelled refusal."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:30Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin section against the harbor-patches#101 diff (3aa7ede3 vs 5f779de2), the three pyproject pin lines and uv.lock; earlier pin sections not re-read."
+  details: "Pin moved 5f779de2d -> 3aa7ede39 (harbor-patches#101)."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-outcome-classification.md and docs_seed/read-a-trial.json changed; searched both for refusal, safety stop, read-a-trial and a Harbor commit and found none; neither was re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-outcome-classification.md and docs_seed/read-a-trial.json changed; searched both for refusal, safety stop, read-a-trial and a Harbor commit and found none; neither was re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (5f779de2 -> 3aa7ede3, same versions). Searched each note for a Harbor commit or pin and found none; none was re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (5f779de2 -> 3aa7ede3, same versions). Searched each note for a Harbor commit or pin and found none; none was re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (5f779de2 -> 3aa7ede3, same versions). Searched each note for a Harbor commit or pin and found none; none was re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (5f779de2 -> 3aa7ede3, same versions). Searched each note for a Harbor commit or pin and found none; none was re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:14:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (5f779de2 -> 3aa7ede3, same versions). Searched each note for a Harbor commit or pin and found none; none was re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:25:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the candidate paragraph against the review-fix query in soft_refusal_backfill.py (label and top-level exception checks); the rest was not re-read."
+  details: "Review fix: candidates again exclude a top-level AgentSafetyRefusalError, so a typed refusal with uncounted evidence is not read and failed every pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:42:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the repair list and the paragraph after it against _repair in soft_refusal_backfill.py and _promote_graded_jobs in attempt_outcome_backfill.py, and the five production jobs read on 2026-11-17; the rest was not re-read."
+  details: "Review fix (Devin, PR 2187): the repair now succeeds a harbor_run job that failed only on the repaired attempt, through _promote_graded_jobs, so its 0 reaches the boards."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:55:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the job-promotion bullet against _repair in soft_refusal_backfill.py (the audit query) and _promote_graded_jobs; the rest was not re-read."
+  details: "Review fix (Devin and Codex, PR 2187): job promotion now passes the failure message of every repaired attempt in the job, so a multi-trial job with distinct messages succeeds once all are repaired."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T19:38:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the candidate paragraph against backfill_soft_refusals and stored_failure in soft_refusal_backfill.py and attempt_outcome_backfill.py, and 0bbc2018's stored failure and empty retained tree read on 2026-11-17; the rest was not re-read."
+  details: "A stored AgentSafetyRefusalError failure is now repaired from its message without opening the trial's files, which 0bbc2018 no longer has."

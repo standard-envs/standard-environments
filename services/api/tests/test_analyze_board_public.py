@@ -1,6 +1,7 @@
 """A public dataset's Analyze boards, one per saved group: a public group's counts every
 public round of the community pool, refreshed whenever a trial enters or leaves it."""
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -383,8 +384,10 @@ async def test_purging_a_counted_job_drops_its_trials_from_the_board(session, us
 async def test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark(
     session, users, monkeypatch
 ):
-    """The previous board stays served, and the board stays marked for the next ask."""
+    """The previous board stays served and marked, and the dataset's pass reports the
+    failed step, so its workflow runs again; the pass after the fix clears the mark."""
     from ge_api.services.analyze_parts import marks_of
+    from ge_api.services.analyze_rebuild import RebuildPass, rebuild_owner
 
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
@@ -396,6 +399,7 @@ async def test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark(
         """Fail as a database or statistics error would."""
         raise RuntimeError("statistics failed")
 
+    real = analyze_stats.score_saved_group
     monkeypatch.setattr(analyze_stats, "score_saved_group", broken)
     await _round(session, members, start=10)
     await drain_score_queue(session)
@@ -403,6 +407,11 @@ async def test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark(
     assert held.trial_ids == before.trial_ids
     assert set(await marks_of(session, [held.board_id])) == {held.board_id}
     assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
+    failed = await rebuild_owner(_sessions(session), "dataset", dataset)
+    assert failed == RebuildPass(failed=True)
+    monkeypatch.setattr(analyze_stats, "score_saved_group", real)
+    assert await rebuild_owner(_sessions(session), "dataset", dataset) == RebuildPass()
+    assert await marks_of(session, [held.board_id]) == {}
 
 
 async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
@@ -656,7 +665,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     third kind needs no edit to the mark, the rebuild or the start-up pass."""
     from test_score_projection import _sessions
 
-    from ge_api.services.analyze_rebuild import rebuild_owner
+    from ge_api.services.analyze_rebuild import RebuildPass, rebuild_owner
 
     owner, board, marked, rebuilt = uuid4(), uuid4(), [], []
 
@@ -671,7 +680,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     async def rebuild(sessions, board_owner_id):
         """Record the rebuild instead of storing a board."""
         rebuilt.append(board_owner_id)
-        return False
+        return RebuildPass()
 
     async def record(session, boards, why="data", changes=()):
         """Record the mark instead of storing it."""
@@ -690,8 +699,25 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     monkeypatch.setattr(analyze_stats, "mark_boards", record)
     owners = await analyze_stats.mark_family_boards(session, {("org", "name")})
     assert ("third", owner) in owners and marked == [board]
+    # Review finding (assert rebuild_owner's return here) shown invalid: it would check
+    # only the stub's own value (Tests rule 8); a real build's return is asserted by
+    # test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark.
     await rebuild_owner(_sessions(session), "third", owner)
     assert rebuilt == [owner]
+
+
+def _recorded_starts(monkeypatch) -> list[tuple[str, object]]:
+    """The (kind, owner) pairs the process starts a rebuild for, instead of Temporal."""
+    from ge_api.services import analyze_rebuild
+
+    asked: list[tuple[str, object]] = []
+
+    async def starter(kind, owner_id, _run_finished) -> None:
+        """Keep the start."""
+        asked.append((kind, owner_id))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", starter)
+    return asked
 
 
 async def _page(client, dataset, group, user):
@@ -813,12 +839,9 @@ async def test_a_viewer_who_cannot_read_a_covered_trial_reads_live_and_is_logged
 async def test_a_new_data_mark_keeps_the_page_and_a_definition_mark_reads_live(
     client, session, users, monkeypatch
 ):
-    """A data mark serves the kept page as updating and asks for the rebuild once; a
-    changed definition makes the kept page the wrong selection, so it reads live."""
-    asked = []
-    monkeypatch.setattr(
-        "ge_api.services.stored_leaderboard.start_rebuilds", asked.append
-    )
+    """A data mark serves the kept page as updating and the read asks for nothing (its
+    commit did); a changed definition makes it the wrong page, so it reads live."""
+    asked = _recorded_starts(monkeypatch)
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
@@ -827,9 +850,12 @@ async def test_a_new_data_mark_keeps_the_page_and_a_definition_mark_reads_live(
     await analyze_parts.mark_boards(session, [stored.board_id], analyze_parts.DATA)
     await session.flush()
     session.info["score_projector"] = False
+    await asyncio.sleep(0)
+    asked.clear()
     page = (await _page(client, dataset, group, READER)).json()
     assert page["scores_updating"] is True and page["computed_at"] is not None
-    assert asked == [[("dataset", dataset)]]
+    await asyncio.sleep(0)
+    assert asked == []
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.DEFINITION
     )
@@ -837,15 +863,12 @@ async def test_a_new_data_mark_keeps_the_page_and_a_definition_mark_reads_live(
     assert (await _page(client, dataset, group, READER)).json()["computed_at"] is None
 
 
-async def test_a_held_boards_page_read_asks_for_no_rebuild(
+async def test_a_page_read_asks_for_no_rebuild_held_or_owed(
     client, session, users, monkeypatch
 ):
-    """A page whose board a pass has held for a run is served and asks for nothing; the
-    next score makes its read ask again."""
-    asked = []
-    monkeypatch.setattr(
-        "ge_api.services.stored_leaderboard.start_rebuilds", asked.append
-    )
+    """A page whose board a pass has held for a run is served and asks for nothing, and
+    so is one the next score marks again: the mark is the demand."""
+    asked = _recorded_starts(monkeypatch)
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
@@ -858,13 +881,16 @@ async def test_a_held_boards_page_read_asks_for_no_rebuild(
     await analyze_parts.hold_mark(session, stored.board_id, digest)
     await session.flush()
     session.info["score_projector"] = False
+    await asyncio.sleep(0)
+    asked.clear()
     page = (await _page(client, dataset, group, READER)).json()
     assert page["computed_at"] is not None
     assert asked == []
     await mark(session, [stored.board_id], analyze_parts.SCORE, scored)
     await session.flush()
     await _page(client, dataset, group, READER)
-    assert asked == [[("dataset", dataset)]]
+    await asyncio.sleep(0)
+    assert asked == []
 
 
 async def test_a_dataset_rows_flags_follow_the_queue_and_the_mark(session, users):
@@ -1004,9 +1030,12 @@ async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
 
 
 async def test_a_dataset_partition_no_rebuild_stored_yet_reads_as_building(
-    session, users
+    session, users, monkeypatch
 ):
-    """As a custom group's: a named partition waits on the group's marked row."""
+    """As a custom group's: a named partition waits on the group's marked row, and the
+    status read asks for no rebuild, since the write that marked it did."""
+    from ge_api.db.background import drain_beside
+
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
@@ -1019,9 +1048,12 @@ async def test_a_dataset_partition_no_rebuild_stored_yet_reads_as_building(
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.DEFINITION
     )
+    asked = _recorded_starts(monkeypatch)
     status = await read(session, principal, dataset, group, "v2")
     assert status["board_id"] == str(stored.board_id)
     assert status["building"] is True
+    await drain_beside()
+    assert asked == []
 
 
 def _once(monkeypatch, name, change):

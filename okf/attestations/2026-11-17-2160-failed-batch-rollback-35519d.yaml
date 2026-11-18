@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2160-failed-batch-rollback"
+  at: "2026-11-17T10:54:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph's sentences on the import's abort path (rollback of the batch being built, revalidation of the committed batches' repaired tasks, the caller-owned and single-transaction CLI cases and the test list) against ingest.ingest_dataset and _revalidate_repaired, cli._run_dataset and test_fork_run_return_race.py. The rest of the note was not re-read."
+  details: "An import that commits its own batches rolls back the batch it was building when an error stops it, also when no batch had committed, then revalidates the tasks its committed batches repaired, so a batch-mode digest mismatch saves nothing half-built."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2160-failed-batch-rollback"
+  at: "2026-11-17T10:54:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed. Searched each note for commit_every, commit-every, ingest_dataset, _revalidate_repaired, revalidate_returns, repaired_task_ids, DigestMismatch, digest mismatch, _run_dataset, task_run_returns and stops partway, with no match. The notes were not read in full."
+  details: "The corpus import rolls back the batch it was building when an error stops a run that commits its own batches; these notes describe none of it."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2160-failed-batch-rollback"
+  at: "2026-11-17T10:54:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed. Searched each note for commit_every, commit-every, ingest_dataset, _revalidate_repaired, revalidate_returns, repaired_task_ids, DigestMismatch, digest mismatch, _run_dataset, task_run_returns and stops partway, with no match. The notes were not read in full."
+  details: "The corpus import rolls back the batch it was building when an error stops a run that commits its own batches; these notes describe none of it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2160-failed-batch-rollback"
+  at: "2026-11-17T10:54:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/docs_seed/custom-benchmarks.json changed. Searched the note for commit_every, commit-every, ingest_dataset, revalidate_returns, task_run_returns, custom-benchmarks.json and stops partway, with no match. The note was not read in full."
+  details: "One sentence of the custom benchmarks guide now says an import that stops partway drops the batch it was building; the note describes no such wording."

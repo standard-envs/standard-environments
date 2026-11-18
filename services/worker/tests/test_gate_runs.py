@@ -1588,6 +1588,36 @@ async def test_the_bundle_is_materialised_before_harbor_is_launched(
     assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(root)}]
 
 
+async def test_a_queued_gate_materialises_the_bundle_it_pinned_after_an_update(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A fork Update may store the task's modes onto another manifest while its gate
+    waits; a cold worker's claim still materialises the manifest the job names."""
+    runner = ladder()
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+    pinned = gated_task.archive_digest
+    assert pinned is not None
+    # The Update's re-point: the same files, stored again with a script's mode flipped.
+    script = tmp_path / "bundle" / "tests" / "test.sh"
+    script.chmod(0o644 if script.stat().st_mode & 0o111 else 0o755)
+    moved = await bundle_storage.put_dir_layered(tmp_path / "bundle")
+    gated_task.archive_digest = moved.digest
+    await session.commit()
+    assert moved.digest != pinned
+    await launch_next(service, session)
+
+    root = bundle_path(service._services.settings.bundle_root, pinned)
+    assert (root / "task.toml").is_file()
+    assert runner.submissions[0].harbor_job_config["tasks"] == [{"path": str(root)}]
+
+
 async def test_a_layered_bundle_materialises_too(bundle_storage, tmp_path) -> None:
     """The other storage form, round-tripped through the same reader."""
     source = write_bundle(tmp_path / "layered")

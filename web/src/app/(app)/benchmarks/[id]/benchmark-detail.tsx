@@ -35,6 +35,7 @@ import {
 import { usePersonNames } from "@/data/person-names-hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { CATALOG_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
@@ -179,6 +180,7 @@ function BenchmarkDetailForDataset({
   });
 
   const page = tasks.data;
+  useMarkContent(view === "tasks" && queryView(tasks) === "content");
   const people = usePersonNames((page?.items ?? []).map((task) => task.org));
   // Blocked ids across every page visited; the latest read of a page replaces what it said before.
   const [blockedSeen, setBlockedSeen] = useState<ReadonlySet<string>>(new Set());

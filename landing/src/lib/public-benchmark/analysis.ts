@@ -1,14 +1,15 @@
 // The Analysis section of one benchmark's results as one tile: a Domain / Capability switch, a chip per term of that axis,
 // its tasks as a ring, and each model's mean score on the picked term as bars. Every value goes in as text or escaped markup.
-import { watchFrame } from "../data-table.ts";
+import { markEdges, watchFrame } from "../data-table.ts";
 import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
 import type { LeaderboardRow, PublicByTaskPart, PublicMeasureRow } from "./leaderboard.ts";
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
-/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks. */
-interface AnalysisSector { key: string; tasks: number; thin?: boolean; means?: (AnalysisMean | null)[]; }
+/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks;
+ *  `task_keys` names each task it counts by `org/name`, absent from parts stored before them. */
+interface AnalysisSector { key: string; tasks: number; task_keys?: string[]; thin?: boolean; means?: (AnalysisMean | null)[]; }
 interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
 // The worker's `PublicAnalysis` writes this part and the tests' fixture is one it built, so this shape is the stored one.
 // The tile picks one axis at a time, so it leaves the part's `pairs` field unread and the type leaves it out.
@@ -22,6 +23,8 @@ export interface PublicAnalysis {
 }
 /** The axis the tile breaks tasks down by. */
 type Axis = "domain" | "capability";
+/** The `org/name` of each task the picked term counts, which the task list lights; null while All is pressed. */
+type TermPick = readonly string[] | null;
 /** The switch's two buttons, Domain first since the tile opens on it. */
 const AXES: { axis: Axis; name: string }[] = [{ axis: "domain", name: "Domain" }, { axis: "capability", name: "Capability" }];
 /** *analysis*'s terms on *axis*, most tasks first as the writer lists them; a part written before capabilities has none. */
@@ -93,6 +96,9 @@ const SLOT = { min: 40, max: 64, alone: 96 } as const;
 const BAR_SHARE = 0.75;
 /** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
 const RING = { min: 300, max: 460 } as const;
+/** The ring's share of the row beside the bars, at any bar count. Measured live on 2026-11-17, 13 models drew a
+ *  352px ring in a 1254px row; this share gives that row a 351px ring as bars join. */
+const RING_SHARE = 0.28;
 /** The smallest plot in px, so a small ring never crushes the bars. */
 const PLOT_MIN = 240;
 /** The px between the ring's space and the bars frame. */
@@ -120,25 +126,29 @@ const RING_LABEL_PX = 28;
 /** The relative luminance above which a slice takes the darker ink for its share; below it, the lighter. */
 const DARK_INK_ABOVE = 0.2;
 
-/** The row at *width* px for *rows* bars with *longest* px names, or a *notice*: bars right of the ring and as tall as it;
- *  bars *alone* take the stacked form, their slots growing to the wider *alone* size to fill the width. */
+/** The row at *width* px for *rows* bars with *longest* px names, or a *notice*: a ring sized by the width alone, bars right
+ *  of it that thin as more join. Bars *alone* take the stacked form, their slots growing up to the *alone* size to fill the width. */
 export function analysisLayout(width: number, rows: number, { notice = false, longest = 0, alone = false } = {}) {
   const narrow = alone || width < 2 * RING.min + ROW_GAP;
-  const room = narrow ? width : width - RING.min - ROW_GAP;
+  const sized = Math.min(RING.max, Math.max(RING.min, Math.round(width * RING_SHARE)));
+  const room = narrow ? width : width - sized - ROW_GAP;
   const lean = (NAME_LEAN * Math.PI) / 180;
   // A leaning name drops cos(lean) of its run and reaches sin(lean) of it left of its bar, plus its two lines' half depth.
   const names = longest ? NAME_GAP + Math.ceil(longest * Math.cos(lean) + NAME_LINE * Math.sin(lean)) : 0;
   const reach = longest ? longest * Math.sin(lean) + NAME_LINE * Math.cos(lean) : 0;
   /** The px the bars block keeps left of its first slot so the first name, leaning from a *slot* px slot, stays inside it. */
   const leftOf = (slot: number) => Math.max(BAR_SIDE, Math.ceil(reach - slot / 2));
-  // The slot is sized against the reserve a floor slot needs, so a wider slot's smaller reserve still fits the room.
-  const widest = alone ? SLOT.alone : SLOT.max;
-  const slot = Math.min(widest, Math.max(SLOT.min, rows ? Math.floor((room - BAR_SIDE - leftOf(SLOT.min)) / rows) : widest));
+  /** The bars block's width in *slot* px slots, the first name's lean included. */
+  const blockOf = (slot: number) => rows * slot + BAR_SIDE + leftOf(slot);
+  // The widest slot whose block fits the room, never under 40px. A slot 1px wider adds *rows* px and saves at most 1px of
+  // lean, so the block never narrows as slots widen, and the first fit, searching down, is the widest.
+  let slot = alone ? SLOT.alone : SLOT.max;
+  while (rows && slot > SLOT.min && blockOf(slot) > room) slot--;
   const left = leftOf(slot);
-  const barsWidth = rows * slot + BAR_SIDE + left;
+  const barsWidth = blockOf(slot);
   const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room : 0;
   const stacked = narrow || !frameWidth;
-  const ring = stacked ? Math.min(width, RING.max) : Math.min(RING.max, Math.max(RING.min, width - ROW_GAP - frameWidth));
+  const ring = stacked ? Math.min(width, RING.max) : sized;
   const least = BAR_TOP + PLOT_MIN + names;
   const height = stacked ? least : Math.max(ring, least);
   // A ring shorter than the bars column is centred against all of it.
@@ -149,6 +159,20 @@ export function analysisLayout(width: number, rows: number, { notice = false, lo
   };
 }
 type Layout = ReturnType<typeof analysisLayout>;
+
+/** Wraps *frame* in the leaderboard's fade host, which fades the right edge while bars sit past it, and marks its edges
+ *  on each scroll. The code that sizes the bars calls `markFrame` after each layout. */
+export function fadeFrame(doc: Document, frame: HTMLElement): HTMLDivElement {
+  frame.addEventListener("scroll", /** Re-mark the frame's edges as it scrolls. */ () => markEdges(frame), { passive: true });
+  return el(doc, "div", "tableFade barFade", frame);
+}
+
+/** Marks *frame*'s edges and gives its fade host `--bar`, the frame's classic horizontal scrollbar height, so the fade
+ *  stops above that scrollbar as the leaderboard's does. The frame has no border, so `offsetHeight - clientHeight` is the scrollbar alone. */
+export function markFrame(frame: HTMLElement): void {
+  markEdges(frame);
+  frame.parentElement?.style.setProperty("--bar", `${Math.max(0, frame.offsetHeight - frame.clientHeight)}px`);
+}
 
 /** A hex colour's relative luminance, as WCAG works it out. */
 const luminance = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -450,14 +474,17 @@ function chevron(doc: Document): SVGSVGElement {
   return svg;
 }
 
-/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
+/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows;
+ *  *onPick* is told each new pick. */
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
-  askByTask: (measure: string) => void = () => {}) {
+  askByTask: (measure: string) => void = () => {}, onPick: (pick: TermPick) => void = () => {}) {
   let data: PublicAnalysis | null = null;
   let byTask: ByTask = null;
   let axis: Axis = "domain";
   // The picked term on `axis`, or null for All.
   let picked: string | null = null;
+  // The tasks `onPick` was last told, null for none.
+  let told: TermPick = null;
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
   let measuredRows: PublicMeasureRow[] = [];
@@ -501,7 +528,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const sector = listed.find(/** Whether *each* is the reader's pick. */ each => each.key === picked);
     return { listed, sector, shown: listed.length ? (sector ? sectorShown(analysis, axis, sector) : allShown(analysis, board)) : null };
   };
-  const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
+  const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, fadeFrame(doc, barFrame), scoreTable));
   // The gap `analysisLayout` subtracts is the one the row draws, so the columns always fit the row.
   row.style.columnGap = `${ROW_GAP}px`;
   const pen = namePen(doc);
@@ -582,6 +609,19 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     return table;
   }
 
+  /** Tell `onPick` the tasks of the term on screen when they change: none while All is pressed or no part is drawn. */
+  function tell(): void {
+    const sector = data && picked !== null ? sectorsOf(data, axis).find(/** Whether *each* is the pick. */ each => each.key === picked) : undefined;
+    const pick: TermPick = sector ? sector.task_keys ?? [] : null;
+    const last = told;
+    // Review (pre-push, an O(n) compare where identity would do) does not hold: Zero may hand `set` a fresh copy of an
+    // unchanged part, so identity would redraw the task list on every leaderboard update; the compare reads a term's
+    // keys once per draw, and a rebuild that reorders them costs one redraw.
+    if (pick === last || (pick && last && pick.length === last.length && pick.every(/** Whether the last list told has *name* in the same place. */ (name, at) => name === last[at]))) return;
+    told = pick;
+    onPick(pick);
+  }
+
   /** Draw the section from the current part: its switch, chips and tables now, its charts once they have loaded. */
   function render(): void {
     if (!data) return;
@@ -590,6 +630,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const sum = sectorsOf(analysis, axis).reduce((count, each) => count + each.tasks, 0);
     // What is on screen becomes the pick, so an update that reorders or resizes terms leaves it in place.
     picked = sector?.key ?? null;
+    tell();
     const scored = Boolean(shown?.rows.length);
     total.textContent = String(sum);
     redraw(domainTable, sectorRows(analysis, sum));
@@ -609,7 +650,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const options = listed.length ? [all, ...listed.map(/** *each* as a chip. */ each =>
       ({ key: each.key as string | null, name: labelOf(analysis, axis, each.key), tasks: each.tasks, thin: Boolean(each.thin) }))] : [];
     redraw(chips, ...options.map(each => {
-      const chip = button(doc, each.thin ? "pairChip thin" : "pairChip", each.name, () => { picked = each.key; render(); });
+      // A term's chip, never All's, is marked `term` so its pressed state takes the pink of the rows it lights.
+      const chip = button(doc, `pairChip${each.thin ? " thin" : ""}${each.key === null ? "" : " term"}`, each.name, () => { picked = each.key; render(); });
       if (each.tasks !== undefined) chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
       chip.setAttribute("aria-label", each.tasks === undefined ? each.name : `${each.name}, ${tasksText(each.tasks)}`);
       chip.setAttribute("aria-pressed", String(each.key === picked));
@@ -662,6 +704,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       barBox.style.width = `${layout.barsWidth}px`;
       barBox.style.height = `${layout.height}px`;
     }
+    // Review finding (markEdges and drawBar both write tabindex) does not hold: the frame is `frameWidth` wide and the bar
+    // box `barsWidth`, so the frame overflows exactly when `layout.scrolls`, and both writers agree.
+    markFrame(barFrame);
     return layout;
   }
 
@@ -779,6 +824,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
         // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
+        // A part that goes, or one the section cannot draw, leaves no pick for the task list to light. Review (pre-push,
+        // a throwing render lights the list for a moment) does not hold: `render`'s `tell` and this one run in one
+        // synchronous pass, so nothing paints between them, and `render` returns before telling once the part goes.
+        tell();
         if (data) askCharts();
       }
       // See more redraws in place only when its rows', the tile's groups' or the measures rows' text changes, as the tile does for its part;

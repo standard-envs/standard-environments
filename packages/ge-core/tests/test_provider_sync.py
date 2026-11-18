@@ -14,6 +14,7 @@ import pytest
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.provider_sync import SyncResult, sync_provider_catalog
+from ge_core.models.model_providers import MODEL_PROVIDERS
 
 
 def _cheaperinference_catalog_page() -> dict:
@@ -198,7 +199,10 @@ async def test_deepseek_sync_stamps_each_registration_with_its_price_verificatio
         # stamp, so it is the bounded observation, not the verified midnight.
         checked = datetime.fromisoformat(info["pricing_checked_at"])
         assert before <= checked <= datetime.now(UTC)
-        assert info["pricing_version"] == "static:2026-10-18"
+        # The expected stamp comes from the shipped row, so re-verifying the
+        # prices moves this test's input, not its literal (Code rule 3).
+        price = MODEL_PROVIDERS["deepseek"].static_prices_by_slug[info["display_name"]]
+        assert info["pricing_version"] == f"static:{price.verified_on.isoformat()}"
 
 
 async def test_deepseek_sync_refuses_an_empty_catalog_before_retiring_anything() -> (

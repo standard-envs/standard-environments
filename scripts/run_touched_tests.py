@@ -25,12 +25,14 @@ try:
     import surface_map
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
+    from polling_parser_install import ensure_parser_installed
     from suite_lock import clone_handoff, make_gate_temp_dir
     from surface_map import test_roots
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
+    from scripts.polling_parser_install import ensure_parser_installed
     from scripts.suite_lock import clone_handoff, make_gate_temp_dir
     from scripts.surface_map import test_roots
 
@@ -50,6 +52,9 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
+#: The module every polling-guard test reaches the Node parser through, and its package.
+PARSER_MODULE = "scripts/polling_guard/javascript.py"
+PARSER_PACKAGE = "scripts/polling_guard/parser"
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 #: Tests that compare the installed Harbor with what GE records about it.
@@ -1170,6 +1175,14 @@ def run_node_packages(paths: list[str]) -> None:
             run(list(command))
 
 
+def _import_cache() -> ImportCache:
+    """The lazy persistent import cache every selection of one tree shares."""
+    return ImportCache(
+        lambda: surface_map.cache_path(Path.cwd()).with_name("ge-import-cache.json"),
+        lambda: Path(__file__).read_bytes() + Path(surface_map.__file__).read_bytes(),
+    )
+
+
 def touched_surfaces(
     paths: list[str],
     *,
@@ -1178,10 +1191,7 @@ def touched_surfaces(
     report: Callable[[surface_map.Picked], None] | None = None,
 ) -> tuple[list[str], bool, list[str]]:
     """Select affected surfaces within one lazy persistent import-cache scope."""
-    with ImportCache(
-        lambda: surface_map.cache_path(Path.cwd()).with_name("ge-import-cache.json"),
-        lambda: Path(__file__).read_bytes() + Path(surface_map.__file__).read_bytes(),
-    ):
+    with _import_cache():
         return _touched_surfaces(paths, changes=changes, base=base, report=report)
 
 
@@ -1369,6 +1379,16 @@ def ensure_web_dependencies() -> None:
     link_zero_packages()
 
 
+def install_polling_parser(targets: list[str]) -> None:
+    """Install the polling parser once before the lanes, under the tests' own lock."""
+    if not Path(PARSER_MODULE).is_file():
+        return
+    with _import_cache():
+        readers = set(import_readers(PARSER_MODULE))
+    if readers.intersection(file for target in targets for file in test_files(target)):
+        ensure_parser_installed(Path(PARSER_PACKAGE))
+
+
 def _tree_is_represented(sha: str) -> bool:
     head = _git_output(["git", "rev-parse", "HEAD"]).decode().strip()
     if head != sha:
@@ -1471,6 +1491,7 @@ def execute(
             f"{', '.join(pytest_targets)}",
             flush=True,
         )
+        install_polling_parser(pytest_targets)
         # The hook's own runner and lock, so an older pushed tree gets the same bounds;
         # the clone lock goes with it, so the runner can yield it between chunks.
         clone_args, clone_fds = clone_handoff()

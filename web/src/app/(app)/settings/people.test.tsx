@@ -1,9 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { peopleKeys } from "@/data/people-hooks";
 import { apiUrl } from "@/data/test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { People } from "./people";
 
@@ -60,9 +64,16 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
   ...overrides,
 });
 
-function mount() {
+/** The page in a fresh query client with retries off, ready to render. */
+function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><People /></QueryClientProvider>);
+  return { ui: <QueryClientProvider client={client}><People /></QueryClientProvider>, client };
+}
+
+/** Renders the page in a fresh query client and returns that client. */
+function mount() {
+  const { ui, client } = open();
+  render(ui);
   return client;
 }
 
@@ -234,4 +245,41 @@ describe("People", () => {
 
     expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
   });
+});
+
+/** Answer the people read as *mode* says; the invitations answer empty. */
+function serveRead(mode: ReadMode) {
+  if (mode === "pending") {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    return;
+  }
+  let answered = false;
+  serve(base({
+    "GET /": () => {
+      const fail = mode === "failed" || (mode === "answered-then-failed" && answered);
+      answered = true;
+      return fail ? response({ detail: "Server error" }, 500) : response(peopleBody());
+    },
+  }));
+}
+
+/** How each row of the shared mark table puts the people read in its state. */
+const MARK_STATES = queryMarkStates({
+  serve: serveRead,
+  open,
+  key: peopleKeys.all,
+  url: "/settings?section=people",
+  loaded: () => screen.findByRole("cell", { name: /Owner/ }),
+  failed: () => screen.findByRole("alert"),
+});
+
+it("has an arrangement for every settings-people row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-people").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-people"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=people");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

@@ -1,7 +1,7 @@
 """An authored revision must be exercised before it enters review."""
 
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -12,6 +12,7 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     Job,
     JobSubmission,
+    Submission,
     TaskDraft,
     Trial,
 )
@@ -25,9 +26,9 @@ from ge_api.services.authoring import (
     create_or_resume_new_draft,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user, parameter_counts, statement_log, write_bundle
 from ge_core.models.market import CredentialSource
-from ge_core.models.review import AuthoredRunStatus
+from ge_core.models.review import AuthoredRunStatus, ReviewState
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -429,3 +430,155 @@ async def test_cloning_is_authoring_and_parent_run_does_not_complete_the_fork(
         await authored_revision_run_status(session, revision, OWNER.user_id)
         is AuthoredRunStatus.NOT_RUN
     )
+
+
+async def _new_drafts(
+    client, names: list[str], user: str = OWNER.user_id
+) -> list[dict]:
+    """Create one new-task draft per name through the route; their responses."""
+    made = []
+    for name in names:
+        response = await client.post(
+            "/drafts",
+            headers=as_user(user),
+            json={"org": f"org-{user}", "name": name, "description": ""},
+        )
+        assert response.status_code == 200, response.text
+        made.append(response.json())
+    return made
+
+
+async def test_the_drafts_list_reads_the_same_whatever_the_number_of_drafts(
+    client, session, users
+) -> None:
+    """One draft and five drafts run the same statements with the same parameters."""
+    await _new_drafts(client, ["a"])
+    with statement_log(session) as one, parameter_counts(session) as one_params:
+        first = await client.get("/drafts", headers=as_user(OWNER.user_id))
+    await _new_drafts(client, ["b", "c", "d", "e"])
+    with statement_log(session) as many, parameter_counts(session) as many_params:
+        listed = await client.get("/drafts", headers=as_user(OWNER.user_id))
+
+    assert [len(first.json()), len(listed.json())] == [1, 5]
+    assert len(many) == len(one)
+    assert many_params == one_params
+
+
+async def test_each_listed_draft_carries_its_own_state_and_run_status(
+    client, session, users
+) -> None:
+    """A run, or a submission, on one draft's revision never shows on another's."""
+    done, running, quiet = await _new_drafts(client, ["done", "running", "quiet"])
+    other = (await _new_drafts(client, ["theirs"], user="dev-reviewer"))[0]
+    revisions = {
+        name: await session.get(DraftRevision, UUID(draft["current"]["revision_id"]))
+        for name, draft in [
+            ("done", done),
+            ("running", running),
+            ("quiet", quiet),
+            ("theirs", other),
+        ]
+    }
+    await _job(
+        session,
+        revisions["done"],
+        status=RunStatus.SUCCEEDED,
+        successful_trial=True,
+    )
+    await _job(session, revisions["running"], status=RunStatus.RUNNING)
+    await _job(
+        session,
+        revisions["quiet"],
+        status=RunStatus.SUCCEEDED,
+        submitted_by="dev-lab",
+        successful_trial=True,
+    )
+    await _job(
+        session,
+        revisions["theirs"],
+        status=RunStatus.SUCCEEDED,
+        submitted_by="dev-reviewer",
+        successful_trial=True,
+    )
+    held = Submission(
+        draft_revision_id=revisions["quiet"].revision_id,
+        contributor_id=OWNER.user_id,
+        state=ReviewState.SUBMITTED,
+    )
+    session.add(held)
+    await session.flush()
+
+    listed = await client.get("/drafts", headers=as_user(OWNER.user_id))
+
+    assert listed.status_code == 200, listed.text
+    seen = {
+        item["name"]: (
+            item["author_run_status"],
+            item["state"],
+            item["submission_id"],
+        )
+        for item in listed.json()
+    }
+    assert seen == {
+        "done": (AuthoredRunStatus.COMPLETED.value, ReviewState.DRAFT.value, None),
+        "running": (AuthoredRunStatus.RUNNING.value, ReviewState.DRAFT.value, None),
+        "quiet": (
+            AuthoredRunStatus.NOT_RUN.value,
+            ReviewState.SUBMITTED.value,
+            str(held.submission_id),
+        ),
+    }
+
+
+async def test_run_statuses_pair_each_revision_with_its_own_contributor(
+    session, users, bundle_storage
+) -> None:
+    """A run by one contributor never counts for another's revision in the same call."""
+    from ge_api.services.authored_runs import authored_revision_run_statuses
+
+    mine = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="authoring", name="mine"
+    )
+    theirs = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR),
+        org="authoring-theirs",
+        name="theirs",
+    )
+    mine_revision = await session.get(DraftRevision, mine.current_revision_id)
+    theirs_revision = await session.get(DraftRevision, theirs.current_revision_id)
+    assert mine_revision is not None and theirs_revision is not None
+    await _job(
+        session,
+        mine_revision,
+        status=RunStatus.SUCCEEDED,
+        submitted_by="dev-reviewer",
+        successful_trial=True,
+    )
+    await _job(
+        session,
+        theirs_revision,
+        status=RunStatus.SUCCEEDED,
+        submitted_by="dev-reviewer",
+        successful_trial=True,
+    )
+
+    with statement_log(session) as statements:
+        found = await authored_revision_run_statuses(
+            session,
+            [
+                (mine_revision.revision_id, mine_revision.harbor_digest, OWNER.user_id),
+                (
+                    theirs_revision.revision_id,
+                    theirs_revision.harbor_digest,
+                    "dev-reviewer",
+                ),
+            ],
+        )
+
+    assert found == {
+        mine_revision.revision_id: AuthoredRunStatus.NOT_RUN,
+        theirs_revision.revision_id: AuthoredRunStatus.COMPLETED,
+    }
+    assert len(statements) == 1

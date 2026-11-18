@@ -1,5 +1,6 @@
 "use client";
 
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useState } from "react";
 
 import { PersonName } from "@/components/person-name";
@@ -16,6 +17,7 @@ type WindowDays = (typeof WINDOWS)[number];
 export function Activity() {
   const [days, setDays] = useState<WindowDays>(30);
   const activity = useActivity(days);
+  useMarkContent(queryView(activity, { keepsData: true }) === "content");
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">

@@ -3,9 +3,13 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { activityKeys } from "@/data/activity-hooks";
 import { apiUrl } from "@/data/test-support";
 import { liveSubject } from "@/lib/live-events";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import { Activity } from "./activity";
 
@@ -36,10 +40,15 @@ function serve(...reads: unknown[]) {
   return fetchMock;
 }
 
-/** The section in the query client and live stream the app mounts it in. */
-function renderActivity() {
+/** The section in the query client and live stream the app mounts it in, ready to render. */
+function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<LiveQueryProvider client={client}><Activity /></LiveQueryProvider>);
+  return { ui: <LiveQueryProvider client={client}><Activity /></LiveQueryProvider>, client };
+}
+
+/** Renders the section in the query client and live stream the app mounts it in. */
+function renderActivity() {
+  return render(open().ui);
 }
 
 beforeEach(() => installFakeEventSource());
@@ -148,4 +157,38 @@ describe("Activity", () => {
       expect(Math.round(days)).toBe(23);
     });
   });
+});
+
+/** Answer the names always and the activity read as *mode* says. */
+function serveRead(mode: ReadMode) {
+  let answered = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    if (input.startsWith(apiUrl("/identity/names"))) return Response.json(NAMES);
+    if (!input.startsWith(apiUrl("/admin/activity"))) throw new Error(`unexpected ${input}`);
+    if (mode === "pending") return new Promise<Response>(() => undefined);
+    if (mode === "failed" || (mode === "answered-then-failed" && answered)) return new Response("{}", { status: 500 });
+    answered = true;
+    return Response.json(activity(4));
+  }));
+}
+
+/** How each row of the shared mark table puts the activity read in its state. */
+const MARK_STATES = queryMarkStates({
+  serve: serveRead,
+  open,
+  key: activityKeys.all,
+  url: "/settings?section=activity",
+  loaded: () => screen.findByRole("table", { name: "In flight" }),
+  failed: () => screen.findByRole("alert"),
+});
+
+it("has an arrangement for every settings-activity row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-activity").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-activity"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=activity");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from parser_install import parser_launch_guard, parser_setup  # noqa: F401
 
 from scripts import polling_policy
 from scripts.polling_guard import inventory
@@ -134,15 +135,6 @@ def test_parser_failure_refuses_with_the_setup_command(
     )
     assert polling_policy.main() == 1
     assert "setup.sh" in capsys.readouterr().err
-
-
-@pytest.fixture(scope="module")
-def parser_setup() -> None:
-    """Provision the parser package from its frozen lock for these tests."""
-    root = Path(__file__).resolve().parents[2]
-    subprocess.run(
-        ["sh", str(root / "scripts/polling_guard/parser/setup.sh")], check=True
-    )
 
 
 @pytest.mark.usefixtures("parser_setup")
@@ -332,6 +324,7 @@ def pinned_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return bin_dir
 
 
+@pytest.mark.usefixtures("parser_setup")
 def test_launcher_runs_one_pinned_node_whatever_path_carries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pinned_install: Path
 ) -> None:

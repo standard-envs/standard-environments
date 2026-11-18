@@ -301,6 +301,8 @@ covers:
 - packages/ge-core/src/ge_core/deployment_switches.py
 - packages/ge-core/src/ge_core/gcp_batch/client.py
 - packages/ge-core/src/ge_core/gcp_batch/placement.py
+- packages/ge-core/src/ge_core/gcp_batch/machine_types.py
+- packages/ge-core/src/ge_core/gcp_batch/quota_fit.py
 - packages/ge-core/src/ge_core/gcp_batch/testing.py
 - packages/ge-core/src/ge_core/plugins/skill2env/gcp_runner.py
 - packages/ge-core/src/ge_core/plugins/skill2env/runtime.py

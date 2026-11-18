@@ -470,8 +470,8 @@ APT_CA_REFRESH = "install --no-install-recommends -y ca-certificates"
         ("images/verifier/Dockerfile", "IMAGE_VERSION", APT_CA_REFRESH),
         (
             "services/zero/Dockerfile",
-            "GE_CONTENT_VERSION",
-            "apk upgrade --no-cache ca-certificates-bundle",
+            "GE_APK_SHA256_CA_CERTIFICATES_BUNDLE",
+            "apk fetch --no-cache --stdout ca-certificates-bundle",
         ),
     ],
 )

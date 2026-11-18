@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import GithubInstallationGrant, User
 from ge_api.services.bundles import archive_dir
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user, parameter_counts, statement_log, write_bundle
 
 OWNER = "dev-contributor"
 OTHER = "dev-reviewer"
@@ -297,3 +297,89 @@ async def test_an_api_key_cannot_change_an_org(
     assert response.json()["detail"] == (
         "this change takes a signed-in browser session, not an API key"
     )
+
+
+async def _link(client, session, org: str, login: str, *members: str) -> None:
+    """Link *org* to a GitHub Organization every named user holds a grant on."""
+    session.add_all(_grant(user_id, login) for user_id in members)
+    await session.commit()
+    linked = await client.put(
+        f"/orgs/{org}/github", json={"github_login": login}, headers=as_user(members[0])
+    )
+    assert linked.status_code == 200, linked.text
+
+
+async def test_the_org_list_reads_the_same_whatever_the_number_of_orgs(
+    client, session, users
+) -> None:
+    """One linked org and five orgs run the same statements and parameters."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    await _link(client, session, "acme", "acme-inc", OWNER, OTHER)
+    with statement_log(session) as one, parameter_counts(session) as one_params:
+        first = await client.get("/orgs", headers=as_user(OWNER))
+    for name in ("beta", "gamma", "delta", "plain-one"):
+        await client.post("/orgs", json={"name": name}, headers=as_user(OWNER))
+    for name in ("beta", "gamma"):
+        await _link(client, session, name, f"{name}-inc", OWNER, OTHER)
+    with statement_log(session) as many, parameter_counts(session) as many_params:
+        listed = await client.get("/orgs", headers=as_user(OWNER))
+
+    assert [len(first.json()["orgs"]), len(listed.json()["orgs"])] == [1, 5]
+    assert len(many) == len(one)
+    assert many_params == one_params
+
+
+async def test_each_listed_org_carries_only_its_own_members(
+    client, session, users
+) -> None:
+    """Named members come first, then GitHub members, and no org lists another's."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+    await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+    await client.post("/orgs", json={"name": "beta"}, headers=as_user(OWNER))
+    await _link(client, session, "beta", "beta-inc", OWNER, OTHER, users["lab"])
+    await client.post("/orgs", json={"name": "gamma"}, headers=as_user(OTHER))
+    await _link(client, session, "gamma", "gamma-inc", OTHER, OWNER)
+
+    listed = await client.get("/orgs", headers=as_user(OWNER))
+
+    assert listed.status_code == 200, listed.text
+    seen = {
+        org["name"]: (
+            org["role"],
+            [
+                (m["user_id"], m["role"], m["via_github"], m["email"])
+                for m in org["members"]
+            ],
+        )
+        for org in listed.json()["orgs"]
+    }
+    assert seen == {
+        "acme": (
+            "owner",
+            [
+                (OWNER, "owner", False, "owner@example.com"),
+                (OTHER, "member", False, None),
+            ],
+        ),
+        "beta": (
+            "owner",
+            [
+                (OWNER, "owner", False, "owner@example.com"),
+                (users["lab"], "member", True, None),
+                (OTHER, "member", True, None),
+            ],
+        ),
+        "gamma": (
+            "member",
+            [
+                (OTHER, "owner", False, None),
+                (OWNER, "member", True, "owner@example.com"),
+            ],
+        ),
+    }

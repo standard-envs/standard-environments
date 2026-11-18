@@ -1,0 +1,7 @@
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/eq-connect-line-ok-and-init-doc"
+  at: "2026-11-17T23:02:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-09-30 in-process connector paragraph (lines 334-342) against CloudSqlCreator.__init__ and __call__ in cloud_sql.py on this branch; the diff adds only an __init__ docstring. The rest of the runbook was not re-read."
+  details: "No change: the paragraph already says the creator logs in as the IAM user and database GE_API_DATABASE_URL names and fetches tokens in a thread, which the new docstring restates."

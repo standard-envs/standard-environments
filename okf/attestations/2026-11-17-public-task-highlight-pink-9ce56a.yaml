@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/public-task-highlight-pink"
+  at: "2026-11-17T04:43:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the landing paragraph of the Cloudflare tunnel section (Worker se-landing, deploy-landing.yml on landing/**, the Astro build into landing/dist, /benchmarks/ over a signed-out socket to ZERO_ORIGIN) against this diff: it changes CSS tokens and rules, one class name in analysis.ts, two tests and DESIGN.md. corepack pnpm build in landing/ built 22 pages, and astro check reported 0 errors. The rest of the runbook was not re-read."
+  details: "The picked Analysis term's chip and its lit task rows turn from lime to a new --pink token (#d6457f light, #f4a6c8 dark). No route, var, binding or build step changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/public-task-highlight-pink"
+  at: "2026-11-17T04:43:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed. Searched it for lime, pink, pressed, lights its, tr.picked and picked term: analyze-board.md's hits describe the app's own Analyze board and its ring label contrast, not the public page; benchmark-builder.md had none. The rest was not read."
+  details: "The public page's picked term chip and lit task rows turn pink; the app is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/public-task-highlight-pink"
+  at: "2026-11-17T04:43:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed. Searched it for lime, pink, pressed, lights its, tr.picked and picked term: analyze-board.md's hits describe the app's own Analyze board and its ring label contrast, not the public page; benchmark-builder.md had none. The rest was not read."
+  details: "The public page's picked term chip and lit task rows turn pink; the app is unchanged."

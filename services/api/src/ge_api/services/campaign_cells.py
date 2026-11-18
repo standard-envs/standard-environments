@@ -30,7 +30,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.evaluation_config import same_judge
-from ge_api.services.run_group_retries import awaiting_automatic_retry
+from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 

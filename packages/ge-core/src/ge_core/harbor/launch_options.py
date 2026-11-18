@@ -294,10 +294,16 @@ def user_facing_launch_options(
 
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
     owned = set(row.compaction.kwargs) if row and row.compaction else set()
+    provider = provider_row_for_harness(harness)
+    # Review (2026-11-17), shown invalid: empty effort_values is the registry fact.
+    # A row that lists levels still shows the control; cursor's ids already name theirs.
+    listed_effort = provider is not None and not provider.effort_values
     return tuple(
         o
         for o in launch_options_for(harness)
-        if policy.admits(o) and o.name not in owned
+        if policy.admits(o)
+        and o.name not in owned
+        and not (listed_effort and o.name == EFFORT_OPTION)
     )
 
 

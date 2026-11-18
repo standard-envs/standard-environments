@@ -84,6 +84,7 @@ __all__ = [
     "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
+    "reject_wrong_cursor_login",
     "reject_wrong_grok_session",
     "subscription_max_concurrency_default",
     "usable_kinds_for",
@@ -122,6 +123,13 @@ AGENT_CREDENTIAL_FILES = (
         filename="grok-auth.json",
         path_env="GROK_AUTH_JSON_PATH",
         superseded_env=("GROK_AUTH_JSON",),
+    ),
+    AgentCredentialFile(
+        harness="cursor-cli",
+        blob_env="CURSOR_AUTH_JSON",
+        filename="cursor-auth.json",
+        path_env="CURSOR_AUTH_JSON_PATH",
+        superseded_env=("CURSOR_AUTH_JSON",),
     ),
 )
 
@@ -164,6 +172,9 @@ class CredentialProvider(StrEnum):
     #: xAI's `grok` CLI signed in with `grok login`: a session file that grok-build
     #: reads from `~/.grok/auth.json`, refreshed by the platform alone (ADR-0008).
     XAI = "xai"
+    #: Cursor's CLI. An API key is `CURSOR_API_KEY`; a browser login is the JSON
+    #: `agent login` writes, seeded at `~/.config/cursor/auth.json` on Linux.
+    CURSOR = "cursor"
     #: A user-run model server reached through the gateway (ticket 144). Never a
     #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
     SELF_HOSTED = "self_hosted"
@@ -192,6 +203,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.DEEPSEEK: "DeepSeek",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.XAI: "xAI",
+    CredentialProvider.CURSOR: "Cursor",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
     CredentialProvider.HUGGINGFACE: "Hugging Face",
 }
@@ -651,6 +663,26 @@ def reject_wrong_antigravity_token(secret: str) -> None:
     )
 
 
+def reject_wrong_cursor_login(secret: str) -> None:
+    """Refuse anything but the JSON `agent login` writes, which carries accessToken."""
+    # Review (2026-11-17), shown invalid: a refresh token is not required. The platform
+    # does not rotate this login, unlike grok, so a file with only accessToken is usable
+    # until that token dies and the owner uploads again.
+    try:
+        document = json.loads(secret)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        raise CredentialShapeRejected(
+            "this is not a Cursor login file; upload ~/.cursor/auth.json, "
+            "or register a Cursor API key"
+        ) from None
+    token = document.get("accessToken") if isinstance(document, dict) else None
+    if not isinstance(token, str) or not token:
+        raise CredentialShapeRejected(
+            "this Cursor login file has no accessToken; upload the auth.json "
+            "that `agent login` writes, or register an API key"
+        )
+
+
 def reject_wrong_grok_session(secret: str) -> None:
     """Refuse anything but a `grok login` session the platform can refresh: the vault
     rotates it every six hours, so a file without a refresh token dies by evening."""
@@ -762,6 +794,11 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "GROK_AUTH_JSON",
         "GROK_AUTH_JSON_PATH",
         "XAI_API_KEY",
+        # cursor-cli: the key Harbor already forwards, and the login file it
+        # seeds from CURSOR_AUTH_JSON_PATH (harbor-patches cursor auth file).
+        "CURSOR_API_KEY",
+        "CURSOR_AUTH_JSON",
+        "CURSOR_AUTH_JSON_PATH",
     }
 )
 
@@ -780,6 +817,8 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "GEMINI_API_KEY",
         "AGY_AUTH_JSON",
         "GROK_AUTH_JSON",
+        "CURSOR_API_KEY",
+        "CURSOR_AUTH_JSON",
     }
 )
 
@@ -949,6 +988,23 @@ def env_for(
             return CredentialMaterial(
                 env={"GROK_AUTH_JSON": grok_trial_session(secret)},
                 unset=frozenset({"GROK_AUTH_JSON_PATH", "XAI_API_KEY"}),
+                source=source,
+            )
+
+        case (CredentialProvider.CURSOR, CredentialKind.API_KEY):
+            # cursor_cli.py run() copies CURSOR_API_KEY and does not read a login file.
+            return CredentialMaterial(
+                env={"CURSOR_API_KEY": secret},
+                unset=frozenset({"CURSOR_AUTH_JSON", "CURSOR_AUTH_JSON_PATH"}),
+                source=source,
+            )
+
+        case (CredentialProvider.CURSOR, CredentialKind.OAUTH_SUBSCRIPTION):
+            # The runner writes the blob and sets the path; Harbor seeds
+            # ~/.config/cursor/auth.json and must not also see the API key.
+            return CredentialMaterial(
+                env={"CURSOR_AUTH_JSON": secret},
+                unset=frozenset({"CURSOR_API_KEY", "CURSOR_AUTH_JSON_PATH"}),
                 source=source,
             )
 

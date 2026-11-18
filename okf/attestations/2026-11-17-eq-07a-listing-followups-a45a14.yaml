@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-07a-listing-followups"
+  at: "2026-11-17T09:58:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze_rebuild.py changed; the only change there is a 3-line review note above rebuild_owner's function-local imports, with no behaviour change. Searched the note for rebuild_owner and import wording: it describes neither. The note was not re-read in full."
+  details: "No behaviour change: a review note in rebuild_owner."

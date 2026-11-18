@@ -34,6 +34,11 @@ covers:
   - "services/api/src/ge_api/services/activity.py"
   - "web/src/data/page-views-client.ts"
   - "web/src/app/api/usage/page-views/route.ts"
+  - "web/src/app/api/usage/page-reads/route.ts"
+  - "web/src/lib/page-reads.json"
+  - "web/src/lib/page-reads.ts"
+  - "web/src/lib/page-label.ts"
+  - "web/src/lib/usage-viewer.ts"
   - "web/src/data/activity-client.ts"
   - "web/src/data/activity-hooks.ts"
   - "web/src/app/(app)/settings/activity.tsx"
@@ -165,6 +170,19 @@ networks and connector enforcement rejects direct connections. The main VM's API
 use the same in-process connector (`services/api/src/ge_api/db/cloud_sql.py`), since its
 compose file sets `GE_API_CLOUD_SQL_INSTANCE`, and dial the private address
 (`GE_API_CLOUD_SQL_IP_TYPE=private`), as Zero does.
+
+Since 2026-11-17 the connector's token calls run in a thread, not on the event loop. With
+lazy refresh, the connector refreshes inside whichever open comes within 240 s of the login
+token's expiry (`_refresh_buffer`). Its own token calls block (`client.py`, `refresh_utils.py`
+in cloud-sql-python-connector 1.22.0), and on 2026-11-17 they stalled every request on the
+process for up to 8.5 s. Before each open, `CloudSqlCreator` now checks whether either token
+is missing or within that same 240 s. If so, it fetches the Admin API token and the IAM login
+token in a thread, one fetch for a burst of opens. The connector gets `_FetchedCredentials`,
+whose `refresh` only copies those tokens and refuses an expired one. A token with minutes
+left is still used, as the connector alone would use it. A failed fetch fails the open with
+Google's own error. Each open logs `cloud_sql_connect connect_ms=… token_fetch_ms=… outcome=…`
+at INFO. `token_fetch_ms` is the time it waited for tokens, 0 when none was due, and a failed
+or cancelled open logs its wait too. The connector still makes its RSA key pair on the loop, once per connector.
 
 ## Migration boundary
 
@@ -350,7 +368,37 @@ Each completed request logs an `api_request` record through Uvicorn's configured
 error logger at INFO level, with the route template,
 method, status, header and total duration, SQL count and those intervals, and,
 since 2026-11-05, the caller's internal user id as `user` (`null` when the request
-named no known account). SQL text, parameters and actual URLs are not included. Streaming
+named no known account). Since 2026-11-17 it also carries `loop_cpu_ms`, the event loop
+thread's CPU time while the request was open, counting every task on the loop. A value near
+`duration_ms` means the loop was computing. A low value while `db_ms` is high means the
+request waited. Requests open at the same time share that figure, so it shows a stall but
+not its owner. `loop_slow_step` names the task that held the loop.
+
+Since 2026-11-17 the API times every step of every task it starts (`time_loop_steps` in
+`performance.py`). The lifespan installs it before any start-up work and removes it after
+its last cleanup, in a `finally` that runs however start-up or shutdown ends. Every task
+started during start-up or shutdown is timed. The lifespan's own steps are not, because
+Uvicorn created its task before the timer existed.
+A step that holds the loop thread for more than `SLOW_STEP_CPU_SECONDS` (0.2 s) of CPU
+logs one `loop_slow_step` record through the same logger at WARNING level. The 0.2 s is a
+logging threshold and limits nothing. The record has these fields:
+
+- `cpu_ms` and `wall_ms`: the step's CPU and wall time.
+- `gc_ms`: the time the loop thread spent in GC passes inside the step, from
+  `gc.callbacks`.
+- `task`: the task's name.
+- `route`: the route template of the request that started the task, `"unmatched"`
+  before the request matched one, or `null` for a task no request started.
+- `coro`: the task coroutine's qualified name.
+- `at`: the coroutine frames the task stopped in, outermost first, each as
+  `module.qualname:line`. It is empty when the slow step ended the task.
+
+It carries names and code locations only, never arguments, ids or SQL. It cannot see CPU
+spent outside a task step: asyncpg decoding rows, Uvicorn parsing HTTP, and the SSL
+transport all run as protocol callbacks. Nor does it log task steps that each stay under
+the threshold, however much CPU they add up to. A stall in `loop_cpu_ms` with no
+`loop_slow_step` record therefore came from those callbacks (or a GC pass one of them set
+off) or from many task steps that were each under 0.2 s. SQL text, parameters and actual URLs are not included in either record. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
 Admission tests use a controlled clock to separate principal and process slot
@@ -401,6 +449,64 @@ nothing. No log-based metric is added, because those bill per data point.
 Rules this sets for users: every API request is logged with the account's internal id and
 every signed-in page view with its WorkOS user id (no name or email), for 30 days. Anyone with
 log read on the project can query them, and no third party receives them.
+
+## Page read budget (2026-11-16)
+
+Three more log facts say how many REST reads a page view costs and why a read left Zero. They
+change no page's behavior, and `web/src/lib/page-reads.json` is their one registry: the two
+line tags, the page and view shapes, and every fallback reason.
+
+- `api_request` lines carry `page` and `view`. The web bridge (`api-transport.ts`, all four
+  forwards) reads the request's `Referer`, keeps its pathname and `?view=` (or `?section=`),
+  and sends `x-ge-page` and `x-ge-view`. `performance.py` logs each when it fits the registry's
+  shape and `null` otherwise, so a request with no page (CLI, API key, server side) is `null`,
+  never an error. The API holds equal copies of the two shapes, and a test holds them equal. A benchmark
+  read made by the browser cache's worker carries the asking page in its cache command, which the worker
+  passes as the fetch's `referrer`, so the log names the page and not the worker script.
+- `page_load {path, view, nav, content_ms, token_ms, connected_ms, first_rows_ms, user}` is a
+  beacon the shell's clock and each page's primary-data component send once per page view
+  (`useMarkContent`). A page view is a path plus a view; a sort or offset is not one. `nav` is
+  `hard` or `soft`; a hard load counts from the browser's own zero. The sync-token and
+  connected times belong to the client, so a soft navigation that finds them already passed
+  reports 0, and `null` means the event never came. A mark runs on every render of its page, so a page
+  kept mounted across a page view marks the next one; a view kept mounted behind `hidden` (Prompts and
+  Task QA on a custom benchmark) sits inside `ViewShown`, so only the view on screen can time a page view.
+  A page marks when the view rendered for this viewer is on screen: its main branch's data is present and no
+  loading or failure branch is showing. `queryView` (`page-reads.ts`) reads a query as `loading`, `failed` or
+  `content`, and a failed read replaces the cached data unless the page keeps it beside its notice (a 401, 403
+  or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks and the Standard leaderboard).
+  The Benchmarks library, Campaigns list, campaign board, runs table, catalog Tasks view, the custom benchmark's
+  Tasks, Run scores and Standard leaderboard, Dataset imports, the Settings Plugins list, a restored Task QA
+  conversation and the Model groups leaderboard mark by it. A page whose failed read replaced its cached rows, a
+  board whose tiles are pending, a runs endpoint that is not deployed, a `building` leaderboard (Standard and Model
+  groups) and a benchmark detail that is pending or refused send nothing; the Plugins list and the custom
+  benchmark's Tasks keep their cached rows beside the failure notice, so they mark. The campaign board, Model
+  groups, the custom benchmark's Tasks, the runs table and the Standard leaderboard hold the rule by an explicit
+  condition, since one query cannot decide their view. The Harbor checks view of Settings Plugins times its saved
+  pick, not the plugin list. A model group leaderboard whose setup holds no groups marks once the summary confirms it, not on the
+  opening answer. The Community index, the Prompts workspace and the Settings API keys, Activity, People,
+  Organizations, Profile, Repositories and Compute usage sections (its month list when no month shows, else the
+  selected month's books) mark by `queryView` with `keepsData: true`, so a failed refetch keeps their cached data
+  and they still mark; a test holds that for each. The Prompts workspace's test keeps its view mounted hidden, as the
+  custom benchmark page does, since a new view's listing refetches on mount and clears a cached error before the first
+  mark. A Model groups page whose saved tasks are unavailable marks nothing, even with a page cached or stored. The Analyze view (its rows page, or its run list on the Analysis workspace, once the Model
+  groups choice has settled), Settings Credentials, Settings Failed runs and the Task QA workspace's own panels
+  hold the rule by an explicit condition, since no one query decides their view; the Failed runs form and a Task QA
+  start panel mark at once. Settings Credentials marks once both vault reads settle, and a failed self-hosted servers
+  or saved usage read draws its notice beside the page without blocking the mark.
+- `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
+  when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
+  `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,
+  `uncut` and `slow`. The provider's state gives `no-url`, `mint-failed`, `connect-failed`,
+  `skew` and `revoked`; the read primitives add `not-answering`, `no-row` and `withdrawn`, and
+  the leaderboard hook adds `uncut`. Overlay reads (REST answers beside them anyway) report nothing.
+  A read kept across a page view reports again for the new one, because the hook runs on every render.
+  `slow` is registered for the per-read deadline (lane 09a); nothing reports it until that lands.
+- Both beacons go with `navigator.sendBeacon` to the web server's own `POST /api/usage/page-reads`
+  (`usage-viewer.ts` reads the session), which logs the line and calls no API and no database.
+  A malformed beacon is refused (400) and an unsigned one is refused (401). They carry a path, a
+  view and the WorkOS user id, never a query string, name or email, for the same 30 days.
+- Raw paths are logged, ids included. No chart or script reads the two new tags in this change.
 
 Work in flight and plugin launches are not log facts. Settings > Activity (owner only) reads
 them from the rows that already exist; `okf/architectures/live-events.md` describes its

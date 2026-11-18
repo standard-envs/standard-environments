@@ -416,15 +416,23 @@ def _stored_reward_errors(rows: list[TrialReward]) -> dict[str, dict]:
     }
 
 
+def stored_failure(payload: dict) -> tuple[str, str]:
+    """The exception type and message of a stored attempt failure, or empty strings;
+    `classify_agent_record` writes `<type>: <message>`, or `<type>` with no message."""
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    message = str(failure.get("message") or "") if isinstance(failure, dict) else ""
+    kind, _, rest = message.partition(":")
+    return kind, rest.strip()
+
+
 def _graded_failure_record(payload: dict) -> dict | None:
     """The agent record rebuilt from a stored failure whose reward Harbor counts; a
     split run's grader trial keeps only that failure's message."""
     failure = payload.get(ATTEMPT_FAILURE_KEY)
     if not isinstance(failure, dict) or failure.get("code") != AGENT_ENVIRONMENT_ERROR:
         return None
-    # `classify_agent_record` writes `<exception type>: <message>` and `bounded_message`
-    # keeps the head, so the type GE wrote is read back, not guessed from free text.
-    kind = str(failure.get("message") or "").split(":", 1)[0]
+    # The type GE wrote is read back, not guessed from free text.
+    kind, _ = stored_failure(payload)
     if kind not in GRADED_AGENT_ERROR_TYPES:
         return None
     return {

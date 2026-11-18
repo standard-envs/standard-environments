@@ -355,6 +355,11 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   let page = 0;
   let pageSize = DEFAULT_PAGE_SIZE;
   let showing = false;
+  // The `org/name` of each task the Analysis tile's picked term counts, lit on every page; empty for All.
+  // Review (pre-push, the table redraws on every tile render) does not hold: `tell` calls back only when the
+  // picked tasks change, so a pick redraws the table once through `renderTasks`, the one draw path every control
+  // takes, and `showRuns` asks again for no chunk it holds.
+  let lit = new Set<string>();
   const runs = new Map<number, PublicRun[]>();
   const passStarts = new Map<number, number>();
 
@@ -383,7 +388,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
   const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const analysis = mountAnalysis(doc, loadCharts, loadMore, showByTask);
+  const analysis = mountAnalysis(doc, loadCharts, loadMore, showByTask, /** Light *pick*'s tasks. */ pick => { lit = new Set(pick); renderTasks(); });
   const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, analysis.section, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskHost);
   const back = el(doc, "a", "benchmarkBack", "All benchmarks");
@@ -426,7 +431,12 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
     const rows = visible.flatMap((task, offset) => {
-      const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
+      // Review (pre-push, a screen reader or forced colors miss the lit state) does not hold: every row's Domain or
+      // Capability cell names its term in text (a doubled family's older row shows its own version's) and the chip
+      // carries `aria-pressed`; the site has no forced-colors styling, not even for the pressed chip, so the rows
+      // add none.
+      const picked = lit.has(`${task.org}/${task.name}`);
+      const row = el(doc, "tr", picked ? "picked" : "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
       const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);

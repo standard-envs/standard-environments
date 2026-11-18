@@ -1,5 +1,6 @@
 "use client";
 
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useState } from "react";
@@ -66,6 +67,8 @@ export function ComputeUsage() {
   const months = useUsageMonths();
   const listed = months.data?.months ?? [];
   const month = drill.month ?? listed[0]?.month ?? null;
+  // The selected month's books are the content; with no month to show, the empty list is.
+  useMarkContent(queryView(months, { keepsData: true }) === "content" && month === null);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -185,6 +188,7 @@ function MonthBooks({ month, summary }: { month: string; summary: UsageMonthSumm
   const closed = summary?.closed ?? false;
   const drill = useDrill();
   const books = useUsageMonth(month);
+  useMarkContent(queryView(books, { keepsData: true }) === "content");
   return (
     <>
       {books.data ? <Lines books={books.data} closed={closed} ended={summary?.ended ?? false} /> : null}

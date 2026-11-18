@@ -299,9 +299,12 @@ The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
 `okf/architectures/compute-usage-metering.md`): inserts on the books append to
 `compute_usage_number_asks`, `compute_usage_day_asks` and `compute_usage_month_asks`, which send
 `queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
-consumer waits on that notice alone and retries only a failed pass, on a backoff that
-doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
-5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
+consumer waits on that notice alone, drains what waits at start and after a reconnect, and
+retries only a failed pass, on a backoff that doubles with no ceiling; a pass that finds another
+worker holding its rewrite lock counts as failed. No reconcile row wakes it
+(the `compute-usage-asks` row went on 2026-11-17, PR 35a): the next ask's own insert sends the
+notice and ends a long wait, so after an outage the next try can be as far off as the outage was
+long. Nothing on the page subscribes to it.
 
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
@@ -378,10 +381,11 @@ so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwne
 While the replica answers a list (2026-11-15), `useRuns` and `useActiveRuns` make no REST page read and
 hold no `job:`, `job_stage:`, `user:` or list `user_runs:` subscription: a run finishing arrives as the
 replica's next window. A window holds no run-event subscription at all, since it reads no count and no viewer read. A search keeps REST's page and its list subscription (the list rule above), so a run that starts or stops
-matching joins or leaves the page and its total; it holds no `job:` or `job_stage:` subject while `runs.byIds`
-answers for its ids, and takes those back when it does not. Nothing changes for REST: where no replica is mounted, a signed-out visitor and a query Zero does not
-take (`okf/architectures/zero-display-sync.md`) keep the subjects above; a mounted replica that is not
-connected makes no read and holds no subscription, and the rows it showed stay.
+matching joins or leaves the page and its total. While `runs.byIds` answers or is awaited for its ids, the search holds no `job:` subject. It holds a `job_stage:` subject instead, one for each run still active in the page under a status filter or sort. When `runs.byIds` is neither answering nor awaited, the `job:` subjects of the page's active runs come back. A page REST reads sorted by reward, a search or a list, holds a `job_stage:` subject for every run it lists (2026-11-17), whatever the replica does: answer the rows, stay silent past the deadline, go offline, lose its grant or be absent. A regrade rewrites a finished run's reward and reaches another viewer only as that job's stage event (`job_stage:` names one job, and `user_runs:` reaches only the run's owner), so a run off the page that is regraded into it by its new reward is heard on no subject, and the page shows it at its next re-read. A list the replica answers holds none of these subjects. One run regraded into its top 50 showed there at once with no REST read, in one walk on one local stack (2026-11-17) that wrote the regrade by hand and ran no test: observed once, not proven. The extra subjects are at most one page of runs (`RUN_PAGE_SIZE`); no cap is added. `SORT_REORDERED_BY` in `web/src/data/runs-hooks.ts` says what reorders each sort (submit time: nothing; status: a status moving, heard on `user:` and each active run; reward: a regrade), so a sort added to `RunSort` fails `tsc` until it is classified. Nothing else changes for REST: where no replica is mounted, a signed-out visitor and a query Zero does not
+take (`okf/architectures/zero-display-sync.md`) keep the subjects above, and a page sorted by submit time or status holds no stage subject for a finished run. A mounted replica that is not
+connected makes no read and holds no subscription while it has rows for the page to show, and those rows stay. A page with no row shown yet reads REST, page size and offset included, as it does with no replica; `zeroWillAnswer` in `web/src/lib/zero-connection.ts` decides whether the replica will answer.
+<!-- Review (#2004 round 1), shown invalid: the search's status stage subjects and the REST fallback are existing code (searchStageSubjects, zeroWillAnswer); #2004 only moved the first into a helper. -->
+
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state, and `20261115_retry_state_missed_wakes` replaces
@@ -549,7 +553,8 @@ heartbeat intent emits a heartbeat; pending public changes, resync and timer int
 Ordinary public-only streams and heartbeats perform no principal lookup after admission.
 A route regression disables authentication after admission and verifies public ready,
 change and resync frames still arrive. A stream that loses
-all subjects stays open for opaque heartbeats. After a data frame it holds
+all subjects stays open for opaque heartbeats. A public resync held back while the account
+check ran is dropped when the credential re-check then removes every subject. After a data frame it holds
 `BATCH_SECONDS` before the next data frame so a burst of writes is one re-read; heartbeats
 remain independent of that one-shot batch wait. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
@@ -595,10 +600,9 @@ that principal's active leases to end before claiming another. Claimers lock the
 principal before taking a fresh eligibility snapshot. Empty queues wait
 for a notice, reconnect or shutdown; blocked requests wait for their principal's
 latest active lease expiry, and a failed database operation backs off from one second,
-doubling with no ceiling (Code rule 12), cut short by a notice. The reconcile's
-`cli-listing-asks` row (`wake_cli_listing_asks`, every 5 minutes, only where listings
-are enabled) sends that notice while an unleased request belongs to a principal with no
-active listing lease, which is when a claim could lease it.
+doubling with no ceiling (Code rule 12), cut short by a notice. No reconcile row wakes
+it (the `cli-listing-asks` row went on 2026-11-17, PR 35a): the next request's own notice
+ends a long wait.
 The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
 ready request into failure backoff. A plain read would repeatedly schedule
 zero delay; skipping the row would wait indefinitely after an unchanged unlock,
@@ -618,7 +622,7 @@ before the ceiling went). The reconcile's `gateway-sync-asks` row (`wake_gateway
 every 5 minutes) sends its own notice, `queue:gateway-sync-reconcile`, while any ask waits, and
 that ends it; a consumer with nothing failing wakes on either notice. There is no other timer.
 The listing, display and compute-usage consumers still end a failure wait on any notice, as
-they did before.
+they did before, which is why this is the one consumer with a row (PR 35a kept it).
 
 ## Browser: one EventSource, many queries
 
@@ -731,7 +735,14 @@ the fragment scopes are not a combined Astro module. Parse errors,
 missing dependencies and unsupported strict native loading fail visibly; the worker
 imports a dependency only from the package's own `node_modules`, never a parent copy. The
 package's pinned setup is separate from runtime and does not enable scanning,
-classify polling sites or prove that a source has no polling. The launcher runs
+classify polling sites or prove that a source has no polling. The pre-push gate and
+the tests that read the parser both go through `ensure_parser_installed`
+(`scripts/polling_parser_install.py`), which runs setup only when a declared dependency
+is missing, has an unreadable manifest or is not at its pinned version, or
+`pnpm-lock.yaml` differs from the lockfile pnpm last installed, under a lock on
+`setup.sh`; the gate calls it
+once before its test lanes, the tests through the `parser_setup` fixture
+(`cli/tests/parser_install.py`). The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
 
 `scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
@@ -812,8 +823,8 @@ authorization and durable evidence rules.
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. A failed database operation backs off from one second,
    doubling with no ceiling, and a failed request's retry delay is `2**attempts`
-   seconds. The reconcile's `display-preparation-asks` row (`wake_display_preparation_asks`,
-   every 5 minutes) sends the queue's notice while a request is due.
+   seconds. No reconcile row wakes it (the `display-preparation-asks` row went on
+   2026-11-17, PR 35a): the next request's own notice ends a long wait.
 6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
    pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
    holds its row with no due time; image publication waits for its build's release
@@ -902,11 +913,12 @@ authorization and durable evidence rules.
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 18 unconditional rows and six that settings gate (`remote-lane-reconcile`,
+  holds 13 unconditional rows and six that settings gate (`remote-lane-reconcile`,
   `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
   when the WorkOS key and client id are set, `plugin-trigger-renew` when
   `plugin_trigger_project` is set). An owner that
-  needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
+  needs lost-notice recovery adds a `Sweep(row id, cadence, method, kind, reason)` line
+  (the kinds are in `okf/architectures/temporal-orchestration.md`) and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
   `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
   recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
@@ -937,13 +949,26 @@ authorization and durable evidence rules.
   retransformation intervals to 5 s. Keep those checks until a server-side invalidation
   hook proves revocation and token expiry take effect without client cooperation. The
   Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark, or a
-  dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written in the change's own commit, and the worker's housekeeping
-  row `analyze-rebuild-ask` (every 5 minutes, `ask_owed_rebuilds`) is the shared recovery
-  that starts an owner whose start was lost, so the 5 s re-check is no longer that retry.
+  dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written
+  in the change's own commit, and only that write asks (2026-11-16). The shared recovery
+  has no timer: a failed start arms its process's one retry of the start pass on a
+  failure-only backoff (`retry_beside`), and a start lost with its process is made by the next process's
+  start pass (`ask_owed_rebuilds`), so no read asks and the 5 s re-check is no retry. The
+  worker's 5-minute `analyze-rebuild-ask` row did that from 2026-11-14 to 2026-11-16.
+  A public listing's refresh is asked in the same way (2026-11-17), as the owner kind
+  `listing` keyed by its benchmark. The asks are a commit that asks a listed benchmark's
+  pass, the start of each of that benchmark's passes, the stamp that stores its setup's
+  board, and a change to its name or labels. A lost start of a listing behind its setup is
+  recovered by the start pass, which reads each listing whose setup was stamped built after
+  its last refresh began; a lost start of a name or label ask waits for the next of these.
+  A stamp that leaves no mark skips the listing's gap.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
   revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
   longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
-  deadline. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
+  deadline. `web/src/lib/zero-connection.ts` gives each read that waits for the replica one more one-shot deadline,
+  `ZERO_WAIT_DEADLINE_MS` (3 s, 2026-11-16, after a connected replica held the Runs page on "loading…" for 14 s): `useZeroSlow` arms it while
+  the read is pending, and rows, a new read id or an unmount clear it. When it passes, REST answers once, and the replica's rows replace REST's
+  when they arrive. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
 - `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
   `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The

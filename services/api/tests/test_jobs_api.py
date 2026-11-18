@@ -4042,7 +4042,42 @@ async def test_grading_retry_targets_another_version_of_the_task(
     # Batch ingest binds the grader's task to exactly the version this job names.
     from ge_api.services.results import _configured_task_digests
 
-    assert await _configured_task_digests(session, retry.job_id) == {newer.digest}
+    assert await _configured_task_digests(session, retry.job_id, bundle_storage) == {
+        newer.digest
+    }
+
+
+async def test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """A fork Update may store a version's modes onto another manifest after a regrade
+    named the first; Batch ingest still binds the grader to that version."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="moved-manifest"
+    )
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(newer.task_id)},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    named = newer.archive_digest
+    # The Update's re-point: the same files, stored again with a script's mode flipped.
+    script = tmp_path / "bundle-v2" / "tests" / "test.sh"
+    script.chmod(0o644 if script.stat().st_mode & 0o111 else 0o755)
+    moved = await bundle_storage.put_dir_layered(tmp_path / "bundle-v2")
+    newer.archive_digest = moved.digest
+    await session.flush()
+    assert retry.harbor_job_config["tasks"] == [{"path": f"cas:{named}"}]
+    assert moved.digest != named
+    from ge_api.services.results import _configured_task_digests
+
+    assert await _configured_task_digests(session, retry.job_id, bundle_storage) == {
+        newer.digest
+    }
 
 
 async def test_a_newer_version_takes_over_from_a_shared_own_version(
@@ -7530,6 +7565,55 @@ async def test_submission_persists_allowed_model_with_exact_credential(
     binding = await session.get(JobCredential, (job.job_id, CredentialRole.AGENT))
     assert binding is not None
     assert str(binding.credential_id) == credential_id
+
+
+async def test_a_cursor_api_key_launches_its_listed_model(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """A direct cursor/<slug> launch uses the key; the gateway route stays closed."""
+    from ge_api.testing import seed_cli_listing
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    del fake_catalogs
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cursor",
+            "kind": "api_key",
+            "label": "cursor_api",
+            "secret": "crsr_" + "Q4mZ7pL" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential = await session.get(
+        UserCredential, UUID(created.json()["credential_id"])
+    )
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="cursor-cli",
+        version="*",
+        slugs=["grok-4.7-high-fast"],
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["cursor-cli"],
+            "credential_id": created.json()["credential_id"],
+            "models": ["cursor/grok-4.7-high-fast"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "cursor-cli", "model_name": "cursor/grok-4.7-high-fast"}
+    ]
 
 
 def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> None:

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -9,6 +9,8 @@ import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -58,6 +60,46 @@ it("opens Metrics on the setup's board once the benchmark has a saved model grou
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
   expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
+});
+
+/** Opens Model groups with its summary read held back after the Standard rows it may replace arrived; returns what lets the summary answer. */
+async function holdSummary() {
+  remember("custom", "models");
+  withSetup();
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  let settle!: () => void, rowsAnswered = false;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (path.includes("/model-groups/summary")) return new Promise((resolve) => { settle = () => resolve(settings()); });
+    const result = await answered(path, init);
+    if (path.includes("/leaderboard?")) rowsAnswered = true;
+    return result;
+  });
+  mount("custom");
+  await waitFor(() => expect(rowsAnswered).toBe(true));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await waitFor(() => expect(settle).toBeTypeOf("function"));
+  return settle;
+}
+
+/** How each row of the shared mark table puts the Model groups choice in its state. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "Model groups choice not settled, Standard rows read": async () => { await holdSummary(); },
+  "Model groups choice settled": async () => {
+    const settle = await holdSummary();
+    settle();
+    await screen.findByText(/when this setup's scores last changed/);
+  },
+};
+
+it("has an arrangement for every benchmark-analyze-model-groups row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("benchmark-analyze-model-groups").map((row) => row.state).sort());
+});
+
+it.each(markCases("benchmark-analyze-model-groups"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/?view=analyze");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });
 
 it("opens Standard when the viewer chose Standard, without reading the model setup", /** A remembered Standard choice opens Standard and reads no model setup. */ async () => {

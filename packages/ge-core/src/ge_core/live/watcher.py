@@ -70,8 +70,10 @@ class TrialWatcher:
         scrub: Callable[[str], str] = shape_scrub,
         drain: bool = False,
         raise_on_error: bool = False,
+        final: bool = False,
     ) -> list[LiveStreamMeta]:
-        """Publish trials, optionally draining input and reporting isolated failures."""
+        """Publish trials, optionally draining input and reporting isolated failures;
+        *final* says the agent phase ended, so held agent lines are folded."""
         output_dir = Path(os.path.abspath(output_dir))
         previously_tracked = self._tracked_by_output.get(output_dir, set())
         try:
@@ -133,6 +135,7 @@ class TrialWatcher:
                     model_name=candidate.model_name,
                     scrub=scrub,
                     task_dir=candidate.task_dir,
+                    final=final,
                 )
             except Exception:  # noqa: BLE001 -- isolate one untrusted trial
                 failures += 1
@@ -186,6 +189,7 @@ class TrialWatcher:
                         model_name=candidate.model_name,
                         scrub=scrub,
                         task_dir=candidate.task_dir,
+                        final=True,
                     )
                 except Exception:  # noqa: BLE001 -- terminal sealing still proceeds
                     logger.warning(

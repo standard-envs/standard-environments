@@ -18,6 +18,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/runner_build_events.py"
+  - resource: "services/worker/src/ge_worker/launch_needs.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_events.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_cloud_build.py"
@@ -429,9 +430,8 @@ listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
 `requested` changes wake it, including credential replacement, claims and results.
 An empty queue holds no database session or timer. Pending leases wake at their
 earliest actual expiry; database failures and row contention back off from one second,
-doubling with no ceiling, until a notice ends the wait; the `cli-listing-asks` registry
-row sends it every 5 minutes while an unleased request belongs to a principal with no
-active listing lease. Claims keep
+doubling with no ceiling, until a notice ends the wait; no registry row wakes it (the
+`cli-listing-asks` row went with PR 35a, 2026-11-17). Claims keep
 ten-minute leases, two attempts and existing credential
 refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model
@@ -457,9 +457,10 @@ map. It subscribes to `queue:compute-usage`, asks at its first pass for every at
 month with no stored row or one of an older version, and drains at startup, on reconnect
 and on each notice. It has no rest after work: an empty queue holds no session or timer,
 and only a failed pass waits, from one second doubling with no ceiling (Code rule 12),
-cut short by a new notice. Asks a long wait leaves are woken by the reconcile's
-`compute-usage-asks` row (`wake_compute_usage_asks`, every 5 minutes), which sends the
-notice whenever any compute usage ask waits.
+cut short by a new notice; a pass that finds another worker holding its rewrite lock counts as
+failed, so a holder that exits before its commit strands no ask. No registry row wakes it
+(the `compute-usage-asks` row went with PR 35a, 2026-11-17): after an outage the next try can be as far off as the outage was long,
+and the next ask on the books ends the wait at once.
 
 The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
@@ -515,14 +516,89 @@ since 2026-11-01 one running a single trial that needs less gets a smaller one
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
 the runner to size the grader from.
 
-The `SSD_TOTAL_GB` part of that fit counts each VM at the disk its launch gets
-(2026-11-14, #1890). The seeding sibling asks the runner's
-`launch_boot_disk(spec)` for the disk `submit` derives from the task's images and
-declared storage. When the runner has no such method or refuses the shape, the seed
-counts the job's own `disk_gb`, else the 50 GB default. The observer's
-re-pick reads the deciding job's stored handle through `handle_boot_disk`. Both
-count every sibling at that one job's disk; siblings whose launches derive bigger
-disks are not counted at their own size (#1898).
+Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
+runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
+`LaunchNeed`: the agent phase's vCPUs and MiB, its sizing flags, and the boot disk
+`submit` derives from the task's images and declared storage. Each run-group child
+derives its own need once, in its own ADMIT step (`mark_waiting`, through
+`_keep_launch_need`), after its images bind: one short read of its row (its
+`environment_kwargs` and `harbor_job_config`) is committed before the runner reads
+its task files and image sizes, so no transaction is open during those reads, and the
+need is then kept with a plain `INSERT ... ON CONFLICT (job_id) DO NOTHING` into
+`job_launch_needs` (one row per child job). The row keeps the need per trial and the
+job's trial count (`trials`, tasks x agents x attempts, which no stamp changes), not
+the trials per VM (`at_once`): a claim's lane reservation (`reserve_lanes`) can still
+lower the job's `n_concurrent_trials` stamp after ADMIT, so each pick reads that stamp
+in the same query and applies the runner's `at_once(trials, stamp)` to it. A pick
+reads only the kept needs, in one query (`run_group_launch_needs`) that groups
+the siblings by kept need and current stamp (`GROUP BY`, `count(DISTINCT job_id)` a
+row) and returns the siblings with no need kept as one more row, whatever their
+stamps. It returns one row per distinct shape however many siblings share it, and the
+fit walks each shape with its sibling count (`needs` is a `Mapping[LaunchNeed, int]`),
+so a pick's work grows with the shapes, not the siblings; nothing is cached between
+picks. The seed runs it in the claim's session, the observer's re-pick in a short
+session of its own. Neither derives a need, so a pick over any number of siblings
+reads no task files. Once a child launches, its launch
+records the group's type it launched on (`placement_machine_type`) in the row's
+`submitted_on` column, in a short session of its own, with a conditional `UPDATE` that
+writes only a changed value. When that note is missing (its write failed, or a worker
+without the note launched the child), the pick reads the launch from the child's
+handle instead. A second plain query (`run_group_unnoted_launches`) lists the
+launched siblings (`external_ref` set) whose kept need names no floor and no
+`submitted_on`, usually none, one row per sibling however many slots (one per target
+and sample) it holds, and the runner's `handle_launch_type` reads each one's
+`runner_handles` row. Both queries and the need writes (`record_launch_needs`,
+`record_submitted_on`) live in `ge_worker/launch_needs.py`, which `store` re-exports.
+A child its task did not resize counts as launched on the
+handle's type (its `submitted_on`); a resized one counts with the handle's type as its
+floor. That fits it as its follow does, except on a family holding nothing as large
+as that type, where it counts as unplaceable there rather than at the candidate type.
+An unreadable handle leaves the sibling on its kept need. At each candidate type a sibling
+counts as `machine_types.launched_on(need, type)`, the one rule the runner's own
+`submit` and group follow use, on its own disk. A sibling naming no CPU type is sized
+on the candidate type (`launch_type`, the type its task sizes up to in that family).
+A sibling naming one keeps that type as `LaunchNeed.floor` (stored in the `floor`
+column): its need is sized on the named type and the result fitted to the candidate
+type (`fit_to`), as its group follow fits it. A sibling that launched on a type and
+resized there follows the group by fitting its own derived type (the runner's
+`_SizedSiblingObserver`), so it counts as `fit_to(candidate, derived)` rather than its
+need sized anew; one that launched on the group's type unresized follows each type the
+group settles on unchanged, so it counts as the candidate type. A GPU shape keeps its
+size. Before any count, both the pick (`group_eligible_candidates`) and the waiting
+verdict (`binding_metric`) keep each candidate's try list to the types that hold every
+sibling some configured type holds (`machine_types.hosting`, through `_group_shapes`):
+a family that can never launch one of them is not eligible, even with more room, since
+that sibling's `submit` would refuse it for good. The group then waits for a family
+that launches all of them, and the verdict names that family's row. A sibling no
+configured type holds does not count against any family. When no one type holds every
+sibling that some type holds, every type stays in and a sibling no type of the
+candidate's family holds is left out of that type's count, so a family that holds no
+sibling is not eligible there and binds no metric; when no candidate type holds any
+sibling, every sibling counts at the candidate type instead (`placeable`), so the group
+is placed and each `submit` refuses its task with the reason rather than the group
+waiting. Siblings are grouped by type and disk and walked
+smallest first: each group takes as many VMs as every row's remaining headroom holds,
+a group that fits none is passed over, and the wave is the total taken. The first row
+to refuse a VM is the binding metric, and a candidate is at zero only when no sibling
+fits on its own. A sibling with no kept need counts at the group's type and the
+deciding job's disk: on a re-pick the disk the deciding job's handle names
+(`handle_boot_disk`, its `runner_handles` row), on the seed the seeding job's kept
+`boot_disk_gb`, else that job's `disk_gb` or the 50 GB default. A seeding job whose own
+need was not read therefore folds them at the requested disk; measuring that and the
+pick's cost on large groups of distinct needs is a follow-up (#2153). That covers one
+not admitted yet (still waiting on image publication, `wait_reason` `image_publish`,
+or admitted before needs were kept), one whose shape the runner refuses (its `submit`
+then fails it), one whose derivation raised (logged; its admission still goes on to
+wait for capacity), and one whose derivation fell back to a default. A task file
+missing from its bundle or not parsing, an image size the registry did not answer
+(the read raised, or `compressed_bytes_for` returned None after a timeout or a
+non-200), or no task store to read from gives `launch_need` no need to keep, though
+`submit` still launches the default.
+Before, the seed counted every sibling at the seeding job's derived disk
+(`launch_boot_disk`, 2026-11-14, #1890) and the re-pick every sibling at the deciding
+job's handle disk (`handle_boot_disk`), both on the group's machine type. The sibling set is still
+`run_group_vm_count`'s, pending and running, so a running sibling is counted in both
+quota usage and the fit (#2099).
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
@@ -639,7 +715,7 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   history in Temporal Web.
 - 182: a runner's `failure_retryable` is narrowed, never trusted verbatim.
   `_record_terminal_failure` consults `ge_core.retry_policy.RETRY_POLICY_REGISTRY`
-  (also consumed by `run_group_retries.py`) keyed by `(failure_reason,
+  (also consumed by `run_group_settlement.py` and `run_group_retries.py`) keyed by `(failure_reason,
   failure_stage)`; `capacity_unavailable` is registered for both the agent
   and grader phases. A grader-stage `capacity_unavailable` retry regrades the
   job's retained agent output only when `retained_output_ref` is present and
@@ -1286,9 +1362,9 @@ A worker serving the `control` queue also runs one serial display-preparation co
 It leases `display_projection_jobs` for 300 seconds and stops with the worker. Source
 updates preserve a new queue generation while a lease is active, so the consumer
 cannot acknowledge content it did not prepare. Failures back off, doubling with no
-ceiling, and stop after five attempts; the `display-preparation-asks` registry row wakes
-the consumer every 5 minutes while a request is due, and the display retry endpoint can
-explicitly re-enqueue a failed projection.
+ceiling, and stop after five attempts; no registry row wakes the consumer (the
+`display-preparation-asks` row went with PR 35a, 2026-11-17), and the display retry endpoint
+can explicitly re-enqueue a failed projection.
 
 `ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
 page and prints its next cursor; pass that UUID with `--after` for the next page.
@@ -1355,7 +1431,7 @@ A transaction whose rows span more than one family commits without projecting wh
 process can start the drain (2026-10-30). On 2026-10-30, Retry failed held an API request
 for 494 s on 55 jobs and 356 s on 63, and other requests stalled behind it. The commit
 now leaves those rows queued and, once committed, starts `ScoreDrainWorkflow`
-(`start_score_drain`, `USE_EXISTING`, so every ask joins one run) on
+(`start_score_drain`, `USE_EXISTING` with an `ask` signal, so every ask joins one run) on
 `ge-scores.<deployment>`. The `score-worker` container serves only that queue: each
 `score_drain_pass` projects one family per commit (`drain_queued`), and a change that
 arrived during a pass runs one more. Pages read the waiting rows as updating
@@ -1374,9 +1450,24 @@ per-family loop the drain makes one pass over the whole queue in which `skip_uns
 drops the rows of every family whose rows are all family-wide (a task insert or edit)
 and that holds no trial, stored outcome or stored job row, so a publish of new tasks
 projects nothing for them and marks their boards once for the whole set; a commit that
-projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable. The `score-drain-ask`
-row (every 5 minutes, across the whole queue) asks again while a change waits, so a
-start lost after a commit costs minutes.
+projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable.
+No clock asks for the drain since PR 04a (2026-11-17), which removed the `score-drain-ask`
+row. A start that joins a running drain signals it, so the drain runs one more pass even
+when its last pass read the queue empty and its completion is in flight (the server
+refuses that completion and the run replays with the ask). A failed start arms the
+process's one retry of its start pass. That pass reads `queue_waits` and starts the
+drain, and it runs again on a wait that starts at 1 s and doubles until a pass succeeds. Each process that names a starter asks
+once at start while a change waits (`ask_waiting_beside`), after its start-up projection
+when it serves scores. A pass out of its three tries no longer fails the drain: it waits
+30 s, twice as long per failed pass in a row, ended by an ask (`wait_after_failure`, shared
+with the Analyze rebuild), with the count carried through continue-as-new
+(`failed_passes`, behind the `score-drain-asks-and-failed-pass-wait` patch, adopted per
+pass by a run open across the release). A cancel during a pass ends the drain instead.
+Each ask adds history events and spends no pass, so the drain also continues as new at the
+first pass after the server suggests it (`is_continue_as_new_suggested`, behind the same
+patch), as the Analyze rebuild does; the next run opens with a pass, which answers an ask
+pending at the hand-over.
+
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.
 The key check takes `FOR KEY SHARE` on that row, and only `FOR UPDATE` blocks it. So a
@@ -1504,6 +1595,73 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
   reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
   totals keep input, output and cache reads only).
+- **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage on an
+  agent step of its own, with an empty message and `llm_call_count` 1, when no content
+  (message, reasoning, call or result) is pending at flush, for every harness in
+  `HARNESS_SHAPES` and the heuristic lift: antigravity-cli's first response is the one
+  in the retained fixtures. Every usage then reaches a step, and a usage-only step counts
+  as a turn. The counters summed over the steps equal the run's `total_tokens`, except in
+  a turn with content that reports two usages, whose step keeps only the later one
+  (below). Every usage is a call, whatever its counts equal to: two responses that report
+  the same counts, or one whose counts are the sum of the calls before it, each get a step
+  and each count. A usage that arrives while an earlier one still waits with no content
+  (`_apply`) flushes that one first, so two usage-only events before a boundary are two
+  steps; a turn that has content keeps the later of two usages on its one step, as it did
+  before. The one summary is declared in the registry: the cline-cli row reads each
+  `usage` event as a call, drops its `total…` keys (`cumulative="total"`, run totals so
+  far), and does not read
+  `run_result.usage`, the sum of those events. Before
+  2026-11-16 a usage with no content was dropped from the steps and only the run total
+  kept it, and Cline's per-call events were not read. `EXTRACTOR_VERSION` stays 7,
+  so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
+  with the rule on its first read. A usage that has no step yet counts as pending
+  (`has_pending`), so the live tail does not commit past its event. At the end of the file
+  `flush_idle` shows a whole turn but holds a usage with no content, because Cline writes
+  a call's `usage` before its reasoning and call. The held usage joins the content that
+  follows, or gets its own step at the next usage, at prose, or when a fold finalizes. A
+  poll that reads no new line keeps holding it, since a drain polls again after any
+  progress. Once verifier output exists the agent phase is over: when the agent tail still
+  holds read lines (`holds_pending`), the publisher makes one final agent poll
+  (`final=True`) that folds them as the stored fold does (a held usage, or a turn with an
+  unanswered call or a delta in flight), and the next poll hands off to the verifier.
+  The phase also ends with no verifier output, when a trial is cancelled or fails or
+  Harbor exits: `TrialWatcher.reconcile_job` drains with `final=True` before
+  `publish_terminal` seals (worker and image-build runs), and `VmLivePublication.finish`
+  ticks with `final=True` before its last push (GCP Batch). The agent poll of that drain
+  that reads to the end of the file folds everything held, even when it is the first
+  poll of the trial, so a usage, a turn with a delta in flight or an unanswered call
+  keeps its steps and its tokens in the total. A last record with no end yet, from a run
+  stopped mid-write, does not hold either fold back: once every byte is read the fold
+  takes it as it stands, as the stored fold (`_fold_stream`) feeds it like any line, so
+  the live steps equal the stored ones. When the file ends inside a character, the live
+  fold drops that character (`decode_final_record`) and seals the records before it; any
+  other byte that is not UTF-8 still fails the fold. The stored projected transcript
+  (`_fold_stream`) still refuses such a log whole and shows the raw view, so for that log
+  the live trace has steps the stored view lacks.
+  A live poll that is not final shows a last line with no end yet only when
+  `_final_record_complete` counts it as complete. A prose or banner line, which can never
+  be a JSON record in flight, counts unless it is valid UTF-8 that ends inside a character.
+  Such a line waits for the agent's next write, so the poll publishes what it would without
+  that line and the stream stays RUNNING. A byte that is not UTF-8 anywhere in the line
+  still marks the stream DEGRADED on that poll. Until 2026-11-17 a poll ending inside a
+  character raised `TailLimitError`, published nothing and marked the stream DEGRADED
+  (#2154).
+  Until 2026-11-17 `flush_idle` gave that usage its own step at once, so a poll ending
+  between a Cline call's usage and its call showed one more step and call than the stored
+  fold, and the hand-off dropped whatever the tail still held. A turn with content can
+  still split live: when `flush_idle` shows the turn before the boundary event that
+  carries its usage (opencode's `step_finish`, antigravity's `DONE`), that usage gets a
+  step of its own. The live trace then has one more step than the stored fold, which keeps
+  the turn and its usage on one step. The live total follows that cursor: `snapshot`
+  publishes `committed_tokens`, the run total less the usage counted since the last flush.
+  The total saved beside a cursor held before a pending turn or usage therefore leaves
+  that usage out, and a restart that replays it counts it once.
+  A finished fold flushes everything first, so its total counts every usage. The step
+  does not change the message an antigravity `result.response` replay is trimmed against.
+  The web viewer
+  (`transcriptFromAtifView`) builds rows from message, reasoning, calls and results, and
+  skips a step with none when it picks the last agent step, so a closing usage step does
+  not turn the answer before it into a `think` row.
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete

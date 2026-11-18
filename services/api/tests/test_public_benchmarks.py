@@ -7,6 +7,7 @@ import asyncio
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -44,10 +45,10 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
-from ge_api.public_benchmark_schemas import PublicLeaderboard
+from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
@@ -121,8 +122,24 @@ def test_the_public_shape_digest_is_pinned():
     """Moves with the leaderboard, analysis, measures or by-task models, pydantic's
     schema or the figure precision; each asks each listing a pass: update on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "0c59dc4c00dba305fa8b5fdfe8e2d79d1a9657e7d77ed89fa1abc09f7889ddf4"
+        "1b833750f44914ae49ce8a374a227113f84e7db852b693a84db8986266695295"
     )
+
+
+def test_the_landing_analysis_fixture_is_a_part_the_writer_stores():
+    """The landing tests draw the page from this fixture, so it must be a part the
+    writer could store: its shape, and no pair counting more than its terms share."""
+    fixture = (
+        Path(__file__).parents[3] / "landing/tests/fixtures/public-analysis-part.json"
+    )
+    part = PublicAnalysis.model_validate_json(fixture.read_text())
+    keys = {s.key: set(s.task_keys) for s in [*part.domains, *part.capabilities]}
+    over = {
+        (p.domain, p.capability): (p.tasks, len(keys[p.domain] & keys[p.capability]))
+        for p in part.pairs
+        if p.tasks > len(keys[p.domain] & keys[p.capability])
+    }
+    assert over == {}
 
 
 def test_the_shape_strips_metadata_but_keeps_value_data():
@@ -561,7 +578,7 @@ async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
             }
         ],
     }
-    for asked in ({("benchmark", listing.benchmark_id)}, None):
+    for asked in ({(LISTING, listing.benchmark_id)}, None):
         session.sync_session.info.pop(REBUILD_KEY, None)
         await persist_controlled_taxonomy(
             session,
@@ -612,7 +629,7 @@ async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, use
     await set_published(session, admin, other.benchmark_id, published=False)
     await _refresh(session, listing)
     assert (await _parts(session, listing))["runs:0"] == before
-    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+    assert (LISTING, listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 
 async def test_a_dataset_publication_asks_every_listing_for_a_pass(
@@ -624,7 +641,7 @@ async def test_a_dataset_publication_asks_every_listing_for_a_pass(
     session.sync_session.info.pop(REBUILD_KEY, None)
     report = await publisher_factory(valid_storage()).publish(canonical_import)
     assert report.status == "accepted"
-    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+    assert (LISTING, listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 
 async def test_a_followed_version_asks_for_a_pass(session, users):

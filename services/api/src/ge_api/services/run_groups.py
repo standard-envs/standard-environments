@@ -23,7 +23,11 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import custom_benchmark_limits
-from ge_api.db.session import wake_dispatcher_on_commit
+from ge_api.db.session import (
+    ask_at_commit,
+    release_at_commit,
+    wake_dispatcher_on_commit,
+)
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CampaignTask,
@@ -104,6 +108,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.runs import (
     retained_trial_cost_totals,
     skill_overlay_read,
@@ -1759,7 +1764,17 @@ async def pause_run_group(
     # Review finding shown invalid: a paused group holds no more than the same group
     # queued behind a `max_concurrency` of 1, which admission already rules out each
     # pass, so a pause adds no new growth and gets no per-user quota.
-    group.paused_at = group.paused_at or datetime.now(UTC)
+    if group.paused_at is None:
+        _, was_open = await _lock_for_run_end(session, group)
+        group.paused_at = datetime.now(UTC)
+        # A pause holds only the queue, so with no launched job unsettled the run has
+        # ended for its boards (`_unsettled`); its commit builds only what they held.
+        if was_open:
+            # Production's session does not autoflush, and `unsettled` reads the
+            # pause's `paused_at` from the database.
+            await session.flush()
+            if not await unsettled(session, [group.group_id], paused=False):
+                release_at_commit(session, group.group_id)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
@@ -1801,6 +1816,33 @@ async def request_group_cancel(
 ) -> None:
     """Record group cancellation; operators may also stop current running children.
     The caller holds the group lock, authorizes the request and commits."""
+    # Review (this asks for jobs the cancel did not touch) does not hold: the commit's
+    # ask re-reads the run under its lock, so a cancel and a last job committing
+    # together see it end, and a run still going asks for nothing.
+    # Read before the stamps below, which settle a failed job awaiting its retry.
+    jobs, was_open = await _lock_for_run_end(session, group)
+    requested_at = datetime.now(UTC)
+    group.cancel_requested_at = group.cancel_requested_at or requested_at
+    for job in jobs:
+        failed = (
+            job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
+        )
+        # Ordinary cancellation lets started trials finish; operator cancellation
+        # stops them too. The group timestamp prevents further automatic retries.
+        unstarted = job.status not in _TERMINAL and not _has_started(job)
+        if unstarted or failed or (include_running and job.status not in _TERMINAL):
+            job.cancel_requested_at = job.cancel_requested_at or requested_at
+    if was_open:
+        # A run whose last open job awaited its retry ends here with no status change,
+        # so no drain sees it end; its commit asks, after every row its caller locks.
+        ask_at_commit(session, [job.job_id for job in jobs])
+
+
+async def _lock_for_run_end(
+    session: AsyncSession, group: RunGroup
+) -> tuple[tuple[JobSubmission, ...], bool]:
+    """Lock the group's current jobs, after its row and before any board mark, as a
+    job's drain takes its row then the mark; returns them and whether one was open."""
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
         .join(
@@ -1817,17 +1859,7 @@ async def request_group_cancel(
             .with_for_update(key_share=True)
         )
     )
-    requested_at = datetime.now(UTC)
-    group.cancel_requested_at = group.cancel_requested_at or requested_at
-    for job in jobs:
-        failed = (
-            job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
-        )
-        # Ordinary cancellation lets started trials finish; operator cancellation
-        # stops them too. The group timestamp prevents further automatic retries.
-        unstarted = job.status not in _TERMINAL and not _has_started(job)
-        if unstarted or failed or (include_running and job.status not in _TERMINAL):
-            job.cancel_requested_at = job.cancel_requested_at or requested_at
+    return jobs, await unsettled(session, [group.group_id])
 
 
 async def fail_fast_queued_run_group_siblings(

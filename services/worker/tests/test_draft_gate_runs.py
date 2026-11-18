@@ -2280,6 +2280,51 @@ async def test_a_remote_lane_draft_gate_refuses_a_corrupt_stored_file(
         )
 
 
+async def test_a_task_quality_check_materialises_the_manifest_its_oracle_pinned(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork Update may store the task's modes onto another manifest after its oracle
+    ran; the quality claim still assembles from the manifest that oracle pinned."""
+    from ge_api.services.draft_quality import enqueue_draft_quality_check
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    root = write_bundle(tmp_path / "bundle")
+    ingested = await ingest_bundle(session, bundle_storage, OWNER, root, layered=True)
+    task, meter = ingested.task, NoopCostMeter(MeterSettings())
+    pinned = task.archive_digest
+    assert pinned is not None
+    credential = await _quality_credential(session)
+    oracle = await enqueue_gate_run(
+        session,
+        task,
+        meter=meter,
+        submitted_by=OWNER.user_id,
+        estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        quality_credential_id=credential.credential_id,
+        rung=GateRung.ORACLE,
+    )
+    oracle_run = await session.get(ValidityGateRun, oracle.job_id)
+    assert oracle_run is not None
+    quality = await enqueue_draft_quality_check(
+        session, oracle_run, oracle, meter=meter
+    )
+    script = root / "tests" / "test.sh"
+    script.chmod(0o644 if script.stat().st_mode & 0o111 else 0o755)
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
+    await session.flush()
+    assert task.archive_digest != pinned
+
+    wrapper = await prepare_gate_run(
+        session, quality.job, storage=bundle_storage, bundle_root=tmp_path / "bundles"
+    )
+
+    assert bundle_path(wrapper.parent / "revisions", pinned).is_dir()
+    assert not bundle_path(wrapper.parent / "revisions", task.archive_digest).exists()
+
+
 async def test_quality_check_is_refused_on_a_remote_lane() -> None:
     """Quality checks still require a local lane; Harbor analysis has a CAS wrapper."""
     from types import SimpleNamespace

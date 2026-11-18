@@ -16,6 +16,10 @@ from pathlib import Path, PurePosixPath
 #: Docker's `TARGETARCH`, by the key each judge's artifacts are listed under.
 ARCHES = {"amd64": "AMD64", "arm64": "ARM64"}
 
+#: Sent in place of Python's default client name, which some hosts refuse; the value
+#: of `ge_core.pinned_clis.USER_AGENT`, held equal by test_pinned_clis.
+USER_AGENT = "pinned-cli-fetch/1.0"
+
 
 class InstallRefused(Exception):
     """A judge CLI the image cannot bake as pinned; the build stops with this reason."""
@@ -25,7 +29,8 @@ def fetch(url: str) -> bytes:
     """The bytes at *url*; only https is fetched."""
     if not url.startswith("https://"):
         raise InstallRefused(f"{url}: only https artifacts are fetched")
-    with urllib.request.urlopen(url, timeout=300) as response:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=300) as response:
         return response.read()
 
 

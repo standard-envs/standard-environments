@@ -348,3 +348,49 @@ def test_hint_tail_is_the_four_characters_a_hint_kept(
 
     assert hint_tail(stored) == tail
     assert hint_tail(hint("sk-proj-" + "x" * 40 + "yW8A")) == "yW8A"
+
+
+_CURSOR_LOGIN = (
+    '{"accessToken":"header.payload.signature","refreshToken":"refresh.payload.sig"}'
+)
+
+
+def test_cursor_api_key_unsets_the_login_file() -> None:
+    """A key run must not also see a login file left in the environment."""
+    secret = "crsr_" + "Ab3" * 12
+    material = env_for(CredentialProvider.CURSOR, CredentialKind.API_KEY, secret)
+
+    assert material.env == {"CURSOR_API_KEY": secret}
+    assert material.unset == frozenset({"CURSOR_AUTH_JSON", "CURSOR_AUTH_JSON_PATH"})
+    assert material.source is CredentialSource.BYO_API_KEY
+    assert "CURSOR_API_KEY" in PROVIDER_CREDENTIAL_ENV_NAMES
+    applied = material.apply(
+        {"CURSOR_AUTH_JSON_PATH": "/operator/auth.json", "PATH": "/usr/bin"}
+    )
+    assert applied == {"CURSOR_API_KEY": secret, "PATH": "/usr/bin"}
+
+
+def test_cursor_login_file_unsets_the_api_key() -> None:
+    """A login-file run must not also bill an inherited API key."""
+    material = env_for(
+        CredentialProvider.CURSOR, CredentialKind.OAUTH_SUBSCRIPTION, _CURSOR_LOGIN
+    )
+
+    assert material.env == {"CURSOR_AUTH_JSON": _CURSOR_LOGIN}
+    assert material.unset == frozenset({"CURSOR_API_KEY", "CURSOR_AUTH_JSON_PATH"})
+    assert material.source is CredentialSource.BYO_OAUTH
+    assert "CURSOR_AUTH_JSON" in PROVIDER_ENV_SURFACE
+    assert "CURSOR_AUTH_JSON_PATH" not in PROVIDER_CREDENTIAL_ENV_NAMES
+    applied = material.apply({"CURSOR_API_KEY": "operator-key", "PATH": "/usr/bin"})
+    assert applied == {"CURSOR_AUTH_JSON": _CURSOR_LOGIN, "PATH": "/usr/bin"}
+
+
+def test_a_cursor_login_that_is_not_the_cli_json_is_refused() -> None:
+    """An API key pasted into the file slot is the wrong kind."""
+    from ge_core.models.credential import reject_wrong_cursor_login
+
+    reject_wrong_cursor_login(_CURSOR_LOGIN)
+    with pytest.raises(CredentialShapeRejected, match="not a Cursor login file"):
+        reject_wrong_cursor_login("crsr_" + "Ab3" * 12)
+    with pytest.raises(CredentialShapeRejected, match="accessToken"):
+        reject_wrong_cursor_login('{"apiKey":"crsr_' + "Ab3" * 8 + '"}')

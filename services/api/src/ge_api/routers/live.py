@@ -167,6 +167,11 @@ async def stream_changes(
                             active_resync = False
                         public.intersection_update(live.subjects)
                         public_resync &= bool(live.subjects)
+                        # Review finding shown invalid: a re-check keeps every public
+                        # subject or returns None, so an empty set is the one case with
+                        # no audience, and besides the account refusal, which clears the
+                        # flag itself, this narrowing is the only place subjects shrink.
+                        deferred_public_resync &= bool(live.subjects)
                         public_pending.intersection_update(live.subjects)
                         public_active.intersection_update(live.subjects)
                     if account is not None and account in done:

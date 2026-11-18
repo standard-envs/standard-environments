@@ -1,0 +1,57 @@
+import { vi } from "vitest";
+
+import type { useZeroRows } from "./zero-reads";
+
+/** What the fake replica and the fake identity report, and what a test reads back from them. */
+export const sync = { userId: "alice", identityReads: 0, options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() };
+
+// Review (viewer-key follow-up), shown invalid: both test files that import this reset the counter in `afterEach(resetSync)`, and the one test that reads it takes deltas inside one render.
+/** The mocked `@/lib/identity`: the viewer is whoever `sync.userId` names, and each call adds to `sync.identityReads`. */
+export const identityModule = { useIdentity: () => { sync.identityReads += 1; return { identity: { userId: sync.userId } }; } };
+/** The mocked Zero schema module. */
+export const schemaModule = { schema: {} };
+/** The mocked Zero queries module: each query builder returns its arguments. */
+export const queriesModule = { ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, runs: { list: vi.fn((args) => args), active: vi.fn((args) => args), byIds: vi.fn((args) => args) } } };
+/** The mocked `@rocicorp/zero`: a client that records its options and hands out views a test can feed. */
+export const zeroModule = {
+  Zero: class {
+    connection = { connect: sync.connect, state: { get current() { return { name: sync.connection, reason: sync.reason }; },
+      /** Report each connection-state change until unsubscribed. */
+      subscribe: (listener: (state: { name: string }) => void) => { sync.connectionListeners.add(listener); return () => { sync.connectionListeners.delete(listener); }; } } };
+    /** Record credentials and storage selected by the actual provider. */
+    constructor(options: Record<string, unknown>) { sync.options.push(options); }
+    /** Register real hook listeners without a network cache. */
+    materialize(query: unknown) { sync.queries.push(query); return { addListener: (listener: (...args: unknown[]) => void) => { sync.listeners.push(listener); return sync.unsubscribe; }, destroy: sync.destroy }; }
+    /** Release the old user's in-memory replica. */
+    close() { sync.close(); return Promise.resolve(); }
+  },
+};
+
+/** Put the fake replica, the viewer and the stubs back to their start after a test. */
+export function resetSync() {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  sync.options.length = 0;
+  sync.listeners.length = 0;
+  sync.queries.length = 0;
+  sync.close.mockClear();
+  sync.unsubscribe.mockClear();
+  sync.destroy.mockClear();
+  sync.userId = "alice";
+  sync.identityReads = 0;
+  sync.connection = "connected";
+  sync.reason = undefined;
+  sync.connectionListeners.clear();
+}
+
+/** Move the fake replica to a connection state and tell every subscriber. */
+export const connectTo = (name: string, reason?: string) => { sync.connection = name; sync.reason = reason; for (const listener of [...sync.connectionListeners]) listener({ name, reason }); };
+
+/** The opener a list read takes, so a module-level one keeps the hook's effect from restarting. */
+export type OpenRows = Parameters<typeof useZeroRows<{ jobId: string }>>[1];
+/** Open one id's view on the fake replica. */
+export const openRows: OpenRows = (zero, id) => zero.materialize({ id } as never, { ttl: 60 }) as ReturnType<OpenRows>;
+/** A row as it is. */
+export const pickRow = <Row,>(row: Row): Row => row;
+/** A stored run row with only the columns a cursor reads. */
+export const runRow = (jobId: string) => ({ jobId, row: {}, submittedAt: 1, statusRank: 0, hasReward: false, bestReward: undefined });

@@ -5,7 +5,8 @@ import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroWait } from "./zero-connection";
+import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait } from "./zero-connection";
+import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -21,6 +22,8 @@ export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 const TOKEN_DEADLINE_MS = 10_000;
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
+/** The reason a revoked client sends a read to REST: only a read that names a resource has one to report. */
+const revokedReason = (resource: string | undefined): FallbackReason | undefined => (resource ? "revoked" : undefined);
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
@@ -30,7 +33,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const userId = identity.userId;
   const cacheURL = process.env.NEXT_PUBLIC_GE_ZERO_URL;
-  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean }>({ generation: 0 });
+  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean; cause?: FallbackReason }>({ generation: 0 });
   const generation = connection.generation;
   const revokedAt = connection.userId === userId ? connection.revokedAt : undefined;
   /** Reject only the currently mounted client, then reauthorize a newly constructed replica. */
@@ -57,7 +60,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       attempt += 1;
       if (refresh) clearTimeout(refresh);
       // Functional, so an invalidate queued in the same batch keeps its newer revocation.
-      setConnection((current) => current.zero === client ? { ...current, zero: undefined, failed: true } : current);
+      setConnection((current) => current.zero === client ? { ...current, zero: undefined, failed: true, cause: "skew" } : current);
       void client.close();
       skews += 1;
       refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
@@ -73,6 +76,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         if (!response.ok) throw new Error("Metadata sync unavailable.");
         const payload: unknown = await response.json();
         if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+        markToken();
         return payload.token;
       } finally {
         clearTimeout(timer);
@@ -84,8 +88,11 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       const mine = attempt;
       /** False once this effect ends or a skew has started a newer attempt. */
       const current = () => active && mine === attempt;
+      // The step a failure belongs to: the token mint, or every step after it (import, connect, refresh).
+      let failure: FallbackReason = "mint-failed";
       try {
         const token = await mint();
+        failure = "connect-failed";
         if (!current()) return;
         if (zero) await zero.connection.connect({ auth: token });
         else {
@@ -101,7 +108,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
       } catch {
         if (!current()) return;
-        setConnection({ generation, userId, revokedAt, failed: true });
+        setConnection({ generation, userId, revokedAt, failed: true, cause: failure });
         if (zero) await zero.close();
         zero = undefined;
         refresh = setTimeout(() => void connect(), 30_000);
@@ -118,22 +125,36 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   }, [cacheURL, userId, generation, revokedAt]);
   const mine = connection.userId === userId;
   const starting = !!cacheURL && !!userId && revokedAt === undefined && !(mine && (connection.zero || connection.failed));
+  // Why there is no client, beside `starting`: the build has no URL, the client was revoked, or its last start or refresh failed.
+  const noClient: FallbackReason | undefined = !cacheURL ? "no-url" : userId && revokedAt !== undefined ? "revoked" : mine && connection.failed ? connection.cause : undefined;
   return <ZeroReadInvalidationContext.Provider value={invalidate}><ZeroReadRevocationContext.Provider value={revokedAt}>
-    <ZeroReadStartingContext.Provider value={starting}>
+    <ZeroReadStartingContext.Provider value={starting}><ZeroNoClientContext.Provider value={noClient}>
       <ZeroReadContext.Provider value={mine ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
-    </ZeroReadStartingContext.Provider>
+    </ZeroNoClientContext.Provider></ZeroReadStartingContext.Provider>
   </ZeroReadRevocationContext.Provider></ZeroReadInvalidationContext.Provider>;
 }
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
-/** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean) {
+// Review (viewer-key follow-up), shown invalid: the key is only compared with itself, and a read with no id is disabled before it keys a snapshot,
+// so neither its name nor the old `null` against `""` changes what a read does; renaming it would touch every caller for no difference.
+/** The key for one read: the viewer and the read id, so a viewer switch waits afresh while a viewer's first client does not; a display read's snapshot goes by it too. */
+function useDeadlineKey(id: string | undefined): string {
+  return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
+}
+
+/** A display read that REST answers once its replica has been silent past the deadline. */
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
+  const key = useDeadlineKey(resourceKey);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read), key, false, read);
+}
+
+/** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const wait = useZeroWait(zero);
-  const { identity } = useIdentity();
-  const key = JSON.stringify([identity.userId, resourceKey]);
+  const noClient = useZeroNoClientReason();
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !resourceKey) return;
@@ -144,7 +165,7 @@ function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zer
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
       const complete = resultType === "complete";
-      if (row) { hadRow = true; revokedAt = undefined; }
+      if (row) { hadRow = true; revokedAt = undefined; markFirstRows(); }
       else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
@@ -154,20 +175,26 @@ function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zer
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
-  if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
-  if (!enabled || !resourceKey) return undefined;
-  if (!zero) return wait ? ZERO_PENDING : undefined;
-  const current = snapshot?.zero === zero && snapshot.key === key;
-  // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
-  if (current && (snapshot.row || snapshot.complete)) return snapshot.row;
-  return wait ? ZERO_PENDING : undefined;
+  /** The answer, and why REST is to give it when it is. */
+  const settle = (): { answer: unknown; reason?: FallbackReason } => {
+    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
+    if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
+    if (!enabled || !resourceKey) return { answer: undefined };
+    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
+    const current = snapshot?.zero === zero && snapshot.key === key;
+    // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
+    if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
+    return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
+  };
+  const { answer, reason } = settle();
+  useReportFallback(read, reason);
+  return answer;
 }
 
 /** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
 export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: string, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.trials.display({ trialId: trialId as string, artifactPath }), { ttl: 60 }), [trialId, artifactPath]);
-  return useZeroDisplay(trialId ? JSON.stringify([trialId, artifactPath]) : undefined, materialize, enabled);
+  return useZeroDisplay(trialId ? JSON.stringify([trialId, artifactPath]) : undefined, materialize, enabled, "trials.display");
 }
 
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
@@ -179,13 +206,21 @@ export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean)
 /** One replicated file row of an analysis. */
 export type ZeroAnalysisFile = { path: string; digest: string; sizeBytes: number };
 type FileView = { addListener(listener: (rows: unknown, resultType: string) => void): () => void; destroy(): void };
+/** The name the analysis files read reports its REST fallback under. */
+const ANALYSIS_FILES_READ = "analyses.files";
 
-/** Every file of an analysis, walked a replica page at a time; undefined until each page is
- *  complete, and a revocation marker once rows it had are taken away, so REST answers instead. */
+/** Every file of an analysis, walked a replica page at a time; pending until each page is complete, undefined (REST answers) once
+ *  the walk has waited the deadline, and a revocation marker once rows it had are taken away. */
 export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), useDeadlineKey(analysisId), false, ANALYSIS_FILES_READ);
+}
+
+/** The walk's answer before the deadline ends a pending one: files, a revocation marker, pending or undefined. */
+function useZeroAnalysisFilesAnswer(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const wait = useZeroWait(zero);
+  const noClient = useZeroNoClientReason();
   const [walk, setWalk] = useState<{ zero: Zero<Schema>; analysisId: string; files?: ZeroAnalysisFile[]; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !analysisId) return;
@@ -216,7 +251,7 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
         }
         const done = pages.length === views.length && pages.every((page) => page?.complete) && pages[pages.length - 1].rows.length < ANALYSIS_FILE_PAGE;
         const all = pages.flatMap((page) => page?.rows ?? []);
-        if (all.length) seen = true;
+        if (all.length) { seen = true; markFirstRows(); }
         if (seen && done && !all.length) setWalk({ zero, analysisId, revokedAt: Date.now() });
         // A re-sync's partial page keeps the last complete walk, as list reads keep their rows.
         else setWalk((previous) => !done && previous?.zero === zero && previous.analysisId === analysisId && previous.files ? previous : { zero, analysisId, files: done ? all : undefined });
@@ -225,16 +260,22 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
     open();
     return () => { active = false; for (const view of views) view.destroy(); };
   }, [zero, enabled, analysisId]);
-  if (!enabled) return undefined;
-  // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
-  // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
-  // a completed walk under a set revokedAt comes from the reauthorized client.
-  if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!analysisId) return undefined;
-  if (!zero) return wait ? ZERO_PENDING : undefined;
-  if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { zeroReadRevokedAt: walk.revokedAt };
-  if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return walk.files;
-  return wait ? ZERO_PENDING : undefined;
+  /** The answer, and why REST is to give it when it is. */
+  const settle = (): { answer: ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason } => {
+    if (!enabled) return { answer: undefined };
+    // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
+    // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
+    // a completed walk under a set revokedAt comes from the reauthorized client.
+    if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(analysisId) };
+    if (!analysisId) return { answer: undefined };
+    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
+    if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: walk.revokedAt }, reason: "withdrawn" };
+    if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return { answer: walk.files, reason: walk.files.length ? undefined : "no-row" };
+    return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
+  };
+  const { answer, reason } = settle();
+  useReportFallback(ANALYSIS_FILES_READ, reason);
+  return answer;
 }
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
@@ -247,18 +288,32 @@ export function useZeroReplica(): boolean {
   return useZeroWait(useContext(ZeroReadContext));
 }
 
-/** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both. */
-type ZeroRowsOptions = { readonly keepWhilePending?: boolean } & (
+/** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both.
+ *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
+ *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
+type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: string } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
 );
 
-/** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer (the id before's rows with `keepWhilePending`); undefined, so REST answers,
- *  when none will or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
-export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false }: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+/** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer, up to the deadline (the id before's rows with `keepWhilePending`); undefined, so REST answers,
+ *  when none will, it answers none (pending with `emptyIsPending`) or it has shown no rows for the deadline. With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
+export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
+  // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.
+  const answer = useZeroRowsAnswer(id, open, pick, enabled, options);
+  return useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY, options.read);
+}
+
+/** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
+const KEPT_EMPTY: never[] = [];
+
+/** The rows' answer before the deadline ends a pending one: rows, a revocation marker, pending or undefined. */
+function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch } = useZeroConnectionWait(zero);
+  const noClient = useZeroNoClientReason();
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; held?: Row[]; complete?: boolean; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
@@ -268,7 +323,7 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
     view.addListener((rows, resultType) => {
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
-      if (picked.length) seen = true;
+      if (picked.length) { seen = true; markFirstRows(); }
       const complete = resultType === "complete";
       setRead((previous) => {
         const shown = previous?.zero === zero && previous.id === id && !!previous.rows;
@@ -282,18 +337,25 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
     });
     return () => { active = false; view.destroy(); };
   }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer]);
-  if (!enabled || !id) return undefined;
-  if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero) return wait ? ZERO_PENDING : undefined;
-  const mine = read?.zero === zero && read.id === id;
-  // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
-  if (mine && read.rows) return read.rows;
-  const kept = keepWhilePending && read?.zero === zero ? (read.id === id ? read.held : read.rows ?? read.held) : undefined;
-  if (!connected) return wait ? kept ?? ZERO_PENDING : undefined;
-  if (!mine || read.epoch !== epoch || !read.complete) return kept ?? ZERO_PENDING;
-  if (read.revokedAt !== undefined) return { zeroReadRevokedAt: read.revokedAt };
-  // A read that always has rows once replicated takes an empty first answer as the grant still on its way.
-  return emptyIsPending ? ZERO_PENDING : undefined;
+  /** The answer, and why REST is to give it when it is. */
+  const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason } => {
+    if (!enabled || !id) return { answer: undefined };
+    if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
+    if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
+    const mine = read?.zero === zero && read.id === id;
+    // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
+    if (mine && read.rows) return { answer: read.rows };
+    const heldRows = keepWhilePending && read?.zero === zero ? (read.id === id ? read.held : read.rows ?? read.held) : undefined;
+    const kept = heldRows && !heldRows.length ? KEPT_EMPTY : heldRows;
+    if (!connected) return wait ? { answer: kept ?? ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
+    if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING };
+    if (read.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: "withdrawn" };
+    // A read that always has rows once replicated takes an empty first answer as the grant still on its way.
+    return emptyIsPending ? { answer: ZERO_PENDING } : { answer: undefined, reason: "no-row" };
+  };
+  const { answer, reason } = settle();
+  useReportFallback(readName, reason);
+  return answer;
 }
 
 /** The replica view of one stored board's parts. */
@@ -302,9 +364,9 @@ const openBoardParts = (zero: Zero<Schema>, boardId: string) => zero.materialize
 const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
 
 /** One stored Analyze board's parts through the replica; a replicated board always has parts, so an empty
- *  first answer (measured on cold starts) waits for the grant rather than reading REST. */
+ *  first answer (measured on cold starts) waits for the grant, up to the deadline, rather than reading REST. */
 export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled, { emptyIsPending: true });
+  return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled, { emptyIsPending: true, read: "analyzeBoards.parts" });
 }
 
 /** One replicated campaign row: the board's header and counts. */
@@ -347,7 +409,7 @@ const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row 
 
 /** Every tile of a campaign in benchmark order; a campaign always holds one once it starts. */
 export function useZeroCampaignTasks(campaignId: string | undefined, enabled: boolean): ZeroCampaignTask[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(campaignId, openCampaignTasks, pickCampaignTask, enabled);
+  return useZeroRows(campaignId, openCampaignTasks, pickCampaignTask, enabled, { read: "campaigns.tasks" });
 }
 
 /** One replicated run's status, the field a run list shows that moves most. */
@@ -374,7 +436,7 @@ const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow
 
 /** Every stored group row of a source in the REST list's order; REST answers while the replica has none. */
 export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled);
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { read: "runGroups.forSource" });
 }
 
 /** The replica view of the viewer's own group rows of one source, keyed by the source's kind and id. */
@@ -399,12 +461,12 @@ const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward
 
 /** One window of the runs list in REST's order, the last window held until the next answers; undefined (REST answers) when given no args. */
 export function useZeroRunList(args: ZeroRunListArgs | undefined, enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(args && JSON.stringify(args), openRunList, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
+  return useZeroRows(args && JSON.stringify(args), openRunList, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true, read: "runs.list" });
 }
 
 /** Every run in flight within a scope, newest first, the last answer held while the next is on its way; undefined (REST answers) when given no args. */
 export function useZeroActiveRuns(args: ZeroRunActiveArgs | undefined, enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(args && JSON.stringify(args), openRunActive, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
+  return useZeroRows(args && JSON.stringify(args), openRunActive, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true, read: "runs.active" });
 }
 
 /** The listed runs a search named, so their rows stay live; undefined (REST answers) when it named none. */

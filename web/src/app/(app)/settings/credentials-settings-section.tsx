@@ -1,5 +1,6 @@
 "use client";
 
+import { useMarkContent } from "@/lib/page-reads";
 import { useVault } from "@/data/hooks";
 import { settingsLayout } from "@/data/layouts";
 import { useDocs } from "@/lib/docs-context";
@@ -22,6 +23,7 @@ export function CredentialsSettingsSection() {
     credentialUsage: true,
     agentRoster: true,
   });
+  useMarkContent(!error && !isLoading && !endpointsLoading);
 
   return (
     <div className="mx-auto max-w-3xl p-4">

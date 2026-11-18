@@ -498,9 +498,51 @@ Measured on the local server (`ge-polling-rt-worker` tick-cost script, Temporal 
 and 5 events plus the Schedule's own wake-up when a Schedule started a new workflow each time;
 a child costs about 8 writes and an activity 4 more, so with default settings the roughly 21,000
 children a day, not the 8,640 ticks, are most of the load. An owner who needs lost-notice
-recovery adds a `Sweep(row id, cadence, method)` line to `schedules.housekeeping` and a
-`JobService` method (or one on `JobActivities` named in `_ACTIVITY_SWEEPS`); a test fails when a
-method does not resolve.
+recovery adds a `Sweep(row id, cadence, method, kind, reason)` line to `schedules.housekeeping`
+and a `JobService` method (or one on `JobActivities` named in `_ACTIVITY_SWEEPS`); a test fails
+when a method does not resolve.
+
+Every row names its `kind` (since PR 35a, 2026-11-17) and gives a one-sentence `reason`; a row
+with no kind or a blank reason cannot be built. `schedules.Kind` is a flag set with three members:
+`OWN_EVENT` (a message this system's own write should have delivered; the row re-sends or repairs
+it), `OUTSIDE_SYSTEM` (a system that sends no message) and `KNOWN_TIME` (a lease or expiry, Code
+rule 11). A row holding work of two kinds names both until a later PR splits it.
+`test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones` holds the exact list of
+`OWN_EVENT` rows, so adding one fails the test until someone lists it on purpose; each PR that
+removes one shortens the list.
+`JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
+result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
+reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the three
+rows that cost the most while trials run keep that prefix and add fields after `result=`:
+first the counts that scale the row, then each step's milliseconds. `timed_row` and
+`ROW_FIELDS` in `pass_timing.py` write them from the same kind of tally the rebuild pass
+keeps, and every other row's line is unchanged.
+
+- `sweep_batch_status`: `live` (this stack's running Batch rows looked at), `listed` (Batch
+  jobs read, one by name for each of those rows whose handle names a live job; a job Batch
+  no longer has is not counted), `due` (rows marked for a look), `held` (held rows retried,
+  the oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
+  `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (reading those jobs by name,
+  concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
+  `held_ms` and `wake_ms`.
+- `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
+  `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
+  task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
+  aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
+- `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
+  `reconcile` is handed; `known` is every row the lane ever ran, in every deployment), then
+  `live`, `listed` and `due` from `mark_batch_looks(settled=True)`, which reads the same
+  jobs and also counts one that ended or is gone, then `publish_ms`, `lane_rows_ms`,
+  `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
+  managed job), `batch_rows_ms`, `batch_list_ms`, `batch_marks_ms`, `cloud_run_ms` and
+  `refinements_ms`.
+
+The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
+that raises still shows its time, and the counts show what was counted before the raise.
+Timing adds no query or remote call, since each lap wraps code the row runs anyway. The
+reconcile tick starts no row whose last run is still going (`_start_row` returns 0 on
+`WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
+runs less often than its period says.
 
 `schedules.housekeeping(settings)` lists the rows: gateway-route sweep (which also deletes the
 gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_login_models`), log-context
@@ -529,13 +571,16 @@ harness-version freeze pins the newest npm release, the trigger renewal
 7 days), and the round registry
 (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
-(run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
-5 minutes), which runs `ask_for_score_drain` to restart a drain whose start was lost
-(`okf/runbooks/worker-loop.md`), the Analyze rebuild ask (`analyze-rebuild-ask`, every 5
-minutes, 2026-11-14), which runs `ask_for_analyze_rebuilds` to start every owner that
-still owes a pass, by a board mark or a dirty `LeaderboardModelSettings` row (`ask_owed_rebuilds`), so a rebuild start lost after its commit runs within minutes, and the compute usage ask wake (`compute-usage-asks`, every
-5 minutes), which runs `wake_compute_usage_asks` to send `queue:compute-usage` while any ask
-waits, since that consumer's failure backoff has no ceiling. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+(run-outcome-classification.md). The compute usage, display preparation and CLI listing
+consumers have no row since PR 35a (2026-11-17): each ask's own insert sends its consumer's
+notice, the consumer drains what waits at start and after a reconnect, retries a failed pass on a
+backoff that doubles with no ceiling, and the next ask ends a long wait. The gateway-sync
+consumer keeps `gateway-sync-asks`, since its failure wait ignores ask notices on purpose
+(`okf/architectures/live-events.md`). The score drain has no row since PR 04a
+(2026-11-17): a start signals a running drain for one more pass, a failed start retries the
+process's start pass, each process asks once at start while a change waits, a failed
+pass waits and runs again, and the run continues as new when the server suggests it, since
+an ask adds history without a pass (`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
@@ -549,8 +594,7 @@ commit; this covers credential replacement, lease claims and completed results.
 The consumer waits without holding a database session. An empty queue has no timer;
 a pending lease sets one timer for its actual earliest expiry. Failed database
 operations, including a locked ready row, back off from one second, doubling with no
-ceiling; the `cli-listing-asks` registry row wakes the consumer every 5 minutes while an
-unleased request belongs to a principal with no active listing lease.
+ceiling; no registry row wakes the consumer, and the next request's notice ends a long wait.
 Claims select eligible JSON requests before the row limit, retain `SKIP LOCKED`,
 ten-minute leases and the two-attempt timeout, and keep the existing credential
 refresh, revocation, secret-rotation and last-good-list rules. No stored-list TTL
@@ -779,6 +823,6 @@ heartbeat, not by this timeout.
 
 ## Analyze board rebuild
 
-`AnalyzeBoardRebuildWorkflow` (id `analyze-rebuild-{kind}-{owner}`, control queue, started with `USE_EXISTING` and an `ask` signal) rebuilds one benchmark's or dataset's stale Analyze boards. Its activity `analyze_rebuild_pass` runs `rebuild_benchmark` or `rebuild_dataset`, each board in its own commit, and returns whether a mark arrived during the pass; the workflow stays open for a 30 s gap (`REBUILD_GAP`, behind the `analyze-rebuild-gap` patch), runs another pass if a mark or an ask arrived, and continues as new after 100 passes or when the server suggests it (`is_continue_as_new_suggested`, read before each pass and gated per pass by the `analyze-rebuild-suggested-hand-over/<n>` patch). An ask adds history events and no pass, so the pass count alone did not bound a run: on 2026-11-15 one owner's run reached 17,705 events and 1,199,793 bytes, with workflow tasks of 6 to 11 s. The next execution opens with a pass, so it answers an ask, or a run-finished ask, pending at the hand-over. An ask that says a run finished ends the gap at once. A pass with no new mark ends on `launch_watched_groups`, which starts any analysis a watched group is owed and raises if a group could not be checked, so Temporal retries the pass (three tries, and a group that launched holds its digest). The gap is its only timer, a batching wait after an event: a job end that marked a board, a REST read, the Zero permission pass, a removal's commit or a watched group's finished run starts it (`start_analyze_rebuild`). `okf/architectures/analyze-board.md` has the rules. A run whose history grew too large to replay, such as one begun before the server-suggested hand-over, keeps timing out its workflow tasks with no pending activity. An operator terminates it by workflow and run ID as `okf/runbooks/temporal-server.md` (Operating jobs) describes, and the next ask starts a fresh run.
+`AnalyzeBoardRebuildWorkflow` (id `analyze-rebuild-{kind}-{owner}`, control queue, started with `USE_EXISTING` and an `ask` signal) rebuilds one benchmark's or dataset's stale Analyze boards. Its activity `analyze_rebuild_pass` runs `rebuild_benchmark` or `rebuild_dataset`, each board in its own commit, and returns whether a mark arrived during the pass; the workflow stays open for a 30 s gap (`REBUILD_GAP`, behind the `analyze-rebuild-gap` patch), runs another pass if a mark or an ask arrived, and continues as new after 100 passes or when the server suggests it (`is_continue_as_new_suggested`, read before each pass and gated per pass by the `analyze-rebuild-suggested-hand-over/<n>` patch). An ask adds history events and no pass, so the pass count alone did not bound a run: on 2026-11-15 one owner's run reached 17,705 events and 1,199,793 bytes, with workflow tasks of 6 to 11 s. The next execution opens with a pass, so it answers an ask, or a run-finished ask, pending at the hand-over. An ask that says a run finished ends the gap at once. A pass with no new mark ends on `launch_watched_groups`, which starts any analysis a watched group is owed and raises if a group could not be checked, so Temporal retries the pass (three tries, and a group that launched holds its digest). Its timers are the gap, a batching wait after an event, and a failure-only backoff (2026-11-16): a pass in which a board or model setup failed raises a non-retryable `AnalyzeRebuildStepFailed` after its listing refresh, a pass out of tries fails alike, and the workflow then waits 30 s, twice as long per failed pass in a row with no ceiling (past the longest timer Temporal holds, a protobuf Duration that 35 failures in a row pass, it waits for an ask alone), reset by a clean pass and ended by an ask, with the count carried through continue-as-new (`failed_passes`, behind the `analyze-rebuild-failed-pass-wait` patch). The wait is `wait_after_failure` in `workflows/retry.py`, which the score drain shares since PR 04a, and since then a cancel during a pass ends the run instead of counting as a failed pass. A run open across that release read the patch as absent at its start, so it adopts the wait at its first live failed pass instead (`analyze-rebuild-failed-pass-wait/<n>`, a patch id per pass), and an older history whose pass failed still replays the failure it took. A write that marks a board (a job end, an edit, a publish or a removal's commit), a watched group's finished run, or a process's start pass for an owner whose start was lost starts it (`start_analyze_rebuild`); no read does. `okf/architectures/analyze-board.md` has the rules. A run whose history grew too large to replay, such as one begun before the server-suggested hand-over, keeps timing out its workflow tasks with no pending activity. An operator terminates it by workflow and run ID as `okf/runbooks/temporal-server.md` (Operating jobs) describes, and the next ask starts a fresh run.
 
 `AnalyzeBoardFollowWorkflow` (id `analyze-follow-{kind}-{owner}`) was removed on 2026-11-12: the rebuild pass recalculates what a scored trial touched itself, under a `score` mark. No worker registers the type or its `analyze_follow_pass` activity and nothing starts a new one. An execution open across that release cannot progress, and a cancel would never be taken, since no worker can run it. Worker startup ends it: `ensure_reconcile` terminates every running execution on its control queue whose type is listed in `_RETIRED_WORKFLOWS` (`ge_worker/schedules.py`), beside the retired Schedules it deletes, and another deployment's queue is left alone. The next workflow type to be removed is a row in that tuple. Nothing is lost with a follow: a board's pending rebuild is its mark row, which the rebuild pass reads. `okf/architectures/analyze-board.md` has the rules.

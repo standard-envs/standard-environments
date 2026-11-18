@@ -14,6 +14,7 @@ import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderbo
 import { RowRoundProgress, incompleteRowRounds } from "@/components/round-completion";
 import { ScoresStatus } from "@/components/scores-status";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
 function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit, canConvert = false }: {
@@ -27,6 +28,10 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
 }) {
   const { sort, setSort } = useLeaderboardSort();
   const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort });
+  const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
+  // A `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
+  // leaving it unmarked would time the viewer's later revision pick, not the page.
+  useMarkContent(navigationRestored && view === "content" && !query.data?.building);
   if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError && (!query.data || accessFailure(query.error))) {
     return (

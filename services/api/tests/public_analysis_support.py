@@ -40,6 +40,7 @@ from ge_api.services.leaderboard_model_groups import (
     write_model_settings,
 )
 from ge_api.services.public_benchmarks import refresh_listed
+from ge_api.services.score_projection import project_pending
 from ge_api.testing import drain_score_queue
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -221,7 +222,11 @@ async def _startup(session, monkeypatch, step=None) -> set:
 
 
 async def _pass(session, listing, benchmark) -> None:
-    """The asked pass as the worker runs it: rebuild the marked boards, then refresh."""
+    """A test's settled state: project the scores as their commit would, rebuild the
+    benchmark's marked boards, then refresh its listing."""
+    # The test never commits, so the pass's first commit would project its scores, and
+    # that commit builds the setups, which then miss the marks those scores make.
+    await project_pending(session)
     await rebuild_owner(_sessions(session), "benchmark", benchmark.benchmark_id)
     await refresh_listed(_sessions(session), benchmark.benchmark_id)
     await session.refresh(listing)

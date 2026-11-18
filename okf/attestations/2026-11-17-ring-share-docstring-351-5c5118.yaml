@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/ring-share-docstring-351"
+  at: "2026-11-17T23:00:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition card's ring sizing paragraph (lines 1566-1575) against rowFit in board-charts.ts: RING_SHARE 0.28, held to RING_MIN 320 and UPRIGHT_HEIGHT 472. The note quotes no measured ring size, so the docstring's 352 to 351 px correction leaves it true. Did not re-read the rest of the note."
+  details: "board-charts.ts's RING_SHARE docstring now says the share gives a 1254 px row a 351 px ring; no behavior changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/ring-share-docstring-351"
+  at: "2026-11-17T23:00:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the se-landing paragraph (Worker, deploy-landing.yml on landing/**, Astro build into landing/dist, the served routes) against this PR's landing diff: one RING_SHARE docstring line in analysis.ts. Did not re-read the rest of the runbook."
+  details: "A docstring correction under landing/ changes no build or deploy step; the paragraph stays true."

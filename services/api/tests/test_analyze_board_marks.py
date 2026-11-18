@@ -18,6 +18,7 @@ from test_analyze_board import _boards, _scored
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_watched_groups import _slot
 
+from ge_api.db import background
 from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeGroupStats,
@@ -130,14 +131,15 @@ async def test_clearing_a_mark_only_clears_the_mark_it_saw(session, users):
 
 
 async def test_a_score_mark_gathers_changes_and_yields_to_a_data_mark(session, users):
-    """Two scored jobs' changes add up; a data mark replaces them and stays data."""
+    """Two scored jobs' changes gather, one per task family from the second score on; a
+    data mark replaces them and stays data."""
     _, stored = await _board(session)
     board = stored.board_id
     first, second = [("org", "a", ["d1"])], [("org", "b", ["d3", "d2"])]
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, first)
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, second)
     assert await analyze_parts.scored_changes(session, [board]) == {
-        board: [("org", "a", ["d1"]), ("org", "b", ["d2", "d3"])]
+        board: [("org", "a", []), ("org", "b", [])]
     }
     assert analyze_parts.serves_stored_page(analyze_parts.SCORE)
     await analyze_parts.mark_boards(session, [board])
@@ -214,7 +216,7 @@ async def test_a_marks_published_value_never_holds_its_changes(session, users, u
         await analyze_parts.mark_boards(session, [board], under)
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
     value, changes = await _stored_mark(session, board)
-    assert value == {"why": under or "score"}
+    assert value == ({"why": under} if under else {"why": "score", "held": True})
     assert changes == [["org", "a", ["sha256:private"]]]
     seen, _ = await _mark(session, board)
     if under:
@@ -252,32 +254,30 @@ async def test_changes_an_older_release_left_in_a_marks_value_are_still_taken(
     new = ("org", "b", ["d2"])
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, [new])
     value, changes = await _stored_mark(session, board)
-    assert value == {"why": "score"}
-    assert changes == [["org", "a", ["d1"]], ["org", "b", ["d2"]]]
+    assert value == {"why": "score", "held": True}
+    assert changes == [["org", "a", []], ["org", "b", []]]
 
 
-async def test_holding_a_board_keeps_one_change_per_task_family(session, users):
-    """A held mark lives for its run, so the pass that holds it keeps each scored task
-    once and drops the digests it has read; a later score adds its own entry."""
+async def test_a_score_mark_keeps_one_change_per_task_family(session, users):
+    """A score mark lasts its run, so a later score keeps each task family once with no
+    digests, as `hold_mark` does; the mark stays held and owes no pass."""
     _, stored = await _board(session)
     board = stored.board_id
     scored = [("org", "a", ["d1"]), ("org", "a", ["d2"]), ("org", "b", ["d3"])]
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, scored)
-    [(digest, _)] = (await analyze_parts.marks_of(session, [board])).values()
-    await analyze_parts.hold_mark(session, board, digest)
-    value, changes = await _stored_mark(session, board)
+    value, _ = await _stored_mark(session, board)
     assert value == {"why": "score", "held": True}
-    assert changes == [["org", "a", []], ["org", "b", []]]
     late = [("org", "a", ["d4"])]
     await analyze_parts.mark_boards(session, [board], analyze_parts.SCORE, late)
     value, changes = await _stored_mark(session, board)
-    assert value == {"why": "score"}
-    assert changes == [["org", "a", []], ["org", "b", []], ["org", "a", ["d4"]]]
+    assert value == {"why": "score", "held": True}
+    assert changes == [["org", "a", []], ["org", "b", []]]
+    assert not await analyze_stats.marked_owners(session, [board], owed=True)
 
 
-async def test_a_score_landing_before_the_hold_keeps_its_mark_owed(session, users):
-    """A pass holds only the mark it saw: a score that landed after the pass read the
-    mark moved its digest, so the mark stays owed and keeps the digest it named."""
+async def test_a_score_landing_before_the_hold_leaves_its_mark_held(session, users):
+    """A score that landed after a pass read the mark moved its digest, so that pass
+    holds nothing; the mark is held anyway, since a going run's score owes no pass."""
     _, stored = await _board(session)
     board = stored.board_id
     first = [("org", "a", ["d1"])]
@@ -289,9 +289,9 @@ async def test_a_score_landing_before_the_hold_keeps_its_mark_owed(session, user
     assert moved != seen
     await analyze_parts.hold_mark(session, board, seen)
     value, changes = await _stored_mark(session, board)
-    assert value == {"why": "score"}
-    assert changes == [["org", "a", ["d1"]], ["org", "b", ["d2"]]]
-    assert await analyze_parts.owes_a_pass(session, [board])
+    assert value == {"why": "score", "held": True}
+    assert changes == [["org", "a", []], ["org", "b", []]]
+    assert not await analyze_stats.marked_owners(session, [board], owed=True)
 
 
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):
@@ -585,7 +585,7 @@ async def test_a_job_with_no_trial_asks_for_nothing(session, users):
 
 
 async def test_only_the_runs_last_job_asks_past_the_gap(session, users):
-    """A job with a sibling still going waits out the gap; the last one skips it."""
+    """A job with a sibling still going asks nothing; the last asks, past the gap."""
     benchmark, tasks, launch = await _scored(session)
     await drain_score_queue(session)
     info = session.sync_session.info
@@ -598,7 +598,7 @@ async def test_only_the_runs_last_job_asks_past_the_gap(session, users):
     await session.flush()
     await drain_score_queue(session, rebuild=False)
     owner = ("benchmark", benchmark.benchmark_id)
-    assert info.pop(REBUILD_KEY) == {owner}
+    assert REBUILD_KEY not in info
     assert RUN_FINISHED_KEY not in info
     going.status = RunStatus.SUCCEEDED
     await session.flush()
@@ -619,29 +619,41 @@ async def test_a_job_in_no_run_never_asks_past_the_gap(session, users):
     assert RUN_FINISHED_KEY not in info
 
 
-async def test_a_failed_start_leaves_the_mark_for_the_next_read(
-    isolated_engine, monkeypatch
-):
-    """The ask is lost, the mark is not, and the next read asks again."""
-    tried: list[tuple[str, object, bool]] = []
+def _starter_down_for(tried: list[tuple], failures: int):
+    """A starter that records each call and fails the first *failures* of them, as an
+    unreachable Temporal does."""
 
-    async def down(kind, owner, run_finished):
-        """Temporal is unreachable."""
+    async def start(kind, owner, run_finished):
+        """Record the start; fail while Temporal is still down."""
         tried.append((kind, owner, run_finished))
-        raise RuntimeError("temporal is down")
+        if len(tried) <= failures:
+            raise RuntimeError("temporal is down")
 
-    monkeypatch.setattr(analyze_rebuild, "_starter", down)
+    return start
+
+
+async def test_a_failed_step_marks_its_boards_that_held_no_mark(isolated_engine):
+    """The judge step runs on its groups' marks, which their steps cleared; when it
+    fails, its boards get a mark, so the rerun after the failure runs it again."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    board, owner = uuid4(), ("benchmark", uuid4())
+    marked, unmarked = uuid4(), uuid4()
     async with factory() as session:
-        await analyze_parts.mark_boards(session, [board])
-        request_rebuilds(session, [owner], run_finished=True)
+        await analyze_parts.mark_boards(session, [marked])
         await session.commit()
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    assert tried == [(*owner, True)]
+        marks = await analyze_parts.marks_of(session, [marked])
+
+    async def broken(_session) -> None:
+        """Fail as the pairing's statistics would."""
+        raise RuntimeError("pairing failed")
+
+    owner = ("benchmark", uuid4())
+    held = [marked, unmarked]
+    failed = await analyze_stats._rebuild_step(
+        factory, owner, "judge", broken, held, marks
+    )
     async with factory() as session:
-        assert board in await analyze_parts.marks_of(session, [board])
+        after = await analyze_parts.marks_of(session, held)
+    assert (failed, set(after), after[marked]) == (True, set(held), marks[marked])
 
 
 async def test_a_pass_over_an_unchanged_board_writes_nothing(session, users):
@@ -890,34 +902,39 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     session, users, monkeypatch
 ):
     """A score mark reads as a run in progress, for a viewer Zero does not serve too,
-    and once a pass has held it starts no other: the next score or run's end does."""
+    and the read starts no rebuild: only a write asks, never a going run's score."""
     benchmark, stored = await _board(session)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    asked: list[object] = []
-    monkeypatch.setattr(analyze_stats, "start_rebuilds", asked.append)
+    asked: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(asked, 0))
     read = analyze_stats.read_group_status
     scored = [("org", "a", ["d1"])]
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.SCORE, scored
     )
-    # No pass has held it yet, so the read asks: a lost ask is recovered here.
+    # A read that asked would record its owner here, which no start shows uncommitted.
+    session.sync_session.info.pop(REBUILD_KEY, None)
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
-    assert len(asked) == 1
     [(digest, _)] = (await analyze_parts.marks_of(session, [stored.board_id])).values()
     await analyze_parts.hold_mark(session, stored.board_id, digest)
-    asked.clear()
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
-    assert asked == []
-    # The next score makes the mark owed again.
+    await background.drain_beside()
+    assert (asked, REBUILD_KEY in session.sync_session.info) == ([], False)
+    owed = analyze_stats.marked_owners
+    assert await owed(session, [stored.board_id], owed=True) == set()
+    # The next score leaves the mark held: only the run's end makes it owe a pass.
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.SCORE, scored
     )
+    assert await owed(session, [stored.board_id], owed=True) == set()
     await read(session, principal, benchmark, stored.group_id, None)
-    assert len(asked) == 1
-    asked.clear()
     await analyze_parts.mark_boards(session, [stored.board_id])
+    assert await owed(session, [stored.board_id], owed=True) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert status["run_in_progress"] is False
-    assert len(asked) == 1
+    await background.drain_beside()
+    assert (asked, REBUILD_KEY in session.sync_session.info) == ([], False)

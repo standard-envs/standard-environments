@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import os
 import stat
@@ -109,6 +110,99 @@ def test_a_row_that_could_fetch_anything_is_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="inside HOME"):
         load_rows(path)
+
+
+def test_a_tree_installs_the_package_and_links_the_command(tmp_path: Path) -> None:
+    """A directory package links its command at the package, not a lone file."""
+    script = b"#!/bin/sh\necho 2026.11.13-eacade1\n"
+    blob = io.BytesIO()
+    with tarfile.open(fileobj=blob, mode="w:gz") as tar:
+        for name, data in (
+            ("dist-package/cursor-agent", script),
+            ("dist-package/node_modules/node-gyp-build/bin.js", b"nested"),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("dist-package/node")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "cursor-agent"
+        tar.addfile(link)
+    archive = blob.getvalue()
+    digest = hashlib.sha256(archive).hexdigest()
+    rows = tmp_path / "rows.toml"
+    rows.write_text(
+        '[[cli]]\nname = "cursor"\nversion = "2026.11.13-eacade1"\n'
+        'harbor_agent = "cursor-cli"\n'
+        f"[cli.artifacts.{TARGET}]\n"
+        'url = "https://example.invalid/agent.tar.gz"\n'
+        f'digest = "sha256:{digest}"\nmember = "cursor-agent"\ntree = "dist-package"\n'
+    )
+    dest, cache = tmp_path / "bin", tmp_path / "cache"
+
+    install(
+        load_rows(rows),
+        dest,
+        cache=cache,
+        target=TARGET,
+        fetch=lambda _url, path: path.write_bytes(archive),
+    )
+
+    link = dest / "cursor"
+    assert link.is_symlink()
+    assert os.readlink(link) == ".cursor.pkg/cursor-agent"
+    nested = dest / ".cursor.pkg" / "node_modules" / "node-gyp-build" / "bin.js"
+    assert nested.read_bytes() == b"nested"
+    assert (dest / ".cursor.pkg" / "node").is_symlink()
+    assert pinned_clis.pinned_cli("cursor-cli") is pinned_clis.pinned_cli("cursor")
+
+
+def test_a_tree_refuses_a_member_or_link_that_leaves_the_package(
+    tmp_path: Path,
+) -> None:
+    """An archive member or symlink outside the package is not extracted."""
+    script = b"#!/bin/sh\necho ok\n"
+    outside = tmp_path / "outside"
+    for name, linkname in (
+        ("dist-package/../outside", None),
+        ("dist-package/escape", "../outside"),
+    ):
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w:gz") as tar:
+            info = tarfile.TarInfo("dist-package/cursor-agent")
+            info.size = len(script)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(script))
+            escaped = tarfile.TarInfo(name)
+            if linkname is None:
+                escaped.size = 4
+                tar.addfile(escaped, io.BytesIO(b"pwn\n"))
+            else:
+                escaped.type = tarfile.SYMTYPE
+                escaped.linkname = linkname
+                tar.addfile(escaped)
+        archive = blob.getvalue()
+        digest = hashlib.sha256(archive).hexdigest()
+        rows = tmp_path / "rows.toml"
+        rows.write_text(
+            '[[cli]]\nname = "cursor"\nversion = "2026.11.13-eacade1"\n'
+            f"[cli.artifacts.{TARGET}]\n"
+            'url = "https://example.invalid/agent.tar.gz"\n'
+            f'digest = "sha256:{digest}"\nmember = "cursor-agent"\n'
+            'tree = "dist-package"\n'
+        )
+
+        with pytest.raises(DigestMismatch):
+            install(
+                load_rows(rows),
+                tmp_path / "bin",
+                cache=tmp_path / "cache",
+                target=TARGET,
+                fetch=lambda _url, path, payload=archive: path.write_bytes(payload),
+            )
+
+    assert not outside.exists()
 
 
 def test_a_gateway_files_path_must_stay_inside_home(tmp_path: Path) -> None:
@@ -281,6 +375,46 @@ def test_a_tampered_cached_archive_is_fetched_again(tmp_path: Path) -> None:
 
     assert len(calls) == 2
     assert (tmp_path / "b" / "fakecli").read_bytes() == b"#!/bin/sh\n"
+
+
+def test_a_download_names_a_generic_client_not_pythons_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """downloads.cursor.com answers 403 to Python's default client name, so every
+    artifact download sends one of its own."""
+    sent: list[object] = []
+
+    # Code rule 2: every function gets a docstring, stubs included.
+    def urlopen(request: object, timeout: float) -> io.BytesIO:
+        """Record the request and serve a canned artifact."""
+        sent.append(request)
+        return io.BytesIO(b"artifact")
+
+    monkeypatch.setattr(pinned_clis.urllib.request, "urlopen", urlopen)
+    dest = tmp_path / "artifact"
+
+    pinned_clis._https_fetch("https://downloads.cursor.com/a.tar.gz", dest)
+
+    # urllib copies a request's own headers to the next hop when it follows a redirect,
+    # so a redirected download keeps this name; this stub follows no redirect.
+    (request,) = sent
+    assert isinstance(request, pinned_clis.urllib.request.Request), "bare URL"
+    assert request.full_url == "https://downloads.cursor.com/a.tar.gz"
+    agent = request.get_header("User-agent")
+    assert agent and not agent.startswith("Python-urllib")
+    assert dest.read_bytes() == b"artifact"
+
+
+def test_the_verifier_installer_repeats_the_client_name() -> None:
+    """The image installer cannot import ge_core, so its copy of the client name must
+    equal this one; naming its path here makes an edit to either select this test."""
+    path = ROOT / "images" / "verifier" / "install_judge_clis.py"
+    spec = importlib.util.spec_from_file_location("ge_install_judge_clis", path)
+    assert spec is not None and spec.loader is not None
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+
+    assert installer.USER_AGENT == pinned_clis.USER_AGENT
 
 
 def test_a_rows_helpers_install_beside_its_binary(tmp_path: Path) -> None:

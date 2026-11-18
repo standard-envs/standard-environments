@@ -17,7 +17,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     TrialOutcome,
 )
-from ge_api.services import analyze_parts
+from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.ports.runner import RunStatus
@@ -73,11 +73,13 @@ async def _digest(session, trial):
 
 
 async def _going(session, group, task):
-    """Keep *group*'s run going: one more job of it still running, on its own target."""
+    """Keep *group*'s run going: one more job of it still running, on its own target;
+    returns that job."""
     job, _ = await _trial(session, group, task, model="model-g")
     job.status = RunStatus.RUNNING
     await _slot(session, group, task, job, target=1)
     await session.flush()
+    return job
 
 
 async def _pass(session, kind, owner):
@@ -299,15 +301,13 @@ async def test_a_trial_moved_to_another_digest_marks_both_digests(session, users
 
     benchmark, tasks, group = await _scored(session)
     await _going(session, group, tasks[1])
-    await drain_score_queue(session)
-    board = await _board_id(session, benchmark)
     trial = await _first(session, tasks, group, "model-a", tasks[0], 0.5, 90)
     old = await _digest(session, trial)
     await _pass(session, "benchmark", benchmark.benchmark_id)
-    # The run is still going: the held board keeps its mark and the task it named,
-    # and the pass that read the digest drops it.
-    held = (await analyze_parts.scored_changes(session, [board]))[board]
-    assert held == [(tasks[0].org, tasks[0].name, [])]
+    board = await _board_id(session, benchmark)
+    # No mark yet, so the re-key writes the going run's first mark, digests included;
+    # a score over a held mark keeps one entry per task family and drops them.
+    assert not await analyze_parts.marks_of(session, [board])
     new = rekeyed("config-model-a-rekeyed")
     await session.execute(
         sa.update(Trial)
@@ -424,16 +424,15 @@ async def test_a_model_board_stores_one_row_per_group_and_holds_them_in_a_run(
     assert followed == members and set(after) == set(cells)
     assert {key: (c.covered_tasks, c.complete) for key, c in configs.items()} == held
     assert all(c.mean == SENTINEL for c in after.values())
-    # The pass records its hold as a Standard board's does, so a reader asks no other.
+    # The pass records its hold as a Standard board's does, so the board owes no pass.
     assert await analyze_parts.marks_of(session, [board])
-    assert not await analyze_parts.owes_a_pass(session, [board])
+    assert await analyze_stats.marked_owners(session, [board])
+    assert not await analyze_stats.marked_owners(session, [board], owed=True)
 
 
-async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
-    session, users, monkeypatch
-):
-    """A model setup whose saved tasks hold no changed family is not rebuilt for a job
-    of a run still going; one holding it is."""
+async def test_a_going_run_builds_no_setup_until_it_ends(session, users, monkeypatch):
+    """A model setup is not rebuilt for a job of a run still going, whether or not its
+    saved tasks hold the job's family; the run's end rebuilds it once."""
     from test_analyze_board import THREE
     from test_custom_benchmark_rounds_api import OWNER
 
@@ -443,7 +442,7 @@ async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
     from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, run = await _scored(session, THREE)
-    await _going(session, run, tasks[2])
+    going = await _going(session, run, tasks[2])
     await drain_score_queue(session)
     owner = groups.ModelGroupOwner(
         benchmark.benchmark_id,
@@ -475,6 +474,11 @@ async def test_a_going_run_builds_only_the_setups_holding_a_changed_task(
     await _pass(session, "benchmark", benchmark.benchmark_id)
     assert built == []
     await _first(session, tasks, run, "model-a", tasks[1], 0.5, 91)
+    await _pass(session, "benchmark", benchmark.benchmark_id)
+    assert built == []
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
     await _pass(session, "benchmark", benchmark.benchmark_id)
     assert len(built) == 1
 

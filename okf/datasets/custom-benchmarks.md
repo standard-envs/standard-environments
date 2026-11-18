@@ -65,6 +65,7 @@ sources:
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
   - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
+  - "services/api/migrations/versions/20261117_draft_source_harbor_content.py"
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - "services/api/src/ge_api/services/run_group_membership.py"
   - "services/api/src/ge_api/services/run_groups.py"
@@ -373,9 +374,9 @@ changes a member's domain or capability asks for the same, for the task list, an
 listing for one, since it can become a listed fork's nearest source. Publishing or unpublishing a benchmark, and archiving or deleting a
 published one, asks every listing too (`publication_changed`): a published benchmark's groups lend their runs to every account
 (`shared_group`), so they reach any listing holding the same tasks and leave it when the benchmark closes. Member edits already ask through
-`mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). A `ge-ingest` command starts no workflow, so it runs the passes its commits asked for itself, before
-it exits (`_refresh_asked_listings`), as the worker's pass does: it rebuilds the benchmark's marked boards,
-which the listing's leaderboard reads, then refreshes the listing. The controlled-taxonomy backfill needs this. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
+`mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). Each of these asks the listing's own refresh (owner kind `listing`), which runs in its own workflow and never in a board's pass. So a pass over the benchmark's private group boards that hangs or fails does not delay the public page's refresh (issue #2008, 2026-11-17). A commit that asks a listed benchmark's pass asks its refresh too, as does the start of each of that benchmark's passes, whatever started it, and so does the stamp that stores the listed setup's board, which a benchmark's pass now builds before its group boards. A stamp that leaves no mark skips the listing's 30 s gap, so the page refreshes as soon as its board is stored ("Marks and the rebuild" in `okf/architectures/analyze-board.md`). A `ge-ingest` command starts no workflow, so it runs the passes its commits asked for itself, before
+it exits (`_run_asked_passes`), as the worker does: it rebuilds the benchmark's marked boards,
+which the listing's leaderboard reads, then runs the listing's refresh last. The controlled-taxonomy backfill needs this. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 
 `/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,
@@ -399,7 +400,8 @@ also gives `means` in the same `{mean, scored}` form: a domain bar counts each m
 primary domain it is and on which the model has a rewarded attempt, and a capability bar the same over its primary
 capability. They are the stranger's `_axis` reward cells, so they count what the pairs count. A domain or capability
 under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), as the app shows a thin sector unranked
-(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. The pair floor still leaves a thin pair
+(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. Since 2026-11-16 each entry also gives
+`task_keys`, the `org/name` of every task its count covers, copied from the same `_axis` term (`members`). The pair floor still leaves a thin pair
 unlisted. An axis mean minus the listed pairs can give an unlisted thin pair's mean, which the `tasks:*` labels and
 per-task figures already publish, so the floor decides what is drawn and hides nothing. The landing's Domain / Capability switch reads these
 entries; `pairs` is still written and no page reads it. `terms.domain` and
@@ -423,12 +425,20 @@ carry different labels, and while the owner has runs a stranger cannot see, or r
 read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
-going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
+going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. Since 2026-11-17 a
+going run's scores ask no pass, so the `leaderboard` part also waits for the run's end, unless a pass another event
+asks (another run's end, a removal, a save) refreshes the listing meanwhile. When the part's
 source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
-failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
+failed one awaiting its automatic retry, not counting a paused group's queued jobs), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
-marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
+marks every board holding a family it ran, and the pass that mark asks for builds the part once. A pause does the same
+(2026-11-17). A paused group's queued jobs wait with no deadline, so only a job it launched keeps it going. When a job
+was still open and nothing it launched is still going, its pause asks the refresh of each listed benchmark holding one of
+its families, after the listing's gap as a rename does, or at once when a score mark held a board, since that board's
+pass asks the listing too. Otherwise one later event asks once, as a run's end does: the last launched job's end or return
+to the queue, or the automatic retry decision on a failed one. A resume holds the parts
+again until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
@@ -440,13 +450,14 @@ pass and store the parts without the new fields; the score and control workers r
 fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
-`PublicAnalysis` and `PublicMeasures` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+`PublicAnalysis`, `PublicMeasures` and `PublicByTask` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
 docstring edit does not. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording), and the
-`measures` part its figures, while the Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+`measures` part its figures, and the Leaderboard above them keeps its own (until 2026-11-17 it moved with each scored
+job's pass), moving only with a pass another event asks, and a gate-failed listing stays absent until the run ends. The `status` part does not say
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
 a mark), which can be false through most of a run.
 
@@ -546,12 +557,21 @@ it outlines no slice, a row with no `mean_score` has no bar, and with none score
 A pick a rebuild drops from its axis falls back to All, a picked term left with no means keeps its pick and says "No model
 has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
-as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
+as wide as its bars need, each slot the widest from 64px down to 40px at which the bars fit (a bar three-quarters of it), the ring centred left of it at 28% of the row
+(`RING_SHARE`), held to 300 to 460px, at any bar count. Bars past the 40px floor scroll inside their frame. `fadeFrame` puts that frame in the leaderboard's
+`tableFade` host, so its right edge fades while bars sit past it. `markEdges` marks the edges on each scroll. `markFrame` marks
+them on each layout and also gives the host `--bar`, the frame's scrollbar height, so the fade stops above a classic
+scrollbar as the leaderboard's does. See more's tiles use the same frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
 growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
-sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
+sin(20°) of the longest name on its left, taken from the bars' room and never from the ring, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
-with a shorter ring centred against it. The switch and chips are the tile's only controls. The heading's (i) card gives
+with a shorter ring centred against it. The switch and chips are the tile's only controls. A picked term, never All, lights its tasks in the task list below (2026-11-16). A row is lit when its
+`org/name` is in the term's `task_keys`, so the lit rows are the tasks the chip counts (both rows of a doubled family), and it
+wears the pressed term chip's pink tint and edge on every page and page size (pink since 2026-11-16; a term chip, marked
+`term`, presses in pink, while All, the axis switch and See more press in lime); the order and paging do not change. The keys
+come from the same part as the ring, so a held part lights what it counts. A part stored before `task_keys` lights no row.
+The light goes when the pick returns to All (a click, a switch of axis, or a rebuild that drops the term) or the part goes,
+and a rebuild that moves a task in or out of the picked term moves its light. The heading's (i) card gives
 the app's reward text (`ABOUT` in `about.ts`, which a test holds equal to `metric_registry.py` and `board-model.ts`'s
 INFO, "run group" read as "model group").
 The ring counts each term's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
@@ -701,7 +721,7 @@ term's `definition` (2026-11-06), which the Analyze board's Sector card shows be
 
 ## Returning a fork's runs
 
-Removing a fork from a benchmark keeps its runs, but they then count nowhere: a Library benchmark admits only runs of its own task family, and a fork is a private task of another name. An admin can send them back with `POST /forks/{id}/return-runs` (`services/fork_run_returns.py`, 2026-11-08) and undo that with `DELETE` on the same path; each writes or removes one `task_run_returns` row, and a repeat changes nothing. The return is refused (422) unless the task is a fork at version 1, saved from no draft, whose parent has `benchmark` visibility, because any other fork ran different files or has no Library task to return to. An unknown id is a 404.
+Removing a fork from a benchmark keeps its runs, but they then count nowhere: a Library benchmark admits only runs of its own task family, and a fork is a private task of another name. An admin can send them back with `POST /forks/{id}/return-runs` (`services/fork_run_returns.py`, 2026-11-08) and undo that with `DELETE` on the same path; each writes or removes one `task_run_returns` row, and a repeat changes nothing. The return is refused (422) unless the task is an unedited fork whose parent has `benchmark` visibility and which is bound to the same image rows as the parent, because any other fork ran different files, or has no Library task to return to, or uses images that a later publication moves for one task and not the other. An Update keeps a fork's own `task_environment_images` row for a reference the newer Library version leaves unbound, and the Library task then follows the newest published digest, so `bound_images` compares the rows each task version is bound to, not the digests they resolve today (`test_an_updated_fork_is_returned_only_when_it_binds_images_as_its_parent`). A version's bindings are written only as it is created (`forks.py:302-309`, `private_versions.py`, `fork_updates.py:636-649`, `review.py:539-542`, `ingest.py:832`), except by the corpus re-import of an already indexed task (`ingest._ingest_one_task`, `ingest.py:793`), which can add a link to either task. That re-import and a return can interleave, so each commits its own write and then calls `revalidate_returns`: `return_runs` for its fork, and `ingest_dataset`, when it commits its own batches (`commit_every`, which the CLI sets), once for every task the run repaired: after its last commit, or, when an error such as a digest mismatch stops the run, after rolling back the batch it was building (also when no batch had committed, so the CLI's exit commits nothing of it) and revalidating the tasks its committed batches repaired, so an abort neither saves a half-built batch nor leaves a stale return; a fork and parent that gain the same link in different batches of one import end equal, so the return stays. That is one `DELETE` of the returns naming those tasks whose fork and parent are bound to different image rows, and it queues their family for a rebuild. No lock is taken: whichever of the two commits second reads the other's committed write and removes the stale return, and `return_runs` then refuses (422) as the check does, also when the row is already gone by its own read. An import that owns no commit (no `commit_every`, and every dry run, which links nothing) commits and revalidates nothing: `DatasetIngestReport.repaired_task_ids` names the tasks it linked and its caller runs `revalidate_returns` on them after its own commit. Its callers are the CLI (`cli._run_dataset`), which sets `commit_every` for a write run except `--commit-every 0`, a single transaction that the CLI commits itself before running `revalidate_returns` on `repaired_task_ids` and rolls back whole when a digest mismatch stops it, and tests (`test_fork_run_return_race.py` runs both orders, an aborted run (a digest mismatch and any other error; the batch it drops, through `ingest_dataset` and a batch-mode CLI run), the dry run, the rolled-back import, the hand-back and the single-transaction CLI run (finished and stopped) on real sessions, `test_a_re_run_leaving_fork_and_parent_bound_differently_drops_their_return` the five re-import cases). A process that is killed or cancelled between a commit and its revalidate leaves the return until the next re-import or return of that task runs it. The check reads no lane, because a return also counts the fork's later runs on any lane the deployment allows: a fork with pins of its own is refused on `docker`, `gke` and `gcpbatch` alike, even when every run it has ran on `gcpbatch`, which maps images globally (`sandbox.resolve_run_group_sandboxes`) and never read the pins. Runs from before an image is republished still count, since no board groups by the image a run used (`dataset_leaderboard.py` keys on task and evaluation-config digests); the benchmark builder asks whether a member is the task a pick names, not what image ran. Unedited is the rule the benchmark builder applies to its members (`fork_lineage.unedited_forks`, described in `okf/architectures/benchmark-builder.md`): a fork at version 1 saved from no draft, or a later version of a line that is a first fork and then only Updates (each version has its own lineage, none came from a draft), so a version 2 written by an Update with no kept edit returns against the newer Library version its lineage names (`test_a_fork_updated_to_its_origins_files_is_returned_to_that_version`). A line with a deleted version is judged by its files against the origin version its lineage names, which the route reads from storage, and a fork whose origin the admin cannot open, or whose files are missing or damaged, is refused (`test_a_member_whose_files_cannot_be_read_counts_as_edited`). An unknown id is a 404.
 
 A returned fork also counts as its parent, at the parent's version (`run_family` in `services/run_visibility.py`), in every read that asks which runs belong to a benchmark, on every lane: rounds, Library leaderboards and model groups (`community_scope`), the catalog's run counts, the benchmark's Runs list and a run's benchmark column. The parent's graded-run count adds them, the run lists behind it (`POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`) show them, and the fork's count keeps them. Its runs read as a public task's do (`returned_fork` in `services/visibility.py`), so any signed-in account sees them and a visitor sees a graded one, except an owner-only run. That holds only while the parent keeps `benchmark` visibility: an author who makes the parent private takes the fork's page and runs out of public view and out of the parent's benchmarks, though the return row stays. Each return, undo and deletion of a returned fork queues the parent's family in `score_refresh_queue`, which marks the boards holding it. A repeated return queues nothing. A later score change on a returned fork marks the parent's boards too (`mark_family_boards`). `run_family` is a union of `tasks` and `task_run_returns`, and each return row copies the parent's org, name and version and the fork's digest so the join can use an index on both tables. The fork keeps its private visibility, but while it is returned any signed-in account can open its task page, and it stays listed in `/tasks` as a published member is, so a returned run's "Open task" link works (`returned_fork` in `_task_access`, `services/task_access.py`). That grant is for reading only: `runnable_to` does not include it. No trial row is rewritten.
 
@@ -775,13 +795,22 @@ owner's benchmarks sorted by id whatever the query plan. The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
-refused for review (409), since its approval could not mint it again. The mint resolves the bundle's declared domain and category
+refused for review (409), since its approval could not mint it again. A version saved
+from a draft names its revision in `source_draft_revision_id`, and
+`fk_tasks_source_draft_revision_digest` (2026-11-17) ties it to that revision's Harbor content
+(`harbor_digest`), not its stored manifest: a fork Update may re-point the version's stored
+bundle (`archive_digest`) to the origin's entries where only modes or files outside Harbor's
+digest differ (below). Before that, the link also covered the manifest, and Update refused such
+a version; the migration's downgrade refuses while any re-pointed one exists. Its upgrade drops
+the old link only when present and adds the new one only when missing, so a rerun after a failed
+validation resumes. The mint resolves the bundle's declared domain and category
 through the taxonomy registry, as ingest does, so the version stores labels. The mint then copies the controlled taxonomy of its base over them, or of the parent on a fork draft's first save, so a saved or approved edit keeps its row's labels even though its bytes changed. It inherits the base's image bindings for the references
 it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
-save answers 409 and the next version is edited from the saved task's own draft. Each live benchmark holding the old version that the saver owns or may edit
-moves to the new one and gets a fresh `updated_at`; an archived one keeps
-the version it held.
+save answers 409 and the next version is edited from the saved task's own draft. Each benchmark holding the old version that `moves_on_save` selects
+moves to the new one and gets a fresh `updated_at`: the old version's owner's live benchmarks the
+saver may edit, published ones only when an admin saves. Archived ones, ones being deleted, ones the
+saver may not edit and (for a non-admin) published ones keep the version they held.
 A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
@@ -1106,9 +1135,14 @@ of each other's origins through reciprocal Edit grants run one after the other i
 deadlocking (`test_fork_update_locks.py`).
 Then it locks the draft and writes the fork line's next version directly, with no draft step:
 `index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
-row with a lineage digest take an identity that already has versions, which forking refuses. State
-is `draft` when the new version holds any file the owner edited (a `fork` path or a kept conflict);
-otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
+row with a lineage digest take an identity that already has versions, which forking refuses.
+`_prepare` writes the target's entry, mode included, at every path whose chosen entry has the
+target's bytes there (all but the mode equal; task.toml compared under the fork's name, as `_merge`
+compares it), so a `fork` path that differs from
+the target only in its mode takes the target's mode. A path the owner kept (in `keep_fork`, or under a
+kept file/folder clash) keeps the fork's entry, mode included, and so counts as the owner's edit. The preview's sources and conflicts and the
+shared unedited check do not change. State is `draft` when the new version holds any file the owner
+edited (a `fork` path or a kept conflict) that is not the target's entry; otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
 target unless the trigger copied a Skill2Env origin). Image bindings come from the target where it
 binds a reference and from the old version otherwise. Labels come through `inherit_task_taxonomy`
 from the target, as a fork takes its parent's, and from the old version when the target has none.
@@ -1117,16 +1151,32 @@ draft of the old version (its current revision's `manifest_digest` is the fork's
 follows the update as after a save: it gets a revision holding the new version's manifest and its
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
-every conflict kept the fork's copy) and so are its stored entries, the save writes no version.
+every conflict kept the fork's copy), the save writes no version.
 Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
-manifests differ, `_unsaved_paths` compares the decoded entries (content, size, mode) path by path.
+manifests differ, `_differs_from_fork` compares the decoded entries (content, size, mode) path by path, stopping at the first difference.
 A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
-as its version-3 merge, so it catches up. An equal digest with any entry that differs is refused
-instead (`_unsavable`): no version can hold it, the reason names the differing paths, and it adds
-"keep your copy to follow origin vN" when every one is a conflict. Otherwise it records a `fork_catchups` row
+as its version-3 merge, so it catches up unchanged. When any entry differs, no new version could
+hold the merge, since `tasks.digest` is unique, so the fork's own row takes it, a version saved
+from a draft included, as its link to that revision covers only the Harbor digest (Private
+saves, above): its `archive_digest`
+moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
+index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
+through `_follow_draft` as after a save. While a benchmark that a save would leave on that version holds it (not `moves_on_save`,
+the predicate `repoint_members` uses: an archived one, one being deleted, or a published one unless
+the caller is an admin), `_refuse_kept` refuses this with 409, admins included where a save would
+leave the benchmark too. Members are versions their benchmark's owner contributed (`_owned_versions`,
+`append_forks`, and a save keeps the draft's contributor) and Update is owner-only, so each holder is
+the caller's own and the reason names it. The `benchmark_access` check, ordered by its label since an
+admin's is a bare `true` that ORDER BY refuses, still keeps a name from a caller who could not open it
+("a benchmark keeps this version"). The lookup takes no lock. Runs already launched keep the manifest their run group
+pinned, and a grading retry that named the earlier manifest still binds its grader to this
+version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
+`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
+the update materialises the manifest its job config pins (`gate.prepare_gate_run`), and its
+quality check the one its oracle rung pinned (`draft_quality._quality_subject`). In both cases it then records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
-unchanged with 200 (files, version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
-"now follows origin vN (content unchanged)". Lineage stays fixed: trigger
+with 200 (version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
+"now follows origin vN (no new version)". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent Update waits on the identity
 lock, reads the origin the first recorded and is refused as "current with its origin", as a repeat after it is
 (`test_fork_update_locks.py`). A later save or push copies the lineage, so
@@ -1139,8 +1189,9 @@ version still covers the surviving versions after it. The preview, the chip,
 builder's match of a kept member to a pick read the followed origin. Readers of the fixed lineage
 keep it, since they ask where a version came from, not whether it is current: the reward map
 (`reward_rules`), run attribution (`run_list_rows`), org claims (`orgs`), Skill2Env origins, the
-parent's forks list (`fork_lineage`), run returns (`fork_run_returns`) and the builder's unedited
-check (`benchmark_builder_tools._unedited`; a fork that never edited cannot catch up).
+parent's forks list (`fork_lineage`), run returns (`fork_run_returns`) and the unedited check they
+share with the benchmark builder (`fork_lineage.unedited_forks`; a fork that never edited cannot
+catch up).
 Refusals
 (409): a draft of the fork whose current revision's manifest differs from the fork's has unsaved
 edits ("save or discard your draft first"; provisional, pending the principal's answer).
@@ -1148,8 +1199,9 @@ The preview refuses it too, so the dialog shows that reason instead of a plan th
 refusals: the target moved past `to_version` since the preview; an earlier version of the fork
 already holds the merged digest exactly ("already has exactly this content"), since `tasks.digest`
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
-version holds); the merge differs from the fork only outside Harbor's digest, such as a file mode
-(above); the fork is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
+version holds); an in-place update of a version a benchmark keeps through a save (above;
+`test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update`); the fork is
+superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
 the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
@@ -1157,8 +1209,8 @@ opens the same dialog instead (third slice, below), so a row never shows both, a
 keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. When the save returns the fork's own id, the dialog stays open and says "The update
-leaves this fork's files as they are, so it now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
+after the save. When the save returns the fork's own id, the dialog stays open and says "This version
+now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on
@@ -1494,8 +1546,11 @@ sorts apart. Reasoning has no effort-level order in the data, so it sorts alphab
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
-A viewer the stored entries cannot answer queues for the live read with no benchmark lock held,
-so the same user's save, which holds the admission slot and waits on the row, can finish.
+No leaderboard read (settings, groups, groups summary, preview) locks the benchmark row
+(2026-11-16), so none waits behind a fork update or save holding it `FOR UPDATE`. A groups or
+settings save still takes the row `FOR UPDATE`, so two saves take turns. A viewer the stored entries
+cannot answer ends the read's transaction before queueing for the live read, so the wait holds
+no lock and the same user's save, which holds the admission slot, can finish.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 `GET` and `PUT .../leaderboard/groups/{group_id}/watch` read and turn on or off the analysis of a

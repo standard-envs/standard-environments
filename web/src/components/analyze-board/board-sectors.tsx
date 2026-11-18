@@ -128,10 +128,11 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   const built = useMemo(() => {
     if (!axis || !scored.length) return null;
     /** The bars' row fit at the measured width. */
-    const fit = (n: number, chars: number[]) => rowFit(n, width, ringed, chars);
+    const fit = (n: number, chars: number[]) => rowFit(n, width, { ringed, chars });
     return term ? termScores(v, axis, term, scope, fit) : overallScores(v, scope, fit);
   }, [v, axis, scored.length, term, scope, width, ringed]);
-  const fit = built?.fit ?? rowFit(0, width, ringed);
+  // A built chart with no fit is `ranked`'s notice in the bars' place; with nothing built the ring stands alone.
+  const fit = built?.fit ?? rowFit(0, width, { ringed, notice: built !== null });
   return <div className="space-y-3">
     {control}
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a

@@ -110,6 +110,7 @@ class EventRule:
     model: str | None = None
     version: str | None = None
     usage: str | None = None
+    cumulative: str | None = None  # usage keys with this prefix are run totals; dropped
     delta: bool = False  # text and thinking append to the pending turn
     opens: bool = False  # flush the pending turn before applying this event
     boundary: bool = False  # flush the pending turn after applying this event
@@ -361,6 +362,10 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         event.version = version if isinstance(version, str) and version else None
     if rule.usage:
         usage = resolve_path(obj, rule.usage)
+        if isinstance(usage, dict) and rule.cumulative is not None:
+            usage = {
+                k: v for k, v in usage.items() if not k.startswith(rule.cumulative)
+            }
         event.usage = usage if isinstance(usage, dict) else None
     if rule.role == "ignore":
         return event
@@ -424,6 +429,7 @@ class UniversalProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.total_tokens: int | None = None
+        self.unemitted_tokens = 0  # counted since the last flush, no step out yet
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
         # A short or whitespace-ended text piece: the text pieces join with no breaks.
@@ -442,7 +448,19 @@ class UniversalProjector:
 
     @property
     def has_pending(self) -> bool:
-        return self.saw_content or bool(self.prose)
+        """True while a turn, prose or a usage has no step yet."""
+        # Review finding shown invalid: a held usage keeps the cursor and the live total
+        # behind it on purpose, as a pending turn does, until its call or the hand-off
+        # fold gives it a step; committed_tokens then counts it once after a restart.
+        return self.saw_content or bool(self.prose) or self.pending_usage is not None
+
+    @property
+    def committed_tokens(self) -> int | None:
+        """The run total less the usage whose step is not out, the total a saved cursor
+        holds so a restart that replays that usage counts it once."""
+        if self.total_tokens is None:
+            return None
+        return self.total_tokens - self.unemitted_tokens
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
         steps: list[dict[str, Any]] = []
@@ -472,10 +490,14 @@ class UniversalProjector:
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
-        """The tail reached the end of the file: show prose waiting for a break,
-        and a turn that is whole (every call answered, no delta in flight)."""
+        """At the end of the file, show prose waiting for a break and a whole turn (each
+        call answered, no delta in flight); a usage with no content stays pending."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
+        # Review finding shown invalid: this hold serves every row and the heuristic
+        # lift. A whole turn shown before the boundary carrying its usage (opencode,
+        # antigravity) splits by another path; holding turns or amending published
+        # steps would fix it, a choice left to the owner.
         if self.saw_content and not self.pending_delta and self._calls_answered:
             self._flush(steps)
         return steps
@@ -501,7 +523,7 @@ class UniversalProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=self.total_tokens,
+            total_tokens=self.committed_tokens,
             estimated_cost_usd=cost,
         )
 
@@ -553,6 +575,10 @@ class UniversalProjector:
         if event.version:
             self.agent_version = event.version
         if event.usage is not None:
+            if self.pending_usage is not None and not self.saw_content:
+                self._flush(steps)  # a usage still waiting with no content is a call
+            # A usage on an event that opens a turn counts before that flush, so a saved
+            # total would hold it past the cursor; no row has one, and a test says so.
             self._add_usage(event.usage)
         if event.role == "ignore":
             return
@@ -629,10 +655,11 @@ class UniversalProjector:
         counted = _usage_total(usage)
         if counted is not None:
             self.total_tokens = (self.total_tokens or 0) + counted
+            self.unemitted_tokens += counted
 
     def _flush(self, steps: list[dict[str, Any]]) -> None:
-        """Emit the pending turn as one agent step with its calls, results and usage,
-        then reset."""
+        """Emit the pending turn as one agent step with its calls, results and usage; a
+        usage with no content gets a step of its own. Then reset."""
         if self.saw_content:
             observations = None
             if self.pending_calls:
@@ -663,6 +690,14 @@ class UniversalProjector:
                 observation=observations,
                 metrics=_metrics(self.pending_usage),
             )
+        elif (metrics := _metrics(self.pending_usage)) is not None:
+            # Review finding shown invalid: the viewer builds rows from message,
+            # reasoning and calls and skips a step with none when it picks the final
+            # row, so this step adds no row; it counts as a turn by design, and stored
+            # traces keep their sums until they are re-extracted.
+            said = self.last_agent_message
+            self._emit(steps, source="agent", message="", metrics=metrics)
+            self.last_agent_message = said  # a replay trims against what was said
         self.pending_text = []
         self.pending_thinking = []
         self.text_fragments = False
@@ -672,6 +707,7 @@ class UniversalProjector:
         self.pending_call_keys = set()
         self.pending_results = {}
         self.pending_usage = None
+        self.unemitted_tokens = 0
         self.pending_delta = False
         self.saw_content = False
 

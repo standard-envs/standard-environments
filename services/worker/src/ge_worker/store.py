@@ -36,7 +36,6 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
-    RunGroupAttemptSlot,
     RunGroupPlacementDecision,
 )
 from ge_api.services.job_env import build_job_env
@@ -50,6 +49,24 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
+from ge_worker.launch_needs import (
+    KEPT_NEED_FIELDS as KEPT_NEED_FIELDS,
+)
+from ge_worker.launch_needs import (
+    record_launch_needs as record_launch_needs,
+)
+from ge_worker.launch_needs import (
+    record_submitted_on as record_submitted_on,
+)
+from ge_worker.launch_needs import (
+    run_group_launch_needs as run_group_launch_needs,
+)
+from ge_worker.launch_needs import (
+    run_group_unnoted_launches as run_group_unnoted_launches,
+)
+from ge_worker.launch_needs import (
+    siblings_needing_vms,
+)
 from ge_worker.runner_policy import RUNNER_IMAGE_POLICY_KEY
 
 DEFAULT_KIND = "harbor_run"
@@ -638,20 +655,9 @@ async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:
     """Distinct current sibling jobs still needing a VM (pending or running); finished
     siblings no longer count against headroom (Devin r11). Never below one."""
     count = await session.scalar(
-        sa.select(sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)))
-        .select_from(RunGroupAttemptCurrentExecution)
-        .join(
-            RunGroupAttemptSlot,
-            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
-        )
-        .join(
-            JobSubmission,
-            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-        )
-        .where(
-            RunGroupAttemptSlot.group_id == group_id,
-            JobSubmission.status.in_([RunStatus.PENDING, RunStatus.RUNNING]),
-            JobSubmission.cancel_requested_at.is_(None),
+        siblings_needing_vms(
+            group_id,
+            sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)),
         )
     )
     return max(1, int(count or 0))
@@ -663,14 +669,19 @@ async def run_group_membership(
     """`(group_id, distinct current sibling jobs)` for a run-group child, else None.
 
     Distinct jobs, not slots: headroom sizes VMs, and one job can own several."""
-    group_id = await session.scalar(
+    group_id = await run_group_id(session, job_id)
+    if group_id is None:
+        return None
+    return group_id, await run_group_vm_count(session, group_id)
+
+
+async def run_group_id(session: AsyncSession, job_id: UUID) -> UUID | None:
+    """The run group *job_id* is a child of, or None for a solo job."""
+    return await session.scalar(
         sa.select(RunGroupAttemptExecution.group_id)
         .where(RunGroupAttemptExecution.job_id == job_id)
         .distinct()
     )
-    if group_id is None:
-        return None
-    return group_id, await run_group_vm_count(session, group_id)
 
 
 class PlacementDecision(NamedTuple):

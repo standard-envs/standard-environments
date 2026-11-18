@@ -3,39 +3,47 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.retry import THREE_ATTEMPTS
+    from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
 #: The wait after each pass, so a run's job ends share the next one. 207 production
 #: passes on RandomBench, the largest owner, took a median 36 s and at most 272 s.
+# Review (PR 04a, this and `FIRST_FAILURE_WAIT` state one 30 s fact) does not hold: this
+# gap batches job ends after a clean pass, the other backs off a failed one in both
+# workflows; they are equal by choice, and changing one need not change the other.
 REBUILD_GAP = timedelta(seconds=30)
 #: Runs begun before the gap replay the path they took, with no timer.
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
 SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
+#: Gates the wait after a failed pass, so a run begun before it replays its old path;
+#: with `/<pass>` appended, such a run adopts the wait at its first live failure.
+FAILED_PASS_WAIT = "analyze-rebuild-failed-pass-wait"
 
 
 @dataclass(frozen=True)
 class AnalyzeRebuildInput:
-    """Whose boards to rebuild: the owner's kind (benchmark, dataset) and id."""
+    """Whose boards to rebuild: the owner's kind (benchmark, dataset) and id, and the
+    passes failed in a row, kept across continue-as-new so the wait still doubles."""
 
     kind: str
     owner_id: str
     heartbeat_seconds: float = 120.0
+    failed_passes: int = 0
 
 
 @workflow.defn(name="AnalyzeBoardRebuildWorkflow")
 class AnalyzeBoardRebuildWorkflow:
-    """Keyed by owner, so an ask while one runs joins it for one pass more after the
-    gap; a failed board keeps its mark, and a run's last job skips what gap is left."""
+    """Keyed by owner: an ask joins the running pass for one more after the gap, a
+    failed pass reruns after a doubling wait, and a run's last job skips the gap."""
 
     def __init__(self) -> None:
         """No ask has arrived yet."""
@@ -64,11 +72,18 @@ class AnalyzeBoardRebuildWorkflow:
                 lambda: self.run_finished, timeout=REBUILD_GAP
             )
 
+    async def _wait_after_failure(self, failed: int) -> None:
+        """The shared wait before a failed pass runs again (`retry.wait_after_failure`),
+        which an ask to this run ends."""
+        await wait_after_failure(failed, lambda: self.asked)
+
     @workflow.run
     async def run(self, request: AnalyzeRebuildInput) -> None:
-        """Rebuild the owner's marked boards until a pass and its gap saw no mark and no
-        ask."""
+        """Run passes over the owner's marked boards until one does not fail and no mark
+        or ask arrives during it or its gap."""
         gapped = workflow.patched(GAPPED_PASSES)
+        retried = workflow.patched(FAILED_PASS_WAIT)
+        failed = request.failed_passes
         for passes in range(PASSES_PER_EXECUTION):
             # The next execution opens with a pass, which answers any ask pending here.
             # A suggestion on a fresh run's first task cannot loop with no pass:
@@ -90,16 +105,31 @@ class AnalyzeBoardRebuildWorkflow:
                     retry_policy=THREE_ATTEMPTS,
                     result_type=bool,
                 )
-            except ActivityError:
+            except ActivityError as error:
+                # A cancelled run ends, before any wait or the old path's ask check.
+                if is_cancelled_exception(error):
+                    raise
+                # A failed step or three failed tries left a mark owed: wait, rerun.
+                # Review (PR 04, a permanent error now loops) does not hold: point 9
+                # reruns every failed pass, each logs a WARNING, and the doubling wait
+                # makes a lasting failure rarer each time, until an ask or a write.
+                retried = retried or workflow.patched(f"{FAILED_PASS_WAIT}/{passes}")
+                if retried:
+                    failed += 1
+                    await self._wait_after_failure(failed)
+                    continue
                 # A failed workflow reads no more signals: answer an ask first.
                 if self.asked:
                     continue
                 raise
+            failed = 0
             if gapped:
                 await self._wait_out_the_gap()
             if not (again or self.asked):
                 return
-        workflow.continue_as_new(request)
+        workflow.continue_as_new(
+            replace(request, failed_passes=failed) if retried else request
+        )
 
 
 __all__ = [

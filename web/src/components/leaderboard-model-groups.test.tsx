@@ -5,6 +5,7 @@ import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
+import { GROUP, ID, SECOND, SETUP, groupingKey, model, modelUrl, mount, opening, page, resetOpening, row, saved, settings } from "./leaderboard-model-groups.test-support";
 
 /** Open the management panel when it is closed, then find a control inside it. */
 async function findManaged(name: string) {
@@ -19,54 +20,6 @@ async function openEditor(name: string) {
   await waitFor(/** Wait out the choices read. */ () => expect(screen.queryByText("Loading model group choices…")).not.toBeInTheDocument());
 }
 
-const ID = "11111111-0000-4000-8000-0000000000aa";
-const GROUP = "11111111-0000-4000-8000-0000000000bb";
-const SECOND = "11111111-0000-4000-8000-0000000000cc";
-const SETUP = "22222222-0000-4000-8000-0000000000aa";
-const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effort: "high" };
-const saved = { group_id: GROUP, name: "Reliable model", ...model, task_version_from: 2, task_version_to: 3, harness_versions: { codex: ["1"] } };
-
-/** Match production settings, including exact reasoning and version choices. */
-function settings(overrides: Record<string, unknown> = {}) {
-  return { settings_id: SETUP, version: "v1", groups: [saved], task_ids: [ID], archived: false, editable: true, unavailable: false, task_count: 2,
-    tasks: [{ task_id: ID, task_name: "Task A", org: "ge", versions: [2, 3] }, { task_id: SECOND, task_name: "Task B", org: "ge", versions: [2, 3] }],
-    task_versions: [2, 3], harness_versions: { codex: ["1", "2"] }, models: [model, { ...model, reasoning_effort: null }], ...overrides };
-}
-
-/** Preserve projected configuration identity and original trial evidence on each model-group row. */
-function row(overrides: Record<string, unknown> = {}) {
-  return { configuration_id: "sha256:projected", model_group_id: GROUP, model_group_name: saved.name, configuration: roundWire().configuration,
-    rank: 1, mean_score: 0.42, completed_rounds: 2, covered_tasks: 2, task_count: 2, next_round_covered_tasks: 1, pass_at_k: { "2": 0.6 },
-    evidence: [{ task_id: ID, task_name: "Task A", trial_id: ID, job_id: ID, group_id: GROUP, round_number: 1, score: 0.42, included: true, task_version: 2 }], ...overrides };
-}
-
-/** Match the aggregate page, with incomplete groups included once in items. */
-function page(overrides: Record<string, unknown> = {}) {
-  return { items: [row()], total: 1, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [], ...overrides };
-}
-
-/** The opening-view answer, as the API's `/default` read returns it. */
-let opening: object = { audience: "custom", settings_ids: { custom: SETUP, public: SETUP } };
-
-/** Mount either public or custom owners against observable production-shaped REST responses. */
-function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = /** Return the default model settings or aggregate page. */ (url) => url.includes("/settings") ? settings() : page(), ownerKind: "custom" | "dataset" = "custom", isAdmin = false, canEdit = true, retry: boolean | number = false) {
-  const fetch = vi.fn(/** Preserve HTTP errors and delayed responses from the fixture handler. */ async (url: string, init?: RequestInit) => {
-    // The summary is the settings answer without its choices, so one fixture feeds both reads.
-    const result = String(url).endsWith("/default") ? opening : await handler(String(url).replace("/summary", "/settings"), init);
-    return result instanceof Response ? result : new Response(JSON.stringify(result));
-  });
-  vi.stubGlobal("fetch", fetch);
-  const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 60_000 } } });
-  render(<QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} isAdmin={isAdmin} canEdit={canEdit} standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>);
-  return { fetch, client };
-}
-
-/** The browser storage key that remembers this viewer's grouping for one owner. */
-function groupingKey(ownerKind: "custom" | "dataset") { return `ge.leaderboard-grouping:owner:${ownerKind}:${ID}`; }
-
-/** Remember Model groups as this viewer's choice for either owner kind, as its button does. */
-function modelUrl() { for (const kind of ["custom", "dataset"] as const) localStorage.setItem(groupingKey(kind), "models"); }
-
 /** Navigate to an adjacent browser history entry and wait for its popstate event. */
 function navigateHistory(direction: "back" | "forward") {
   const navigation = new Promise<void>(/** Resolve when the browser changes history entries. */ (resolve) => {
@@ -76,7 +29,7 @@ function navigateHistory(direction: "back" | "forward") {
   return navigation;
 }
 
-afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); opening = { audience: "custom", settings_ids: { custom: SETUP, public: SETUP } }; });
+afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); resetOpening(); });
 
 /** Count requests other than the opening-view read. */
 function setupReads(fetch: ReturnType<typeof vi.fn>) { return fetch.mock.calls.filter(/** Skip the opening-view read. */ ([url]) => !String(url).endsWith("/default")); }
@@ -95,7 +48,7 @@ it("opens Model groups without a grouping in the URL once the benchmark has a sa
 });
 
 it.each([["no model group is saved", { audience: null, settings_ids: {} }], ["the opening read fails", new Response(JSON.stringify({ detail: "offline" }), { status: 500 })]] as const)("opens Standard when %s", /** Keep Standard as the view when there is nothing to open on or the read fails. */ async (_case, answer) => {
-  opening = answer;
+  opening.answer = answer;
   const { fetch } = mount();
   expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
@@ -103,14 +56,14 @@ it.each([["no model group is saved", { audience: null, settings_ids: {} }], ["th
 });
 
 it("decides the opening view again when a card remounts while its answer is still cached", /** Under the app's 30-second freshness, a remount still re-reads: groups removed while unmounted open Standard. */ async () => {
-  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : /\/(settings|summary)/.test(url) ? settings() : page()))));
+  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening.answer : /\/(settings|summary)/.test(url) ? settings() : page()))));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false } } });
   /** One leaderboard card under the shared client. */
   const card = () => <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
   const first = render(card());
   await screen.findByRole("table", { name: "Ranked configurations" });
   first.unmount();
-  opening = { audience: null, settings_ids: {} };
+  opening.answer = { audience: null, settings_ids: {} };
   render(card());
   expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
@@ -131,7 +84,7 @@ it("keeps the opening Model groups view after its last group is deleted", /** De
     return url.includes("/settings") ? settings({ groups }) : page();
   });
   await openEditor("Edit Reliable model");
-  opening = { audience: null, settings_ids: {} };
+  opening.answer = { audience: null, settings_ids: {} };
   fireEvent.click(screen.getByRole("button", { name: "Delete model group" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete model group" }));
   await waitFor(/** Wait for the saved deletion to close the editor. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
@@ -141,7 +94,7 @@ it("keeps the opening Model groups view after its last group is deleted", /** De
 
 it.each([false, true])("opens a dataset on public groups when the viewer has none (remembered Model groups %s), and writes an explicit audience choice", /** Show the audience that holds groups unless the URL names one. */ async (remembered) => {
   if (remembered) modelUrl();
-  opening = { audience: "public", settings_ids: { custom: SETUP, public: SETUP } };
+  opening.answer = { audience: "public", settings_ids: { custom: SETUP, public: SETUP } };
   const { fetch } = mount(/** Return distinct public and personal pages. */ (url) => url.includes("/settings") ? settings() : page({ items: [row({ model_group_name: url.includes("kind=public") ? "Public model" : "Personal model" })] }), "dataset");
   expect(await screen.findByText("Public model")).toBeInTheDocument();
   expect(screen.getByLabelText("Model group audience")).toHaveValue("public");
@@ -171,7 +124,7 @@ it("keeps model sort independent and preserves Standard sort and group URL state
 
 it("reopens the viewer's last grouping choice after leaving, without writing it to the URL", /** Keep the choice per viewer and owner, so a return or reload never falls back to the saved setup's opening view. */ async () => {
   window.history.replaceState(null, "", "/?view=leaderboard");
-  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : /\/(settings|summary)/.test(url) ? settings() : page()))));
+  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening.answer : /\/(settings|summary)/.test(url) ? settings() : page()))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** One leaderboard card under the shared client. */
   const card = () => <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;

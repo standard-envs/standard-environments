@@ -805,6 +805,42 @@ def statement_log(session: AsyncSession) -> Iterator[list[str]]:
         sa.event.remove(engine, "before_cursor_execute", record)
 
 
+@contextmanager
+def plan_modes_seen(session: AsyncSession, marker: str) -> Iterator[list[str]]:
+    """The `plan_cache_mode` in force as each statement containing *marker* is sent."""
+    modes: list[str] = []
+    engine = session.bind.engine.sync_engine
+
+    def record(_conn, cursor, statement, _params, _context, _many) -> None:
+        """Ask the driver cursor its mode as the marked statement is about to run."""
+        if marker in statement:
+            cursor.execute("SHOW plan_cache_mode")
+            modes.append(cursor.fetchone()[0])
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield modes
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
+@contextmanager
+def parameter_counts(session: AsyncSession) -> Iterator[list[int]]:
+    """How many parameters each SQL statement binds inside the block, in order."""
+    counts: list[int] = []
+    engine = session.bind.engine.sync_engine
+
+    def record(_conn, _cursor, _statement, params, _context, _many) -> None:
+        """Append one statement's parameter count."""
+        counts.append(len(params))
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield counts
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
 def status_read_first(statements: Sequence[str]) -> bool:
     """Whether a page read its projection status before its first stored outcome."""
     status = next(i for i, s in enumerate(statements) if "score_refresh_queue" in s)

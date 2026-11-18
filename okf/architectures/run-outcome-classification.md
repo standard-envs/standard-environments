@@ -295,13 +295,44 @@ On 2026-11-16, 6 of the 56 trials with the notice carried one of these two event
 fallback event: 4 `model_refusal_no_fallback` and 2 informational stops. The pass below keeps
 its soft-refusal name and flag and repairs all three kinds of stop.
 
+A provider's safety stop can end a run on any harness. OpenAI sends one sentence for every
+category ("This content was flagged for possible <category> risk"), and before
+harbor-patches#101 Harbor matched only the cybersecurity one. On 2026-11-17 two Codex runs
+of gpt-6.1-sol (trials 43f664db and a7913d2c) hit the biology stop. Both were filed as
+retryable `agent_environment_error`, and a7913d2c kept the verifier's 1.0. Three trials typed
+`AgentSafetyRefusalError` by Harbor before #99 were also never relabelled: 0bbc2018 (Codex)
+and 2718bcd6 and 0b023f03 (Claude Code). Since #101 Harbor holds the stop sentences once
+(`SAFETY_STOP_PATTERN`, OpenAI's written for any category). Each installed agent can name
+the part of its teed output its harness wrote (`harness_error_events`), and
+`refusal_in_output` reads only that part. Today Codex and Claude Code name one; every other
+harness's output mixes harness errors with model text, so its stored output is not read.
+
 `attempt-outcome-backfill --include-soft-refusals` repairs them. It runs alone and pages
-with `--job-id`, `--limit` and `--after`. Its candidates are Claude Code trials
-(`ClaudeCode.name()`) with no recorded `AgentSafetyRefusalError` and no `_ge_refusal_repair`.
-For each candidate it reads the retained `agent/claude-code.txt` through the admin resolver
-(local tree or bucket) and applies Harbor's own `safety_stop_event`. The refusal message it
-records is the one Harbor's `safety_stop_error` builds. The database rows hold only the notice, not the event. A stepped trial is not read: its streams sit under each
-step, and none of the 344 stored stepped Claude Code trials held the notice on 2026-11-16.
+with `--job-id`, `--limit` and `--after`. Its candidates are trials of any harness whose
+stored attempt failure names `AgentSafetyRefusalError`, and trials of every harness in
+`refusal_readers()` (each pinned Harbor agent with an output file and a
+`harness_error_events` filter), that carry no `_ge_refusal_repair`, are not labelled
+`refusal`, and hold no top-level `AgentSafetyRefusalError`. The query has no lane filter, so
+the relabel reaches trials from every lane (`docker`, `gke`, `gcpbatch`). A candidate typed
+by Harbor is repaired from its stored failure on any lane. A candidate from a
+`refusal_readers()` harness needs its retained agent output, which `read_agent_file` reads
+from this host's disk or from the stored tree. A trial whose output is in neither place is
+listed in `failed_trial_ids` and left as it is. A host-lane (`docker`, `gke`) trial is
+therefore read only when its output was stored or the pass runs on that trial's worker. A
+split run's top-level record
+holds no agent exception, so the label is checked as well as the exception type. A trial
+Harbor already typed a refusal needs nothing from this pass, even when its evidence does not
+count and ingest gave it no label. A candidate whose stored attempt failure already names
+`AgentSafetyRefusalError` (read by `stored_failure`, the `<type>: <message>` that
+`_graded_failure_record` also reads) is repaired with that message, and its files are not
+opened. This is a stop Harbor typed itself before GE recorded refusals: 0bbc2018
+(2026-11-11) kept no retained files, so its stop could only be read this way. For every
+other candidate it reads the harness's retained output file (`agent/codex.txt`,
+`agent/claude-code.txt`) through the admin resolver (local tree or bucket) and asks that
+agent class's `refusal_in_output`. The refusal and its message
+are the ones Harbor records for the same output. A stepped trial is not read: its output
+sits under each step, and on 2026-11-17 none of the 2,104 stored trials with steps had a
+stop in its recorded errors.
 A trial in a run whose public evidence is a projection (`protected_projection`, such as
 `numeric-grading-v1`) is skipped before its tree is opened, as both retained-evidence
 backfills skip it. That tree is the private original, so no public 0 is derived from it. On
@@ -316,14 +347,19 @@ the new pin:
 - An empty `exception_type` column.
 - `resolved_model_name` set to the requested `model_name`, and the evaluation settings
   re-derived for that trial by `backfill_evaluation_configs`.
+- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when every trial in it now
+  counts and the job's stored errors repeat only failures of its repaired attempts (this
+  one's, and each earlier repair's from its `_ge_refusal_repair` audit), because boards
+  count only succeeded jobs. On 2026-11-17 all five stored stops sat in one-trial jobs
+  that had failed that way.
 
 The replaced exception, verdict, rows, model and settings are kept under
 `_ge_refusal_repair`, and a trial carrying that key is never picked again. The trial and
 reward writes fire the score queue's triggers, so the boards rebuild as for any score change.
 A dry run applies each repair in a savepoint and rolls it back, printing the model each trial
 was filed under before and after, and its old reward. The command exits 1 when a candidate
-could not be read or repaired. A candidate with no tree, or with no `agent/claude-code.txt`
-in it, counts as unread, and a repair counts as done only once its commit succeeds; until
+could not be read or repaired. A candidate with no tree, or with no output file in it,
+counts as unread, and a repair counts as done only once its commit succeeds; until
 then it is listed as failed. It never writes to the bucket. The retained files keep the
 original record, and ingest upserts a trial row on conflict, so an ingest replay of one of
 these jobs from its files would undo the repair.
@@ -1428,7 +1464,8 @@ also pauses older-page refresh and continuation reads. Taxonomy, corpus and othe
 benchmark queries do not listen. The shared Runs hook listens to the viewer's runs and to
 each listed run still moving, for every caller; since 2026-11-06, while Zero carries the
 listed runs' status, a moving run is heard only when its stage moves (`job_stage:`,
-`okf/architectures/live-events.md`).
+`okf/architectures/live-events.md`). A page REST reads sorted by reward, a search or a list, also hears the
+stage of each finished run it lists (2026-11-17), since a regrade rewrites a finished run's reward.
 
 Dates on these views are shown in the viewer's own time zone with the zone named
 (`2026-10-06 13:20 EDT`): the graded-runs table's "Date ran", the Runs table's
@@ -1673,7 +1710,10 @@ ge-analyze plan's later layers.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is
-materialized once per request. A live read waits for admission before it computes: one
+materialized once per request. The missing-task page excludes the round's covered tasks
+with an uncorrelated `NOT IN`, which Postgres hashes once. An anti join or `NOT EXISTS`
+would rescan the round's trials once per dataset task, and `test_missing_task_window.py`
+fails if a scan of them repeats. A live read waits for admission before it computes: one
 request per principal and four per API process may enter. There is no deadline and no
 `503`; a saved group's stored page takes no slot.
 
@@ -2110,7 +2150,13 @@ projection). Readers:
 (`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
 and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
 into a scope's rounds (the dataset leaderboard, the private leaderboard and its saved
-comparisons, Run scores and the `round-registry` sweep). The rows are
+comparisons, Run scores and the `round-registry` sweep). A stored row counts only when the
+trial and its lineage root both fall in the scope. Since 2026-11-18 a trial that is its own
+root passes the root check without a second read of the scope's trials, and Postgres looks
+up a regrade's root in one hashed read of them. The check's cost now grows with the scope's
+trials, not with their square. On a 10,626-task test database the old check took 1.2 s of a
+1.4 s rounds read, and production's plans for a 240-task dataset show the same hashed read;
+`test_round_lineage_root.py` fails if a read of the scope repeats per trial. The rows are
 derived and never edited: `eligible` is the expression the leaderboards used to rebuild
 on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,

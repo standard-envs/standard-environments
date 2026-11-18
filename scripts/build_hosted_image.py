@@ -5,8 +5,7 @@ orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
 `plugin-run` stages the pinned Node installer and builds on the same version's
 control-plane image;
-`zero` stages the Zero replica service (the Zero VM pulls it) and is tagged by a hash
-of what goes into it, so a merge that leaves those inputs alone reuses its digest.
+`zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -14,6 +13,8 @@ Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
     uv run python scripts/build_hosted_image.py web --image-version sha-abc1234 --json
 """
 
+# Review note: this docstring is the CLI's `--help` text; `content_version` and
+# okf/runbooks/main-vm.md describe Zero's content tag and its reuse.
 from __future__ import annotations
 
 import argparse
@@ -22,6 +23,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -297,46 +299,53 @@ def base_tag(image: HostedImage, tag: str) -> str | None:
 
 
 def final_stage(dockerfile: Path) -> tuple[str, list[str]]:
-    """The last stage's base image and the packages it runs `apk upgrade` on, read from
-    the Dockerfile itself so the tag covers any upgrade it adds."""
+    """The last stage's base image and the packages its `RUN apk fetch` steps install,
+    read from the Dockerfile itself so the tag covers any package a step adds."""
     stage = ("\n" + dockerfile.read_text()).rsplit("\nFROM ", 1)[1].splitlines()
     base = next(word for word in stage[0].split() if not word.startswith("--"))
-    upgrades = [
+    fetched = [
         word
         for line in stage
-        if line.startswith("RUN apk upgrade ")
-        for word in line.split()[3:]
+        if line.startswith("RUN apk fetch ")
+        for word in line.partition(">")[0].split()[3:]
         if not word.startswith("-")
     ]
-    return base, upgrades
+    return base, fetched
 
 
-def alpine_version(image: str, package: str) -> str:
-    """The version of *package* Alpine's index offers *image* now, read with the
-    image's own apk, which installs nothing and reads the build's repositories."""
+def alpine_package_digest(image: str, package: str) -> str:
+    """SHA-256 of the *package* file Alpine's index serves *image* now, fetched with
+    the image's own apk, which installs nothing and reads the build's repositories."""
     # Review note (PR 2081): *image* comes from this checkout's Dockerfile and REPO_ROOT
     # is the script's own checkout, so previewing an untrusted checkout already runs its
     # Python on the host, and building it runs each `RUN` step as root.
     found = subprocess.run(
         ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", "root"]
-        + ["--entrypoint", "apk", image, "--no-cache", "search", "-x", package],
+        + ["--entrypoint", "apk", image, "--no-cache", "fetch", "--stdout", package],
         capture_output=True,
-        text=True,
     )
-    named = [
-        line.removeprefix(f"{package}-")
-        for line in found.stdout.split()
-        if line.startswith(f"{package}-")
-    ]
-    if found.returncode != 0 or len(named) != 1:
-        said = found.stderr.strip() or found.stdout.strip()
-        raise SystemExit(f"reading {package} from {image}'s index failed: {said}")
-    return named[0]
+    if found.returncode != 0 or not found.stdout:
+        said = found.stderr.decode(errors="replace").strip()
+        raise SystemExit(f"fetching {package} from {image}'s index failed: {said}")
+    return hashlib.sha256(found.stdout).hexdigest()
 
 
-def content_version(image: HostedImage) -> str:
+def digest_arg(package: str) -> str:
+    """The build arg carrying the SHA-256 of the *package* file the tag hashed, which
+    the Dockerfile's `apk fetch` step for it checks before installing the file."""
+    return "GE_APK_SHA256_" + re.sub(r"\W", "_", package).upper()
+
+
+def offered_files(image: HostedImage) -> dict[str, str]:
+    """The SHA-256 of each file *image*'s last-stage `apk fetch` steps install, as
+    Alpine's index serves it to that stage's base now."""
+    base, packages = final_stage(image.dockerfile)
+    return {package: alpine_package_digest(base, package) for package in packages}
+
+
+def content_version(image: HostedImage, offered: Mapping[str, str]) -> str:
     """`content-` and a SHA-256 of what its build reads: inputs at HEAD, the checked-out
-    Dockerfile and ignore file, and the versions Alpine offers for what it upgrades."""
+    Dockerfile and ignore file, and the *offered* files `apk fetch` steps install."""
     # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
     # ignore file from the checkout, so an uncommitted edit to either names a new image.
     listed = subprocess.run(
@@ -357,9 +366,8 @@ def content_version(image: HostedImage) -> str:
         f"{blob}\t{path.relative_to(REPO_ROOT).as_posix()}\n"
         for blob, path in zip(blobs, read, strict=True)
     )
-    base, upgrades = final_stage(dockerfile)
-    offered = "".join(f"{p} {alpine_version(base, p)}\n" for p in upgrades)
-    digest = hashlib.sha256(listed + (checked_out + offered).encode())
+    fetched = "".join(f"{p} {sha}\n" for p, sha in offered.items())
+    digest = hashlib.sha256(listed + (checked_out + fetched).encode())
     return "content-" + digest.hexdigest()
 
 
@@ -372,13 +380,19 @@ def build_command(
     push: bool,
     build_environment: Mapping[str, str] | None = None,
     release: str | None = None,
+    offered: Mapping[str, str] | None = None,
 ) -> list[str]:
     """The buildx command for *image* at *tag*, and at *release* when given, pushing
-    or loading it."""
+    or loading it; each *offered* SHA-256 goes to the `apk fetch` step it names."""
     # A content-named image gets its version as the build arg instead of the commit,
     # so the layers after the ARG rerun when a new Alpine bundle changes the version.
     if image.inputs:
         version = f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}"
+        # Each `apk fetch` step refuses a build without its file's SHA-256, so a command
+        # lacking one is refused here rather than inside buildx.
+        missing = set(final_stage(image.dockerfile)[1]) - set(offered or {})
+        if missing:
+            raise ValueError(f"no SHA-256 for {', '.join(sorted(missing))}")
     else:
         version = f"GE_SOURCE_COMMIT={source_commit}"
     command = [
@@ -398,6 +412,8 @@ def build_command(
     base = base_tag(image, tag)
     if base is not None:
         command += ["--build-arg", f"BASE={base}"]
+    for package, sha in (offered or {}).items():
+        command += ["--build-arg", f"{digest_arg(package)}={sha}"]
     environment = os.environ if build_environment is None else build_environment
     for name in image.build_args:
         if value := environment.get(name):
@@ -540,10 +556,12 @@ def main(argv: list[str] | None = None) -> int:
     held: str | None = None
     if release and args.reuse and not args.print_only:
         held = pushed_reference(release)
+    offered: dict[str, str] = {}
     if release and held is not None:
         tag = release
     elif image.inputs:
-        tag = f"{repository}:{content_version(image)}"
+        offered = offered_files(image)
+        tag = f"{repository}:{content_version(image, offered)}"
     else:
         tag = f"{repository}:{args.image_version or source_commit[:12]}"
     if args.print_only:
@@ -562,12 +580,35 @@ def main(argv: list[str] | None = None) -> int:
         context = Path(tmp)
         image.stage(context)
         push = not args.no_push
+
+        def build(tag: str, offered: Mapping[str, str]) -> int:
+            """Print and run the buildx command for *tag*; buildx's exit status."""
+            command = build_command(
+                image,
+                tag,
+                source_commit,
+                context,
+                push=push,
+                release=release,
+                offered=offered,
+            )
+            print(shlex.join(command), flush=True)
+            return subprocess.call(command)
+
         displaced = local_image_id(tag) if push else None
-        command = build_command(
-            image, tag, source_commit, context, push=push, release=release
-        )
-        print(shlex.join(command), flush=True)
-        status = subprocess.call(command)
+        status = build(tag, offered)
+        # The Dockerfile refuses a file Alpine replaced after the tag was named, so one
+        # more build installs the new file under its own tag; any other failure stands.
+        # Review note (PR 2111): this is one rebuild for one observed change, not a cap
+        # on a retry loop (Code rule 12); a loop would re-read Alpine's index until it
+        # settled, which is the polling Code rule 10 forbids.
+        if status != 0 and offered and (again := offered_files(image)) != offered:
+            tag = f"{repository}:{content_version(image, again)}"
+            print(
+                f"Alpine served new files during the build; building {tag}", flush=True
+            )
+            displaced = local_image_id(tag) if push else None
+            status = build(tag, again)
         if status != 0:
             return status
         if not push:

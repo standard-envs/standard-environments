@@ -10,6 +10,9 @@ import type { Campaign, CampaignComparisonRow, CampaignTask } from "@/data/campa
 import { campaignKeys } from "@/data/campaigns-hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { CampaignBoard } from "./campaign-board";
 
@@ -1465,4 +1468,53 @@ describe("the rest of the board", () => {
     await screen.findByRole("region", { name: "Scoreboard" });
     expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
   });
+});
+
+/** How each campaign-board row of the mark table is arranged: the page left showing what the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "stored data cached with a retained error": async () => {
+    zero.tiles = [];
+    vi.spyOn(campaignsApi, "fetchCampaign")
+      .mockResolvedValueOnce(campaign())
+      .mockRejectedValue(new Error("campaign unavailable"));
+    vi.spyOn(campaignsApi, "fetchCampaignComparison").mockResolvedValue({ rows: [], outsideTrials: 0 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><CampaignBoard campaignId={ID} duplicateOf={null} /></QueryClientProvider>,
+      client,
+      key: ["campaigns"],
+      url: `/campaigns/${ID}`,
+      loaded: () => screen.findByRole("region", { name: "Scoreboard" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "campaign read, tiles pending": async () => {
+    zero.tiles = undefined;
+    vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(campaign());
+    vi.spyOn(campaignsApi, "fetchCampaignComparison").mockResolvedValue({ rows: [], outsideTrials: 0 });
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockReturnValue(new Promise(() => undefined));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.getQueryData(campaignKeys.detail(identityStore.PRESETS.contributor.userId, ID))).toBeDefined());
+    await screen.findByText("loading…");
+  },
+  "stored data and tiles with no error": async () => {
+    renderBoard(campaign(), []);
+    await screen.findByRole("region", { name: "Scoreboard" });
+  },
+};
+
+it("has an arrangement for every campaign-board row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("campaign-board").map((row) => row.state).sort());
+});
+
+it.each(markCases("campaign-board"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/campaigns/${ID}`);
+  await MARK_STATES[state]();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

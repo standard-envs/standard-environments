@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -460,16 +461,20 @@ async def task_graded_counts(
         .group_by(*family)
         .subquery("graded_trials")
     )
-    rows = await session.execute(
-        sa.select(
-            runs.c.org,
-            runs.c.name,
-            runs.c.counted,
-            sa.func.coalesce(trials.c.counted, 0),
-        ).outerjoin(
-            trials, sa.and_(trials.c.org == runs.c.org, trials.c.name == runs.c.name)
+    # Its generic plan is slower than its custom plan, and `auto` moves it there from a
+    # connection's sixth run (timings: okf/runbooks/cloud-sql-database-cutover.md).
+    async with plan_as(session, "force_custom_plan"):
+        rows = await session.execute(
+            sa.select(
+                runs.c.org,
+                runs.c.name,
+                runs.c.counted,
+                sa.func.coalesce(trials.c.counted, 0),
+            ).outerjoin(
+                trials,
+                sa.and_(trials.c.org == runs.c.org, trials.c.name == runs.c.name),
+            )
         )
-    )
     return {(org, name): (run, trial) for org, name, run, trial in rows.all()}
 
 

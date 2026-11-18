@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import hashlib
 import json
@@ -59,6 +60,7 @@ class NativeTailResult:
     cursor: LiveTailCursor | None
     source_exhausted: bool = False
     has_unread_input: bool = False
+    holds_pending: bool = False  # read bytes with no step yet, a last record too
 
 
 @dataclass(slots=True)
@@ -282,14 +284,16 @@ class RawTextNativeTailer:
         last_step_id: int,
         agent_name: str,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
-        """Tail `agent/<agent_name>.txt`, structured when a projector is registered for
-        *agent_name* (181); *model_name* names the model until the log does."""
+        """Tail `agent/<agent_name>.txt`, structured when *agent_name* has a projector
+        (181); *model_name* holds until the log names one; *final* folds held lines."""
         return self._tail_source(
             trial,
             last_step_id=last_step_id,
             agent_name=agent_name,
             model_name=model_name,
+            final=final,
             opened=_open_agent_transcript(trial, agent_name),
             step_source="agent",
             step_extra=None,
@@ -328,6 +332,7 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
         """Tail *opened* from the cursor, restoring or starting the tail as needed."""
         if last_step_id < 0:
@@ -353,6 +358,7 @@ class RawTextNativeTailer:
                 announce_phase=announce_phase,
                 structured=structured,
                 model_name=model_name,
+                final=final,
             )
         except TailLimitError:
             self.evict(trial)
@@ -380,6 +386,7 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
         """Project the lines past this trial's offset in the open log, raw or
         structured."""
@@ -453,7 +460,7 @@ class RawTextNativeTailer:
         if state.projector is not None:
             at_eof = state.offset >= file_stat.st_size
             steps = self._feed_structured(
-                state, descriptor, buffer_start, chunk, at_eof=at_eof
+                state, descriptor, buffer_start, chunk, at_eof=at_eof, final=final
             )
             consumed_offset = state.offset - len(state.partial)
         else:
@@ -485,6 +492,8 @@ class RawTextNativeTailer:
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
             has_unread_input=state.offset < verified.st_size,
+            holds_pending=state.projector is not None
+            and (state.projector.has_pending or bool(state.partial)),
         )
 
     @staticmethod
@@ -495,14 +504,20 @@ class RawTextNativeTailer:
         chunk: bytes,
         *,
         at_eof: bool = False,
+        final: bool = False,
     ) -> list[dict]:
         """Fold complete lines through the registered projector (181); a flush
         commits before its line, which may also have opened the next turn."""
         assert state.projector is not None
         lines, state.partial = _complete_lines(state.partial, chunk)
         unterminated = False
-        if at_eof and state.partial and _final_record_complete(state.partial):
-            # A final record with no trailing newline is complete once the file is.
+        if (
+            at_eof
+            and state.partial
+            and (final or _final_record_complete(state.partial))
+        ):
+            # A final record with no trailing newline is complete once the file is; once
+            # the phase has ended it is folded as it stands, as the stored fold does.
             lines.append(state.partial)
             state.partial = bytearray()
             unterminated = True
@@ -517,7 +532,13 @@ class RawTextNativeTailer:
             if line:
                 state.event_count += 1
                 try:
-                    decoded = line.decode("utf-8")
+                    # Once the phase has ended, a character the end of the file cuts
+                    # short is dropped, so the records before it still publish.
+                    decoded = (
+                        decode_final_record(line)
+                        if final and not terminator
+                        else line.decode("utf-8")
+                    )
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
             before = len(steps)
@@ -539,10 +560,16 @@ class RawTextNativeTailer:
                 committed = True
             line_start = line_end
         flush_idle = getattr(state.projector, "flush_idle", None)
-        if at_eof and flush_idle is not None:
+        idle: list[dict] | None = None
+        if at_eof and final:
+            # The agent phase has ended: what is still held is folded, as the stored
+            # fold does, and the file is committed through it.
+            idle = state.projector.feed([], finalize=True).steps
+        elif at_eof and flush_idle is not None:
             # Nothing more is coming this poll: prose waiting for a paragraph
             # break is shown now, and the file is committed through it.
             idle = flush_idle()
+        if idle is not None:
             _stamp_arrival(idle)
             steps.extend(idle)
             if not state.projector.has_pending:
@@ -665,6 +692,12 @@ def _raw_projection(agent_name: str, steps: list[dict]) -> Projection:
         },
         steps=steps,
     )
+
+
+def decode_final_record(data: bytes | bytearray) -> str:
+    """Strict UTF-8 for the last record of a log, less a character its end cuts short;
+    any other byte that is not UTF-8 still raises."""
+    return codecs.getincrementaldecoder("utf-8")().decode(data, final=False)
 
 
 def _decode_to_boundary(data: bytes) -> tuple[str, bytes]:
@@ -1149,10 +1182,26 @@ def _final_record_complete(tail: bytes) -> bool:
     # here, and incremental string state would add a lexer to the tail for it.
     first = _edge_byte(tail, range(len(tail)))
     if first != ord("{"):
-        return True
+        # A line the agent stopped writing inside a character waits for the rest.
+        return not _ends_mid_character(tail)
     return _edge_byte(tail, range(len(tail) - 1, -1, -1)) == ord("}") and (
         _is_complete_json(tail)
     )
+
+
+def _ends_mid_character(data: bytes | bytearray) -> bool:
+    """Whether *data* is valid UTF-8 that stops inside its last character. An invalid
+    byte anywhere gives False, so the line is taken and its strict decode fails."""
+    # Review finding shown invalid: decoding the whole held line costs less than the
+    # `json.loads` the `{` branch runs on each poll whose carried tail ends in `}`.
+    # It repeats only on event-driven polls while the line stays cut, never on a timer,
+    # and only a whole-line decode finds a bad byte before the cut.
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data, final=False)
+    except UnicodeDecodeError:
+        return False
+    return bool(decoder.getstate()[0])
 
 
 def _edge_byte(data: bytes | bytearray, positions: range) -> int | None:

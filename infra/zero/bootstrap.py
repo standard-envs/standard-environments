@@ -16,9 +16,11 @@ from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import get_api_settings
 
 
-def bootstrap_sql(runtime_user: str, database: str) -> str:
-    """Quote the two PostgreSQL identifiers without a shell or psql, and put the
-    generated publication and column grants where the script marks them."""
+def bootstrap_sql(
+    runtime_user: str, database: str, *, grant_replication: bool = True
+) -> str:
+    """Render bootstrap.sql for *runtime_user* with the generated publication and
+    grants; without *grant_replication* it leaves out the `ALTER ROLE` line."""
     document = zero_publication.load_document()
     publication = document["publication"].replace("'", "''")
     generated = "\n".join(
@@ -42,7 +44,9 @@ def bootstrap_sql(runtime_user: str, database: str) -> str:
     sql = sql.replace("-- @zero-publication", generated)
     for key, value in {"zero_user": runtime_user, "database_name": database}.items():
         sql = sql.replace(f':"{key}"', '"' + value.replace('"', '""') + '"')
-    return "\n".join(line for line in sql.splitlines() if not line.startswith("\\"))
+    # Locally `ge` renders this and may alter no role; zero-cache replicates as `ge`.
+    left_out = ("\\",) if grant_replication else ("\\", "ALTER ROLE ")
+    return "\n".join(line for line in sql.splitlines() if not line.startswith(left_out))
 
 
 async def main(runtime_user: str) -> None:

@@ -338,6 +338,9 @@ itself through the Cloud SQL Python Connector (`ge_api/db/cloud_sql.py`), loggin
 in as the IAM user and database `GE_API_DATABASE_URL` names
 (`postgresql+asyncpg://<approved-iam-user>@/ge`, no host) and acting as
 `GE_API_CLOUD_SQL_IMPERSONATE` through the gcloud Application Default Credentials.
+Since 2026-11-17 `CloudSqlCreator` fetches those tokens in a thread and gives the connector
+only copies, so a token refresh never blocks the event loop
+([GCP control plane](../architectures/gcp-control-plane.md)).
 All three values live in the checkout's `.env` (`.env.local.example`); nothing sits
 in `/tmp` or outside the repository, and a reboot needs no restart step. The offline
 copy check (`verify_database_copy.sh`) keeps its table listings in the cutover's protected
@@ -359,16 +362,26 @@ server default, `auto`; `connect_one` still passes any caller-supplied server se
 through unchanged. API, worker, orchestrator, lease and LISTEN connections can reuse
 generic prepared plans. A rollback or pool checkout does not force custom planning.
 
-Only the campaign comparison's aggregate `means` SELECT uses
-`plan_cache_mode=force_custom_plan`, for both dataset and custom-benchmark campaigns
-(`services/campaign_comparison.py`). It reads the prior mode and changes it with
-transaction-local `set_config` inside a savepoint, then restores that exact mode
-before `observed_efforts` or any later query. A failed SELECT rolls back the savepoint,
-restoring the mode without ending the caller's transaction. This keeps custom
-planning on the known slow comparison query while removing the global override;
-it does not implement the pending join rewrite or establish a production latency
-or CPU improvement. `SHOW plan_cache_mode` outside that SELECT reads the prior mode.
-To revert, execute `means` directly without the temporary mode change and deploy.
+Three statements pin their plan, each through `plan_as` (`ge_api/db/plan_mode.py`,
+2026-11-17). It reads the prior mode, changes it with transaction-local `set_config` and
+restores that exact mode before the next statement. The pinned statements are:
+
+- the campaign comparison's aggregate `means` SELECT (`force_custom_plan`, both
+  campaign kinds, `services/campaign_comparison.py`);
+- the graded-count statement of `task_graded_counts` (`force_custom_plan`; production
+  1,687 ms generic against 1,035 ms custom; read by the benchmark members list, dataset
+  reads and catalog search);
+- the by-tasks page statement `_graded_page` (`force_generic_plan`; production 3,411 ms
+  custom against 130 ms generic; its custom plan read 1.4M buffers for 330 task ids on
+  a local seed, 2026-11-17).
+
+Each pin costs two statements. Only the comparison also uses a savepoint, so a failed
+SELECT rolls it back and restores the mode without ending the caller's transaction. The
+pins keep each query's cheaper plan and remove the global override. The comparison's pin
+does not implement the pending join rewrite, and none of the pins establishes a
+production latency improvement beyond the figures above. `SHOW plan_cache_mode` outside
+a pinned statement reads the prior mode. To revert, execute the statement directly
+without `plan_as` and deploy.
 
 The protected `runtime.env` listed above names the retired 2026-09-05 socket; use
 the three `.env` values instead, then `mise run dev` starts main on `8001`.

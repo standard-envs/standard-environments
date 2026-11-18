@@ -1,5 +1,8 @@
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,6 +11,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import {
   BENCHMARK_TAXONOMY,
   TEST_TAXONOMY,
@@ -89,6 +93,7 @@ import {
   groupPage,
   member,
   renderDetail,
+  reopenableDetail,
   rowNames,
   runGroupWith,
   serve,
@@ -1924,6 +1929,27 @@ it("shows a Prompts tab when the benchmark read says the caller can open it", as
   expect(kept).toHaveAttribute("hidden");
 });
 
+it("leaves the tab that replaces a kept-mounted Prompts workspace to time itself", async () => {
+  visitFresh(`/benchmarks/custom/${BENCHMARK_ID}?view=tasks`);
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(customBenchmark({ hasPrompts: true }));
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.spyOn(promptsApi, "fetchPromptListing").mockResolvedValue({ picked: false, pullRequest: null, fullName: "acme/prompts", commit: "abc1234", skills: [], files: [], roots: { skills: [], files: [] }, unlisted: [], tasks: [], view: { openPaths: [], selectedTaskIds: [], saved: false } });
+  let scores!: (rounds: Awaited<ReturnType<typeof roundsApi.fetchCustomBenchmarkRounds>>) => void;
+  vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockReturnValue(new Promise((resolve) => { scores = resolve; }));
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("tab", { name: "Prompts" }));
+  await waitFor(() => expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]));
+  await user.click(screen.getByRole("tab", { name: "Run scores" }));
+  await act(async () => { await Promise.resolve(); });
+  expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]);
+
+  await act(async () => { scores({ items: [], total: 0, unattributedFailures: new Map(), scoresUpdating: false, scoresStale: false }); });
+  await waitFor(() => expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts", "scores"]));
+});
+
 it("has no Prompts tab without a repository", async () => {
   serve([member(1)]);
   renderDetail();
@@ -2338,4 +2364,88 @@ it("opens its Analyze tab when the docs reader reveals an Analyze section", /** 
   await revealInApp("analyze-sectors");
 
   expect(analyze).toHaveAttribute("aria-selected", "true");
+});
+
+/** Waits until the members read has landed in *client*, so a row can name a view that has them. */
+async function membersCached(client: QueryClient): Promise<void> {
+  await waitFor(() => expect(client.getQueryData(customBenchmarkKeys.members(identityStore.PRESETS.contributor.userId, BENCHMARK_ID))).toBeDefined());
+}
+
+/** How each Tasks row of the mark table is arranged: the view shows what the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "members read, benchmark detail pending": async () => {
+    serve([member(1)]);
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise(() => undefined));
+    const { client } = renderDetail();
+    await membersCached(client);
+    expect(screen.getByText("loading…")).toBeInTheDocument();
+  },
+  "members read, benchmark detail refused": async () => {
+    serve([member(1)]);
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark not found", 404));
+    const { client } = renderDetail();
+    await screen.findByRole("alert");
+    await membersCached(client);
+  },
+  "members and benchmark detail read": async () => {
+    serve([member(1)]);
+    renderDetail();
+    await screen.findByRole("table", { name: "Benchmark tasks" });
+  },
+  "members cached with a retained failure": async () => {
+    serve([member(1)]);
+    const { client, ui } = reopenableDetail();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: customBenchmarkKeys.members(identityStore.PRESETS.contributor.userId, BENCHMARK_ID),
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=tasks`,
+      loaded: async () => {
+        await screen.findByRole("table", { name: "Benchmark tasks" });
+        vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockRejectedValue(new Error("Members unavailable"));
+      },
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "benchmark detail cached with a retained ordinary failure": async () => {
+    serve([member(1)]);
+    const { client, ui } = reopenableDetail();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: customBenchmarkKeys.detail(identityStore.PRESETS.contributor.userId, BENCHMARK_ID),
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=tasks`,
+      loaded: async () => {
+        await screen.findByRole("table", { name: "Benchmark tasks" });
+        vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Server error", 500));
+      },
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "benchmark detail cached with a retained access failure": async () => {
+    serve([member(1)]);
+    const { client, ui } = reopenableDetail();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: customBenchmarkKeys.detail(identityStore.PRESETS.contributor.userId, BENCHMARK_ID),
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=tasks`,
+      loaded: async () => {
+        await screen.findByRole("table", { name: "Benchmark tasks" });
+        vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Not allowed", 403));
+      },
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+};
+
+it("has an arrangement for every custom-benchmark-detail row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("custom-benchmark-detail").map((row) => row.state).sort());
+});
+
+it.each(markCases("custom-benchmark-detail"))("sends $marks Tasks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/custom/${BENCHMARK_ID}?view=tasks`);
+  await MARK_STATES[state]();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

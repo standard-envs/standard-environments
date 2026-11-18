@@ -31,6 +31,7 @@ import logging
 import math
 import shutil
 import time
+from collections import Counter
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -63,12 +64,14 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobGatewayRoute,
+    JobLaunchNeed,
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
     PluginRunGatewayRoute,
     PreparationBuild,
     RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunnerPreparationPolicy,
     Task,
@@ -80,11 +83,9 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.plugins.registry import lifecycle_for
-from ge_api.services.analyze_rebuild import ask_owed_rebuilds
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
-from ge_api.services.compute_usage_stored import wake_for_waiting_asks
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -103,7 +104,6 @@ from ge_api.services.credentials import (
 from ge_api.services.dataset_images import (
     image_liveness_from_settings,
 )
-from ge_api.services.display_preparation import wake_for_due_display_jobs
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -138,6 +138,7 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
+from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.plugin_runs import (
     extra_role_payers,
     freeze_judge_route,
@@ -160,8 +161,6 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
-from ge_api.services.score_drain import ask_score_drain
-from ge_api.services.score_projection import queue_waits
 from ge_api.services.se_key_access import wake_for_waiting_syncs
 from ge_api.services.skill_refinement import (
     collect_finished,
@@ -218,6 +217,7 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
     try_list,
 )
+from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     SOURCE_EVIDENCE_INVALID,
@@ -311,11 +311,7 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
-from ge_worker.cli_model_listing import (
-    ListingDeps,
-    run_listing_sweep,
-    wake_for_waiting_listings,
-)
+from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -1231,31 +1227,36 @@ class JobService:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
-            active = list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id).where(
-                        JobSubmission.environment == environment,
-                        *([JobSubmission.kind == kind] if kind else []),
-                        JobSubmission.status.in_(
-                            (RunStatus.PENDING, RunStatus.RUNNING)
-                        ),
+            with pass_lap("lane_rows"):
+                active = list(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.environment == environment,
+                            *([JobSubmission.kind == kind] if kind else []),
+                            JobSubmission.status.in_(
+                                (RunStatus.PENDING, RunStatus.RUNNING)
+                            ),
+                        )
                     )
                 )
-            )
-            # Deliberately every deployment's rows: stacks sharing a database share
-            # one Batch estate, and `reconcile` deletes jobs, hosts and secrets no
-            # known row names, so a deployment-scoped set would let one stack reap
-            # the other's live VMs.
-            known = list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id).where(
-                        JobSubmission.environment == environment,
-                        *([JobSubmission.kind == kind] if kind else []),
+                # Deliberately every deployment's rows: stacks sharing a database
+                # share one Batch estate, and `reconcile` deletes jobs, hosts and
+                # secrets no known row names, so a deployment-scoped set would let
+                # one stack reap the other's live VMs.
+                known = list(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.environment == environment,
+                            *([JobSubmission.kind == kind] if kind else []),
+                        )
                     )
                 )
-            )
+            pass_count("lanes")
+            pass_count("active", len(active))
+            pass_count("known", len(known))
             try:
-                report = await reconcile(active, known)
+                with pass_lap("lane_reconcile"):
+                    report = await reconcile(active, known)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
@@ -1355,7 +1356,9 @@ class JobService:
                     0.0,
                     0.0,
                 )
-            # The deciding job's own handle names the disk its VMs get.
+            needs = await self._group_needs(job, runner)
+            # A sibling with no kept need counts at the disk the deciding job's handle
+            # names, or its own `disk_gb` before it has one.
             disk = await _handle_boot_disk(runner, job.job_id, kwargs)
             eligible = await group_eligible_candidates(
                 settings,
@@ -1365,6 +1368,7 @@ class JobService:
                 provisioning_model=provisioning,
                 boot_disk_gb=disk,
                 stockouts=stockouts,
+                needs=needs,
             )
             current = next((e for e in eligible if e.index == prefer_index), None)
             if current is not None and current.stocked_out_at is None:
@@ -1380,10 +1384,22 @@ class JobService:
                 requested_machine_type=requested,
                 provisioning_model=provisioning,
                 boot_disk_gb=disk,
+                needs=needs,
             )
             return None, binding.metric, binding.headroom, binding.limit
 
         return pick
+
+    async def _group_needs(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> Mapping[LaunchNeed, int] | None:
+        """*job*'s siblings' kept needs, read in a short session of its own; None
+        outside a run group."""
+        async with self._sessionmaker() as session:
+            group_id = await store.run_group_id(session, job.job_id)
+            if group_id is None:
+                return None
+            return await _sibling_needs(session, group_id, runner)
 
     async def _with_observer(
         self,
@@ -1499,6 +1515,7 @@ class JobService:
                 gcp, requested = phase_placement(
                     self._services.settings.gcpbatch, spec.environment_kwargs
                 )
+                needs = await _sibling_needs(session, group_id, runner)
                 first = await self._first_eligible_placement(
                     runner,
                     settings=gcp,
@@ -1509,7 +1526,10 @@ class JobService:
                     provisioning_model=_provisioning_model(
                         spec.environment_kwargs, gcp
                     ),
-                    boot_disk_gb=await _launch_boot_disk(runner, spec),
+                    boot_disk_gb=await _kept_boot_disk(
+                        session, job.job_id, spec.environment_kwargs
+                    ),
+                    needs=needs,
                 )
                 seeded = await store.seed_placement_decision(
                     session,
@@ -1589,6 +1609,7 @@ class JobService:
         provisioning_model: str = "STANDARD",
         boot_disk_gb: int | None = None,
         stockouts: Mapping[tuple[str, str], datetime] | None = None,
+        needs: Mapping[LaunchNeed, int] | None = None,
     ) -> EligibleCandidate:
         """Headroom must cover every sibling (KTD3) on the machine type the runner
         will try at each candidate (Devin r10); no client means declared order."""
@@ -1606,6 +1627,7 @@ class JobService:
                 provisioning_model=provisioning_model,
                 boot_disk_gb=boot_disk_gb,
                 stockouts=stockouts,
+                needs=needs,
             )
         )
         if eligible:
@@ -2314,6 +2336,8 @@ class JobService:
             await session.flush()
         if job.cancel_requested_at is not None:
             await self._finish_cancellation(session, job)
+        if placed := spec.environment_kwargs.get("placement_machine_type"):
+            await self._keep_submitted_on(job.job_id, str(placed))
         logger.info(
             "launched job %s ref=%s output=%s",
             job.job_id,
@@ -5807,7 +5831,9 @@ class JobService:
             )
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
-        """A PENDING row with nothing left to prepare now waits for capacity."""
+        """A PENDING row with nothing left to prepare keeps its launch need, then waits
+        for capacity."""
+        await self._keep_launch_need(job_id, run_id)
         async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             if (
@@ -5823,6 +5849,66 @@ class JobService:
                 # Nothing is due while it queues: only a claim, or a change, moves it.
                 row.due_at = None
             await session.commit()
+
+    async def _keep_submitted_on(self, job_id: UUID, machine_type: str) -> None:
+        """Note the group's type a launched run-group child sized itself on, in a short
+        session of its own, so its group's later picks price its follow."""
+        try:
+            async with self._sessionmaker() as session:
+                await store.record_submitted_on(session, job_id, machine_type)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- a missed note never fails a launch
+            logger.warning("launched type of job %s not kept: %r", job_id, exc)
+
+    async def _keep_launch_need(self, job_id: UUID, run_id: str) -> None:
+        """Keep a run-group child's launch need once its images bind, derived with no
+        transaction open, so a pick reads each sibling's need and derives none."""
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                sa.select(JobSubmission).where(
+                    JobSubmission.job_id == job_id,
+                    JobSubmission.workflow_run_id == run_id,
+                    JobSubmission.status == RunStatus.PENDING,
+                    sa.or_(
+                        JobSubmission.wait_reason.is_(None),
+                        JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
+                    ),
+                    sa.exists().where(RunGroupAttemptExecution.job_id == job_id),
+                    ~sa.exists().where(JobLaunchNeed.job_id == job_id),
+                )
+            )
+            runner = (
+                None
+                if row is None
+                else self._services.runner_for(row.environment, row.kind)
+            )
+            derive = getattr(runner, "launch_need", None)
+            # Review finding shown invalid: `submit` adds only `dataset` (the boot
+            # image) and, for a job naming no type, the group's type marked placement,
+            # so these columns give the same need and `floor`; a retry copies its shape.
+            spec = (
+                None
+                if row is None
+                else JobSpec(
+                    job_id=job_id,
+                    harbor_job_config=row.harbor_job_config,
+                    environment=row.environment,
+                    environment_kwargs=row.environment_kwargs,
+                )
+            )
+            await session.commit()
+        if spec is None or derive is None:
+            return
+        try:
+            need = await derive(spec)
+        except Exception as exc:  # noqa: BLE001 -- a failed read never fails admission
+            logger.warning("launch need of job %s not derived: %r", job_id, exc)
+            return
+        # A refused shape or a read that fell back to a default is not kept.
+        if need is not None:
+            async with self._sessionmaker() as session:
+                await store.record_launch_needs(session, {job_id: need})
+                await session.commit()
 
     async def look_later(self, look: JobLook) -> None:
         """Write the owner's next due time before a timerless wait: the row's
@@ -6128,25 +6214,33 @@ class JobService:
         if not isinstance(runner, GcpBatchRunner):
             return []
         batch_look = runner.batch_look
-        async with self._sessionmaker() as session:
-            rows = (
-                await session.execute(
-                    sa.select(
-                        JobSubmission.job_id,
-                        JobSubmission.external_ref,
-                        JobSubmission.look_at,
-                    ).where(
-                        JobSubmission.deployment == self.deployment,
-                        JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
-                        JobSubmission.kind.not_in(list(self._services.kind_runners)),
-                        JobSubmission.status == RunStatus.RUNNING,
-                        JobSubmission.workflow_run_id.is_not(None),
-                        JobSubmission.external_ref.is_not(None),
+        with pass_lap("batch_rows"):
+            async with self._sessionmaker() as session:
+                rows = (
+                    await session.execute(
+                        sa.select(
+                            JobSubmission.job_id,
+                            JobSubmission.external_ref,
+                            JobSubmission.look_at,
+                        ).where(
+                            JobSubmission.deployment == self.deployment,
+                            JobSubmission.environment
+                            == RunnerEnvironment.GCPBATCH.value,
+                            JobSubmission.kind.not_in(
+                                list(self._services.kind_runners)
+                            ),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.workflow_run_id.is_not(None),
+                            JobSubmission.external_ref.is_not(None),
+                        )
                     )
-                )
-            ).all()
-        # Listing every retained job takes seconds, and no running row needs it.
-        views = await runner.batch_views(live_only=not settled) if rows else {}
+                ).all()
+        pass_count("live", len(rows))
+        # Listing every job Batch kept takes seconds, so each look reads only the jobs
+        # its running rows name.
+        with pass_lap("batch_list"):
+            views = await runner.batch_views(ref for _, ref, _ in rows)
+        pass_count("listed", len(views))
         now = datetime.now(UTC)
         previous = now - timedelta(seconds=self._settings.reconcile_interval_seconds)
         subscription = self._settings.batch_events_subscription
@@ -6161,35 +6255,41 @@ class JobService:
                 continue
             at = look.changed_at
             if look.missing and at is not None and at > previous:
-                continue  # created since the last pass: the list may lag it
+                # A job Batch created since the last pass waits one more pass before it
+                # counts as missing, so a read just after its create never ends its run.
+                continue
             unseen = settled and not look.missing and look_at is None
             if unseen and self._event_lost(at, now, subscription):
                 logger.warning("batch event missed: job %s changed at %s", job_id, at)
             due.append(job_id)
-        async with self._sessionmaker() as session:
-            if settled and self._services.kind_runners:
-                # Creation runners keep handles of their own shape: the reconcile
-                # looks at each of their running rows once per pass instead.
-                due.extend(
-                    await session.scalars(
-                        sa.select(JobSubmission.job_id).where(
-                            JobSubmission.deployment == self.deployment,
-                            JobSubmission.environment
-                            == RunnerEnvironment.GCPBATCH.value,
-                            JobSubmission.kind.in_(list(self._services.kind_runners)),
-                            JobSubmission.status == RunStatus.RUNNING,
-                            JobSubmission.workflow_run_id.is_not(None),
-                            JobSubmission.look_at.is_(None),
+        with pass_lap("batch_marks"):
+            async with self._sessionmaker() as session:
+                if settled and self._services.kind_runners:
+                    # Creation runners keep handles of their own shape: the reconcile
+                    # looks at each of their running rows once per pass instead.
+                    due.extend(
+                        await session.scalars(
+                            sa.select(JobSubmission.job_id).where(
+                                JobSubmission.deployment == self.deployment,
+                                JobSubmission.environment
+                                == RunnerEnvironment.GCPBATCH.value,
+                                JobSubmission.kind.in_(
+                                    list(self._services.kind_runners)
+                                ),
+                                JobSubmission.status == RunStatus.RUNNING,
+                                JobSubmission.workflow_run_id.is_not(None),
+                                JobSubmission.look_at.is_(None),
+                            )
                         )
                     )
-                )
-            if due:
-                await session.execute(
-                    sa.update(JobSubmission)
-                    .where(JobSubmission.job_id.in_(due))
-                    .values(look_at=sa.func.now())
-                )
-                await session.commit()
+                if due:
+                    await session.execute(
+                        sa.update(JobSubmission)
+                        .where(JobSubmission.job_id.in_(due))
+                        .values(look_at=sa.func.now())
+                    )
+                    await session.commit()
+        pass_count("due", len(due))
         return due
 
     @staticmethod
@@ -6600,38 +6700,8 @@ class JobService:
             await session.commit()
             return refreshed
 
-    async def ask_for_score_drain(self) -> int:
-        """One `score-drain-ask` pass: start the drain when changes wait, so a start
-        lost after a commit costs minutes; the asks made."""
-        if not await queue_waits(self._sessionmaker):
-            return 0
-        await ask_score_drain()
-        return 1
-
-    async def ask_for_analyze_rebuilds(self) -> int:
-        """One `analyze-rebuild-ask` pass: start the rebuild of every owner whose mark
-        still owes a pass, so a lost start costs minutes; how many owners it asked."""
-        return await ask_owed_rebuilds(self._sessionmaker)
-
-    async def wake_compute_usage_asks(self) -> int:
-        """One `compute-usage-asks` pass: wake the compute usage consumer when asks
-        wait, so asks a failing pass left drain within minutes; the wakes sent."""
-        return int(await wake_for_waiting_asks(self._sessionmaker))
-
-    # Review: "gate the display and gateway-sync wakes like the listing one" was shown
-    # invalid: a notice no consumer hears is dropped, so each costs one read a period.
-    async def wake_display_preparation_asks(self) -> int:
-        """One `display-preparation-asks` pass: wake the display consumer when a request
-        is due, so a request delayed by a long backoff is picked up; the wakes sent."""
-        return int(await wake_for_due_display_jobs(self._sessionmaker))
-
-    async def wake_cli_listing_asks(self) -> int:
-        """One `cli-listing-asks` pass: wake the listing consumer when a claim could
-        lease a request, on a deployment that lists (the main VM); the wakes sent."""
-        if not self._services.settings.cli_model_listing_enabled:
-            return 0
-        return int(await wake_for_waiting_listings(self._sessionmaker))
-
+    # Review: "gate the wake on a gateway-sync consumer running" was shown invalid: a
+    # notice no consumer hears is dropped, so the wake costs one read a period.
     async def wake_gateway_sync_asks(self) -> int:
         """One `gateway-sync-asks` pass: wake the gateway-sync consumer when asks wait,
         so asks a failing pass left drain; the wakes sent."""
@@ -6682,29 +6752,32 @@ class JobService:
         from ge_worker.runner_build_events import publish_build_reconcile
 
         try:
-            await publish_build_reconcile(
-                self._settings.build_events_recovery_topic,
-                self._services.settings,
-            )
+            with pass_lap("publish"):
+                await publish_build_reconcile(
+                    self._settings.build_events_recovery_topic,
+                    self._services.settings,
+                )
         except Exception:  # noqa: BLE001 -- publishing cannot block the other repairs
             logger.exception("runner build event reconcile failed")
         async with self._sessionmaker() as session:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
         # Review note: Code rule 10 bans a timer per item, and both these passes are one
-        # batch across all rows. The status sweep lists live jobs every poll interval;
-        # this one also lists retained jobs, the only way to find one that ended.
+        # batch across all rows. Each reads its running rows' jobs by name, and only
+        # this one counts a job that ended or is gone; the sweep leaves those to events.
         if self._settings.reconcile_interval_seconds > 0:
             try:
                 await self.mark_batch_looks(settled=True)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("batch event reconcile failed")
             try:
-                await self.mark_cloud_run_looks()
+                with pass_lap("cloud_run"):
+                    await self.mark_cloud_run_looks()
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("cloud run event reconcile failed")
             try:
-                await self.collect_refinements()
+                with pass_lap("refinements"):
+                    await self.collect_refinements()
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("refinement collection reconcile failed")
 
@@ -7097,11 +7170,15 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     return int(requested) if requested else None
 
 
-async def _launch_boot_disk(runner: JobRunner, spec: JobSpec) -> int | None:
-    """The disk the runner's launch derives for *spec*, else the job's own (415)."""
-    derive = getattr(runner, "launch_boot_disk", None)
-    disk = await derive(spec) if derive is not None else None
-    return disk or _requested_boot_disk(spec.environment_kwargs)
+async def _kept_boot_disk(
+    session: AsyncSession, job_id: UUID, kwargs: Mapping[str, Any]
+) -> int | None:
+    """The disk *job_id*'s kept need names, else the job's own (415); a seed counts
+    its siblings with no kept need at it."""
+    disk = await session.scalar(
+        sa.select(JobLaunchNeed.boot_disk_gb).where(JobLaunchNeed.job_id == job_id)
+    )
+    return disk or _requested_boot_disk(kwargs)
 
 
 async def _handle_boot_disk(
@@ -7111,6 +7188,51 @@ async def _handle_boot_disk(
     read = getattr(runner, "handle_boot_disk", None)
     disk = await read(job_id) if read is not None else None
     return disk or _requested_boot_disk(kwargs)
+
+
+async def _sibling_needs(
+    session: AsyncSession, group_id: UUID, runner: JobRunner
+) -> Counter[LaunchNeed]:
+    """How many siblings hold each kept need at the trials per VM its row allows now;
+    one with none kept counts at the group's own type and disk, as before."""
+    at_once = getattr(runner, "at_once", None)
+    unkept, shapes = await store.run_group_launch_needs(session, group_id)
+
+    def sized(need: LaunchNeed, stamp: Any) -> LaunchNeed:
+        """*need* at the trials per VM its row's lane *stamp* allows now."""
+        if at_once is None:
+            return need
+        return replace(need, at_once=at_once(need.trials, stamp))
+
+    needs: Counter[LaunchNeed] = Counter()
+    if unkept:
+        needs[LaunchNeed()] += unkept
+    for need, stamp, siblings in shapes:
+        needs[sized(need, stamp)] += siblings
+    read = getattr(runner, "handle_launch_type", None)
+    if read is None:
+        return +needs
+    for job_id, need, stamp in await store.run_group_unnoted_launches(
+        session, group_id
+    ):
+        try:
+            launched = await read(job_id)
+        except Exception as exc:  # noqa: BLE001 -- an unread handle keeps the kept need
+            logger.warning("launch type of job %s unread: %r", job_id, exc)
+            continue
+        if launched is None:
+            continue
+        machine_type, resized = launched
+        # A launch whose type note was lost follows as its handle says: a resized one
+        # fits its own type, as a named floor does, one that was not takes each type.
+        noted = (
+            replace(need, floor=machine_type)
+            if resized
+            else replace(need, submitted_on=machine_type)
+        )
+        needs[sized(need, stamp)] -= 1
+        needs[sized(noted, stamp)] += 1
+    return +needs
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:

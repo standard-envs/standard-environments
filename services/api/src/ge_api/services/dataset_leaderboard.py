@@ -738,7 +738,13 @@ def eligible_round_trials(
                 # A purge hides the run when it commits, not at its next projection.
                 JobSubmission.purged_at.is_(None),
                 TrialOutcome.trial_id.in_(sa.select(in_scope.c.trial_id)),
-                TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+                # Review (2026-11-18, use EXISTS or a join): either is pulled up into a
+                # semi join that rescans `scoped_trials` per trial. Only a regrade has
+                # another root, and the IN inside this OR stays a subplan hashed once.
+                sa.or_(
+                    TrialOutcome.root_trial_id == TrialOutcome.trial_id,
+                    TrialOutcome.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
+                ),
             ),
             root_agent_job,
         )
@@ -1096,6 +1102,7 @@ async def dataset_leaderboard(
     progress_judges = round_judges.alias("progress_judges")
     progress_contributors = round_contributors.alias("progress_contributors")
     missing_eligible = eligible.alias("missing_eligible_trial")
+    missing_round = nearest.alias("missing_round")
     missing_window = (
         sa.select(
             CanonicalDatasetTask.task_id.label("missing_task_id"),
@@ -1115,18 +1122,19 @@ async def dataset_leaderboard(
             nearest,
             sa.true(),
         )
-        .outerjoin(
-            missing_eligible,
-            sa.and_(
-                missing_eligible.c.config_digest == nearest.c.config_digest,
-                missing_eligible.c.round_pool == nearest.c.round_pool,
-                missing_eligible.c.round_number == nearest.c.round_number,
-                missing_eligible.c.task_id == CanonicalDatasetTask.task_id,
-            ),
-        )
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
-            missing_eligible.c.task_id.is_(None),
+            # Uncorrelated NOT IN, hashed once; an anti join or NOT EXISTS would rescan
+            # the round's trials once per dataset task.
+            # Review findings shown invalid: NOT IN meets no NULL, as the scope's
+            # task_id is canonical_dataset_tasks.task_id, NOT NULL and inner-joined; the
+            # planner hashes on the CTE's 1-row estimate, so even at the 64kB work_mem
+            # floor the round's trials are scanned once.
+            CanonicalDatasetTask.task_id.not_in(
+                sa.select(missing_eligible.c.task_id).join(
+                    missing_round, matches(missing_eligible, missing_round)
+                )
+            ),
             public_task_clause(),
             visible_to(principal),
         )

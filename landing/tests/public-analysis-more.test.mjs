@@ -187,10 +187,24 @@ test("Per round's frame takes focus and a name only while its bars scroll", /** 
   const marks = () => ["tabindex", "role", "aria-label"].map(/** *name*'s value. */ name => frame.getAttribute(name));
   widen(316);
   assert.deepEqual(marks(), ["0", "group", "Cost per round by model"], "ten bars at their least slot scroll at a phone's width");
+  assert.deepEqual([...frame.parentElement.classList], ["tableFade", "barFade"], "its right edge fades as the tile's does");
   measure(root, "Total tokens").click();
   assert.equal(frame.getAttribute("aria-label"), "Total tokens per round by model", "the name follows the switch");
   widen(0);
   assert.deepEqual(marks(), [null, null, null], "with the tile's full width the bars fit and the frame is no focus stop");
+});
+
+test("See more's bars frame marks its right-edge fade and its scrollbar's height at each layout, as the tile's does", /** Fails if See more lays out its bars without marking the frame's edges or giving its fade host `--bar`. */ async () => {
+  const mine = watches.length;
+  const { root } = await opened();
+  const frame = tile(root, "Per round").querySelector(".barFrame");
+  // The bars run 600px past the frame's right edge, over a classic 12px horizontal scrollbar.
+  for (const [name, value] of [["scrollWidth", 900], ["clientWidth", 300], ["offsetHeight", 437], ["clientHeight", 425]]) Object.defineProperty(frame, name, { value, configurable: true });
+  // A phone's width makes See more lay the tile out again: it repaints only when its width or content changes.
+  for (const box of [section(root).querySelector(".analysisMore"), tile(root, "Per round").querySelector(".barColumn")]) Object.defineProperty(box, "clientWidth", { value: 316, configurable: true });
+  resizeAll(mine);
+  assert.deepEqual(["scrollsX", "atRight"].map(/** Whether the frame carries *mark*. */ mark => frame.classList.contains(mark)), [true, false], "bars past the right edge fade it");
+  assert.equal(frame.parentElement.style.getPropertyValue("--bar"), "12px", "the fade stops above the scrollbar");
 });
 
 test("Per round's exact cost reaches each bar's hover card and the table, whatever the bar prints", /** Fails if the short printer replaces the exact cost in the hover card or table, or either drops it. */ async () => {

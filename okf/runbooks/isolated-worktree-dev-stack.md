@@ -34,14 +34,18 @@ production. `.env.local.example` has one block per mode, copied into the root `.
 
 - **Developer** (new contributors): the same Cloud SQL database, GCS store and KMS vault,
   signed in through WorkOS as yourself and reached through a developer identity the owner
-  provisions; [Contributing](../../CONTRIBUTING.md) is the setup guide.
+  provisions; [Contributing](../../CONTRIBUTING.md) is the setup guide. Pages read REST
+  here by design (section 2a).
 - **Shared** (the owner): production's Cloud SQL database, GCS store and KMS vault, with
   `GE_DEPLOYMENT_NAME=local-<user>`. Job rows are scoped by deployment, so the local
   dispatcher and sweeps touch only this machine's rows; every machine or worktree that
-  runs a worker needs its own name.
+  runs a worker needs its own name. Pages read REST here by design (section 2a).
 - **Isolated** (experiments, and branches that add a migration): `mise run dev:db` creates
-  and migrates `ge_test_dev_<user>` on the local Postgres and prints its URL; storage
-  is local and the vault is the file vault.
+  and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
+  of `DEFAULT_FIXTURES` as `users` rows (`scripts/dev_db.py`, loopback `ge_test*` only),
+  and prints its URL; storage is local and the vault is the file vault. It runs its own
+  Zero (section 2a). Zero's authorize step reads the signed-in identity from `users`, so
+  on 2026-11-16 a database without those rows answered 401 and pages read REST.
 
 Every mode uses the local Temporal dev server (`mise run temporal`, `localhost:7233`).
 With `GE_ENVIRONMENT_NAME=local`, settings refuse any non-loopback Temporal endpoint at
@@ -72,16 +76,23 @@ so separate service and web dependency installs cannot create two client runtime
 Each `mise run web` start installs web's packages and then runs
 `make services/zero/node_modules`. That links each package those sources import and
 `services/zero/node_modules` lacks (`zod`, and `@rocicorp/zero` unless Zero is
-installed there) to web's copy, so a fresh worktree needs no `npm ci` in `services/zero`.
-Leave `NEXT_PUBLIC_GE_ZERO_URL` unset to use prepared REST reads without a replica.
+installed there) to web's copy, so a fresh worktree's web needs no `npm ci` in
+`services/zero`; `mise run dev:zero` runs one the first time it starts the service.
+Isolated mode and every worktree stack point `NEXT_PUBLIC_GE_ZERO_URL` at their own
+zero-cache (section 2a). Shared and Developer mode leave it unset and read REST by design.
 
 ## 1. Pick ports that do not collide
 
-| Stack | API | Web | Worker |
-| --- | --- | --- | --- |
-| main checkout (`mise run dev`, `mise run web`, `mise run worker`) | 8001 | 3000 | one |
-| ticket-152 worktree | 8010 | 3010 | one |
-| ticket-164 worktree | 8020 | 3020 | one |
+| Stack | API | Web | Worker | Zero | Change streamer | Query server |
+| --- | --- | --- | --- | --- | --- | --- |
+| main checkout (`mise run dev`, `mise run web`, `mise run worker`, `mise run dev:zero`) | 8001 | 3000 | one | 4848 | 4849 | 4850 |
+| ticket-152 worktree | 8010 | 3010 | one | 4858 | 4859 | 4860 |
+| ticket-164 worktree | 8020 | 3020 | one | 4868 | 4869 | 4870 |
+
+`mise run dev:zero` takes its three ports from the web's `PORT`: Zero on
+`4848 + (PORT - 3000)`, its change streamer one above and the query server two above,
+so two stacks need web ports at least 3 apart. Production's query server keeps 4870
+(`services/zero/src/config.ts`); the root stack is told 4850.
 
 Two servers can share one port number on macOS when they bind different addresses
 (`127.0.0.1`, `::1`, `0.0.0.0`, `::`), and neither start fails. A tab on
@@ -156,6 +167,123 @@ Open the web at `localhost`, not `127.0.0.1`: Next 16 blocks its own dev
 chunks from an origin it was not started on, which also leaves the page
 unhydrated. The `/__ge_api` rewrite in `next.config.ts` would make reads
 same-origin, but no client code uses it today.
+
+## 2a. Zero for the stack's own database
+
+Isolated mode and every worktree stack run their own zero-cache, so a page that reads
+over Zero is built and checked here before production. Shared and Developer mode read
+REST by design (decided 2026-11-16). A zero-cache against Cloud SQL would hold a
+replication slot on production's database, and a sleeping laptop would make it keep
+WAL. The deployed zero-cache accepts only tokens signed with production's secret, which
+no machine holds.
+
+**Once per machine**, as a Postgres superuser (Homebrew's is your own account) and with
+no test connection open on any `ge_test*` database:
+
+```
+psql -d postgres -c "ALTER SYSTEM SET wal_level = 'logical'"
+psql -d postgres -c "ALTER ROLE ge WITH REPLICATION"
+psql -d postgres -c 'CREATE ROLE "ge-dev-zero@general-envs-poc-20260824.iam" NOLOGIN'
+brew services restart postgresql@18
+psql postgresql://ge:ge@localhost:5432/postgres -tAc "show wal_level"   # logical
+```
+
+`wal_level = logical` lets zero-cache read the database's changes. zero-cache connects
+as `ge`, which needs REPLICATION to hold its slot (a superuser stack user needs none,
+and is not asked for it). `ge` cannot grant itself either,
+because it may not run `ALTER SYSTEM` or alter a role. The third role has production's
+login name (`zero_server_db_login` in `services/zero/publication.json`) because every
+`migrate.py` run's `converge` grants that login the published columns and fails without
+it; locally it never logs in. `mise run dev:zero` checks all three and prints what is
+missing.
+
+**Start** from the checkout, after `mise run dev:db` and with the API and web started
+as in sections 1 and 2 plus the Zero values below (ports for web 3090 and API 8020).
+A new worktree runs `mise trust` once first; mise refuses an untrusted checkout's tasks.
+On a database with no publication, `dev:zero` creates it through
+`infra/zero/bootstrap.py`'s rendering, without its `ALTER ROLE` line; later
+`migrate.py` runs keep it current.
+
+```
+# the API, with the Isolated block in .env: Zero on, and a signing secret made for this
+# shell and never written down
+mkdir -p logs
+GE_API_ZERO_ENABLED=true GE_API_ZERO_SIGNING_SECRET="$(openssl rand -hex 32)" \
+  GE_API_CORS_ORIGINS='["http://localhost:3090","http://127.0.0.1:3090"]' \
+  nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
+  uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8020 \
+  >"logs/api-8020-$(date +%F).log" 2>&1 &
+# Zero, in its own session like the web
+PORT=3090 GE_API_INTERNAL_URL=http://localhost:8020 \
+  nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
+  mise run dev:zero >/dev/null 2>&1 &
+# the web: section 1's command with NEXT_PUBLIC_GE_ZERO_URL=http://localhost:4938 added
+```
+
+The API that mints a sync token is the one that checks it, so the secret never leaves
+that shell. zero-cache asks `http://127.0.0.1:<API port>/sync/authorize` directly,
+with the port from `GE_API_INTERNAL_URL`; a URL that names no port stops the start, and
+its replica lives in `.ge-data/zero/<checkout folder name>-<12 hex of its path>/`, so a
+worktree whose `.ge-data` links to another checkout's, even one with the same folder
+name, still keeps its own. Its log is
+`logs/zero-<date>.log`. Each start takes one logical slot (`ge_display_0_a` on the first
+start, 2026-11-16) and gets an admin password made for that start, which zero-cache
+requires.
+
+A migration that changes the published tables stops Zero on purpose: the launcher logs
+`published tables changed: restarting to resync` and exits, so that the next start
+re-copies the replica. Locally nothing restarts it, so run `mise run dev:zero` again;
+until then pages read REST.
+
+zero-cache listens on every interface, so other hosts on the machine's network can reach
+its Zero and change-streamer ports. Zero 1.11.5 binds `host: "::"` in `HttpService`
+(`out/zero-cache/src/services/http-service.js`), and its configuration has no setting
+that changes it (read 2026-11-16). The query server binds loopback only.
+On 1.11.5 the change-streamer refuses a connection that lacks its secret; `dev:zero` sets
+none, so zero-cache generates one at start (GHSA-5mv3-647j-j599; #2107 shows an
+unauthenticated WebSocket closed with `1002 unauthorized`). What a host on the network
+could do with the Zero port itself was not tested; keep Zero stopped on a network you do
+not trust.
+
+**Stop** it with one TERM to the script, from the checkout root, never its process group:
+
+```
+kill -TERM "$(pgrep -f "$PWD/.venv/bin/python scripts/dev_zero.py start")"
+```
+
+The script runs `services/zero`'s start script under `.nvmrc`'s Node itself, with no
+`npm` or `/bin/sh` between them. Production's image does the same, and a `/bin/sh` that
+keeps its child would take the TERM and leave the launcher running. On a checkout's
+first start the script runs `npm ci` in `services/zero` before it, without the Zero
+values or a `GE_API_DATABASE_URL` the shell exported (in any letter case): only the
+start script gets the database URL and the admin password, so a package's install
+script never sees them. Install scripts still run, as they do in
+production's image. A TERM during the
+install stops the install, and Zero does not start; a failed install also stops the
+start, with its exit code. The script passes the TERM to whichever is running, waits,
+and exits with its code. `tee` then
+reaches the end of its input, so the log keeps zero-cache's shutdown. zero-cache starts
+its workers detached, each in a process group of its own, so a group kill never reaches
+them. A group kill also ends `tee` first. On 2026-11-16 that left the
+`replicator.js serving` worker running at 108% CPU and 2.3 GB until it got a TERM of its
+own. One TERM to the script stopped every Zero process within 2 seconds and left the
+slot inactive.
+
+**Retire** a stack with `mise run dev:zero:drop` before dropping its database: it drops
+the database's logical replication slots, refusing while one is in use, and deletes
+the checkout's own folder under `.ge-data/zero/`. A slot left behind makes the local Postgres keep WAL for it, and
+Postgres refuses `DROP DATABASE` while it exists.
+
+A start holds a lock file beside that folder, `.ge-data/zero/<folder>.lock`, for as long
+as it runs, and a drop takes the same lock. The file stays when a drop removes the folder,
+so a start that opened it just before the drop still keeps a later start out. Neither
+waits for the lock: a drop during a start, or a second start in the same checkout, stops
+at once and prints the lock's path with the holder's action and pid. A holder empties the
+file as it lets go, so a refusal in the instant before the next holder writes its line
+prints only the path; a run killed with `kill -9` leaves its line until then. Without the lock, a drop
+between a start's publication bootstrap and zero-cache's slot found no slot, removed the
+replica and reported success, and zero-cache then made both again. The lock ends with
+the process that holds it, so nothing cleans it up.
 
 ## 3. Dev identity is per browser origin
 

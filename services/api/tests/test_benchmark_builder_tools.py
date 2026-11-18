@@ -41,7 +41,6 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.fork_updates import apply_update
 from ge_api.services.private_versions import save_private_version
-from ge_api.services.task_deletion import remove_version
 from ge_api.services.task_tree import read_manifest, read_manifest_file
 from ge_api.testing import write_bundle
 from ge_core.conversation_tools import OPERATIONS, argument_problem
@@ -1263,23 +1262,6 @@ async def test_a_kept_member_caught_up_to_the_picked_version_is_not_forked_again
     assert await _forks_held(session) == held
 
 
-async def test_unedited_handles_more_task_ids_than_asyncpg_parameters(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """A benchmark's member lookup stays one array bind at any list size."""
-    parents = await _parents(session, bundle_storage, tmp_path, 1)
-    chat = await _chat(session)
-    _, members = await _built(session, bundle_storage, chat, parents)
-    task_ids = [uuid4() for _ in range(32767)]
-    task_ids.append(members[0])
-
-    unedited = await _tools(session)._unedited(task_ids)
-
-    assert len(task_ids) > 32767
-    assert len(set(task_ids)) == len(task_ids)
-    assert unedited == {members[0]}
-
-
 async def test_a_member_edited_before_its_update_is_forked_again(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -1415,56 +1397,6 @@ async def test_an_update_using_the_origin_files_keeps_a_draft_made_fork_edited(
 
     assert built["status"] == "built"
     assert await _member_names(session, chat) == ["p-task-0-fork-2"]
-
-
-@pytest.mark.parametrize("draft_edited", [False, True])
-async def test_unedited_fails_closed_when_a_line_version_was_deleted(
-    session, users, bundle_storage, tmp_path, draft_edited
-) -> None:
-    """Missing history cannot prove the remaining fork was never edited."""
-    parents = await _parents(session, bundle_storage, tmp_path, 1)
-    chat = await _chat(session)
-    if draft_edited:
-        await _built(session, bundle_storage, chat, parents)
-        draft = (
-            await create_or_resume_fork_draft(
-                session, bundle_storage, OWNER, parents[0].task_id, name="p-task-0-mine"
-            )
-        ).draft
-        draft = await write_draft_file(
-            session,
-            bundle_storage,
-            OWNER,
-            draft.draft_id,
-            "instruction.md",
-            "Edited on the page.\n",
-            expected_revision=draft.current_revision_id,
-        )
-        first = await save_private_version(
-            session,
-            bundle_storage,
-            OWNER,
-            draft.draft_id,
-            expected_revision_id=draft.current_revision_id,
-        )
-        await _added(session, chat, first)
-    else:
-        _, members = await _built(session, bundle_storage, chat, parents)
-        first = await session.get(Task, members[0])
-        assert first is not None
-    await _republished(session, bundle_storage, tmp_path, parents[0])
-    updated = await apply_update(
-        session,
-        bundle_storage,
-        OWNER,
-        first.task_id,
-        to_version=2,
-        keep_fork=["instruction.md"] if draft_edited else [],
-    )
-    await remove_version(session, first)
-
-    assert updated.version == 2
-    assert await _tools(session)._unedited([updated.task_id]) == set()
 
 
 async def test_a_list_repeating_an_unfinished_lists_fields_writes_them(

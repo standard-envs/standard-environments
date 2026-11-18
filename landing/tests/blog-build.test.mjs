@@ -426,7 +426,8 @@ describe("the first article", () => {
     wrap.dispatchEvent(new window.Event("scroll"));
     assert.ok(wrap.classList.contains("atRight"), "scrolled to the end, the right fade turns off");
     const css = readAssets(site.out, ".css");
-    assert.match(css, /\.tableFade:has\(>\s*\.tableWrap\.scrollsX:not\(\.atRight\)\):before\s*\{[^}]*pointer-events:\s*none/);
+    // The Analysis bars frame shares this fade rule, so the build merges both frames into one `:has()`.
+    assert.match(css, /\.tableFade:has\(>\s*\.tableWrap\.scrollsX:not\(\.atRight\),\s*>\s*\.barFrame\.scrollsX:not\(\.atRight,\s*\[hidden\]\)\):before\s*\{[^}]*pointer-events:\s*none/);
   });
 
   test("a data table watches its frame as well as its table, so a narrower window refreshes the edge marks", async () => {

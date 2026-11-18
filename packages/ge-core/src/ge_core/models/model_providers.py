@@ -33,6 +33,7 @@ from ge_core.models.model_shapes import (
     is_cheaperinference_model_id,
     is_claude_judge_model,
     is_codex_judge_model,
+    is_cursor_model_id,
     is_deepseek_model_id,
     is_google_model_id,
     is_grok_model_id,
@@ -566,6 +567,27 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
             ),
             ModelProvider(
+                id="cursor",
+                label="cursor — Cursor CLI",
+                access_mode=AccessMode.SUBSCRIPTION_CLI,
+                credential_provider=CredentialProvider.CURSOR,
+                credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_source=CatalogSource.USER_LISTED,
+                #: Run only: no RewardKit judge drives cursor-cli yet.
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix="cursor",
+                harness="cursor-cli",
+                admits=is_cursor_model_id,
+            ),
+            ModelProvider(
                 id="self-hosted",
                 label="self-hosted — LM Studio / Ollama / vLLM / LiteLLM",
                 access_mode=AccessMode.USER_ENDPOINT,
@@ -621,20 +643,20 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_admits=admits_own_key_judge,
                 delivery=DeliveryMode.LITELLM_BYOK,
                 #: Peak USD/1M (cache miss, output, cache hit) from
-                #: api-docs.deepseek.com/quick_start/pricing, 2026-10-18; off-peak half.
+                #: api-docs.deepseek.com/quick_start/pricing, 2026-11-17; off-peak half.
                 static_prices=(
                     ProviderPrice(
                         "deepseek-flash",
                         Decimal("0.30"),
                         Decimal("1.20"),
-                        date(2026, 10, 18),
+                        date(2026, 11, 17),
                         input_cache_read_usd_per_million=Decimal("0.006"),
                     ),
                     ProviderPrice(
                         "deepseek-v4-pro",
                         Decimal("1.32"),
                         Decimal("3.96"),
-                        date(2026, 10, 18),
+                        date(2026, 11, 17),
                         input_cache_read_usd_per_million=Decimal("0.044"),
                     ),
                 ),

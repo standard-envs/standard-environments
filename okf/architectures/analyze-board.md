@@ -59,6 +59,12 @@ covers:
   - "services/api/tests/test_analyze_board.py"
   - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
+  - "services/api/tests/test_analyze_statistics_parity.py"
+  - "services/api/tests/test_analyze_statistics_plain.py"
+  - "services/api/tests/analyze_statistics_support.py"
+  - "services/api/tests/fixtures/analyze_statistics_golden.json"
+  - "scripts/time_group_statistics.py"
+  - "cli/tests/test_time_group_statistics.py"
   - "web/src/components/analyze-board/**"
   - "web/src/data/analyze-board.ts"
 ---
@@ -102,15 +108,19 @@ account, and a personal one as its creator. A setup with no active owner or crea
 whose saved tasks are unavailable, keeps no row. The score worker's start runs
 `backfill_model_setups` once, which marks each setup holding a group, never built
 (`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
-build stored nothing is left for a change to mark.
+build stored nothing is left for a change to mark. No read marks such a setup since
+2026-11-16, so a backfill that fails tries again on a failure-only doubling wait
+(`retry_beside`) until it commits. A start-up step before it that fails (`project_queued`) arms
+the same retry of the whole start-up projection, so the backfill still runs.
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
 (`viewer_may_read_stored_page`), on a dataset every covered trial and every covered task
 (`viewer_sees_every_task`). Otherwise it scores live. While a definition mark is on the
-board, or when a read finds no page and asks for the rebuild (the setup was never built,
-marking it as Standard's read does, or is already marked), it answers Building and scores
-nothing (2026-11-07). One whose build stored nothing (no active owner, or a saved task its
+board, or when a read finds no page for a setup that is marked or was never built (its save
+or the score worker's start-up backfill marked it), it answers Building and scores nothing
+(2026-11-07), and since 2026-11-16 it writes and asks nothing: before then it marked a
+never-built setup itself and asked for the rebuild. One whose build stored nothing (no active owner, or a saved task its
 owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
@@ -163,7 +173,9 @@ the commit (see "Marks and the rebuild"). The writers:
   dataset group and a personal setup as their creator (`_dataset_builder`,
   `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
   the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
-  in `ask_after_retry_decisions`. The mark and its reason reach every reader through Zero
+  in `ask_after_retry_decisions`, which a cancel that ends the run also calls at its commit
+  (`run_groups.request_group_cancel`); a pause that leaves nothing launched still going
+  marks only the boards a score mark holds ("A pause ends a run for its boards" below). The mark and its reason reach every reader through Zero
   and the stored page's `scores_updating`, so before this another account's owner-only or
   private-task run showed on a public board, or on someone else's benchmark board, when it
   was scored and when its run ended, though the rebuild counted nothing of it. A removal or
@@ -220,8 +232,12 @@ the commit (see "Marks and the rebuild"). The writers:
   an `owner_only` trial holds a trial, so the flip marks. A search with `rg` found no
   post-creation writer of `trials.owner_only` or `RunGroup.owner_only` (not exhaustive).
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
-  a board that fails keeps its mark (and the other boards clear theirs), so the next read
-  or permission pass asks again. A mark clears only if its digest is the one the rebuild
+  a board that fails keeps its mark (and the other boards clear theirs), and the pass
+  reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
+  again after a wait. A failed step also marks each of its boards that held no mark. The judge pairing usually holds none:
+  it runs on its groups' marks, which their steps already cleared, so without this the
+  rerun would skip it ("A pass that
+  fails", below); before 2026-11-16 the next read or permission pass asked again. A mark clears only if its digest is the one the rebuild
   saw, so a `data` or `definition` mark set during the rebuild survives and runs one more
   pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A
   pass reads marks before definitions, so a mark it saw has its group in the list it builds.
@@ -334,7 +350,7 @@ already holds, carrying no content, so it shows only that some page of that owne
 Analyze's row list shows the same message for a Building page, and its model rows re-read on
 the same subject (`useBuildingWake`); Task QA refuses a Building selection with 409 "This
 Analyze group is still building; select evidence once rows appear". A data mark keeps
-the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
+the page, shown as updating; the write that set the mark asked for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
 production then get theirs from one rebuild each. Since 2026-11-06 Zero carries this table's
@@ -417,7 +433,11 @@ before pages or orders has neither until its next refresh, and the worker's star
 (`backfill_stored_pages`). `GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
 (`stored_leaderboard_page`, `custom-benchmarks.md`), `GET .../leaderboard/groups/summary`
 reads `group_summary`, and Zero publishes the row's page columns (`zero-display-sync.md`);
-all use the viewer check below. The document keeps no list of the group's other partitions: their runs
+all use the viewer check below. These reads, the settings and groups reads and the unsaved
+preview take no lock on the benchmark row (2026-11-16), so none waits behind a fork update or
+save holding it `FOR UPDATE`. A groups save still takes the row `FOR UPDATE`, so two saves take
+turns.
+The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
 The document's `usage` section is built from its own cells (`usage_totals`). `rounds` holds
@@ -443,7 +463,7 @@ a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
 change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The
-control worker's own start, not this step, asks a pass, marking no board, of each public
+control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models or figure precision
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
 control worker still serving during a deployment can run that pass. On
@@ -506,7 +526,14 @@ pairs took 0.79 s); with more it takes the t test on r, raised to the share of o
 row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.
 Above seven groups the chance count comes from 999 seeded orderings, which an expected count tolerates
 (0.2 s for 254 tasks of 8 groups, 2 s for 600 tasks of 14; the smooth t tail put two one-hot rows of
-eight at 0.001 against the orderings' 1/8). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
+eight at 0.001 against the orderings' 1/8). Since 2026-11-17 `_pairs_correlation_p` counts the duplicate-task
+pairs together: `_pair_shares` takes one matrix product of the standardised task rows per slab of orderings,
+which gives every pair's r at once, where each pair's row was gathered for every ordering. The exact and the
+seeded counts both use it, and p, `chance` and the marks come out the same, byte for byte on the parity
+fixtures (10 groups by 330 tasks, Apple M5 Max: `_duplicate_marks` 0.49 s, now 0.10 s). The seeded count
+no longer computes the hits share, which only the exact count reads. The rank intervals' 4,000 resamples
+are likewise drawn as one array from the fixed seed and ranked along an axis, which gives the stream and
+ranks the one-resample loop gave (`_field` 0.098 s, now 0.018 s). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
 the 120 orderings give that pattern (RandomBench, 2026-11-03: 0 of 9,453 pairs marked, against 199 under
 the t test); a sample of 999 orderings, tried first, could never mark a real duplicate across hundreds of
 pairs, since its smallest p is 0.001. A pair whose differences are all equal and non-zero (spread under
@@ -605,7 +632,8 @@ The board build adds three sections to the document, and the status read adds on
   (`test_the_part_is_the_apps_sector_section_over_the_strangers_pool`). `_group_windows` gives
   both builds the task versions each saved group admits. The refresh holds the part by the
   same `run_going_on` rule that holds this board, so a run does no public sector work until
-  it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+  it ends, or is paused with nothing it launched still going ("The public site's
+  listing" in `okf/datasets/custom-benchmarks.md`).
 
   The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
   measures in `public_benchmarks.MEASURED`, over the same stranger pool: the listing pass takes
@@ -822,7 +850,7 @@ several runs, one run with nothing left is enough, and a run still going holds o
 because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
 together, and each would read the other as running, so the check takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
-going" is `unsettled` (`run_group_reruns.py`), the check a rerun makes. It reads each slot's current
+going" is `unsettled` (`run_group_settlement.py`), the check a rerun makes. It reads each slot's current
 execution, so a retry's replacement counts and the job it replaced does not, and reads the public
 `status`, because `terminal_status` lands while results still ingest and the score queue fires when
 `status` flips after them. It also holds a failed job whose reason the automatic scheduler has yet
@@ -919,24 +947,33 @@ rebuild pass builds. While the trial's run still has a job going, the mark is a 
 mark, whose value gathers what each job changed as (task org, task name, digests); the
 digests are the new projection's and those of the outcomes it replaced, so a trial re-keyed
 to another digest (`completed_rounds._rekey_recent_trials`) names its old configuration
-too. The pass hands each board its changes (`analyze_parts.SCORED`), and `_document` then
-holds the board, for Standard, dataset and model boards alike.
+too. That mark asks for no pass (2026-11-17): it is written held, and the run's end asks
+once. A pass that runs anyway hands each board its changes (`analyze_parts.SCORED`), and
+`_document` then holds the board, for Standard, dataset and model boards alike.
 
-**A board under a score mark keeps its statistics until the run ends (2026-11-13).** The
-pass still computes the leaderboard page and the selection and stores the page, so every
-leaderboard read stays current as scores arrive; `_document` returns no document for a built
-board and `_store_board` leaves its parts, trial ids and `computed_at` alone. The run's last
-job sets a data mark (above), and that pass builds the statistics once. The Analyze page
-says so while the mark is a score mark: "A run is in progress. The leaderboard updates as
-scores arrive; these statistics are calculated once, when the run finishes." This holds on
-every execution lane, since it reads only stored trials and the run's job states. A board
-not yet built still builds whole. The reason: on a 166-job run a score landed during every
+**A board under a score mark keeps its statistics until the run ends (2026-11-13), and
+since 2026-11-17 its stored leaderboard page too.** No pass runs for the run's scores, so
+the stored page, the row's page columns and the public listing's parts wait for the run's
+end, or its pause once nothing it launched is still going, and a board not yet built shows as building until then (`_build_pending` counts a held
+mark). A pass that an event elsewhere starts during the run (another run's end or a
+removal on tasks the board does not hold, or a save of another group) still computes a
+held board's leaderboard page and selection and stores the page; `_document` returns no
+document for a built board and `_store_board` leaves its parts, trial ids and
+`computed_at` alone. The same events on the board itself build it whole: a run's end or a
+removal on one of its families marks it `data`, and a save of its own group marks it
+`definition`, either of which outranks the held `score` mark. The run's last job sets a data mark (above), and that
+pass builds the statistics once. The Analyze page says so while the mark is a score mark:
+"A run is in progress. These statistics are calculated once, when the run finishes." This
+holds on every execution lane, since it reads only stored trials and the run's job states.
+Until 2026-11-17 each scored job asked for a pass that rebuilt the held board's page, and a
+board with no build yet was built whole at its first score: one 147-task run on RandomBench
+made 16 passes in 42 minutes. The hold's reason: on a 166-job run a score landed during every
 pass, the mark never cleared, its list of changes grew (38, 39, 40 across three reads) and
 the board showed "Scores are being recalculated" for the whole run.
 
 A board is held only while a run that ran one of the changed tasks is unsettled: a job still
-going, or a failed one awaiting its automatic retry
-(`run_group_reruns.run_going_on`, beside `unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
+going, or a failed one awaiting its automatic retry, not counting a paused group's queued
+jobs (`run_group_reruns.run_going_on`, which reads `run_group_settlement._unsettled`), and only a run with a trial the board's builder counts (`BoardSource.counted`, 2026-11-13, issue 1830): a run the board cannot count never marks it at its end, so holding for one would leave the board held after a lost run end. A run holds from its first counted trial, since before that nothing of it is on the board; a score mark that outlived its run, as one gathered under
 a stronger mark can, builds whole on its next pass, so no board stays held after its run.
 The unit is the whole run (2026-11-13, decided in review): a board is held for the whole of
 any run that scored one of its families, including a run on another benchmark or model
@@ -949,26 +986,39 @@ When two runs overlap on a task, the end of either builds the board with the oth
 so far and removes the notice, and the other's next score holds the board again. A board
 many owners run on is therefore never held from one run into the next. This applies to every
 lane, because the hold reads job status only.
-The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
-so the notice stays up between scores; a model setup is still stamped built. That pass
-writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the one it saw),
-and a reader's asks leave such a mark out (`OWED`): the Zero permission pass, which runs
-every 5 seconds per open page, the stored-page reads and the status read ask no pass for
-a held board, where before each ask rebuilt its page again. The next score takes `held`
-off (`mark_boards`), so its pass is owed and asked for as any other. The hold also cuts
-the mark's `changes` to one entry per task family with no digests (2026-11-13): a hold
-reads only the families, and a held mark lives as long as its run, so kept whole the
-list grew with every score and was rewritten at each one. A pass that runs for
-the owner still reads a held board, so a score mark that outlived its run is built whole
-by the owner's next pass, no longer by a reader's ask. The run's
-end replaces it with a data mark, which the whole build clears, and a run whose last job
-fails or is cancelled ends the same way. What a held board does not show until then: a
-run group whose first trial lands mid-run is on the leaderboard page at once and in the
-statistics at the run's end, and the row's `trial_ids` and `run_group_ids` wait with the
-document they describe, so the "Worth analyzing" count does too. The row's page columns
-(`page_trial_ids`, `named_run_group_ids`, `task_ids`, `page_id`) do move with each held
-pass, so during a run the page covers trials the document does not: a leaderboard read
-is checked against the page's set, a board read against the document's. The status read
+A going run's score mark is written `held` (`mark_boards`, 2026-11-17), so a process's
+start pass leaves it out (`OWED`), and a later score keeps it held and asks nothing. Until
+then the pass that held a board wrote `held` (`analyze_parts.hold_mark`), and the next
+score took it off and asked in its commit; until 2026-11-16 the reads that asked (the Zero
+permission pass, every 5 seconds per open page, the stored-page reads and the status read)
+left a held mark out too. `hold_mark` now holds only the owed score mark that `clear_mark`
+(below) writes from a stronger mark's gathered scores, and only if its digest is the one
+the pass saw. A pass
+that holds a board does not clear its score mark (`analyze_parts.HELD`), so the notice
+stays up between scores; a model setup is still stamped built, and a going run's score
+leaves the setup's `dirty` and `updated_at` alone (`mark_setups`), so only the run's end
+makes the setup owe a pass. A pass looks for a newer mark among owed ones only
+(`_remarked`), so a held score landing during a pass another event started does not make
+that pass run again. A score over a score mark cuts the mark's `changes` to one entry per
+task family with no digests, as `hold_mark` has since 2026-11-13: a held mark lives as long as its run, so
+kept whole the list grew with every score and was rewritten at each one. A pass that runs
+for the owner still reads a held board, so a score mark that outlived its run is built
+whole by the owner's next pass. The run's end replaces it with a data mark, which the whole
+build clears. A run whose last job fails, is cancelled or times out ends the same way. So
+does a cancel that settles a run whose last open job was a failed one awaiting its
+automatic retry: the cancel changes no status, so `request_group_cancel` records the run's
+jobs (`db.session.ask_at_commit`) and a `before_commit` listener asks through
+`ask_after_retry_decisions` (2026-11-17). The ask waits for the commit because a campaign's
+end and a benchmark's deletion cancel group after group: asking inside the loop would hold a
+board's mark while it locked the next group's jobs, the reverse of a job's own drain, which
+locks its job row and then the mark. What a held board
+does not show until then: a run group whose first trial lands mid-run is on the leaderboard
+page and in the statistics at the run's end (until 2026-11-17 the page took it at the next
+pass), and the row's `trial_ids` and `run_group_ids` wait with the document they describe,
+so the "Worth analyzing" count does too. The row's page columns (`page_trial_ids`,
+`named_run_group_ids`, `task_ids`, `page_id`) move only with a pass another event starts
+during the run, which can leave the page covering trials the document does not: a
+leaderboard read is checked against the page's set, a board read against the document's. The status read
 says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
 notice, which also tells that viewer to reload when the run finishes: nothing reads their
 status again then, as the page sets no timer. Where the replica has delivered the board's
@@ -978,9 +1028,62 @@ build clears the mark while the refetch it starts still holds the old `run_in_pr
 which would otherwise keep the notice up through the build, or after it if that refetch
 fails. The field says only that a run on
 some board task is unsettled; it names no run, owner or task. The status read
-asks for no rebuild once a pass has held the board (a score mark no pass
-has held yet is asked for, which recovers a lost start); a watched group's launch waits on a score mark where
+asks for no rebuild; a watched group's launch waits on a score mark where
 any other mark fails it.
+
+**A pause ends a run for its boards (2026-11-17, PR 2149 review).** A paused group's queued
+jobs and retries stay unclaimed with no deadline (`store.held_from_admission`), so a board
+held for the run would stay held until someone resumed or cancelled it, and the run's own
+scores would stay off the board's stored page as long. `_unsettled` therefore skips a
+paused group's queued jobs in the two checks the boards use: `runs_ended` (through
+`watched_groups._closed_runs`) and `run_going_on`, which decides whether the statistics and
+the public listing's `analysis` and `measures` parts wait. A paused run stays going while a
+job admission already claimed still runs (`status` `running`), or a failed one awaits its
+automatic retry decision. The event that settles the last of them asks once, as a run's
+end does: a running job's end or return to the queue, or a failed one's retry decision.
+Until this follow-up to PR 2149, each launched job's end counted as the run's end: it
+marked `data` every board of the run and asked past the gap, so two jobs running at a
+pause asked two whole passes (Codex review, 2026-11-17). The worker returns a claimed job
+to the queue three ways: `store.requeue_interrupted_launch`, `store.defer_unstarted_launch`
+(which `_stopped_before_launch` calls for a claim the pause caught) and `store.nack` (a
+retryable launch failure). In a paused group that job waits on the pause like any queued
+one, so `_closed_runs` reads a job queued in a paused group as stopped, as it reads a
+finished one. A replacement queued into a paused run with nothing launched counts the
+same way. An automatic retry's replacement is queued in the commit that records its
+decision, which asks anyway, so the two asks start one pass; an operator's retry into such
+a run asks one more pass. `pause_run_group` locks the group's current jobs after its row,
+as a cancel does. When one of them was still open and nothing it launched is still going
+(`unsettled(paused=False)`, read after a flush because production's session does not
+autoflush), it names the run to its commit (`db.session.release_at_commit`). A pause of a
+settled run, or of one with a launched job still going, asks nothing. The commit (`watched_groups.release_paused`) builds only what the
+run's boards held: `mark_family_boards(held_only=True)` marks `data` the boards and model
+setups the run may count that carry a score mark, and asks their owners' passes at once
+(`run_finished`). It names the run itself, where `_closed_runs` names a run only through a
+job that stopped running, because at such a pause no job is left to stop: every current
+job is queued, such as a retry the scheduler queued after a scored attempt failed. A pause
+with nothing scored since
+the run's last build marks nothing, so pausing and resuming in a loop rebuilds no board
+(Codex security review, 2026-11-17). A public listing holds its parts in its own refresh
+and keeps no mark, so the commit also asks the refresh of each listed benchmark holding one
+of the run's families (`custom_benchmarks.refresh_listings`, owner kind `listing`). As
+with a rename, that refresh comes after the listing's 30-second gap, and no board's pass
+runs for it. When the pause also asks a held board's pass at once, the `_ask_listings`
+listener asks that benchmark's listing at once too. That listener is registered after
+`_ask_for_settled_runs`, which makes the pause's asks, so it reads them ("Marks and the
+rebuild"). Each pause asks the refresh once per listed benchmark, and the listing's
+workflow (`AnalyzeBoardRebuildWorkflow`) merges every ask that lands during a refresh or
+its gap into one more refresh, so pausing and resuming in a loop refreshes the listing at
+most once per pause, with no cap. A resume asks nothing and makes the run going again: its
+next score is held, and its end, or the next pause once nothing it launched is still
+going, builds it. A cancel of a paused run
+takes its locks in the same order and asks as any cancel does. The
+rerun refusal, `_lock_for_run_end`'s check for an open job, a watched group's launch
+(`_launch_group`) and `measure_comparison` still count a paused run as unsettled
+(`unsettled`'s default), since each asks whether work is left that a resume would run. On
+every lane alike (the pause belongs to the run group, whichever lane runs its jobs), a
+paused run's scores so far now enter the board's statistics and the public listing's
+`analysis` and `measures` parts at the pause, or at the end of the last job it launched;
+until 2026-11-17 a paused run held them until it ended.
 
 From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
 `store_light`, `store_inputs(whole=False)`), which recalculated the touched run group's
@@ -990,7 +1093,8 @@ of it the page and the selection, which a held pass still computes. It is remove
 
 A run's last job marks `data` on every board holding a family of that run
 (`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
-per finished run; a run that ends on a retry decision marks in `ask_after_retry_decisions`.
+per finished run; a run that ends on a retry decision marks in `ask_after_retry_decisions`,
+and so does a cancel that ends a run whose last open job awaited that decision.
 A job in no run has no such end and marks `data`, as a removal and a task's own change do.
 Until 2026-11-12 a second workflow (`AnalyzeBoardFollowWorkflow`) recalculated the stored
 inputs beside a whole rebuild per job; both took the group's advisory lock, and production
@@ -1023,36 +1127,66 @@ whole build. `clear_mark` deletes first, and only a mark with no gathered change
 the two statements fails the delete's test and the update takes it. A model setup's pass
 stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_refresh.py`).
 Its builds take turns on the setup's advisory lock (`lock_setup`, `analyze-setup:<id>`) and
-never hold the setup's row. A save takes the same lock and then the row
-(`routers/leaderboard_model_groups.py`), in that order, so it waits for a build holding
-nothing a scoring commit needs. Every scoring commit marks
-that row, and while a build held it `FOR UPDATE` those commits waited for the build to end
+never hold the setup's row. A save takes no setup lock (2026-11-16): it takes its owner's
+save lock and the row (`routers/leaderboard_model_groups.py`), writes the definition, marks
+the setup and returns, so it never waits out a build's `store_model_group_settings`. Its
+board marks can wait on a build only between that build's `clear_mark` and its commit, a few
+statements later. The save holds the setup row meanwhile, so a commit that marks it
+waits that same window. A build reads the setup and its groups in one statement
+(`model_group_context`, `populate_existing`) and builds both its page and its board's
+failure windows (`store_model_setup`'s `windows`) from that read. It stamps that
+statement's `updated_at`, so a save during a build leaves the setup dirty for the next pass
+and never mixes into the board it stores (2026-11-16). Until 2026-11-17 every scoring
+commit marked that row (a going run's score now leaves it alone, `mark_setups`), and while
+a build held it `FOR UPDATE` those commits waited for the build to end
 (production, 2026-11-12, 5:15 to 6:15 PM ET: 363 marks at a mean of 1,154 ms, 419 s of lock
 wait). The build stores the page and board without writing the row; after it commits,
 `_stamp_built` sets `computed_at` in its own one-statement transaction and clears `dirty`
 only when no mark is left on the setup's boards and the row's `updated_at` is the one the
-build read, so a score or a save landing meanwhile is taken by the pass after. A stamp that
+build read, so a run's end or a save landing meanwhile is taken by the pass after. A stamp that
 fails is logged as a failed build and leaves the setup dirty. It is excluded from the split and assembled document, from
 the store's delete of vanished parts and from `read_documents`, and a delete trigger removes
 it with its board. Zero already publishes the table, so the open page sees the mark appear
 and clear.
 
-A job end that marks a board asks for its owner's rebuild after the commit (`drain`,
-`request_rebuilds`), so a board moves with nobody viewing it, and a job with no trial asks
-nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its
-groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
-permission pass (`/sync/authorize`) for each marked board it allows, start one too
-(`start_marked`, `request_rebuilds`) and answer at once with what is stored, and skip a board a
-pass has already held for a run (below). The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand: each is written in the
-change's own commit, and only the start after it can be lost. The worker's housekeeping loop
-(`analyze-rebuild-ask`, every 5 minutes, 2026-11-14) starts every owner that still
-owes a pass (`ask_owed_rebuilds`, `marked_owners(owed=True)`): one holding a board mark, or one
-with a dirty `LeaderboardModelSettings` row and no mark (a setup a build has not yet cleared), so a lost start is retried whether
-or not anyone is viewing the board; before it, only a reader's REST read or Zero re-check retried one. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+A job end that ends its run, a removal or a task change asks for its owner's rebuild after
+the commit (`drain`, `request_rebuilds`), so a board moves with nobody viewing it; a job of
+a run still going marks its boards held and asks nothing (2026-11-17), and one with no
+trial marks nothing. Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
+model-groups page, the stored leaderboard page and its groups summary) and the Zero
+permission pass (`/sync/authorize`) answer at once with what is stored and start nothing.
+An owed mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable
+demand: each is written in the change's own commit, and only the start after it can be
+lost. A held mark owes nothing itself: its run's end writes an owed data mark. A
+start that fails is logged and arms the process's one retry of its start pass
+(`retry_beside`, key `START_PASS`): after 1 s, then after twice the last wait with no
+ceiling, the process reads `marked_owners(owed=True)` again and starts each owner, until a
+pass whose read and starts all succeed with no failure reported while it ran. A start pass
+whose read or a start fails arms the same retry. A failure while the retry waits or runs
+only asks it again, so an outage leaves one task however many owners fail, and the process
+keeps nothing per owner: the marks are the record. A retried start carries no
+`run_finished`, so an owner whose run's last job lost its start waits out at most one 30 s
+gap. Starting an owner twice is harmless: `USE_EXISTING` joins the running workflow, whose
+`ask` is one flag. Until 2026-11-16 each failed start had a retry of its own per owner.
+A start lost with its process is made by the next process's start pass:
+the API, the job worker, the score worker and the dataset orchestrator each run
+`ask_owed_rebuilds` once beside their start, after the start-up score projection where one
+runs, which starts every owner that still owes a pass (`marked_owners(owed=True)`): one
+holding an owed board mark, or one with a dirty `LeaderboardModelSettings` row and no mark (a
+setup a build has not yet cleared). At shutdown each of those processes cancels its start
+pass, its retry and every start still running, then disposes its engine (`stop_beside`);
+the marks keep that work for the next process's start pass. The CLI, a short process, runs
+no start pass and starts no workflow: at the command's end it runs each pass its commits
+asked for, a benchmark's, a dataset's or a listing's, the listings last, so a listing reads
+the boards those passes stored (`_run_asked_passes`). A step that failed there is logged as a warning and its marks
+wait for the next write or process start. Until 2026-11-16 the CLI dropped a dataset's ask,
+which the 5-minute pass below then recovered. From
+2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
+(`analyze-rebuild-ask`), and every read above asked as well. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
-(30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
-by then runs it. Each ask is one history event and adds no pass, so the run continues as new
+(30 s), so asks arriving together (runs' ends, a removal) share the next pass, and an owed
+mark or an ask that arrived by then runs it. Each ask is one history event and adds no pass, so the run continues as new
 when Temporal suggests it (checked before each pass) or after `PASSES_PER_EXECUTION` (100)
 passes, and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
@@ -1061,17 +1195,64 @@ end of the job's commit: a job's own commit projects it, so without the lock two
 jobs committing together each read the other as running, both would mark `score`, and
 the run's comparing sections would never be built. The drain reads a run's end once and
 hands it to the watched-groups ask. Passes for one owner never overlap: 207 production passes on RandomBench took a median
-36 s and at most 272 s (2026-11-06), so a trial landing just after a pass starts reaches its page
+36 s and at most 272 s (2026-11-06), so a run ending just after a pass starts reaches its page
 in about 100 s there, and a median owner's in under 60 s.
 
 The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
-heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
-next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
-may start that idempotent workflow. A watched group's finished run asks for the same workflow
+heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that
+fails is logged and never fails its write's commit; the mark stays, and the process tries
+the start again (above). The permission pass writes nothing to Postgres, takes no writer
+lock and starts no workflow.
+
+A pass that fails waits and runs again (2026-11-16). A pass in which a board or a model
+setup failed keeps those marks and reports it with a non-retryable
+`AnalyzeRebuildStepFailed`, raised after the watched-group check, and a pass that runs out of
+its three attempts fails the same way. The run then waits 30 s (`FIRST_FAILURE_WAIT`) before the
+next pass, twice as long after each failed pass in a row with no ceiling (past the longest
+timer Temporal holds, a protobuf Duration, which 35 failures in a row pass, it waits for
+an ask alone); a clean pass
+resets the wait, an ask ends it at once, and the count rides through continue-as-new
+(`failed_passes`, behind the `analyze-rebuild-failed-pass-wait` patch). The wait is
+`wait_after_failure` in `workflows/retry.py`, which the score drain shares since PR 04a.
+Each failed pass
+logs the step's own warning and Temporal's `Completing activity as failed` at WARNING,
+which no alert policy matches. A run open across that deploy read the patch as absent at
+its start, so it adopts the wait at its first live failed pass instead (a patch id per
+pass, `analyze-rebuild-failed-pass-wait/<n>`); an older history whose pass failed still
+replays the failure it took. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
-A benchmark's pass ends by refreshing its public listing, if it has one, in its own transaction,
-even when `launch_watched_groups` raised, and a failed refresh raises for the pass's retry
-(`refresh_listed`, "The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+A public listing's refresh is its own owner, of kind `listing` and keyed by the listed
+benchmark, so it runs in its own workflow (`analyze-rebuild-listing-{benchmark}`) and no
+board's pass delays it (2026-11-17, issue #2008: the refresh ran in a pass's `finally`, which a
+pass cancelled at its 30-minute limit never reached). Its pass is `refresh_listed`, in one
+transaction. A failed refresh fails that pass, which waits and runs again as above. Four
+kinds of event ask for it:
+
+- a commit that asks a listed benchmark's pass: a `before_commit` listener
+  (`ask_listings_on_commit`) reads which of the commit's benchmarks are listed and asks
+  their refreshes, with the run's end passed on. It is registered after the listeners that
+  ask passes in the same commit, `_project_scores` and `_ask_for_settled_runs` (a cancel or
+  a pause that ends a run), so it reads their asks too;
+- the start of each benchmark pass (`ask_pass_listing`, from the worker's activity), so a
+  pass no commit asked, such as one the start pass starts, a rerun or an activity retry,
+  still refreshes the page as each pass did before. That refresh reads the boards as they
+  stood when the pass began; the listed setup's stamp below carries what the pass built;
+- the stamp that stores the listed setup's board (`_stamp_built`, `ask_setup_listing`). A
+  benchmark's pass builds its model setups first, so a group step that hangs never delays
+  the page's leaderboard. A stamp that leaves no mark skips the listing's 30 s gap, as a
+  run's last job does, so the refresh follows the stored board at once; a stamp that
+  leaves a mark asks with the gap, since another build follows;
+- a change only the listing shows, such as a rename, labels or a publication. These ask for
+  the listing alone and run no board's pass (`refresh_listings`, `set_listed`). A pause that
+  leaves nothing launched still going asks the same way, so the refresh builds the parts its run held ("A pause ends a run for its
+  boards").
+
+The start pass also starts each listing whose setup's stamp (`LeaderboardModelSettings.computed_at`)
+is after its `refreshed_at` (`behind_listings`), so a lost start is recovered as a lost rebuild
+start is ("The public site's listing" in `okf/datasets/custom-benchmarks.md`). A refresh sets
+`refreshed_at` to its transaction's start on the database's clock. The board's own
+`computed_at` is its build transaction's start, so a refresh that read the old board while
+the build ran could be later than it; the stamp is written only after the build commits.
 
 A pass over a board that did not change writes no row: `_store_board` compares the row (the
 pass loads its deferred page columns for this) and `store_parts` compares each part's digest,
@@ -1092,7 +1273,7 @@ rebuild lands.
 
 Every pass logs one line, raised or not, from `timed_pass` in `pass_timing.py`: in the
 worker activity (`analyze_rebuild_pass`), in `rebuild_all_marked` (tests and recovery) and
-in the CLI's listing refresh (`_refresh_asked_listings`). It is an `info_line`, so it reaches
+in the CLI's asked passes (`_run_asked_passes`). It is an `info_line`, so it reaches
 the log under the API's WARNING root. It records time and counts and changes nothing a pass
 does or writes.
 
@@ -1104,8 +1285,8 @@ counts `again`, `groups`, `partitions`, `held` and `setups`, then `groups_ms`, `
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`, the watched-group check and the public listing refresh (the
-last two run only in the worker activity and the CLI), and `other_ms`, the pass's time less
+`rebuild_model_group_settings`, the watched-group check (only in the worker activity) and
+the public listing refresh, which only a `kind=listing` pass has, and `other_ms`, the pass's time less
 the five phases. The listing refresh is one phase and is not split further. Each field is
 rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
@@ -1123,7 +1304,10 @@ differ from it by a millisecond or two. The judge step stores its board through 
   not the in-memory work after them).
 - `descriptive_ms`, `statistics_ms`, `sectors_ms`, `clean_ms`: the descriptive SQL and the
   reads after it, the statistics and sectors threads (timed from outside, so the hand-off
-  counts), and the recursive clean of the document.
+  counts), and the recursive clean of the document. Since 2026-11-17 that clean skips a `Plain` list.
+  `task_corr` (108,900 task pairs on a 330-task board) is one: it is built from the correlation matrix
+  as Python floats, none for NaN or infinity, so there is nothing to clean. Walking it took 0.095 s, in
+  `group_statistics` and again in the document's own clean, which took 142 to 188 ms in all.
 - `page_ms`, `parts_ms`, `inputs_ms`: `_keep_page`, `store_parts`, `store_inputs`.
 - `setup_wait_ms`: the wait for `lock_setup`.
 
@@ -1137,9 +1321,12 @@ The tally is a `ContextVar` set for the length of a pass. No signature carries i
 outside a pass does nothing, and passes open at once in one loop keep their own tallies
 (`test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts`). The labels are the
 `Literal` types `Count`, `Phase` and `Step`, and `REBUILD_COUNTS`, `REBUILD_PHASES` and
-`REBUILD_STEPS` are read from them. The tally's counter is keyed by `Count` too, so mypy
-rejects a call site, or a direct `tally.counts[...]` assignment, that misspells a label
-instead of letting its time drop out of the line. `lap` in `pass_timing.py` is the one
+`REBUILD_STEPS` are read from them. The tally's counter is keyed by `Counted`, the union of
+`Count` and the housekeeping rows' count labels, so mypy rejects a call site, or a direct
+`tally.counts[...]` assignment, that misspells a label instead of letting its time drop out
+of the line. Since 2026-11-17 `timed_row` opens the same kind of tally, in the same `PASS`
+variable, for each run of three housekeeping rows, and `temporal-orchestration.md` lists
+their labels and line. `lap` in `pass_timing.py` is the one
 implementation of a lap, and the score drain's `_lap` (`score_projection.py`) calls it with
 its own clock. A step that raises is still lapped, and a failed group or setup step is still
 swallowed and logged as before, so the pass's line shows the time the failed step spent.
@@ -1150,6 +1337,17 @@ two `create_async_engine` can open). `local_dsn` makes that check through
 `is_local_test_database` in `scripts/local_test_database.py`, the same function the Zero
 node gate (`scripts/run_zero_tests.py`) uses with its own scheme list, and
 `cli/tests/test_local_test_database.py` and `cli/tests/test_time_board_rebuild.py` hold it.
+`scripts/time_group_statistics.py` times `group_statistics` and its parts, best and median of five,
+on the seeded fixtures of `services/api/tests/analyze_statistics_support.py`. With `--dump DIR` it
+writes each output as JSON with repr floats, and `--module PATH` loads another revision's
+`analyze_statistics.py`, so two revisions compare byte for byte. `test_analyze_statistics_parity.py`
+holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits, the
+marks and `chance` exactly). The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
+relative tolerance instead, since L-BFGS-B stops at its default tolerance and lands on different
+digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RTOL` is 1e-9, about
+60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the
+largest difference on the machine that runs it. `test_analyze_statistics_plain.py` holds the `Plain` list, and
+`cli/tests/test_time_group_statistics.py` holds the script.
 
 ## Delivery through Zero
 
@@ -1340,6 +1538,14 @@ as the stored frontier row holds it: the median across tasks of each task's mean
 These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
 neither `visible_run_scope` nor the trial-set rule has a lane condition.
 
+- **A run's scores reach a saved group's stored leaderboard page, its statistics and the
+  public listing when the run ends (2026-11-17).** The run's scores ask no pass while a job
+  of the run is pending, running or failed and awaiting its automatic retry, so the stored
+  page keeps its last figures, unless a pass another event asks runs meanwhile, and a group
+  with none shows as building; a viewer the stored page does not serve reads the leaderboard
+  live and sees each score as it lands. This holds on every lane, for custom benchmark and
+  dataset groups, their model setups and the public listing.
+
 - **A judge criterion id worded differently on two tasks is not stored (2026-11-04).** A
   rubric's criterion ids are local to its task: RandomBench's `r003` names eight criteria on
   eight tasks. `analyze_queries.SPANS` drops a `judge:` key whose criterion text differs
@@ -1355,20 +1561,20 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   title is its only text about its figures: the card registry's `why` is optional and the frame
   draws no empty `sub` line, so this card has neither. The chips use `chip(on, { tight, muted })`, with less
   padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `board-charts.rowFit(n,
-  width, ringed)` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
+  width, { ringed, chars, notice })` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
-  twice plus the gap (680 px); stacked, ring over bars, below that. A run group's slot is the
-  room for bars (the row less the ring's 320 px and the gap when side by side, the whole row
+  twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring is
+  28% of the row (`RING_SHARE`), held to 320 to 472 px (`UPRIGHT_HEIGHT`, the row's height), at any
+  run group count. Stacked, it is the row's width or 472 px. A run group's slot is the
+  room for bars (the row less the ring and the gap when side by side, the whole row
   when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
-  to 64 px; each bar is three quarters of its slot, rounded, and the gap the rest. The bars
+  to 64 px; each bar is three-quarters of its slot, rounded, and the gap the rest. The bars
   block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
-  need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
-  space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
-  that space; stacked, it is the row's width or 472 px. On RandomBench at a 1440 px page (a 1374 px
-  row, measured 2026-11-14) its 12 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
-  at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch, Domain first and pressed on open, sits
+  need more, and only then (slots at 40 px) its frame scrolls sideways. The app draws no edge
+  fade on any scrolling frame, this one included. The ring is centred in the space left of the bars. At a 1440 px page (a 1374 px
+  row, measured 2026-11-14) 11 run groups get 64 px slots and 20 get 46 px slots unscrolled, both beside a 385 px ring. The Axis switch, Domain first and pressed on open, sits
   above the chips, outside the ring (in the ring's hole from 2026-11-14 to 2026-11-15). The switch and
   chips are its controls: a pick redraws the bars and lights the term's slice in the ring
   (`axis.terms.indexOf(term)`, handed to `EChart`'s `highlight`); a switch of axis returns the chips to All, and a
@@ -1450,11 +1656,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
-  8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
-  320 px least size by that much, down to `RING_FLOOR`, 280 px (2026-11-14, when the Axis labels sat in the hole and needed a 270 px ring
-  to stay inside it) (measured on RandomBench; the chips' borders touch the slices under 304). A lean that would take
-  the ring lower stacks the row as on a phone: `rowFit` lays it out again stacked, with slots from the whole row, the bars
-  at its width and scrolling when they need more, and the ring the row's width up to 472 px. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
+  less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px
+  down to 40, whose bars and lean fit that room, so the ring keeps its size however long a name is and the bars scroll
+  only at 40 px slots. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
@@ -1469,8 +1674,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the ranked cards do. A run group with no cell for the term has no bar, and a lineup member
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
-  on a phone, so the notice never drew. Beside the ring in a row under about 1,032 px (472 + 40 + the notice's 520 px
-  text width) that notice is still clipped. A bar prints its value alone, even over fewer of the
+  on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
+  text width) that notice is still clipped. `rowFit`'s `notice` option keeps the ring at 28% of the row beside that notice; with
+  nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page.
+  A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its

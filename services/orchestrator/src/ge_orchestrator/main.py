@@ -8,8 +8,10 @@ import signal
 
 from temporalio.worker import Worker
 
-from ge_api.services.analyze_rebuild import set_rebuild_starter
-from ge_api.services.score_drain import set_score_drain_starter
+from ge_api.db.background import stop_beside
+from ge_api.db.session import dispose_engine, get_sessionmaker
+from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
+from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.config import get_settings
@@ -61,6 +63,10 @@ async def run() -> None:
     starters = TemporalDatasetWorkflowClient(configured.job_temporal, client=client)
     set_rebuild_starter(starters.start_analyze_rebuild)
     set_score_drain_starter(starters.start_score_drain)
+    # Start each owner whose rebuild start a dead process lost.
+    ask_owed_beside(get_sessionmaker())
+    # Start the drain if a dead process lost its start and a change still waits.
+    ask_waiting_beside(get_sessionmaker())
     logger.info(
         "dataset worker starting namespace=%s queue=%s",
         settings.namespace,
@@ -72,6 +78,9 @@ async def run() -> None:
     finally:
         set_rebuild_starter(None)
         set_score_drain_starter(None)
+        # The start pass and every background start end before the engine does.
+        await stop_beside()
+        await dispose_engine()
 
 
 def main() -> None:

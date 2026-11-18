@@ -29,6 +29,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     round_identity_digest,
 )
+from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
@@ -50,18 +51,22 @@ def membership_digest(trial_ids: Sequence[UUID]) -> str:
 async def register_completed_rounds(session: AsyncSession) -> int:
     """Record every complete community round, each dataset committed on its own, then
     raise if any failed; returns how many rows changed."""
-    await _rekey_recent_trials(session)
-    task_counts = await session.execute(
-        sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
-        .group_by(CanonicalDatasetTask.dataset_id)
-        .order_by(CanonicalDatasetTask.dataset_id)
-    )
+    with pass_lap("rekey"):
+        await _rekey_recent_trials(session)
+    with pass_lap("datasets"):
+        task_counts = await session.execute(
+            sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
+            .group_by(CanonicalDatasetTask.dataset_id)
+            .order_by(CanonicalDatasetTask.dataset_id)
+        )
     changed = 0
     failed: list[UUID] = []
     for dataset_id, task_count in task_counts.all():
+        pass_count("datasets")
         try:
             changed += await _register_dataset(session, dataset_id, int(task_count))
-            await session.commit()
+            with pass_lap("commit"):
+                await session.commit()
         except Exception:
             # One dataset's error must not stop the rest; the sweep still fails below.
             await session.rollback()
@@ -89,6 +94,7 @@ async def _rekey_recent_trials(session: AsyncSession) -> None:
     # every task of it was ingested inside the minutes between migrate and deploy; the
     # sweep then registers that round under the new key and the old row goes incomplete.
     for trial_id, document, digest, levels in rows.tuples():
+        pass_count("trials")
         current = round_identity_digest(document)
         if current is not None and current != digest:
             await session.execute(
@@ -122,53 +128,61 @@ async def _register_dataset(
     """Upsert one dataset's complete rounds and mark the ones that lost coverage."""
     # Every deployment's worker sweeps one database; holding the dataset's lock
     # before reading its rounds keeps a stale read from writing old members back.
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"round-registry:{dataset_id}"},
-    )
+    with pass_lap("lock"):
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": f"round-registry:{dataset_id}"},
+        )
     # Review finding (PR 1140: the sweep reads outcomes a queued projection replaces)
     # stands: rows track current coverage in place, so the next sweep marks a round that
     # lost it incomplete or bumps its revision, as after a regrade. Waiting on the queue
     # would freeze a dataset's registry while any family stays failed.
     eligible = eligible_round_trials(community_scope(dataset_id))
-    complete = await session.execute(
-        sa.select(
-            eligible.c.config_digest,
-            eligible.c.round_pool,
-            eligible.c.round_number,
-            sa.func.array_agg(eligible.c.trial_id),
-            sa.func.max(eligible.c.finished_at),
+    with pass_lap("rounds"):
+        complete = await session.execute(
+            sa.select(
+                eligible.c.config_digest,
+                eligible.c.round_pool,
+                eligible.c.round_number,
+                sa.func.array_agg(eligible.c.trial_id),
+                sa.func.max(eligible.c.finished_at),
+            )
+            .group_by(
+                eligible.c.config_digest,
+                eligible.c.round_pool,
+                eligible.c.round_number,
+            )
+            # Review (2026-10-08, completeness written twice): both read the one shared
+            # eligible-trials query; the leaderboard needs score, cost and contributor
+            # aggregates beside its check, so only "covers every task" repeats.
+            .having(sa.func.count() == task_count)
         )
-        .group_by(
-            eligible.c.config_digest, eligible.c.round_pool, eligible.c.round_number
-        )
-        # Review (2026-10-08, completeness written twice): both read the one shared
-        # eligible-trials query; the leaderboard needs score, cost and contributor
-        # aggregates beside its check, so only "covers every task" repeats.
-        .having(sa.func.count() == task_count)
-    )
-    stored = {
-        (row.config_digest, row.round_pool, row.round_number): row
-        for row in await session.scalars(
-            sa.select(CompletedRound).where(CompletedRound.dataset_id == dataset_id)
-        )
-    }
+    with pass_lap("stored"):
+        stored = {
+            (row.config_digest, row.round_pool, row.round_number): row
+            for row in await session.scalars(
+                sa.select(CompletedRound).where(CompletedRound.dataset_id == dataset_id)
+            )
+        }
     now = await database_now(session)
     changed = 0
     seen: set[tuple[str, str, int]] = set()
-    for digest, pool, number, trial_ids, completed_at in complete.all():
-        key = (digest, pool, number)
-        seen.add(key)
-        members = sorted(trial_ids)
-        changed += await _apply(
-            session, stored.get(key), dataset_id, key, members, completed_at, now
-        )
-    for key, row in stored.items():
-        if key not in seen and row.incomplete_since is None:
-            row.incomplete_since = now
-            row.updated_at = now
-            changed += 1
-    await session.flush()
+    with pass_lap("apply"):
+        for digest, pool, number, trial_ids, completed_at in complete.all():
+            pass_count("rounds")
+            key = (digest, pool, number)
+            seen.add(key)
+            members = sorted(trial_ids)
+            changed += await _apply(
+                session, stored.get(key), dataset_id, key, members, completed_at, now
+            )
+        for key, row in stored.items():
+            if key not in seen and row.incomplete_since is None:
+                row.incomplete_since = now
+                row.updated_at = now
+                changed += 1
+    with pass_lap("flush"):
+        await session.flush()
     return changed
 
 

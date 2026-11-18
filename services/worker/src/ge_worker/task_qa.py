@@ -206,7 +206,9 @@ class TaskQaActivities:
             )
         async with deps.sessions() as db, db.begin():
             # The ref the claim saw: an edit it waited for may have replaced the blob.
-            secret_ref = await claim_credential_use(db, credential_id)
+            secret_ref = await claim_credential_use(
+                db, credential_id, prepared_ref=secret_ref
+            )
         if runtime is not None:
             # The CLI holds the generation's gateway key; the stored key stays there.
             secret = runtime.key

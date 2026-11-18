@@ -65,6 +65,14 @@ it("rejects a pending provider open and prevents its later writes after logout",
   expect(commands.map((command) => command.operation)).toEqual(["open", "logout"]);
 });
 
+it("names the asking page on a worker read", async () => {
+  const { BenchmarkCache } = await import("./client");
+  const cache = new BenchmarkCache("owner");
+  await cache.open();
+  await cache.fetch("/api/ge/datasets");
+  expect(commands.at(-1)).toMatchObject({ operation: "fetch", url: `${location.origin}/api/ge/datasets`, referrer: location.href });
+});
+
 it("clears storage after the worker client fell back to direct network reads", async () => {
   const { BenchmarkCache, setBenchmarkCache, benchmarkFetch, clearBenchmarkCache } = await import("./client");
   const cache = new BenchmarkCache("owner");

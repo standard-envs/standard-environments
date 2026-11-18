@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -29,6 +30,21 @@ _RETIRED_WORKFLOWS = ("AnalyzeBoardFollowWorkflow",)
 DISPATCHER_NUDGE = timedelta(seconds=30)
 
 
+class Kind(enum.Flag):
+    """What a row waits for; a row holding work of two kinds names both until split.
+
+    Review: "a two-kind row hides its own-event half" was shown invalid: each such row's
+    reason names both halves, and a later change splits each one.
+    """
+
+    #: A message this system's own write should have delivered: the row re-sends it.
+    OWN_EVENT = enum.auto()
+    #: A system that sends no message when its state changes.
+    OUTSIDE_SYSTEM = enum.auto()
+    #: A lease or an expiry with a known time (Code rule 11).
+    KNOWN_TIME = enum.auto()
+
+
 @dataclass(frozen=True)
 class Sweep:
     """One registry row: an owner adds a line and a method, never a timer."""
@@ -37,6 +53,16 @@ class Sweep:
     every: timedelta
     #: A `JobService` method, or one named in the activities' `_ACTIVITY_SWEEPS`.
     method: str
+    kind: Kind
+    #: One sentence naming the own event, the outside system or the lease.
+    reason: str
+
+    def __post_init__(self) -> None:
+        """Refuse a row that names no kind or no reason."""
+        if not self.kind or not self.reason.strip():
+            raise ValueError(
+                f"housekeeping row {self.schedule_id} needs a kind and reason"
+            )
 
 
 def identity_sync_every(
@@ -55,67 +81,172 @@ def housekeeping(
     """The Schedule rows; the reconcile interval paces credentials and the estate."""
     reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
     rows = [
-        Sweep("gateway-route-sweep", timedelta(minutes=5), "sweep_gateway_routes"),
-        Sweep("log-context-purge", timedelta(minutes=5), "purge_log_contexts"),
-        Sweep("credential-refresh", reconcile, "refresh_credentials"),
-        Sweep("human-review-repair", timedelta(minutes=1), "prepare_human_reviews"),
-        Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
-        # The one timer over the score queue: a lost drain start waits for it.
-        Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
-        # One timer over Analyze marks: it retries a rebuild start lost after a commit.
-        Sweep("analyze-rebuild-ask", timedelta(minutes=5), "ask_for_analyze_rebuilds"),
-        # The one timer over compute usage asks: its consumer's backoff has no ceiling.
-        Sweep("compute-usage-asks", timedelta(minutes=5), "wake_compute_usage_asks"),
-        # Review: "three more timers" was shown invalid: the display, CLI listing and
-        # gateway-sync rows join the one reconcile loop, as `compute-usage-asks` did.
         Sweep(
-            "display-preparation-asks",
+            "gateway-route-sweep",
             timedelta(minutes=5),
-            "wake_display_preparation_asks",
+            "sweep_gateway_routes",
+            Kind.OWN_EVENT,
+            "A finish only marks a judge's key ended; this revokes it.",
         ),
-        Sweep("cli-listing-asks", timedelta(minutes=5), "wake_cli_listing_asks"),
-        Sweep("gateway-sync-asks", timedelta(minutes=5), "wake_gateway_sync_asks"),
-        Sweep("campaign-reconcile", timedelta(minutes=5), "reconcile_campaigns"),
         Sweep(
-            "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"
+            "log-context-purge",
+            timedelta(minutes=5),
+            "purge_log_contexts",
+            Kind.OWN_EVENT,
+            "A revoke leaves a job's log context to delete.",
         ),
-        Sweep("automatic-retry-sweep", timedelta(minutes=1), "sweep_automatic_retries"),
-        Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
+        Sweep(
+            "credential-refresh",
+            reconcile,
+            "refresh_credentials",
+            Kind.KNOWN_TIME,
+            "A subscription token has a known expiry.",
+        ),
+        Sweep(
+            "human-review-repair",
+            timedelta(minutes=1),
+            "prepare_human_reviews",
+            Kind.OWN_EVENT,
+            "A job's finish prepares its reviews; this repairs one it missed.",
+        ),
+        Sweep(
+            "round-registry",
+            timedelta(minutes=5),
+            "register_completed_rounds",
+            Kind.OWN_EVENT,
+            "A score that completes a round registers it; this registers a missed one.",
+        ),
+        # Review: "keep parity with the removed ask rows" was shown invalid: no ask
+        # notice ends this consumer's failure wait, only the one this row sends.
+        Sweep(
+            "gateway-sync-asks",
+            timedelta(minutes=5),
+            "wake_gateway_sync_asks",
+            Kind.OWN_EVENT,
+            "Its consumer's failure wait ignores ask notices on purpose.",
+        ),
+        Sweep(
+            "campaign-reconcile",
+            timedelta(minutes=5),
+            "reconcile_campaigns",
+            Kind.OWN_EVENT | Kind.KNOWN_TIME,
+            "Repairs cells a commit missed, and ends claims and starts that expire.",
+        ),
+        Sweep(
+            "image-build-progress",
+            timedelta(minutes=1),
+            "recover_image_build_progress",
+            Kind.OWN_EVENT,
+            "A build's finish seals its progress stream; this seals a missed one.",
+        ),
+        Sweep(
+            "automatic-retry-sweep",
+            timedelta(minutes=1),
+            "sweep_automatic_retries",
+            Kind.OWN_EVENT,
+            "A job's finish decides its retry; this decides one it skipped.",
+        ),
+        Sweep(
+            "live-preview-sweep",
+            timedelta(seconds=30),
+            "sweep_live_previews",
+            Kind.OWN_EVENT,
+            "A job's end retires its preview watcher, on any worker.",
+        ),
         # Failure-only retry for a held runner image: no event says a registry is back.
         Sweep(
-            "held-preparation-retry", timedelta(seconds=30), "retry_held_preparation"
+            "held-preparation-retry",
+            timedelta(seconds=30),
+            "retry_held_preparation",
+            Kind.OUTSIDE_SYSTEM,
+            "A registry sends no message when it is back.",
         ),
-        Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
+        Sweep(
+            "orphan-reconcile",
+            timedelta(minutes=5),
+            "reconcile_orphans",
+            Kind.OUTSIDE_SYSTEM,
+            "A crashed workflow sends no message, so its rows wait to be released.",
+        ),
         # Batch reports stalls and starts as status events with no message (U1), and
         # a run losing its access sends no event at all. Temporal's floor is 1 s.
         Sweep(
             "batch-status-sweep",
             timedelta(seconds=max(settings.poll_interval_seconds, 1)),
             "sweep_batch_status",
+            Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
+            "Batch sends no message on a stall; lost access and deletes are this "
+            "system's own events.",
         ),
     ]
     if settings.reconcile_interval_seconds > 0:
-        rows.append(Sweep("remote-lane-reconcile", reconcile, "reconcile_remote_lanes"))
+        rows.append(
+            Sweep(
+                "remote-lane-reconcile",
+                reconcile,
+                "reconcile_remote_lanes",
+                Kind.OUTSIDE_SYSTEM,
+                "Batch and Cloud Run send no message when a run's end event is lost.",
+            )
+        )
     if settings.plugin_trigger_project:
         # A lease keepalive (Code rule 11): Gmail's watch lasts 7 days, renewed daily.
         rows.append(
-            Sweep("plugin-trigger-renew", timedelta(days=1), "renew_plugin_triggers")
+            Sweep(
+                "plugin-trigger-renew",
+                timedelta(days=1),
+                "renew_plugin_triggers",
+                Kind.KNOWN_TIME,
+                "Gmail's watch lasts 7 days.",
+            )
         )
     if settings.secret_gc_interval_seconds > 0:
         gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
-        rows.append(Sweep("secret-gc", gc_every, "collect_orphaned_secrets"))
+        rows.append(
+            Sweep(
+                "secret-gc",
+                gc_every,
+                "collect_orphaned_secrets",
+                Kind.OUTSIDE_SYSTEM,
+                "A crash leaves unreferenced vault objects and sends no message.",
+            )
+        )
     if settings.usage_close_enabled:
         # Only the worker can read a lane's phase report; the `ge-billing` job prices
         # what this closes, so its schedule runs after this one.
-        rows.append(Sweep("usage-close", timedelta(hours=6), "close_usage_attempts"))
+        rows.append(
+            Sweep(
+                "usage-close",
+                timedelta(hours=6),
+                "close_usage_attempts",
+                Kind.OWN_EVENT,
+                "A job's finish closes its usage attempts; this closes any left open.",
+            )
+        )
     if identity_sync is not None:
         # Recovers a lost `user.deleted` webhook and fills profiles WorkOS has not sent.
-        rows.append(Sweep("workos-identity", identity_sync, "sync_workos_identities"))
+        rows.append(
+            Sweep(
+                "workos-identity",
+                identity_sync,
+                "sync_workos_identities",
+                Kind.OUTSIDE_SYSTEM,
+                "WorkOS can lose a `user.deleted` webhook.",
+            )
+        )
     if settings.harness_release_sync_interval_seconds > 0:
         sync_every = timedelta(
             seconds=max(settings.harness_release_sync_interval_seconds, 60)
         )
-        rows.append(Sweep("harness-release-sync", sync_every, "sync_harness_releases"))
+        rows.append(
+            Sweep(
+                "harness-release-sync",
+                sync_every,
+                "sync_harness_releases",
+                Kind.OUTSIDE_SYSTEM,
+                "The outside registries announce no new release.",
+            )
+        )
     return tuple(rows)
 
 

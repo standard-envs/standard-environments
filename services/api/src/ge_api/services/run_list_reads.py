@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobSubmission,
     RunListAsk,
@@ -43,6 +45,7 @@ from ge_api.services.runs import (
     RunSort,
     SortOrder,
     _order_by,
+    after_cursor,
     graded_run_conditions,
     list_graded_runs_by_tasks,
     list_runs,
@@ -312,19 +315,24 @@ def _page(
     order: SortOrder,
     limit: int,
     offset: int,
+    after: tuple[datetime, UUID] | None = None,
 ) -> sa.Select[Any]:
     """One page of the viewer's runs with each run's unlocked parts and owner part."""
     columns = RunListRow.__table__.c
+    where = [*_conditions(viewer, filters)]
+    if after is not None:
+        where.append(after_cursor(columns.submitted_at, columns.job_id, after))
     ranked = (
         sa.select(*(columns[name] for name in (*_CARRIED, "best_reward")))
-        .where(*_conditions(viewer, filters))
+        .where(*where)
         .order_by(*_order(sort, order, columns))
         .limit(limit)
         .offset(offset)
         .subquery("ranked")
     )
     return sa.select(
-        *(ranked.c[name] for name in _CARRIED[:4]),
+        # The submit time too: a page's last row keys the cursor of the next page.
+        *(ranked.c[name] for name in _CARRIED[:5]),
         _asked(ranked).label("asked"),
         _unlocked(ranked, viewer).label("unlocked"),
         _owner(ranked, viewer.principal).label("owner"),
@@ -383,6 +391,34 @@ async def read_runs(
 ) -> tuple[list[RunRead], int]:
     """A page of the runs *principal* may read and their total: the stored rows once a
     build finished, `list_runs` until then or while an ask moves one."""
+    items, total, _ = await read_runs_page(
+        session,
+        principal,
+        filters,
+        sort=sort,
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
+    return items, total
+
+
+async def read_runs_page(
+    session: AsyncSession,
+    principal: Principal | None,
+    filters: RunFilters,
+    *,
+    sort: RunSort = RunSort.SUBMITTED_AT,
+    order: SortOrder = SortOrder.DESC,
+    limit: int,
+    offset: int,
+    after: tuple[datetime, UUID] | None = None,
+) -> tuple[list[RunRead], int, tuple[datetime, UUID] | None]:
+    """`read_runs` and the last fetched run's key, or None if the fetch came back short.
+    A dropped run still counts as fetched, so a short page can have a next one."""
+    ordered = (sort, order) == (RunSort.SUBMITTED_AT, SortOrder.DESC)
+    if after is not None and not ordered:
+        raise ValueError("a cursor pages only the submit-time, newest-first order")
     viewer = await _viewer(session, principal)
     total = await _stored_count(session, viewer, filters)
     if total is None:
@@ -394,15 +430,28 @@ async def read_runs(
             order=order,
             limit=limit,
             offset=offset,
+            after=after,
         )
-        return [run_read(row, principal) for row in rows], total
+        return (
+            [run_read(row, principal) for row in rows],
+            total,
+            _last_fetched([row.job for row in rows], limit),
+        )
     if offset >= total:
-        return [], total
+        return [], total, None
     page = (
-        await session.execute(_page(viewer, filters, sort, order, limit, offset))
+        await session.execute(_page(viewer, filters, sort, order, limit, offset, after))
     ).all()
     listed = run_conditions(viewer.principal, filters)
-    return await _read(session, viewer, page, listed), total
+    return await _read(session, viewer, page, listed), total, _last_fetched(page, limit)
+
+
+def _last_fetched(fetched: Sequence[Any], limit: int) -> tuple[datetime, UUID] | None:
+    """The submit time and job id of the last of *fetched*, when *limit* is filled."""
+    if len(fetched) < limit:
+        return None
+    last = fetched[-1]
+    return last.submitted_at, last.job_id
 
 
 async def _graded_live_reason(
@@ -497,9 +546,11 @@ async def graded_runs_by_tasks(
             task_id: ([run_read(row, principal) for row in rows], more)
             for task_id, (rows, more) in live.items()
         }
-    fetched = (
-        await session.execute(_graded_page(viewer, requested, limit, offset))
-    ).all()
+    # Its custom plan scans every stored run once per asked task, and `auto` plans a
+    # connection's first five runs that way (timings: the cutover runbook).
+    async with plan_as(session, "force_generic_plan"):
+        page = await session.execute(_graded_page(viewer, requested, limit, offset))
+    fetched = page.all()
     listed = graded_run_conditions(viewer.principal)
     reads = {
         read.job_id: read for read in await _read(session, viewer, fetched, listed)

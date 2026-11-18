@@ -141,7 +141,7 @@ async function fetchRead(command: CacheCommand): Promise<WireResponse> {
     return networkSlot(url.href, async () => {
       const before = await storageRead(async () => current(await db()));
       if (before.scope !== command.scope) throw new Error("Benchmark identity changed");
-      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(20_000) });
+      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(20_000), referrer: command.referrer });
       const value: WireResponse = { body: await response.text(), status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
       return locked("storage", async () => {
         const active = await storageRead(async () => current(await db()));

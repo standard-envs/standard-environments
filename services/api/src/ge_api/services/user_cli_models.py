@@ -25,7 +25,6 @@ __all__ = [
     "ListingClaim",
     "claim_listings",
     "drop_credential_listings",
-    "listings_waiting",
     "next_listing_delay",
     "read_listing",
     "record_listing",
@@ -223,17 +222,6 @@ def _claimable(candidate: type[UserCliModels], now: datetime) -> sa.ColumnElemen
             AND (active->>'claimed_until')::timestamptz > :listing_now
         )""").bindparams(stamp),
     )
-
-
-async def listings_waiting(session: AsyncSession) -> bool:
-    """Whether a claim pass has a request to lease, so it owes that request a turn."""
-    candidate = aliased(UserCliModels, name="candidate")
-    waiting = (
-        sa.exists()
-        .select_from(candidate)
-        .where(_claimable(candidate, await database_now(session)))
-    )
-    return bool(await session.scalar(sa.select(waiting)))
 
 
 async def claim_listings(

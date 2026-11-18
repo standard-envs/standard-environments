@@ -27,6 +27,7 @@ import {
   type RunSortOrder,
   type RunStatus,
 } from "@/data/runs-client";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useZeroReplica } from "@/lib/zero-reads";
 import type { ZeroRunCursor } from "@/lib/zero-run-types";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
@@ -169,6 +170,7 @@ export function RunsTable({
   const agentRetry = useRetryAgentRun();
 
   const page = runs.data;
+  useMarkContent(page !== null && queryView(runs) === "content");
   const people = usePersonNames((page?.items ?? []).flatMap((run) => (run.org ? [run.org] : [])));
   const viewportKey = JSON.stringify([scope, search, status, since, mineOnly, sort, order, offset, page?.offset]);
   useEffect(() => {

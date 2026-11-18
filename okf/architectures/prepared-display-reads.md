@@ -87,8 +87,8 @@ scheduling repeated zero-delay reads. That failure also schedules recovery after
 unchanged unlock, which emits no notification. A failed database operation backs off
 exponentially from one second with no ceiling (Code rule 12) while the listener is
 available, and a failed request retries `2**attempts` seconds later, at most five
-attempts. The reconcile's `display-preparation-asks` row sends the queue's notice every
-5 minutes while a request is due, so a request delayed by a long backoff is picked up.
+attempts. No reconcile row wakes the consumer (the `display-preparation-asks` row went with
+PR 35a, 2026-11-17): the next request's notice ends a long backoff.
 Exhausted unleased requests do not schedule a deadline. Shutdown interrupts idle waits
 and lets active preparation finish.
 

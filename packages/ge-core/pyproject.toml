@@ -74,6 +74,7 @@ dependencies = [
     # 2026-09-09), not after 14 days: it moves daily (principal, 2026-09-30). The 14-day
     # rule (2026-10-06) covers index packages: check_dependency_policy.py accepts this
     # git pin at a full commit, and #795 through #1172 each moved it on merge.
+    # Review (2026-11-17), shown invalid: that exemption is this pin's age rule.
     # Review finding shown invalid: Harbor writes the collection manifest on the host, outside the
     # agent's bind mounts (artifacts/logs/artifacts, verifier/), and trusts only rows it stamped
     # `provenance: 1`. The one known swap route, harbor-patches#94, is closed by #96 (first pinned at
@@ -82,8 +83,8 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@d81a19778b4389207cafdbb1d30b7dc74d4be478",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@d81a19778b4389207cafdbb1d30b7dc74d4be478#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@3aa7ede391640b5457b8a35e6de3d26a564abdd6",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@3aa7ede391640b5457b8a35e6de3d26a564abdd6#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

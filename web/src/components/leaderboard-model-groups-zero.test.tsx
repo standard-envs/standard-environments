@@ -5,6 +5,7 @@ import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
+import { loads, visitFresh } from "@/test/beacons";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
@@ -109,6 +110,13 @@ it("reads no page when the saved setup holds no groups, past the fallback bounda
   expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); });
   expect(reads()).toHaveLength(0);
+});
+
+it("times the view once a setup holding no groups answers, though no page is read", async () => {
+  visitFresh("/benchmarks/custom/b?view=leaderboard");
+  mount({ replica: pageReplica(() => undefined), saved: { ...summary, groups: [] } });
+  expect(await screen.findByText(/No model groups yet/)).toBeInTheDocument();
+  await waitFor(() => expect(loads()).toHaveLength(1));
 });
 
 it("reads the setup again when a first row arrives for a setup holding no groups, which keeps none (store_model_setup)", async () => {

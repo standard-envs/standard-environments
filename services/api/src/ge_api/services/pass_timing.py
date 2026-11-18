@@ -1,5 +1,5 @@
-"""Timing for laps and for an Analyze rebuild pass, which logs one line of its size and
-the milliseconds of each phase and each kind of work, raised or not."""
+"""Timing for laps, for an Analyze rebuild pass, which logs one line of its size and the
+milliseconds of each phase and kind of work, and for a timed housekeeping row's run."""
 
 from __future__ import annotations
 
@@ -40,6 +40,47 @@ REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
     get_args(Step),
 )
 
+#: The batch sweep's counts, then its steps, as its housekeeping line logs them.
+SweepCount = Literal["live", "listed", "due", "held", "woken"]
+SweepStep = Literal[
+    "revoked",
+    "exited",
+    "deleted",
+    "batch_rows",
+    "batch_list",
+    "batch_marks",
+    "held",
+    "wake",
+]
+#: The round registry's counts and steps, in its line's order.
+RoundCount = Literal["trials", "datasets", "rounds"]
+RoundStep = Literal[
+    "rekey", "datasets", "lock", "rounds", "stored", "apply", "flush", "commit"
+]
+#: The remote-lane reconcile's counts and steps, in its line's order.
+LaneCount = Literal["lanes", "active", "known", "live", "listed", "due"]
+LaneStep = Literal[
+    "publish",
+    "lane_rows",
+    "lane_reconcile",
+    "batch_rows",
+    "batch_list",
+    "batch_marks",
+    "cloud_run",
+    "refinements",
+]
+#: Every label a tally counts, and every label it laps.
+Counted = Count | SweepCount | RoundCount | LaneCount
+Lapped = Phase | Step | SweepStep | RoundStep | LaneStep
+#: The housekeeping methods whose line adds fields after `result=`: counts, then steps.
+# Review finding shown invalid: renaming a timed row fails its test, which calls
+# `housekeeping` by the method name and fullmatches the line's fields.
+ROW_FIELDS: dict[str, tuple[tuple[Counted, ...], tuple[Lapped, ...]]] = {
+    "sweep_batch_status": (get_args(SweepCount), get_args(SweepStep)),
+    "register_completed_rounds": (get_args(RoundCount), get_args(RoundStep)),
+    "reconcile_remote_lanes": (get_args(LaneCount), get_args(LaneStep)),
+}
+
 
 @contextmanager
 def lap(
@@ -58,21 +99,23 @@ def lap(
 
 @dataclass
 class PassTally:
-    """What one rebuild pass has counted, readable even after it raised."""
+    """What one rebuild pass or timed housekeeping run has counted, readable even after
+    it raised."""
 
     laps: dict[str, float] = field(default_factory=dict)
-    counts: Counter[Count] = field(default_factory=Counter)
+    counts: Counter[Counted] = field(default_factory=Counter)
 
 
-#: The tally of the pass this task is running, absent outside one.
-# Review finding shown invalid: a `run_beside` task copies this context, but the only
-# task a pass starts is the rebuild starter, a workflow start that runs no lapped step.
-PASS: ContextVar[PassTally | None] = ContextVar("rebuild_pass", default=None)
+#: The tally of the pass or timed housekeeping run this task is in, absent outside one.
+# Review finding shown invalid: a task a pass or timed run starts copies this context,
+# but none laps or counts. A pass's one `run_beside` task is the rebuild starter, a
+# workflow start, and a timed run's `_fan_out` tasks only signal, counted after them.
+PASS: ContextVar[PassTally | None] = ContextVar("pass_tally", default=None)
 
 
 @contextmanager
-def pass_lap(step: Phase | Step) -> Iterator[None]:
-    """Add the time spent inside to the current pass's *step*; none outside a pass."""
+def pass_lap(step: Lapped) -> Iterator[None]:
+    """Add the time spent inside to the current tally's *step*; none outside a tally."""
     tally = PASS.get()
     if tally is None:
         yield
@@ -81,11 +124,37 @@ def pass_lap(step: Phase | Step) -> Iterator[None]:
         yield
 
 
-def pass_count(name: Count) -> None:
-    """Add one to the current pass's count *name*; nothing outside a pass."""
+def pass_count(name: Counted, n: int = 1) -> None:
+    """Add *n* to the current tally's count *name*; nothing outside a tally."""
     tally = PASS.get()
     if tally is not None:
-        tally.counts[name] += 1
+        tally.counts[name] += n
+
+
+@contextmanager
+def timed_row(method: str) -> Iterator[Callable[[], str]]:
+    """Tally a run of housekeeping *method* in the block; yield a call that returns the
+    ` name=value` fields its line adds after `result=`, empty for an untimed method."""
+    fields = ROW_FIELDS.get(method)
+    if fields is None:
+        # Review finding shown invalid: the `row=demo` tests in `test_schedules.py`
+        # fullmatch an untimed row's line, so any suffix here fails them.
+        yield lambda: ""
+        return
+    counts, steps = fields
+    tally = PassTally()
+    token = PASS.set(tally)
+
+    def shown() -> str:
+        """The counts, then each step's milliseconds, as counted so far."""
+        values: list[tuple[str, int]] = [(name, tally.counts[name]) for name in counts]
+        values += [(f"{s}_ms", round(tally.laps.get(s, 0.0) * 1000)) for s in steps]
+        return "".join(f" {name}={value}" for name, value in values)
+
+    try:
+        yield shown
+    finally:
+        PASS.reset(token)
 
 
 @contextmanager

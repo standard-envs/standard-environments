@@ -2,12 +2,14 @@
 
 import importlib
 import inspect
+import re
 import tomllib
 from pathlib import Path
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
+from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
@@ -345,6 +347,42 @@ def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     setup = _inline(_block("cli", "cli-set-up-code")["content"])
     assert "uv sync" in setup and "uv run se doctor" in setup
     assert "docker" in _inline(_block("cli", "cli-set-up-p-2")["content"])
+    # The other guides write bare `se`, which a checkout has only inside its .venv.
+    path = _inline(_block("cli", "cli-set-up-p-3")["content"])
+    assert "uv run se" in path and ".venv" in path
+    # Their paths are relative to where you run, so tasks in another repository run
+    # `se` from there, through the checkout's .venv or `uv run --project`.
+    assert "relative to the folder you run from" in path
+    assert "another repository" in path and "uv run --project <checkout> se" in path
+
+
+def test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command():
+    """A reader learns where `se` comes from before the first `$ se` command of any
+    guide, and the push, API-key and harness guides are among those checked."""
+    checked = set()
+    for guide in load_seed_guides():
+        blocks = list(walk_blocks(guide["blocks"]))
+        runs = [
+            i
+            for i, b in enumerate(blocks)
+            if b["type"] == "codeBlock"
+            and re.search(r"^\$ se\b", _inline(b["content"]), re.M)
+        ]
+        if guide["slug"] == "cli" or not runs:
+            continue
+        checked.add(guide["slug"])
+        # A block that links the CLI guide and names its Set up, not any other link.
+        pointers = [
+            b
+            for b in blocks[: runs[0]]
+            if isinstance(b["content"], list)
+            and any(
+                i["type"] == "link" and i["href"] == "/docs/cli" for i in b["content"]
+            )
+            and "Set up" in _inline(b["content"])
+        ]
+        assert pointers, guide["slug"]
+    assert {"validate-and-push", "settings-api-keys", "harnesses"} <= checked
 
 
 def test_plugins_guide_says_how_skill_refinement_is_reached():

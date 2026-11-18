@@ -1,0 +1,63 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-16T23:49:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trace-projection bullets on reasoning and cache-write tokens, and the new 'A usage with no content' bullet, against UniversalProjector._flush and _metrics, compact_trajectory (turns count agent steps, llm_call_count), the stored fold in trial_artifacts (feed, then finalize) and live/native_tail (where it commits on has_pending and calls flush_idle at the end of the file); ran the live-tail path on the cline fixture with and without its trailing prose line, and the two review-round tests (replay after a usage-only step, pending usage). Did not re-read the rest of the note against the code."
+  details: "Added the bullet saying a usage that reaches a flush with no content is an agent step of its own for every harness row and the heuristic lift, that the step counts as a turn, that EXTRACTOR_VERSION stays 7 so stored traces keep their sums until re-extraction, that a usage with no step yet is pending (has_pending) and flush_idle gives it its step, and that the step leaves the message an antigravity replay is trimmed against."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:48:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new viewer sentence in the 'A usage with no content' bullet against transcriptFromAtifView and agentStepShowsRow in web/src/data/hooks.ts (a step becomes lastAgent only when it has a message, reasoning, a call or a result; message, reasoning and calls are the rows built) and the two tests in hooks.test.tsx. The rest of the note was not re-read against the code in this round."
+  details: "Added a sentence to the 'A usage with no content' bullet saying the web viewer skips a step that shows no row when it picks the last agent step, so a closing usage step does not turn the answer into a think row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:58:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row, and the notes list hooks.ts among their sources. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer and found no text on the final row; the passages those searches hit (the workbench tab selection and trajectory availability in run-outcome-classification.md) were not read against the code. The rest of each note was not read."
+  details: "Dependency only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:58:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row, and the notes list hooks.ts among their sources. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer and found no text on the final row; the passages those searches hit (the workbench tab selection and trajectory availability in run-outcome-classification.md) were not read against the code. The rest of each note was not read."
+  details: "Dependency only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T00:58:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named, not re-read: web/src/data/hooks.ts changes which agent step transcriptFromAtifView marks as the final answer's row, and the notes list hooks.ts among their sources. Searched each body for final answer, final row, lastAgent, usage-only, metrics-only, agent step, trajectory, transcript and viewer and found no text on the final row; the passages those searches hit (the workbench tab selection and trajectory availability in run-outcome-classification.md) were not read against the code. The rest of each note was not read."
+  details: "Dependency only (viewer final row): hooks.ts skips a step that shows no row when it picks the last agent step."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T01:05:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's new sentences against UniversalProjector._add_usage, _calls_only and _counts in universal_projection.py, the cline-cli rows in harness_shapes.py (agent_event.usage is read as a call, run_result as the sum), the retained cline-cli-stream.jsonl (five usage events, run_result iterations 5, totalInputTokens equal to the sum of inputTokens so far) and test_universal_projection.py and test_live_native_tail.py; projected every retained stream fixture before and after and diffed the sums. Did not re-read the rest of the note against the code."
+  details: "The bullet says a usage repeated unchanged after a single call is dropped as the sum of that call, that cline's five usage events are its calls and run_result is their sum, and that a total field is a running total only when it equals the sum so far of the count beside it (_calls_only), replacing the key-name rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T01:36:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's rewritten summary sentences against UniversalProjector._add_usage (repeat and summary or usage_calls >= 2, usage_calls counts only usages with a nonzero count), heuristic_lift's summary flag (iterations count or a result, run_result or done kind), EventRule.summary in harness_shapes.py (cline run_result), and tests test_two_real_calls_with_identical_counts_are_both_counted, test_a_usage_of_zeros_is_not_a_call_before_an_identical_pair, test_a_usage_the_data_marks_as_a_summary_is_dropped_after_one_call and test_a_cline_run_result_after_one_call_is_that_calls_sum."
+  details: "The bullet now says a usage equal to the running total is dropped on equality alone after two calls with counts, and after exactly one only when the data marks it a summary; a usage of all zeros is no call; cline's run_result carries the summary flag."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T01:58:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten 'A usage with no content' bullet against UniversalProjector._flush and _add_usage (every usage is a call, no equality test), EventRule.cumulative and shaped_lift (the usage keys with the row's prefix are dropped), the cline-cli rows in harness_shapes.py (agent_event.usage reads each call with cumulative=total; run_result reads no usage), _restore_raw_tail_state in live/native_tail.py (restores only total_tokens), and the tests test_every_usage_is_a_call_whatever_its_counts_equal, test_a_cline_usage_event_is_one_call_and_its_run_totals_are_not_counted, test_a_cline_run_result_usage_is_never_counted and test_a_cline_tail_restarted_before_its_run_result_counts_the_run_once. Checked that a result counts as content (_apply sets saw_content)."
+  details: "The bullet now says every usage is a call whatever its counts equal; the cline-cli row declares its usage events' total keys cumulative and leaves run_result.usage unread, so a live-tail restart cannot count the run twice; the usage step is emitted when no content (message, reasoning, call or result) is pending at flush."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T02:24:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added sentence in the 'A usage with no content' bullet against UniversalProjector._apply (a usage that arrives while an earlier one waits with no content flushes it first, through _flush, which emits the contentless step), and against the tests test_each_usage_with_no_content_is_its_own_metered_call (heuristic lift and the kimi-cli row: two usage-only events before a boundary give two metered steps, 4 and 7 tokens, run total 11) and test_a_usage_with_no_content_is_a_step_beside_the_turn_that_has_content. Checked the content-turn case against the code: _apply does not flush when saw_content is true, so a turn with content still keeps the later of two usages."
+  details: "The bullet now says a usage arriving while an earlier one waits with no content flushes it first, so two usage-only events before a boundary are two steps, and a turn with content keeps the later of two usages on its one step as before."

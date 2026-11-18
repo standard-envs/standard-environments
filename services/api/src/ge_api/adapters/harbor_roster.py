@@ -65,6 +65,9 @@ _ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
     # grok-build declares no MODEL_CONNECTION: a native xAI slug signs in with a
     # `grok login` session (harbor-patches #39); routed prefixes ride the gateway.
     "grok-build": CredentialProvider.XAI,
+    # cursor-cli declares no MODEL_CONNECTION: a key or a login file, never a
+    # provider prefix Harbor could read a credential off.
+    "cursor-cli": CredentialProvider.CURSOR,
 }
 
 #: Overrides the default `(API_KEY, +OAUTH if listed)` kinds. `agy` has no
@@ -74,6 +77,7 @@ _ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
     "antigravity-cli": (CredentialKind.OAUTH_SUBSCRIPTION,),
     # The session is grok-build's only vault path for now (2026-10-18).
     "grok-build": (CredentialKind.OAUTH_SUBSCRIPTION,),
+    "cursor-cli": (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY),
 }
 
 

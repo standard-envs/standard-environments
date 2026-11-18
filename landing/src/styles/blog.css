@@ -126,7 +126,9 @@
 /* The fades are overlays on the frame's host, not masks on the frame: a mask would clip the frame's focus ring. */
 .tableFade { position: relative; --fade-to: var(--bg); }
 .tableFade:has(> .tableWrap.scrolls:not(.atEnd))::after { content: ""; position: absolute; inset: auto 1px calc(1px + var(--bar, 0px)); height: 48px; border-radius: 0 0 7px 7px; background: linear-gradient(to bottom, transparent, var(--fade-to)); pointer-events: none; z-index: 3; }
-.tableFade:has(> .tableWrap.scrollsX:not(.atRight))::before { content: ""; position: absolute; inset: 1px 1px calc(1px + var(--bar, 0px)) auto; width: 44px; border-radius: 0 7px 7px 0; background: linear-gradient(to right, transparent, var(--fade-to)); pointer-events: none; z-index: 3; }
+.tableFade:has(> .tableWrap.scrollsX:not(.atRight), > .barFrame.scrollsX:not(.atRight, [hidden]))::before { content: ""; position: absolute; inset: 1px 1px calc(1px + var(--bar, 0px)) auto; width: 44px; border-radius: 0 7px 7px 0; background: linear-gradient(to right, transparent, var(--fade-to)); pointer-events: none; z-index: 3; }
+/* The Analysis bars frame has no border or rounded corner, so its fade runs to the host's edges and stops above its scrollbar. */
+.tableFade:has(> .barFrame.scrollsX:not(.atRight, [hidden]))::before { inset: 0 0 var(--bar, 0px) auto; border-radius: 0; }
 @media print { .tableWrap.scrolls { max-height: none !important; overflow-y: visible; } .tableFade::after, .tableFade::before { display: none !important; } }
 .tableWrap .sortButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .dataTable td.costGood { color: color-mix(in oklch, var(--cost-good) var(--cost-t), var(--cost-good-soft)); font-weight: 600; }

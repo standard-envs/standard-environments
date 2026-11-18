@@ -14,6 +14,7 @@ from unittest.mock import ANY
 from uuid import uuid4
 
 import pytest
+from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.publisher as publisher_module
@@ -642,6 +643,33 @@ def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -
         "Verifier started.",
         "verifier output\n",
     ]
+
+
+@pytest.mark.parametrize("stop", STOPS)
+def test_the_verifier_hand_off_first_shows_the_steps_the_stored_fold_has(
+    tmp_path: Path, stop: str
+) -> None:
+    """Once verifier output exists the agent phase is over, so the steps the stored fold
+    has for the agent's bytes come first, whatever the tail still held."""
+    agent, log_name, body = stopped_log(stop)
+    trial, transcript = _raw_trial(tmp_path, agent=Path(log_name).stem)
+    transcript.write_bytes(body)
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.drain(trial, job_id=job_id, agent_name=agent)
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("done\n")
+
+    publisher.drain(trial, job_id=job_id, agent_name=agent)
+
+    steps = read_steps(trial)
+    started = [step["message"] for step in steps].index("Verifier started.")
+    fold = stored_fold(agent, body)
+    assert fold.steps
+    assert [unstamped(s) for s in steps[:started]] == [unstamped(s) for s in fold.steps]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None and batch.total_tokens == fold.total_tokens
 
 
 def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(

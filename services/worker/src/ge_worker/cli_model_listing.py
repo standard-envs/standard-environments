@@ -28,11 +28,10 @@ from ge_api.services.user_cli_models import (
     ListingClaim,
     claim_listings,
     drop_credential_listings,
-    listings_waiting,
     next_listing_delay,
     record_listing,
 )
-from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.cli_listing import (
     ListingKind,
     ListingResult,
@@ -60,7 +59,6 @@ __all__ = [
     "ListingDeps",
     "run_listing_consumer",
     "run_listing_sweep",
-    "wake_for_waiting_listings",
 ]
 
 LISTING_QUEUE_SUBJECT = "queue:cli-model-listing"
@@ -119,24 +117,15 @@ async def _wait_for_listing_change(
         await asyncio.gather(*waits, return_exceptions=True)
 
 
-async def wake_for_waiting_listings(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `cli-listing-asks` pass: wake the consumer when a claim could
-    lease a request, so a request delayed by a long backoff is picked up in a period."""
-    async with sessions() as session, session.begin():
-        if not await listings_waiting(session):
-            return False
-        await session.execute(
-            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, LISTING_QUEUE_SUBJECT))
-        )
-    return True
-
-
 async def run_listing_consumer(
     sessions: async_sessionmaker[AsyncSession],
     list_pending: Callable[[], Awaitable[int]],
     stop: asyncio.Event,
 ) -> None:
     """Drain requests on startup and reconnect, retaining expired-lease recovery."""
+    # Review: "no row ends a long failure wait" was shown invalid: the next request's
+    # notice does and its passes repeat until none waits; production logs since
+    # 2026-10-28 show a longest run of 1 failed pass (Code rule 12).
     backoff = 1.0
     # Display prepares one projection per pass; listings claim a batch per sweep.
     # Both use WorkerWakes and own their queue-specific deadlines.
@@ -353,6 +342,14 @@ async def _publish(
     raise AssertionError("unreachable")
 
 
+def _stored_version(claim: ListingClaim, result: ListingResult) -> str:
+    """The versions key for `result`: `*` for an unversioned list, else the binary's."""
+    listed = listing_row(claim.harness)
+    if listed is not None and not listed.per_version:
+        return claim.version
+    return result.reported_version or claim.version
+
+
 def _failed(reason: CatalogUnavailableReason) -> ListingResult:
     """A listing that never ran, recorded with why."""
     return ListingResult(reason=reason)
@@ -382,9 +379,9 @@ async def _write(
             user_id=claim.user_id,
             harness=claim.harness,
             credential_id=claim.credential_id,
-            # The baked CLI's own version names the list; a card on another
-            # version reads it as the sign-in's newest list.
-            version=result.reported_version or claim.version,
+            # A per-release list is named by the binary's version. An
+            # unversioned list stays at the requested key, which is `*`.
+            version=_stored_version(claim, result),
             models=[model_to_json(model) for model in result.models],
             reason=None if result.reason is None else result.reason.value,
             reported_version=result.reported_version,

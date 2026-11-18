@@ -3644,6 +3644,92 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
   });
 
+  // A closing step that carries only usage, as the projector writes it for an agy
+  // response with no content or a log whose only usage is a lone `run_result`.
+  const answerStep = {
+    step_id: 19,
+    source: "agent",
+    message: "Created /app/summary.csv with three data rows.",
+  } as const;
+  const usageOnlyStep = {
+    step_id: 22,
+    source: "agent",
+    message: "",
+    llm_call_count: 1,
+    metrics: {
+      prompt_tokens: 32_760,
+      completion_tokens: 954,
+      cached_tokens: 14_499,
+      total_tokens: 33_714,
+    },
+  } as const;
+
+  it("keeps the answer the final row when a usage-only step closes the run", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          {
+            step_id: 18,
+            source: "agent",
+            message: "Created the file and verified it.",
+            tool_calls: [{ tool_call_id: "c1", function_name: "submit_and_exit", arguments: {} }],
+            observation: { results: [{ source_call_id: "c1", content: "recorded" }] },
+          },
+          answerStep,
+          usageOnlyStep,
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool", "final"]);
+    expect(transcript.steps.at(-1)?.detail).toBe(answerStep.message);
+  });
+
+  it("lets a closing step that only holds a result demote the answer before it", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          answerStep,
+          {
+            step_id: 20,
+            source: "agent",
+            observation: { results: [{ source_call_id: "c9", content: "exit 0" }] },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
+    expect(transcript.steps.at(-1)?.result).toBe("[c9] exit 0");
+    expect(transcript.finalAnswer).toBe(answerStep.message);
+  });
+
+  it("still lets a closing step that only reasons demote the answer before it", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          answerStep,
+          { step_id: 20, source: "agent", reasoning_content: "checking once more" },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "reasoning"]);
+    expect(transcript.finalAnswer).toBe(answerStep.message);
+  });
+
   it("promotes nothing while the trial is still running", () => {
     const transcript = transcriptFromAtif(
       liveRef,

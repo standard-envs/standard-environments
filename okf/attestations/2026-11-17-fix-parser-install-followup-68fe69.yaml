@@ -1,0 +1,34 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-parser-install-followup"
+  at: "2026-11-17T04:28:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph 'Before its lanes start' against scripts/polling_parser_install.py (_complete treats an unreadable, non-JSON or versionless manifest as incomplete) and cli/tests/test_polling_policy.py (parser_setup is marked on three tests). The other sections were not re-read."
+  details: "A damaged dependency manifest starts one install; test_polling_policy.py requests the parser fixture per test."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-parser-install-followup"
+  at: "2026-11-17T04:28:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the JavaScript parser paragraph (ensure_parser_installed) against scripts/polling_parser_install.py. The rest of the note was not re-read."
+  details: "An unreadable dependency manifest counts as not installed."
+- note: "okf/architectures/polling-config-guard.md"
+  by: "claude/fix-parser-install-followup"
+  at: "2026-11-17T04:28:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parser-fixture sentences against scripts/polling_parser_install.py and cli/tests/parser_install.py. The rest of the note was not re-read."
+  details: "An unreadable dependency manifest counts as not installed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix-parser-install-followup"
+  at: "2026-11-17T04:28:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md changed; searched it for the parser install check and found none. Not read in full."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-parser-install-followup"
+  at: "2026-11-17T04:56:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentences on the policy test's marks against cli/tests/parser_install.py (parser_launch_guard fails a test that starts the Node worker without parser_setup) and cli/tests/test_polling_parser_setup.py (_requests_parser_setup accepts per-test marks only beside the guard). Other sections were not re-read."
+  details: "test_polling_policy.py takes parser_launch_guard; the reader check needs it for per-test marks."

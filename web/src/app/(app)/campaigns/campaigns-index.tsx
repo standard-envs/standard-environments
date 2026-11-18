@@ -12,6 +12,7 @@ import { useCampaigns } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
 import { campaignBenchmarkName, campaignLeaderboardHref, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatViewerTimestamp } from "@/lib/utils";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -147,6 +148,7 @@ export function CampaignsIndex() {
   const [offset, setOffset] = useState(0);
   const campaigns = useCampaigns(identity.userId, offset);
   const rows = campaigns.data?.items;
+  useMarkContent(queryView(campaigns) === "content");
   const ids = useMemo(() => rows?.map((row) => row.campaignId) ?? [], [rows]);
   const replica = useZeroReadClient();
   const liveRows = useZeroCampaignCards(ids, ids.length > 0);

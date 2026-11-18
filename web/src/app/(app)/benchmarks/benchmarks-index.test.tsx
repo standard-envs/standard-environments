@@ -17,6 +17,9 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
@@ -1539,4 +1542,61 @@ describe("BenchmarksPage", () => {
       await screen.findByText("No published benchmarks are visible."),
     ).toBeInTheDocument();
   });
+});
+
+it("sends its page_load once the library is on screen, and not before", async () => {
+  vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+  visitFresh("/benchmarks");
+  renderPage();
+  expect(loads()).toEqual([]);
+  await screen.findByRole("heading", { level: 2, name: "Apex Agents" });
+  await waitFor(() => expect(loads()).toMatchObject([{ path: "/benchmarks", view: null }]));
+});
+
+/** How each row of the shared mark table puts the library in its state. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "rows cached with a retained access failure": async () => {
+    vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(collection(APEX_AGENTS))
+      .mockRejectedValue(Object.assign(new Error("Not allowed"), { status: 403 }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><BenchmarksPage /></QueryClientProvider>,
+      client,
+      key: ["datasets"],
+      url: "/benchmarks",
+      loaded: () => screen.findByRole("heading", { level: 2, name: "Apex Agents" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "rows cached with a retained ordinary failure": async () => {
+    vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(collection(APEX_AGENTS))
+      .mockRejectedValue(Object.assign(new Error("Server error"), { status: 500 }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><BenchmarksPage /></QueryClientProvider>,
+      client,
+      key: ["datasets"],
+      url: "/benchmarks",
+      loaded: () => screen.findByRole("heading", { level: 2, name: "Apex Agents" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "rows with no failure": async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    renderPage();
+    await screen.findByRole("heading", { level: 2, name: "Apex Agents" });
+  },
+};
+
+it("has an arrangement for every benchmarks-index row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("benchmarks-index").map((row) => row.state).sort());
+});
+
+it.each(markCases("benchmarks-index"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/benchmarks");
+  await MARK_STATES[state]();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

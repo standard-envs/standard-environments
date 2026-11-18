@@ -16,6 +16,8 @@ claude-code = { DISABLE_AUTOUPDATER = "1" }
 codex = {}
 gemini-cli = {}
 grok-build = {}
+# No switch was measured (2026-11-17). A pin installs one lab package.
+cursor-cli = {}
 
 [[cli]]
 name = "codex"
@@ -176,6 +178,27 @@ harbor_agent = "grok-build"
 harbor_logs = "sessions/plugin"
 harbor_source = "chat_history.jsonl"
 harbor_stream = "grok-build.txt"
+
+[[cli]]
+name = "cursor"
+version = "2026.11.13-eacade1"
+# Linux reads the login here; a Mac login file is the same JSON at ~/.cursor/auth.json.
+signin_file = ".config/cursor/auth.json"
+# Measured 2026-11-17: `agent models` in a fresh home prints this and exits 1.
+signin_refusal = "Authentication required"
+harbor_agent = "cursor-cli"
+
+[cli.artifacts.linux-x86_64]
+url = "https://downloads.cursor.com/lab/2026.11.13-eacade1/linux/x64/agent-cli-package.tar.gz"
+digest = "sha256:c02e4321f20d691ee03af94d29948dc3a81c6c34e7328da7bb1afade4c75812f"
+member = "cursor-agent"
+tree = "dist-package"
+
+[cli.artifacts.linux-arm64]
+url = "https://downloads.cursor.com/lab/2026.11.13-eacade1/linux/arm64/agent-cli-package.tar.gz"
+digest = "sha256:e4ba0611045a24d1cf78f021d34c19461680fc7234c19c1f981f1cc169f70cdc"
+member = "cursor-agent"
+tree = "dist-package"
 
 # Harbor's LangGraph agent as a plugin harness. It has no vendor binary: the image holds
 # Harbor's own graph runner and the interpreter with the graph's packages, so nothing is

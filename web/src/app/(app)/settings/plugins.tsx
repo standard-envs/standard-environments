@@ -1,5 +1,6 @@
 "use client";
 
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -100,9 +101,13 @@ export function Plugins() {
     queryKey: [...PLUGINS_KEY, identity.userId, capabilities.isAdmin],
     queryFn: ({ signal }) => (capabilities.isAdmin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
+  const harborView = params.get("plugin") === HARBOR_CHECKS.plugin;
+  // The Harbor checks view shows only its saved pick, which times it; the plugin list does not.
+  // A failed reread keeps the tiles beside its alert, so they are on screen and the page marks.
+  useMarkContent(!harborView && queryView(plugins, { keepsData: true }) === "content");
   // A name the viewer's list lacks, or one not loaded yet, shows the tiles by design
   // ("shows the tiles when the URL names a plugin the viewer cannot see").
-  if (params.get("plugin") === HARBOR_CHECKS.plugin) {
+  if (harborView) {
     return (
       <div className="mx-auto max-w-6xl space-y-4 p-4">
         <Link href={pluginSettingsHref()} className={buttonVariants({ size: "sm" })}>
@@ -232,6 +237,7 @@ function harborChecksPickKey(userId: string) {
 function HarborChecksPickForm() {
   const { identity, capabilities } = useIdentity();
   const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
+  useMarkContent(queryView(saved, { keepsData: true }) === "content");
   if (!saved.data) {
     return saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks settings.</p> : null;
   }

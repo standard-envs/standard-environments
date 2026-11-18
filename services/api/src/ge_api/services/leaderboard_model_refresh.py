@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -10,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.background import retry_beside
 from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardModelGroup,
@@ -18,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.analyze_parts import (
     DATA,
     HELD,
+    SCORE,
     SCORED,
     CountedBy,
     clear_mark,
@@ -26,6 +29,11 @@ from ge_api.services.analyze_parts import (
     marks_of,
     scored_changes,
 )
+
+# Review (PR 04b, this import closes a loop through analyze_stats) does not hold: this
+# module already imported analyze_rebuild (`request_rebuilds`), analyze_stats imports it
+# at load too, and it loads only leaf modules, so no import order cycles.
+from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.leaderboard_model_groups import store_model_group_settings
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
@@ -99,19 +107,24 @@ async def mark_setups(
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
 ) -> None:
-    """Mark these setups for their owner's rebuild, and their boards stale (a
-    definition mark when the saved groups changed)."""
+    """Mark these setups for their owner's rebuild and their boards stale (a definition
+    mark when the groups changed); a going run's score marks only the boards, held."""
     ids = list(settings_ids)
-    await session.execute(
-        sa.update(LeaderboardModelSettings)
-        .where(LeaderboardModelSettings.id.in_(ids))
-        .values(dirty=True, updated_at=sa.func.clock_timestamp())
-    )
-    # The database's stamp expires a held row's `updated_at`: reload it, as async
-    # access cannot lazy-load.
-    for held in list(session.identity_map.values()):
-        if isinstance(held, LeaderboardModelSettings) and held.id in ids:
-            await session.refresh(held, ["dirty", "updated_at"])
+    # Review (score means held, said in three places) does not hold: that is `SCORE`'s
+    # own meaning, a job scored in a run still going, which only the drain's going
+    # branch writes; this and `mark_boards` act on that one reason.
+    # The run's end marks `data`, which makes the setup owe its pass then.
+    if why != SCORE:
+        await session.execute(
+            sa.update(LeaderboardModelSettings)
+            .where(LeaderboardModelSettings.id.in_(ids))
+            .values(dirty=True, updated_at=sa.func.clock_timestamp())
+        )
+        # The database's stamp expires a held row's `updated_at`: reload it, as async
+        # access cannot lazy-load.
+        for held in list(session.identity_map.values()):
+            if isinstance(held, LeaderboardModelSettings) and held.id in ids:
+                await session.refresh(held, ["dirty", "updated_at"])
     await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 
@@ -139,6 +152,7 @@ async def mark_model_group_settings(
     *,
     families: Collection[tuple[str, str]] | None = None,
     counted: CountedBy | None = None,
+    held_only: bool = False,
 ) -> bool:
     """Mark an owner's setups for its rebuild: with *families* those that saved one or
     read tasks live, with *counted* those whose builder counts its jobs; True if one."""
@@ -185,6 +199,17 @@ async def mark_model_group_settings(
         sees = counted if counted is None or held is None else counted.on(held)
         if sees is None or settings_id in stored or await sees(session, builder):
             ids.append(settings_id)
+    if held_only and ids:
+        # A score mark holds a setup's board, never its row (`mark_setups`).
+        boards = await session.execute(
+            sa.select(setup.table.settings_id, setup.table.board_id).where(
+                setup.table.settings_id.in_(ids)
+            )
+        )
+        pairs = boards.tuples().all()
+        marks = await marks_of(session, [board for _, board in pairs])
+        scored = {s for s, b in pairs if b in marks and marks[b][1] == SCORE}
+        ids = [settings_id for settings_id in ids if settings_id in scored]
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)
@@ -196,8 +221,10 @@ async def _stamp_built(
     stamp: datetime,
     left: bool,
 ) -> None:
-    """Stamp a setup built, in a transaction that holds only its row: it stays dirty
-    when a mark is *left* or its row moved from *stamp* while the build ran."""
+    """Stamp a setup built, in a transaction that holds only its row, and ask its
+    listing's refresh; it stays dirty when a mark is *left* or its row moved."""
+    from ge_api.services.public_benchmarks import ask_setup_listing
+
     row = LeaderboardModelSettings
     values: dict[str, Any] = {"computed_at": sa.func.now()}
     if left:
@@ -210,13 +237,14 @@ async def _stamp_built(
         await session.execute(
             sa.update(row).where(row.id == settings_id).values(**values)
         )
+        await ask_setup_listing(session, settings_id, final=not left)
 
 
 async def rebuild_model_group_settings(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
-) -> bool:
-    """Store an owner's marked setups, each in its own commit; True when a mark arrived
-    during it."""
+) -> RebuildPass:
+    """Store an owner's marked setups, each in its own commit, saying whether a mark
+    arrived during it and whether a setup's build failed."""
     column, table = SETUP_KINDS[kind].settings_column, SETUP_KINDS[kind].table
     # Review finding (each creator's personal setup rebuilds per change) holds no load
     # today: personal setups are built as their creator by design, and production held
@@ -233,6 +261,7 @@ async def rebuild_model_group_settings(
                 )
             ).all()
         }
+    failed = False
     for settings_id in sorted(seen):
         try:
             async with sessions() as session, session.begin():
@@ -240,6 +269,8 @@ async def rebuild_model_group_settings(
                 # each scoring commit marks: 419 s an hour waited there (2026-11-12).
                 with pass_lap("setup_wait"):
                     await lock_setup(session, settings_id)
+                # A build's page and board both come from `model_group_context`'s one
+                # read (populate_existing), and `stamp` below is that read's updated_at.
                 settings = await session.scalar(
                     sa.select(LeaderboardModelSettings).where(
                         LeaderboardModelSettings.id == settings_id, owned
@@ -283,13 +314,17 @@ async def rebuild_model_group_settings(
                 type(exc).__name__,
                 exc,
             )
+            failed = True
     async with sessions() as session:
         pending = await session.execute(
             sa.select(
                 LeaderboardModelSettings.id, LeaderboardModelSettings.updated_at
             ).where(owned, LeaderboardModelSettings.dirty.is_(True))
         )
-        return any(updated != seen.get(settings_id) for settings_id, updated in pending)
+        again = any(
+            updated != seen.get(settings_id) for settings_id, updated in pending
+        )
+    return RebuildPass(again, failed)
 
 
 async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
@@ -309,37 +344,49 @@ async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUI
 async def backfill_model_setups(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Mark, once, each setup holding a group, never built and with no stored row (saved
     before setups were stored); the score worker's start runs it. Returns how many."""
-    from ge_api.services.analyze_rebuild import request_rebuilds
-
     try:
-        async with sessions() as session, session.begin():
-            done = 0
-            for kind, setup in SETUP_KINDS.items():
-                column, table = setup.settings_column, setup.table
-                unstored = (
-                    await session.execute(
-                        sa.select(LeaderboardModelSettings.id, column).where(
-                            column.is_not(None),
-                            # A build that stored nothing set it; a change marks that.
-                            LeaderboardModelSettings.computed_at.is_(None),
-                            sa.exists().where(
-                                LeaderboardModelGroup.settings_id
-                                == LeaderboardModelSettings.id
-                            ),
-                            ~sa.exists().where(
-                                table.settings_id == LeaderboardModelSettings.id
-                            ),
-                        )
-                    )
-                ).all()
-                if unstored:
-                    await mark_setups(session, kind, [i for i, _ in unstored])
-                    owners = sorted({cast(UUID, o) for _, o in unstored})
-                    request_rebuilds(session, [(kind, o) for o in owners])
-                done += len(unstored)
+        return await _mark_unstored_setups(sessions)
     except Exception as exc:
         logger.warning(
             "model setup backfill failed type=%s error=%s", type(exc).__name__, exc
         )
+        # No read marks these setups any more, so a failed backfill tries again.
+        retry_beside(
+            partial(_mark_unstored_setups, sessions),
+            "model setup backfill",
+            "model setup backfill",
+        )
         return 0
+
+
+async def _mark_unstored_setups(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """The backfill's one commit: mark each unstored setup and ask for its owner's pass;
+    raises on failure. Returns how many it marked."""
+    from ge_api.services.analyze_rebuild import request_rebuilds
+
+    async with sessions() as session, session.begin():
+        done = 0
+        for kind, setup in SETUP_KINDS.items():
+            column, table = setup.settings_column, setup.table
+            unstored = (
+                await session.execute(
+                    sa.select(LeaderboardModelSettings.id, column).where(
+                        column.is_not(None),
+                        # A build that stored nothing set it; a change marks that.
+                        LeaderboardModelSettings.computed_at.is_(None),
+                        sa.exists().where(
+                            LeaderboardModelGroup.settings_id
+                            == LeaderboardModelSettings.id
+                        ),
+                        ~sa.exists().where(
+                            table.settings_id == LeaderboardModelSettings.id
+                        ),
+                    )
+                )
+            ).all()
+            if unstored:
+                await mark_setups(session, kind, [i for i, _ in unstored])
+                owners = sorted({cast(UUID, o) for _, o in unstored})
+                request_rebuilds(session, [(kind, o) for o in owners])
+            done += len(unstored)
     return done

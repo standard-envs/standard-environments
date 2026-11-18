@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import * as datasetApi from "@/data/dataset-client";
 import {
   BENCHMARK_TAXONOMY,
@@ -13,6 +14,9 @@ import {
   customBenchmark,
 } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { queryErrored, queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
 import CommunityBenchmarksPage from "./page";
 
@@ -163,4 +167,55 @@ it("offers no campaign on a card the viewer cannot run", async () => {
   await screen.findByText("RandomBench");
 
   expect(screen.getAllByRole("button", { name: "Start A Campaign" })).toHaveLength(1);
+});
+
+it("sends its page_load once the list is on screen, and not before", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([customBenchmark({ name: "RandomBench", visibility: "public" })]);
+  visitFresh("/benchmarks/custom");
+  renderPage();
+  expect(loads()).toEqual([]);
+  await screen.findByText("RandomBench");
+  await waitFor(() => expect(loads()).toMatchObject([{ path: "/benchmarks/custom", view: null }]));
+});
+
+/** The Community page and its query client, ready to render; the client keeps its cache past an unmount. */
+function open() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return { ui: <QueryClientProvider client={client}><CommunityBenchmarksPage /></QueryClientProvider>, client };
+}
+
+/** Answer the community read as *mode* says. */
+function serveRead(mode: ReadMode) {
+  const read = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks");
+  const rows = [customBenchmark({ name: "RandomBench", visibility: "public" })];
+  if (mode === "pending") read.mockReturnValue(new Promise(() => undefined));
+  else if (mode === "answered") read.mockResolvedValue(rows);
+  else if (mode === "failed") read.mockRejectedValue(new Error("Server error"));
+  else read.mockResolvedValueOnce(rows).mockRejectedValue(new Error("Server error"));
+}
+
+const COMMUNITY_KEY = customBenchmarkKeys.community(identityStore.PRESETS.contributor.userId);
+
+/** How each row of the shared mark table puts the community read in its state. */
+const MARK_STATES = queryMarkStates({
+  serve: serveRead,
+  open,
+  key: COMMUNITY_KEY,
+  url: "/benchmarks/custom",
+  loaded: () => screen.findByText("RandomBench"),
+  failed: async (client) => {
+    await queryErrored(COMMUNITY_KEY)(client);
+    if (client.getQueryData(COMMUNITY_KEY) === undefined) await screen.findByRole("alert");
+  },
+});
+
+it("has an arrangement for every community-index row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("community-index").map((row) => row.state).sort());
+});
+
+it.each(markCases("community-index"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/benchmarks/custom");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

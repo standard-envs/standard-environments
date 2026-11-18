@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored"
-description: "codex, claude-code and agy model lists come from each user's own sign-in, listed only on the main VM by the CLI its image bakes at the newest release, and stored per user in Cloud SQL; no API process or laptop runs a vendor CLI for a list."
+description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in, listed only on the main VM by the CLI its image bakes at the newest release, and stored per user in Cloud SQL; no API process or laptop runs a vendor CLI for a list."
 resource: "packages/ge-core/src/ge_core/cli_listing.py"
 tags:
   - adr
@@ -70,6 +70,18 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
+   cursor-cli lists the same way (2026-11-16): `agent models` for that sign-in,
+   stored once under `*` because the account decides the list, not the binary.
+   A login is passed as `CURSOR_AUTH_TOKEN` from the file's `accessToken`
+   (measured 2026-11-17: a fresh home does not read a Mac keychain, and the
+   file alone exits 1 with `Authentication required`). That text, and
+   `API key is invalid`, is `credential_unusable`. One invocation may run 90
+   seconds: a fresh-home `agent models` took 31.33s on 2026-11-17, and the
+   shared 30s cap stored `provider_timeout` before the list was printed.
+   A stored `invalid_response` that left no good list, older than 30 seconds,
+   is asked again and reads as `listing`. A dead sign-in stays `credential_unusable`.
+   (2026-11-17: the launcher showed the failure and refused the harness before
+   a card, and its refresh, existed).
 3. **A reader asks; the consumer answers.** A read with no entry enqueues a request in
    its own transaction and returns `listing`. A read of a good list older than six
    hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a
@@ -84,9 +96,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
    actual earliest expiry, and failed queue operations back off from one second,
-   doubling with no ceiling; the `cli-listing-asks` reconcile row wakes the consumer
-   every 5 minutes while an unleased request belongs to a principal with no active
-   listing lease, which is when a claim could lease it. A refused NOWAIT
+   doubling with no ceiling; the next request's notice ends a long wait (the
+   `cli-listing-asks` reconcile row that woke it went with PR 35a, 2026-11-17). A refused NOWAIT
    row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other
    failure logs at ERROR with its traceback. The 30-second
    Schedule is removed; stored lists have no periodic TTL scan.
@@ -102,7 +113,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Harbor installs the picked release in the trial container. A `models_api` row
    lists per sign-in through its provider's HTTP catalog instead of a CLI: claude-code
    through Anthropic's models API and, since 2026-10-19, grok-build through the Grok
-   chat proxy's `/v1/models`. A version outside the catalog is refused, never listed.
+   chat proxy's `/v1/models`. cursor-cli's channel names a version and no linux
+   digest, so its listing binary stays the digest-pinned package in
+   `pinned_clis.toml` and its list is stored under `*`. A version outside the
+   catalog is refused, never listed.
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to

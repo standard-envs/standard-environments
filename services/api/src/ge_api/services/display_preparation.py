@@ -34,7 +34,7 @@ from ge_api.services.trial_display import (
     enqueue_display,
     save_trial_display,
 )
-from ge_api.services.worker_wakes import LIVE_CHANNEL, wait_for_change, worker_wakes
+from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
@@ -300,19 +300,6 @@ async def _next_display_delay(
 _wait_for_display_change = wait_for_change
 
 
-async def wake_for_due_display_jobs(factory: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `display-preparation-asks` pass: when a request is due, send the
-    queue's notice so a request delayed by a long backoff is picked up in a period."""
-    async with factory() as session, session.begin():
-        due = sa.exists().where(_claimable(sa.func.clock_timestamp()))
-        if not await session.scalar(sa.select(due)):
-            return False
-        await session.execute(
-            sa.select(sa.func.pg_notify(LIVE_CHANNEL, DISPLAY_QUEUE_SUBJECT))
-        )
-    return True
-
-
 async def run_display_preparation(
     factory: async_sessionmaker[AsyncSession],
     storage: ObjectStorage,
@@ -322,8 +309,10 @@ async def run_display_preparation(
     original_storage: ObjectStorage | None = None,
 ) -> None:
     """Consume one request at a time; expired leases recover after process failure."""
-    # Review: "the failure wait grows without bound" was shown invalid: a notice or the
-    # `display-preparation-asks` row ends it, and a pass that works resets it.
+    # Review: "the failure wait grows without bound" was shown invalid: the next
+    # request's notice ends it and its pass serves every waiting request, a pass that
+    # works resets it (Code rule 12), and production logs since 2026-10-28 show a
+    # longest run of 4 failed passes.
     backoff = 1.0
     with worker_wakes.subscription([DISPLAY_QUEUE_SUBJECT]) as changed:
         while not stop.is_set():

@@ -1,6 +1,11 @@
 """The HTTP control plane does not require the optional execution binary."""
 
+import asyncio
+import gc
+import json
+import logging
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -11,11 +16,15 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
+import ge_api.db.background as background
 import ge_api.main as main_module
+import ge_api.services.analyze_rebuild as analyze_rebuild
+import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
+from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -167,6 +176,69 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
             pass
 
     assert events == ["started", "close failed", "engine disposed"]
+
+
+async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
+    monkeypatch,
+) -> None:
+    """The API's start runs the start pass and the drain's ask on its own sessions; a
+    pass still reading at shutdown ends before the engine is disposed."""
+    loop = asyncio.get_running_loop()
+    running_at_dispose: list[list[asyncio.Task[object]]] = []
+
+    class Listener:
+        """A LISTEN connection that never connects."""
+
+        connected = False
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Take the real listener's arguments."""
+
+        async def start(self) -> None:
+            """Nothing to start."""
+
+        async def close(self) -> None:
+            """Nothing to close."""
+
+    asked: list[object] = []
+    drain_asked: list[object] = []
+    started, drain_started = asyncio.Event(), asyncio.Event()
+
+    async def owed_forever(sessions) -> int:
+        """A start pass whose read never returns; records the sessions it was given."""
+        asked.append(sessions)
+        started.set()
+        await asyncio.Event().wait()
+        return 0
+
+    async def waiting_forever(sessions) -> bool:
+        """A drain ask whose read never returns; records the sessions it was given."""
+        drain_asked.append(sessions)
+        drain_started.set()
+        await asyncio.Event().wait()
+        return False
+
+    async def dispose_engine() -> None:
+        """Record this loop's background starts still running."""
+        running_at_dispose.append(
+            [task for task in background._running if task.get_loop() is loop]
+        )
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", owed_forever)
+    monkeypatch.setattr(score_drain, "ask_waiting_drain", waiting_forever)
+    app = create_app(ApiSettings())
+
+    async with lifespan(app):
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await asyncio.wait_for(drain_started.wait(), timeout=5)
+
+    assert (asked, drain_asked, running_at_dispose) == (
+        [app.state.sessionmaker],
+        [app.state.sessionmaker],
+        [[]],
+    )
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
@@ -656,3 +728,149 @@ async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
                 assert repository._sessions is app.state.sessionmaker
     finally:
         get_settings.cache_clear()
+
+
+async def test_the_lifespan_times_the_steps_of_every_task_started_under_it(
+    tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A task the running API starts logs `loop_slow_step` when one step holds the loop,
+    and the API leaves the loop's task factory as it found it on shutdown."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def busy() -> None:
+        """Hold the loop past the threshold in one step."""
+        until = time.thread_time() + SLOW_STEP_CPU_SECONDS + 0.05
+        while time.thread_time() < until:
+            pass
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
+    try:
+        async with lifespan(create_app(ApiSettings())):
+            await asyncio.create_task(busy())
+    finally:
+        get_settings.cache_clear()
+    coros = [
+        json.loads(record.getMessage().removeprefix("loop_slow_step "))["coro"]
+        for record in caplog.records
+        if record.getMessage().startswith("loop_slow_step ")
+    ]
+    assert any(coro.endswith(".busy") for coro in coros)
+    assert asyncio.get_running_loop().get_task_factory() is None
+
+
+async def test_the_lifespan_still_times_steps_while_it_shuts_down(
+    tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A task shutdown starts, here one inside the engine's disposal, logs a slow step:
+    the timer comes off only after the last cleanup."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    dispose_engine = main_module.dispose_engine
+
+    async def closing() -> None:
+        """Hold the loop past the threshold in one step, as a slow cleanup would."""
+        until = time.thread_time() + SLOW_STEP_CPU_SECONDS + 0.05
+        while time.thread_time() < until:
+            pass
+
+    async def dispose_after_a_slow_task() -> None:
+        """Run a slow task during shutdown, then dispose of the engine as usual."""
+        await asyncio.create_task(closing())
+        await dispose_engine()
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_after_a_slow_task)
+    get_settings.cache_clear()
+    try:
+        async with lifespan(create_app(ApiSettings())):
+            pass
+    finally:
+        get_settings.cache_clear()
+    coros = [
+        json.loads(record.getMessage().removeprefix("loop_slow_step "))["coro"]
+        for record in caplog.records
+        if record.getMessage().startswith("loop_slow_step ")
+    ]
+    assert any(coro.endswith(".closing") for coro in coros)
+    assert asyncio.get_running_loop().get_task_factory() is None
+
+
+async def test_a_failed_shutdown_still_removes_the_step_timer(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """When the engine's disposal raises, the lifespan still restores the task factory
+    and removes its GC callback."""
+
+    async def dispose_fails() -> None:
+        """Fail the last cleanup step, as a broken database connection would."""
+        raise RuntimeError("dispose failed")
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_fails)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="dispose failed"):
+            async with lifespan(create_app(ApiSettings())):
+                pass
+    finally:
+        get_settings.cache_clear()
+    assert asyncio.get_running_loop().get_task_factory() is None
+    assert _count_gc not in gc.callbacks
+
+
+async def test_a_task_started_during_start_up_logs_its_slow_step(
+    tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A task the lifespan starts before it yields, as the catalog warm-up does, logs a
+    slow step: the timer is in place before any start-up work."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    started: list[asyncio.Task[None]] = []
+
+    async def warming() -> None:
+        """Hold the loop past the threshold in one step, as a slow warm-up would."""
+        until = time.thread_time() + SLOW_STEP_CPU_SECONDS + 0.05
+        while time.thread_time() < until:
+            pass
+
+    def start_warming(*_args: object) -> list[asyncio.Task[None]]:
+        """Start one warm-up task during start-up, as the real catalog warm-up does."""
+        started.append(asyncio.create_task(warming()))
+        return list(started)
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "schedule_platform_catalog_warm", start_warming)
+    get_settings.cache_clear()
+    try:
+        async with lifespan(create_app(ApiSettings())):
+            await started[0]
+    finally:
+        get_settings.cache_clear()
+    coros = [
+        json.loads(record.getMessage().removeprefix("loop_slow_step "))["coro"]
+        for record in caplog.records
+        if record.getMessage().startswith("loop_slow_step ")
+    ]
+    assert any(coro.endswith(".warming") for coro in coros)
+
+
+async def test_a_failed_start_up_still_removes_the_step_timer(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """When start-up raises before the lifespan yields, the step timer still comes off:
+    the task factory is restored and the GC callback removed."""
+
+    def fail_artifact_storage(_settings):
+        """Fail the first start-up step, as a bad storage setting would."""
+        raise RuntimeError("artifact storage build failed")
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="artifact storage build failed"):
+            async with lifespan(create_app(ApiSettings())):
+                pass
+    finally:
+        get_settings.cache_clear()
+    assert asyncio.get_running_loop().get_task_factory() is None
+    assert _count_gc not in gc.callbacks

@@ -1,0 +1,33 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-zero-vm-image-prune"
+  at: "2026-11-17T00:09:57Z"
+  kind: reread
+  status: pass
+  method: "Read the new prune sentences in main-vm.md's Zero pilot paragraph and in zero-display-sync.md's schema-change paragraph against infra/zero/ge-zero-release.sh (prune_images before start_image, and after report on a good swap, not on the restore path or a poll that swaps nothing) and services/zero/tests/release.test.ts (five new tests, red before the change and green after; five scratch mutations each fail one). The 362-image, 17.83 GB and Deploy 43978726847 figures come from the orchestrator's read-only production read in the lane spec; I did not read production. The rest of each note was not re-read."
+  details: "The Zero release poller prunes images no container uses before each pull and after each healthy swap's report; on 2026-11-16 it removed none and 362 images filled the boot disk. A change to the poller reaches ge-dev-zero only by a hand terraform apply and a startup rerun."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-zero-vm-image-prune"
+  at: "2026-11-17T00:09:57Z"
+  kind: reread
+  status: pass
+  method: "Read the new prune sentences in main-vm.md's Zero pilot paragraph and in zero-display-sync.md's schema-change paragraph against infra/zero/ge-zero-release.sh (prune_images before start_image, and after report on a good swap, not on the restore path or a poll that swaps nothing) and services/zero/tests/release.test.ts (five new tests, red before the change and green after; five scratch mutations each fail one). The 362-image, 17.83 GB and Deploy 43978726847 figures come from the orchestrator's read-only production read in the lane spec; I did not read production. The rest of each note was not re-read."
+  details: "The Zero release poller prunes images no container uses before each pull and after each healthy swap's report; on 2026-11-16 it removed none and 362 images filled the boot disk. A change to the poller reaches ge-dev-zero only by a hand terraform apply and a startup rerun."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-zero-vm-image-prune"
+  at: "2026-11-17T00:09:58Z"
+  kind: reread
+  status: pass
+  method: "Read the polling-rule passage that names the Zero release agent (reads zero.json every 30 s) and the sources list against infra/zero/ge-zero-release.sh: the poll interval and the reads are unchanged, and prune_images runs only on a swap attempt, so no timer, poll or read of unchanged state is added. The rest of the note was not re-read."
+  details: "No change to the note; the poller's reads are the same."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-zero-vm-image-prune"
+  at: "2026-11-17T00:10:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which it depends on, gained one sentence (the Zero release poller prunes images no container uses before each pull and after each healthy swap). Searched it for prune, ge-zero-release, release poller, zero.json, boot disk, docker image and no space left and found none. Not read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix-zero-vm-image-prune"
+  at: "2026-11-17T00:10:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which it depends on, gained one sentence (the Zero release poller prunes images no container uses before each pull and after each healthy swap). Searched it for prune, ge-zero-release, release poller, zero.json, boot disk, docker image and no space left and found none. Not read otherwise."

@@ -38,6 +38,7 @@ from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     member_rows_query,
+    moves_on_save,
     repoint_members,
 )
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
@@ -65,7 +66,7 @@ from ge_core.layer_manifest import LayerEntry, LayerManifestError, digest_bytes
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.storage_stream import TooLarge
+from ge_core.storage_stream import CorruptObject, TooLarge
 
 logger = logging.getLogger(__name__)
 
@@ -349,6 +350,11 @@ async def _sources(
     return fork, base, target
 
 
+def _holding(entry: LayerEntry, data: bytes) -> LayerEntry:
+    """*entry* holding *data*: a task.toml as it reads under the fork's name."""
+    return replace(entry, digest=digest_bytes(data), size=len(data))
+
+
 async def _merge(
     storage: ObjectStorage, fork: Task, base: Task, target: Task
 ) -> ForkUpdatePlan:
@@ -376,10 +382,7 @@ async def _merge(
     def renamed(task: Task) -> dict[str, LayerEntry]:
         """*task*'s entries with its task.toml as it reads under the fork's name."""
         held = dict(entries[task.task_id])
-        toml = named[task.task_id]
-        held[TASK_TOML] = replace(
-            held[TASK_TOML], digest=digest_bytes(toml), size=len(toml)
-        )
+        held[TASK_TOML] = _holding(held[TASK_TOML], named[task.task_id])
         return held
 
     return ForkUpdatePlan(
@@ -394,6 +397,27 @@ async def _merge(
         ),
         origin_toml=named[target.task_id],
     )
+
+
+async def holds_origin_files(
+    session: AsyncSession, principal: Principal, storage: ObjectStorage, fork: Task
+) -> bool:
+    """Whether *fork* holds exactly the files of the origin version its lineage names;
+    an origin the caller cannot open or a file that cannot be read counts as no."""
+    base = await session.scalar(
+        sa.select(Task).where(
+            Task.digest == fork.forked_from_digest, visible_to(principal)
+        )
+    )
+    if base is None:
+        return False
+    try:
+        # Review finding shown invalid: _merge reads each manifest once (keyed by task),
+        # so base == target costs one extra task.toml read; Update's own code is kept.
+        plan = await _merge(storage, fork, base, base)
+    except (ForkUpdateRefused, FileNotFoundError, CorruptObject):
+        return False
+    return not any(m.is_file and m.source is not None for m in plan.paths.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -572,16 +596,21 @@ async def _prepare(
     chosen: dict[str, LayerEntry] = {}
     owned = rename = False
     for path, merge in plan.paths.items():
-        mine = (
-            merge.under in keep
-            if merge.under is not None
-            else merge.source in (None, "fork") or path in keep
-        )
+        kept = (path if merge.under is None else merge.under) in keep
+        mine = kept or (merge.under is None and merge.source in (None, "fork"))
+        rename = rename or (path == TASK_TOML and not mine)
+        entry, origin = merge.fork if mine else merge.origin, merge.origin
+        if path == TASK_TOML and origin is not None:
+            origin = _holding(origin, plan.origin_toml)
+        # Unless the owner kept their copy, where the chosen entry has the newer origin
+        # version's bytes (task.toml as _merge compares it), write its entry and mode.
+        if not kept and entry and origin and replace(entry, mode=origin.mode) == origin:
+            entry = origin
         # Only a file counts as the owner's edit: the task digest hashes files alone
         # (collect_hashed_files), so a directory with no file under it changes no task.
-        owned = owned or (merge.is_file and mine and merge.source is not None)
-        rename = rename or (path == TASK_TOML and not mine)
-        entry = merge.fork if mine else merge.origin
+        owned = owned or (
+            merge.is_file and mine and merge.source is not None and entry != origin
+        )
         if entry is not None:
             chosen[path] = entry
     _complete_folders(chosen)
@@ -652,7 +681,7 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
         )
     )
     logger.info(
-        "fork %s v%d now follows origin v%d (content unchanged)",
+        "fork %s v%d now follows origin v%d (no new version)",
         fork.qualified_name,
         fork.version,
         target.version,
@@ -660,32 +689,46 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
     return fork
 
 
-async def _unsaved_paths(
+async def _differs_from_fork(
     storage: ObjectStorage, plan: ForkUpdatePlan, prepared: PreparedBundle
-) -> list[str]:
-    """The paths whose stored entry (content, size, mode) differs between the merge and
-    the fork; a manifest's format version is none of these."""
+) -> bool:
+    """Whether any path's stored entry (content, size, mode) differs between the merge
+    and the fork; a manifest's format version is none of these."""
     own = {path: merge.fork for path, merge in plan.paths.items() if merge.fork}
     merged = {
         entry.path: entry
         for entry in await bundle_entries(storage, prepared.archive_digest)
     }
-    return sorted(p for p in own.keys() | merged.keys() if own.get(p) != merged.get(p))
+    return any(own.get(p) != merged.get(p) for p in own.keys() | merged.keys())
 
 
-def _unsavable(plan: ForkUpdatePlan, paths: list[str]) -> ForkUpdateRefused:
-    """The refusal naming the paths where a merge differs from the fork outside the task
-    digest, which no version can hold since that digest is unique."""
-    keep = (
-        f"; keep your copy to follow origin v{plan.target.version}"
-        if set(paths) <= plan.conflicts
-        else ""
-    )
-    return ForkUpdateRefused(
-        f"the update would change only {', '.join(paths)}, in ways a version's content "
-        f"digest does not record (such as a file mode), so no new version can hold it"
-        f"{keep}"
-    )
+async def _refuse_kept(session: AsyncSession, principal: Principal, fork: Task) -> None:
+    """Refuse writing files onto a version a benchmark holds that a save would leave on
+    it (repoint_members); the reason names it only to a caller who can open it."""
+    # An admin reads every benchmark: ordered by label, as ORDER BY takes no bare true.
+    readable = benchmark_access(principal).label("readable")
+    pinning = (
+        await session.execute(
+            sa.select(CustomBenchmark.name, readable)
+            .join(
+                CustomBenchmarkTask,
+                CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            )
+            .where(
+                CustomBenchmarkTask.task_id == fork.task_id,
+                ~moves_on_save(principal, fork.contributor_id),
+            )
+            .order_by(readable.desc(), CustomBenchmark.benchmark_id)
+            .limit(1)
+        )
+    ).first()
+    if pinning is not None:
+        name, seen = pinning
+        named = f'the benchmark "{name}"' if seen else "a benchmark"
+        raise ForkUpdateRefused(
+            f"{named} keeps this version, so this update cannot change its files "
+            "in place"
+        )
 
 
 async def apply_update(
@@ -698,7 +741,7 @@ async def apply_update(
     keep_fork: Collection[str] = (),
 ) -> Task:
     """Save the update as the fork line's next version, forked from the newer origin
-    version, or record that the fork follows it when the merge is its own files."""
+    version, or onto the fork's own version when the merge has its task content."""
     fork, base, target = await _sources(session, principal, fork_task_id, lock=True)
     if target.version != to_version:
         raise ForkUpdateRefused(
@@ -719,12 +762,21 @@ async def apply_update(
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
     if prepared.digest == fork.digest:
-        # The task digest skips modes and files outside its hashed folders, so compare
-        # stored entries, whichever manifest version holds the fork's.
-        if prepared.archive_digest != fork.archive_digest and (
-            paths := await _unsaved_paths(storage, plan, prepared)
+        # The task digest skips modes and files outside its hashed folders, so a merge
+        # differing only there goes onto this version, since tasks.digest is unique.
+        if prepared.archive_digest != fork.archive_digest and await _differs_from_fork(
+            storage, plan, prepared
         ):
-            raise _unsavable(plan, paths)
+            await _refuse_kept(session, principal, fork)
+            # Review finding shown invalid: this manifest holds only this version's
+            # entries and those of the accepted origin version (_prepare). The Harbor
+            # digest is equal, so no file Harbor hashes changes, and limiting this to
+            # drafts would leave accepted forks without the origin's modes.
+            fork.archive_digest = prepared.stored.digest
+            if draft is not None:
+                await _follow_draft(
+                    session, principal, draft, fork, fork.archive_digest
+                )
         return await _catch_up(session, fork, target)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)

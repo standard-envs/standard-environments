@@ -8,6 +8,7 @@ import time
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmak
 from sqlalchemy.orm import Session
 from sqlalchemy.util import await_only
 
+from ge_api.db.background import retry_beside
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobOutcome,
@@ -75,6 +77,8 @@ logger = logging.getLogger(__name__)
 #: `drain`'s timing line, which production reads in every process.
 _drain_line = info_line(f"{__name__}.drain")
 
+#: The retry key and name of the start-up projection (`project_queued`).
+PROJECT_QUEUED = "score projection of queued changes"
 #: Immediate retries of a projection that hit a lock timeout, deadlock or
 #: serialization failure; any other error is a bug, recorded on the queue row.
 TRANSIENT_ATTEMPTS = 3
@@ -952,9 +956,13 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                     with _lap(laps, "run_lock"):
                         closed, going = await runs_ended(session, jobs)
                     holds = marks_family or await _holds_a_trial(session, rows)
+                    # Review (a run end that skips the drain strands a held mark) does
+                    # not hold: a status change drains, a retry decision asks, a cancel
+                    # asks at its commit, a deletion asks as a removal, and a failed
+                    # drain keeps its row for the family's next change or start pass.
                     if holds and going and not marks_family:
-                        # A run still going: its boards recalculate only this change,
-                        # and compare again when the run ends.
+                        # A run still going (a paused one is not, `_unsettled`) asks for
+                        # nothing: its score mark is held, and its end asks once.
                         scored = sorted(digests.get((org, name), ()))
                         # Review (#1830, a private job's digests ride a shared mark)
                         # does not hold: `changes` is outside Zero's publication, and
@@ -964,13 +972,17 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                         # not hold: a board files a fork's trial under the fork's own
                         # family (843 of 843 on the 2026-11-10 copy), and those are
                         # the cells this recalculates.
-                        owners = await mark_family_boards(
+                        await mark_family_boards(
                             session,
                             {(org, name)},
                             SCORE,
                             [(org, name, scored)],
                             jobs=jobs,
                         )
+                        # Review (`mark_family_boards`'s owners are dropped) does not
+                        # hold: it lists them in the loop that writes the marks, so
+                        # dropping them skips no read; this branch asks for nothing.
+                        owners = []
                     elif holds or closed:
                         # A run's last job marks every board the run touched that may
                         # count it; a removal or task change marks every board.
@@ -1208,6 +1220,16 @@ async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> 
 
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """`_project_queued`, raising a failure after arming one retry of it: no read marks
+    what its later backfills mark, so a step failing before them must not skip them."""
+    try:
+        return await _project_queued(sessions)
+    except Exception:
+        retry_beside(partial(_project_queued, sessions), PROJECT_QUEUED, PROJECT_QUEUED)
+        raise
+
+
+async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue the start-up families (stale sentinels, unstarted receipts, lineage-summed
     retained usage), project every queue row, backfill pages; returns families done."""
     # The stored inputs outcomes projected before them lack come from the stored rows,

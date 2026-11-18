@@ -95,6 +95,8 @@ class Artifact:
     member: str | None
     helpers: tuple[str, ...] = ()
     companions: Mapping[str, Artifact] = field(default_factory=dict)
+    #: Archive directory to install whole, when the CLI is a package not one file.
+    tree: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +189,8 @@ class PinnedCli:
     signin_file: str | None = None
     #: Text on stderr meaning the CLI refused the seeded sign-in.
     signin_refusal: str | None = None
+    #: Harbor agent this binary is, when the command name and the agent differ.
+    harbor_agent: str | None = None
     #: How the CLI runs an in-app plugin; None when it cannot yet.
     run: PluginRun | None = None
 
@@ -224,6 +228,15 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
         not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) for name in companions
     ):
         raise ValueError(f"{cli} {target}: companions must have plain command names")
+    tree = raw.get("tree")
+    if tree is not None and (
+        not isinstance(tree, str)
+        or PurePosixPath(tree).is_absolute()
+        or ".." in PurePosixPath(tree).parts
+    ):
+        raise ValueError(f"{cli} {target}: tree must be a directory inside the archive")
+    if tree and member is None:
+        raise ValueError(f"{cli} {target}: a tree names the executable member to link")
     return Artifact(
         url=url,
         digest=digest,
@@ -232,6 +245,7 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
         companions={
             name: _artifact(name, target, spec) for name, spec in companions.items()
         },
+        tree=None if tree is None else str(tree),
     )
 
 
@@ -356,7 +370,19 @@ def _row(
     name, version = str(raw.get("name", "")), str(raw.get("version", ""))
     if not name or not version:
         raise ValueError("every pinned CLI row needs a name and a version")
+    named_agent = raw.get("harbor_agent")
+    if named_agent is not None and (
+        not isinstance(named_agent, str) or not named_agent
+    ):
+        raise ValueError(f"{name}: harbor_agent must be a name")
     run = _run(name, raw.get("run"))
+    if (
+        named_agent
+        and run is not None
+        and run.harbor_agent
+        and named_agent != run.harbor_agent
+    ):
+        raise ValueError(f"{name}: harbor_agent disagrees with run.harbor_agent")
     artifacts = raw.get("artifacts")
     if run is not None and run.command:
         # The image holds a runner row's interpreter and package: nothing is fetched.
@@ -374,7 +400,14 @@ def _row(
     if not isinstance(env, dict):
         raise ValueError(f"{name}: env must be a table")
     refusal = raw.get("signin_refusal")
-    switch = update_off.get(run.harbor_agent if run and run.harbor_agent else name, {})
+    harbor_agent = (
+        str(named_agent)
+        if named_agent
+        else run.harbor_agent
+        if run is not None
+        else None
+    )
+    switch = update_off.get(harbor_agent or name, {})
     return PinnedCli(
         name=name,
         version=version,
@@ -387,6 +420,7 @@ def _row(
         env=MappingProxyType({**{str(k): str(v) for k, v in env.items()}, **switch}),
         signin_file=None if signin is None else str(signin),
         signin_refusal=None if refusal is None else str(refusal),
+        harbor_agent=harbor_agent,
         run=run,
     )
 
@@ -420,7 +454,11 @@ def pinned_cli(name: str) -> PinnedCli | None:
         (
             row
             for row in PINNED_CLIS
-            if row.run is not None and row.run.harbor_agent == name
+            # Review (2026-11-17), shown invalid: replace() can change
+            # run.harbor_agent and leave the top-level field. The alias test
+            # resolves `new-harness` only through this second check.
+            if row.harbor_agent == name
+            or (row.run is not None and row.run.harbor_agent == name)
         ),
         None,
     )
@@ -512,11 +550,23 @@ def _matches(path: Path, digest: str) -> bool:
     return path.is_file() and _hexdigest(path, algo) == expected
 
 
+# test_pinned_clis holds the installer's copy equal; a build ARG would mean a
+# Dockerfile, build-script and ARG-test change for one string.
+
+#: The client name every artifact download sends; downloads.cursor.com refuses Python's.
+#: `images/verifier/install_judge_clis.py` repeats it, as it cannot import this module.
+USER_AGENT = "pinned-cli-fetch/1.0"
+
+
 def _https_fetch(url: str, dest: Path) -> None:
     """Download `url` to `dest`; only https is ever fetched."""
     if not url.startswith("https://"):
         raise ValueError("pinned CLI artifacts are fetched over https only")
-    with urllib.request.urlopen(url, timeout=120) as response, dest.open("wb") as out:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with (
+        urllib.request.urlopen(request, timeout=120) as response,
+        dest.open("wb") as out,
+    ):
         shutil.copyfileobj(response, out, 1024 * 1024)
 
 
@@ -569,6 +619,7 @@ def install(
                 fetch=fetch,
             )
         binary, marker = dest / row.name, dest / f".{row.name}.digest"
+        package = dest / f".{row.name}.pkg"
         recorded = marker.read_text().split() if marker.is_file() else []
         current = recorded[:1] == [artifact.digest] and len(recorded) == 2
         helpers = [dest / PurePosixPath(h).name for h in artifact.helpers]
@@ -576,11 +627,16 @@ def install(
             current
             and _matches(binary, f"sha256:{recorded[1]}")
             and all(h.is_file() for h in helpers)
+            and (package.is_dir() if artifact.tree else True)
         ):
             installed.append(binary)
             continue
         archive = _archive(artifact, cache, fetch)
-        if artifact.member is None:
+        if artifact.tree:
+            _extract_tree(
+                archive, artifact.tree, package, binary, artifact.member or ""
+            )
+        elif artifact.member is None:
             _write_binary(archive.open("rb"), binary)
         else:
             with tarfile.open(archive, "r:gz") as tar:
@@ -590,6 +646,48 @@ def install(
         marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
         installed.append(binary)
     return installed
+
+
+def _extract_tree(
+    archive: Path, tree: str, package: Path, binary: Path, member: str
+) -> None:
+    """Extract *tree* from *archive* into *package* and link *binary* at *member*."""
+    prefix = tree.strip("/") + "/"
+    if package.exists():
+        shutil.rmtree(package)
+    package.mkdir(mode=0o755)
+    with tarfile.open(archive, "r:gz") as tar:
+        for item in tar.getmembers():
+            if not item.name.startswith(prefix) or item.isdir():
+                continue
+            relative = PurePosixPath(item.name[len(prefix) :])
+            if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+                raise DigestMismatch(f"{item.name} escapes {tree}")
+            path = package / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if item.issym():
+                # A link stays inside the package, so a later member cannot be
+                # written through it. This archive's own links are relative.
+                link = PurePosixPath(item.linkname)
+                joined = PurePosixPath(*relative.parts[:-1]) / link
+                if (
+                    not item.linkname
+                    or link.is_absolute()
+                    or ".." in link.parts
+                    or ".." in joined.parts
+                ):
+                    raise DigestMismatch(f"{item.name} links outside {tree}")
+                path.symlink_to(item.linkname)
+                continue
+            if not item.isfile():
+                raise DigestMismatch(f"{item.name} is not a file or symlink in {tree}")
+            _extract(tar, item.name, path)
+    target = package / member
+    if not target.is_file():
+        raise DigestMismatch(f"{member} is not a file in {tree}")
+    if binary.exists() or binary.is_symlink():
+        binary.unlink()
+    binary.symlink_to(Path(os.path.relpath(target, binary.parent)))
 
 
 def _extract(tar: tarfile.TarFile, name: str, path: Path) -> None:
