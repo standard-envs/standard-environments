@@ -67,6 +67,9 @@ RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
 CALCULATION_VERSION = 2
+# Review finding (pre-push, the bump sends every run-list read live until the rebuild)
+# shown invalid: the bump fills the new columns on existing rows, and live is what
+# those reads did before; "Member counts" (okf) gives the rebuild cost.
 #: What a row is written for; worker start asks for a row of any other.
 SHAPE = canonical_run_group_digest(
     [
@@ -798,6 +801,10 @@ async def calculate_runs(
             "graded": bool(fact.graded),
             "purged": job.purged_at is not None,
             "counted_trials": len(held_counted),
+            # Review finding (pre-push, an empty `reach` opens every trial) shown
+            # invalid: a run no key reaches is read by no viewer, so no count has it;
+            # held by the `unreachable` family of
+            # `test_task_graded_counts_readers.py`.
             "counted_trials_open": sum(
                 held is None or reach <= held for held in held_counted
             ),

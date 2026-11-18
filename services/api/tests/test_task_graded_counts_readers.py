@@ -25,7 +25,13 @@ from test_runs_surface import (
 
 from ge_api.db.tables import Job, JobSubmission, RunGroupJob, RunListRow, Task, Trial
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services import run_list_reads
+from ge_api.services import (
+    custom_benchmarks,
+    dataset_reads,
+    run_list_reads,
+    run_visibility,
+    task_catalog_search,
+)
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_list_reads import graded_counts
 from ge_api.services.run_visibility import task_graded_counts
@@ -49,6 +55,7 @@ EXPECTED = {
     "only-purged": {RUNNER: (0, 0), MEMBER: (0, 0), STRANGER: (0, 0), ADMIN: (0, 0)},
     "private-group": {RUNNER: (1, 1), MEMBER: (1, 1), STRANGER: (0, 0), ADMIN: (1, 1)},
     "private-solo": {RUNNER: (1, 1), MEMBER: (0, 0), STRANGER: (0, 0), ADMIN: (1, 1)},
+    "unreachable": {RUNNER: (0, 0), MEMBER: (0, 0), STRANGER: (0, 0), ADMIN: (0, 0)},
 }
 
 
@@ -118,6 +125,11 @@ async def members(session: AsyncSession, users) -> list[Task]:
     tasks["private-solo"], _ = await _family(
         session, "private-solo", TaskVisibility.PRIVATE
     )
+    tasks["unreachable"], nobody = await _family(
+        session, "unreachable", TaskVisibility.PRIVATE
+    )
+    nobody.submitted_by = None
+    nobody.harbor_job_config = {"owner_only": True}
     benchmark = await _custom_benchmark(session, RUNNER, *tasks.values())
     session.add(
         CustomBenchmarkShare(
@@ -211,6 +223,7 @@ async def test_a_stored_run_counts_its_trials_and_those_every_reader_reads(
         "purged": (1, 1),
         "private-group": (1, 1),
         "private-solo": (1, 1),
+        "unreachable": (1, 1),
     }
 
 
@@ -239,6 +252,23 @@ async def test_the_stored_read_counts_what_a_visitor_can_read(
     """A visitor's counts come from the rows the same way, the mixed family live."""
     counts = await graded_counts(session, None, built)
     assert _counted(built, counts) == VISITOR
+    assert live_asked == [MIXED]
+
+
+@pytest.mark.parametrize(
+    "module", [custom_benchmarks, dataset_reads, task_catalog_search]
+)
+def test_each_counting_read_calls_the_one_front_door(module: Any) -> None:
+    """The members list, dataset reads and catalog search call `graded_counts`."""
+    assert module.graded_counts is run_visibility.graded_counts
+
+
+async def test_the_front_door_counts_from_the_stored_rows(
+    session: AsyncSession, built: list[Task], live_asked: list[set[tuple[str, str]]]
+) -> None:
+    """That entry is the stored read: only the mixed family goes live."""
+    counts = await run_visibility.graded_counts(session, _as(RUNNER), built)
+    assert _counted(built, counts) == {n: c[RUNNER] for n, c in EXPECTED.items()}
     assert live_asked == [MIXED]
 
 

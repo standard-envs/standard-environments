@@ -49,6 +49,7 @@ from ge_api.services.dataset_filters import (
 )
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    graded_counts,
     job_visible_to,
     pinned_version_of,
     run_family,
@@ -356,9 +357,6 @@ async def list_publication_tasks(
             .offset(offset)
         )
     ).all()
-    # `run_list_rows` imports this module, so the stored read is imported where it runs.
-    from ge_api.services.run_list_reads import graded_counts
-
     counts = await graded_counts(session, principal, (row[1] for row in rows))
     return (
         tuple(

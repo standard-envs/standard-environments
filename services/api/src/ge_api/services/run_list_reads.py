@@ -633,6 +633,9 @@ async def graded_counts(
         _read_live(reason)
         return await task_graded_counts(session, principal, asked)
     named = {f"family:{org}/{name}": (org, name) for org, name in families}
+    # Review findings (pre-push, no plan pin; more round trips than one live statement)
+    # shown invalid: on the seed the member's and operator's statement ran no generic
+    # plan in 24 reads and DB time fell for all four readers ("Member counts", okf).
     rows = (await session.execute(_stored_counts(viewer, list(named)))).all()
     counts = {named[key]: (runs, int(trials or 0)) for key, runs, trials, _ in rows}
     live = {named[key] for key, _runs, _trials, unsure in rows if unsure}

@@ -38,6 +38,7 @@ from ge_api.services.dataset_filters import (
     taxonomy_match,
 )
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
+from ge_api.services.run_visibility import graded_counts
 from ge_core.models.task import TaskVisibility
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -468,9 +469,6 @@ async def search_catalog(
     )
     read = {task.task_id: task for task in found}
     tasks = [read[task_id] for task_id in picked if task_id in read]
-    # `run_list_rows` reaches this module, so the stored read is imported where it runs.
-    from ge_api.services.run_list_reads import graded_counts
-
     graded = await graded_counts(session, None, tasks)
     labels = await _labels(session, [task.task_id for task in tasks])
     readiness = await run_readiness(session, tasks)

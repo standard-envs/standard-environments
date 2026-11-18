@@ -3533,7 +3533,9 @@ commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at t
 
 `graded_counts` (`services/run_list_reads.py`) gives `task_graded_counts`' per-family graded-run
 and graded-trial counts from the stored rows. The benchmark members list, dataset reads and
-catalog search call it and get the same figures the live statement gives each reader.
+catalog search call it through `run_visibility.graded_counts`, which imports it where it runs
+(`run_list_rows` reaches those reads, so a module-level import is circular), and get the same
+figures the live statement gives each reader.
 `calculate_runs` writes two columns on each row: `counted_trials`, the run's authoritative
 trials that `counted_trial` accepts, and `counted_trials_open`, those among them that every
 reader of the run reads. A trial is
@@ -3549,9 +3551,20 @@ trial a reader cannot read never changes a figure. A trial that does not count i
 number, and its run still serves from the rows. In production (census of 2026-11-18: 16
 benchmarks, 519 families, 477 with a graded run) no run holds a counted trial some reader of the
 run cannot read, so no family answers live today; the rule stays for when one does.
-`test_task_graded_counts_readers.py` holds the figures: eight families, four readers (owner,
+`test_task_graded_counts_readers.py` holds the figures: nine families, four readers (owner,
 grantee, stranger, operator) and a visitor, counts written by hand, run on the live statement
-and on the rows.
+and on the rows. The ninth family is a private-evidence run with no submitter. No key reaches
+it, so its row is stored as open and no reader counts it.
+
+The stored read costs more statements than the live one: the owner's and a stranger's counts
+call runs 5 against the live 3, the member's and the operator's 2. On the local seed DB time
+fell for all four readers (median per request, live to stored, 20 requests each: owner 69 to
+37 ms, member 68 to 23, stranger 50 to 37, operator 64 to 25) and wall time for three; the
+stranger's rose 7 ms (2026-11-18). The live statement costs about 1.0 s in production
+(`EXPLAIN` 981 to 1,077 ms, 330 members, 2026-11-18). The stored statements are not pinned
+with `plan_as`: the member's and the operator's count statement ran no generic plan in 24
+reads on one connection (`pg_prepared_statements`, 2026-11-18). The owner's and a stranger's
+statement is not listed there, and production is not measured.
 
 The asked families reach the statements as two `unnest` arrays. A `VALUES` list had no
 SQLAlchemy cache key, so the gate was rebuilt and compiled on every call and added 30 to 50 ms

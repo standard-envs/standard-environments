@@ -409,6 +409,16 @@ def run_family(name: str) -> sa.Subquery:
     ).subquery(name)
 
 
+async def graded_counts(
+    session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """`run_list_reads.graded_counts`, the one entry the counting reads call."""
+    # `run_list_rows` reaches those reads and `run_list_reads` imports it: import here.
+    from ge_api.services.run_list_reads import graded_counts as stored
+
+    return await stored(session, principal, tasks)
+
+
 async def task_graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
 ) -> dict[tuple[str, str], tuple[int, int]]:

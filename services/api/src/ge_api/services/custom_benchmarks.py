@@ -32,6 +32,7 @@ from ge_api.services.benchmark_access import (
     may_launch,
 )
 from ge_api.services.run_admission import run_readiness
+from ge_api.services.run_visibility import graded_counts
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
@@ -872,9 +873,6 @@ async def list_members(
             query.add_columns(runnable_to(principal)).limit(limit).offset(offset)
         )
     ).all()
-    # `run_list_rows` reaches this module, so the stored read is imported where it runs.
-    from ge_api.services.run_list_reads import graded_counts
-
     counts = await graded_counts(session, principal, (row[1] for row in rows))
     return (
         [

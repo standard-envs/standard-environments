@@ -89,3 +89,10 @@
   status: pass
   method: "Re-read the Member counts section after adding the operator reader: its count of readers in test_task_graded_counts_readers.py (owner, grantee, stranger, operator, visitor) against the test file; the rest of the note was not re-read."
   details: "The members counts tests now include an operator reader; the section names it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T02:17:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Member counts section against run_visibility.graded_counts, the nine-family test file, the seed timings and the pg_prepared_statements probe of 2026-11-18; the rest of the note was not re-read."
+  details: "Member counts names the one front door, the ninth family, the extra statements and the unpinned plan evidence."
