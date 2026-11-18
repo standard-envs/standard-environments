@@ -9,7 +9,8 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_custom_benchmark_rounds_api import _group
-from test_run_list_rows import _asked, _stored
+from test_run_audience_keys import STATES, VIEWERS, _grant_state
+from test_run_list_rows import _asked, _parity_corpus, _stored
 from test_runs_surface import (
     ADMIN,
     MEMBER,
@@ -46,6 +47,7 @@ from ge_api.services.run_visibility import task_graded_counts
 from ge_api.services.runs import RunFilters, graded_run_conditions
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 #: (runs, trials) per family for the benchmark's owner, a share grantee, a stranger
 #: and an operator, who reads no other user's owner-only trial.
@@ -370,3 +372,69 @@ async def test_a_run_whose_ask_waits_sends_only_its_family_live(
     expected = {n: c[reader] for n, c in EXPECTED.items()} | {"uncounted-trial": (1, 2)}
     assert _counted(built, counts) == expected
     assert live_asked == [MIXED | {("acme", "uncounted-trial")}]
+
+
+@pytest.mark.parametrize("reader", [RUNNER, STRANGER])
+async def test_an_ask_that_moves_a_run_out_of_the_graded_set_sends_every_family_live(
+    session: AsyncSession,
+    built: list[Task],
+    live_asked: list[set[tuple[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+    reader: str,
+) -> None:
+    """A run that stops being graded while its ask waits sends the whole read to the
+    live statement, and the read logs `pending`."""
+    plain = next(task for task in built if task.name == "plain")
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.task_id == plain.task_id)
+        .values(status=RunStatus.RUNNING, finished_at=None)
+    )
+    run = await session.scalar(
+        sa.select(RunListRow.job_id).where(RunListRow.task_id == plain.task_id)
+    )
+    waiting = sa.select(sa.func.count()).where(RunListAsk.job_id == run)
+    assert await session.scalar(waiting) == 1  # the write asked for its run
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        counts = await graded_counts(session, _as(reader), built)
+    expected = {n: c[reader] for n, c in EXPECTED.items()} | {"plain": (0, 0)}
+    assert _counted(built, counts) == expected
+    assert live_asked == [{(task.org, task.name) for task in built}]
+    assert "run_list_live_read reason=pending" in caplog.text
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("viewer", list(VIEWERS))
+async def test_each_viewer_counts_every_kind_of_run_as_the_live_statement_does(
+    session: AsyncSession, users: Any, viewer: str, state: str
+) -> None:
+    """Over the corpus of every kind of run, live-shared and hidden-trial ones included,
+    each viewer's stored counts are the live statement's under every share state."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    await _grant_state(session, benchmark, successor, state)
+    await _stored(session)
+    await _asked(session)
+    await stored.record_built_shape(session)
+    tasks = list(await session.scalars(sa.select(Task)))
+    principal = VIEWERS[viewer]
+    counts = await graded_counts(session, principal, tasks)
+    assert counts == await task_graded_counts(session, principal, tasks)
+    assert any(runs for runs, _trials in counts.values())
+
+
+async def test_a_live_shared_runs_trial_is_open_only_where_its_share_reaches_no_more(
+    session: AsyncSession, users: Any
+) -> None:
+    """A run whose share is answered per reader counts a trial as open when every reader
+    of the run reads it: a public trial, but not a private run's own."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    await _stored(session)
+    held = {
+        name: (row.live_check, row.counted_trials, row.counted_trials_open)
+        for name in ("retry of legacy parent", "private under changed version")
+        if (row := await session.get(RunListRow, jobs[name].job_id)) is not None
+    }
+    assert held == {
+        "retry of legacy parent": (True, 1, 1),
+        "private under changed version": (True, 1, 0),
+    }

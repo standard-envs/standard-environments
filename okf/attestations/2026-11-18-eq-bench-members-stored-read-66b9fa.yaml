@@ -103,3 +103,45 @@
   status: pass
   method: "Read the Member counts section's gate paragraph against run_list_reads._stored_counts (unsure now includes _asked), _families_live_reason and _moving; ran the compiled statement to see the EXISTS correlate to run_list_rows. The rest of the note was not re-read in this pass."
   details: "A family with a run whose ask waits is answered by the live statement, because the gate only sees an ask that moves a run in or out of the graded set (PR 2210 review)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T05:57:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Member counts section after review round 1 against test_task_graded_counts_readers.py (the waiting-ask, pending and corpus parity tests) and run_visibility.graded_counts. The rest of the note was not re-read in this pass."
+  details: "The counts test file also holds the waiting-ask cases, a pending-read case and a parity test over the run-audience corpus with the two live-checked runs' open counts pinned by hand (PR 2210 review)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T05:58:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task_graded_counts, graded_counts, counted_trials, RunListAsk, run_list_asks, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because the run-submission note changed again in review round 1; their text is not affected."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T05:58:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task_graded_counts, graded_counts, counted_trials, RunListAsk, run_list_asks, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because the run-submission note changed again in review round 1; their text is not affected."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T05:58:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task_graded_counts, graded_counts, counted_trials, RunListAsk, run_list_asks, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because the run-submission note changed again in review round 1; their text is not affected."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T05:58:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task_graded_counts, graded_counts, counted_trials, RunListAsk, run_list_asks, CALCULATION_VERSION, run_list_rows and run_list_reads and found none; the notes were not read."
+  details: "Named by the impact check because the run-submission note changed again in review round 1; their text is not affected."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-bench-members-stored-read"
+  at: "2026-11-18T05:58:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for task_graded_counts, graded_counts, counted_trials, RunListAsk, run_list_asks, CALCULATION_VERSION, run_list_rows and run_list_reads and found one mention, run_list_rows in the paragraph on the stored run row consumer (line 465), which this review round does not change; the rest of the note was not read."
+  details: "Named by the impact check because the run-submission note changed again in review round 1; its text is not affected."

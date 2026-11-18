@@ -413,7 +413,9 @@ async def graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """`run_list_reads.graded_counts`, the one entry the counting reads call."""
-    # `run_list_rows` reaches those reads and `run_list_reads` imports it: import here.
+    # Review finding (a module above both, or one import edge fewer) shown invalid:
+    # `run_list_rows` reaches `dataset_reads` by 10 import paths and `custom_benchmarks`
+    # by 4, and `run_list_reads` imports it: import here.
     from ge_api.services.run_list_reads import graded_counts as stored
 
     return await stored(session, principal, tasks)

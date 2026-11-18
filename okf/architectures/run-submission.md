@@ -3557,7 +3557,10 @@ run cannot read, so no family answers live today; the rule stays for when one do
 `test_task_graded_counts_readers.py` holds the figures: nine families, four readers (owner,
 grantee, stranger, operator) and a visitor, counts written by hand, run on the live statement
 and on the rows. The ninth family is a private-evidence run with no submitter. No key reaches
-it, so its row is stored as open and no reader counts it.
+it, so its row is stored as open and no reader counts it. The same file holds the waiting-ask
+cases (a run that stays graded, and one that leaves the graded set, which logs `pending`) and
+compares the rows' counts with the live statement for every viewer and share state over the
+`test_run_audience_keys` corpus, where it pins the two live-checked runs' open counts by hand.
 
 The stored read costs more statements than the live one: the owner's and a stranger's counts
 call runs 5 against the live 3, the member's and the operator's 2. On the local seed DB time
