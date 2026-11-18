@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched each note for 'preflight stage', 'contract_check', 'info_line', 'WARNING root' and 'process_logging'; only worker-loop.md matched, naming start_cpu_line, which this PR does not change. The notes were not re-read."
   details: "Named only because run-submission.md, which each depends on, gained a paragraph on the launch pre-flight stage log lines."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/launch-stage-lines"
+  at: "2026-11-18T03:59:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited paragraph against sandbox._stage_line and _timed_stage, run_group_lanes._stage_line and remote_lane_reasons' try/finally, and the new tests in test_launch_stage_lines.py. The rest of the note was not re-read."
+  details: "Review fixes: the stage lines go through each module's own .stage info_line logger, so the modules' other INFO calls stay below the WARNING root, and the contract-check line is written in a finally."

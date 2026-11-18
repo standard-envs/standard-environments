@@ -10,6 +10,7 @@ freezes the configured helper with application ADC; runners own execution.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -84,9 +85,10 @@ from ge_core.process_logging import info_line
 from ge_core.storage_stream import TooLarge
 from ge_core.task_tree import TaskPath
 
-#: Its INFO stage lines reach the log under the API's WARNING root, so the log of a
-#: slow launch names the stage that took its time.
-logger = info_line(__name__)
+logger = logging.getLogger(__name__)
+#: The stage lines reach the log under the API's WARNING root, so the log of a slow
+#: launch names the stage that took its time.
+_stage_line = info_line(f"{__name__}.stage")
 
 
 @contextmanager
@@ -98,7 +100,7 @@ def _timed_stage(stage: str, *, context: str):
         yield
     finally:
         elapsed_ms = round((time.monotonic() - started) * 1000)
-        logger.info(
+        _stage_line.info(
             "run-group preflight stage=%s context=%s elapsed_ms=%d",
             stage,
             context,
