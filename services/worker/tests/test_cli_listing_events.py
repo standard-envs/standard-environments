@@ -472,7 +472,7 @@ async def test_the_start_pass_retries_beside_the_drains_until_it_passes_once(
     monkeypatch,
 ):
     """Review (2026-11-18): the start pass runs beside the drains, so a CLI whose probe
-    keeps failing holds none back; it retries with doubling waits until it passes."""
+    keeps failing delays no drain; it retries with doubling waits until it passes."""
     wakes = WorkerWakes()
     wakes.resync()
     monkeypatch.setattr(listing, "worker_wakes", wakes)
@@ -602,3 +602,65 @@ async def test_other_queue_read_error_still_logs_error(queue, monkeypatch, caplo
     assert [r.levelno for r in records] == [logging.ERROR]
     assert records[0].exc_info is not None
     assert attempts == [1, 2]
+
+
+async def test_a_long_group_in_one_lane_holds_back_no_other_users_request(
+    queue, isolated_engine, sessions, store, tmp_path, http, monkeypatch
+):
+    """Review (2026-11-18): while one user's group of failing sign-ins is in flight in
+    one lane, another user's request queued meanwhile is listed by the other lane."""
+    queue.allow_held_connection = True
+    cli = listing_doubles._failing_agy(tmp_path, listing=_agy_listing())
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+    slow = [
+        await _agy(
+            sessions,
+            store,
+            secret=listing_doubles._agy_token(f"{word}-dead"),
+            user_id="slow",
+            label=f"{word} agy",
+        )
+        for word in ("one", "two", "three")
+    ]
+    in_flight, release = asyncio.Event(), asyncio.Event()
+    written = {"slow": asyncio.Event(), "lister": asyncio.Event()}
+    attempt, write = listing._attempt, listing._write
+
+    async def held_attempt(deps, claim, row, binary, credential_id):
+        """Hold the slow user's group in flight until the test releases it."""
+        if claim.user_id == "slow":
+            in_flight.set()
+            await release.wait()
+        return await attempt(deps, claim, row, binary, credential_id)
+
+    async def noted_write(sessions, claim, result, attempts):
+        """Note each user's write once the sweep has stored it."""
+        await write(sessions, claim, result, attempts)
+        written[claim.user_id].set()
+
+    monkeypatch.setattr(listing, "_attempt", held_attempt)
+    monkeypatch.setattr(listing, "_write", noted_write)
+    consumer = asyncio.create_task(
+        listing.run_listing_consumer(
+            sessions,
+            lambda: listing.run_listing_sweep(deps, limit=1),
+            queue.stop,
+            lanes=2,
+        )
+    )
+    try:
+        await asyncio.wait_for(in_flight.wait(), HANG_GUARD)
+        await enqueue(queue)
+        await asyncio.wait_for(written["lister"].wait(), HANG_GUARD)
+        assert not written["slow"].is_set()
+    finally:
+        release.set()
+        queue.stop.set()
+        await asyncio.wait_for(consumer, HANG_GUARD)
+
+    async with sessions() as session:
+        theirs = await read_listing(session, user_id="slow", harness="antigravity-cli")
+        mine = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    refused = theirs.versions["1.2.14"]["oauth_subscription"]["unusable"]
+    assert sorted(refused) == sorted(str(sign_in) for sign_in in slow)
+    assert mine.versions["1.2.14"]["oauth_subscription"]["models"]

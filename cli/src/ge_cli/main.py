@@ -859,8 +859,8 @@ def models_refresh(
         raise typer.Exit(code=2) from exc
     if not queued:
         typer.echo(
-            "nothing queued: these sign-ins are revoked, or no CLI with a cataloged "
-            "release lists their models"
+            "nothing queued: you hold no sign-in, these sign-ins are revoked, or no "
+            "CLI with a cataloged release lists their models"
         )
         return
     for label, harness, version in queued:

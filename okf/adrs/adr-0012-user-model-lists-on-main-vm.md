@@ -127,13 +127,17 @@ keeps no state on its host and Harbor already installs the picked release per tr
    API also finds no list under a sign-in, so its cards read `listing` and its
    launches are told to retry until its own worker lists each sign-in again, under the
    sign-in's id, which no group read uses. The migration empties `requested`, so the
-   outgoing release meets a group's request only while it overlaps the new one; its
-   read or claim then fails and rolls back, and nothing is lost (2026-11-18). The sweep leases requests (`FOR UPDATE
+   outgoing release reads a group's request only while both releases run during the
+   deploy; its read or claim then fails and rolls back, and nothing is lost (2026-11-18). The sweep leases requests (`FOR UPDATE
    SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). A
    group's tries run one after another, so the sweep renews the lease before each
    try after the first (`renew_listing_lease`, 2026-11-18). The
-   enabled control worker subscribes before its first read and drains durable
-   requests at startup and reconnect. A SQL trigger on inserts, deletions and
+   enabled control worker drains durable requests at startup and reconnect in
+   `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) independent lanes, each subscribing
+   before its first read and claiming one request at a time, so one user's long group
+   holds only its own lane. `claim_listings` leases one request per user, so one user
+   cannot hold both lanes; two users' long groups can, and no cap is added (Code rule
+   12; 2026-11-18). A SQL trigger on inserts, deletions and
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
    actual earliest expiry, and failed queue operations back off from one second,
@@ -172,7 +176,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    replacing a sign-in takes it out of its groups' `unusable` and `asked`; revoking
    a group's last live sign-in drops the group's lists and requests. The sweep drops
    a group it found with no live sign-in only after checking that again under the
-   group row's lock, so a sign-in registered meanwhile keeps its request. A refusal
+   group row's lock, so a sign-in added after its first check keeps its request. A refusal
    is stored only while its sign-in still holds the login (`fingerprint`) its try
    began with, so a key replaced during a sweep joins no `unusable` (2026-11-18). A replacement
    keeps the group's lists, so the sign-in reads and is admitted against them until

@@ -149,46 +149,64 @@ async def run_listing_consumer(
     list_pending: Callable[[], Awaitable[int]],
     stop: asyncio.Event,
     start: Callable[[], Awaitable[int]] | None = None,
+    lanes: int = 1,
 ) -> None:
-    """Drain requests on startup and reconnect, retaining expired-lease recovery, while
-    `start` runs beside the drains until it passes once (`_start_pass`)."""
+    """Drain requests in `lanes` independent lanes on startup and reconnect, retaining
+    expired-lease recovery, while `start` runs beside them until it passes once."""
+    drains = [
+        asyncio.create_task(_drain_lane(sessions, list_pending, stop))
+        for _ in range(lanes)
+    ]
+    tasks = (
+        drains
+        if start is None
+        else [*drains, asyncio.create_task(_start_pass(start, stop))]
+    )
+    try:
+        await asyncio.gather(*drains)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _drain_lane(
+    sessions: async_sessionmaker[AsyncSession],
+    list_pending: Callable[[], Awaitable[int]],
+    stop: asyncio.Event,
+) -> None:
+    """Drain on this lane's own wake until shutdown, so a long group in another lane
+    delays none of this lane's claims; `claim_listings` leases one request per user."""
     # Review: "no row ends a long failure wait" was shown invalid: the next request's
     # notice does and its passes repeat until none waits; production logs since
     # 2026-10-28 show a longest run of 1 failed pass (Code rule 12).
     backoff = 1.0
-    starting = None if start is None else asyncio.create_task(_start_pass(start, stop))
-    try:
-        # Display prepares one projection per pass; listings claim a batch per sweep.
-        # Both use WorkerWakes and own their queue-specific deadlines.
-        with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
-            while not stop.is_set():
-                changed.clear()
-                delay = None
-                if worker_wakes.available:
-                    try:
-                        if await list_pending():
-                            backoff = 1.0
-                            continue
-                        async with sessions() as session:
-                            delay = await next_listing_delay(session)
+    # Display prepares one projection per pass; a listing lane runs one sweep per pass.
+    # Both use WorkerWakes and own their queue-specific deadlines.
+    with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            delay = None
+            if worker_wakes.available:
+                try:
+                    if await list_pending():
                         backoff = 1.0
-                    except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
-                        if _lock_refused(exc):
-                            logger.warning("cli listing queue row locked; retrying")
-                        else:
-                            logger.exception("cli listing queue unavailable")
-                        delay, backoff = backoff, backoff * 2
-                await _wait_for_listing_change(changed, stop, delay)
-    finally:
-        if starting is not None:
-            starting.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await starting
+                        continue
+                    async with sessions() as session:
+                        delay = await next_listing_delay(session)
+                    backoff = 1.0
+                except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
+                    if _lock_refused(exc):
+                        logger.warning("cli listing queue row locked; retrying")
+                    else:
+                        logger.exception("cli listing queue unavailable")
+                    delay, backoff = backoff, backoff * 2
+            await _wait_for_listing_change(changed, stop, delay)
 
 
 async def _start_pass(start: Callable[[], Awaitable[int]], stop: asyncio.Event) -> None:
     """Run `start` until it passes once, waiting 1, 2, 4 ... s after each failure with
-    no ceiling (Code rule 12); no drain waits on it, so a stuck CLI holds none back."""
+    no ceiling (Code rule 12); no drain waits on it, so a failing CLI delays none."""
     backoff = 1.0
     while not stop.is_set():
         try:
@@ -590,7 +608,7 @@ async def _write(
         refused: list[UUID] = []
         if refusals:
             # A sign-in revoked, or replaced since its try, joins no group's `unusable`;
-            # the share lock orders this write against a replace, as the lister's does.
+            # a share lock, as in the lister check, orders the write against a replace.
             refused = list(
                 await session.scalars(
                     sa.select(UserCredential.credential_id)

@@ -401,6 +401,7 @@ async def serve(settings: WorkerSettings) -> None:
                         service.list_cli_models,
                         stop,
                         start=service.request_stale_cli_lists,
+                        lanes=settings.cli_model_listing_concurrency,
                     )
                 )
                 if "control" in queues and services.settings.cli_model_listing_enabled

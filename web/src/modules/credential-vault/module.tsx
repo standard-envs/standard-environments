@@ -41,6 +41,7 @@ import {
   CREDENTIAL_NAME_RULE,
   MAX_CREDENTIAL_LABEL_LENGTH,
   MIN_CREDENTIAL_LENGTH,
+  type CliListing,
   type Credential,
   type CredentialDraft,
   type CredentialKind,
@@ -352,7 +353,7 @@ function CredentialRow({
   checking: boolean;
   onRevoke: () => void;
   /** Queues each model list this sign-in joins; resolves to the releases queued. */
-  onRefreshModels: () => Promise<readonly { harness: string; version: string }[] | void>;
+  onRefreshModels: () => Promise<readonly CliListing[] | void>;
   onSetDefault: () => void;
   /** Opens the guide section that says how to call models on this key. */
   onOpenGuide: () => void;
@@ -478,13 +479,17 @@ function CredentialRow({
           {!usage && checking && !revoked ? (
             <p className="mt-1 font-mono text-[10.5px] text-faint">Checking…</p>
           ) : null}
-          {relist?.state === "asked" && !revoked ? (
+          {relist?.state === "asked" && relist.harnesses.length > 0 && !revoked ? (
             <p className="mt-1 font-mono text-[10.5px] text-ok" role="status">
-              {relist.harnesses.length > 0
-                ? `Listing models again: ${relist.harnesses.join(", ")}`
-                : "No release of its CLI to list with yet"}
+              Listing models again: {relist.harnesses.join(", ")}
             </p>
-          ) : relist?.state === "failed" && !revoked ? (
+          ) : null}
+          {relist?.state === "asked" && relist.harnesses.length === 0 && !revoked ? (
+            <p className="mt-1 font-mono text-[10.5px] text-muted" role="status">
+              No release of its CLI to list with yet
+            </p>
+          ) : null}
+          {relist?.state === "failed" && !revoked ? (
             <p className="mt-1 font-mono text-[10.5px] text-warn" role="alert">
               {relist.message}
             </p>

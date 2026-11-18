@@ -23,6 +23,7 @@ import type {
   AgentVerdictList,
   CatalogFreshness,
   CatalogUnavailableReason,
+  CliListing,
   Credential,
   CredentialDraft,
   CredentialKind,
@@ -1983,7 +1984,7 @@ const credentialModelsRefreshWireSchema = z.object({
  *  it first; resolves with the `harness`/`version` pairs it queued. */
 export async function refreshCredentialModels(
   credentialId: string,
-): Promise<readonly { harness: string; version: string }[]> {
+): Promise<readonly CliListing[]> {
   const response = await fetch(
     `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}/models/refresh`,
     { method: "POST" },

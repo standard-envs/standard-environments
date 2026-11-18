@@ -6659,7 +6659,7 @@ class JobService:
         return synced.deleted + synced.filled
 
     async def list_cli_models(self) -> int:
-        """One `cli-model-listing` pass: run requested listings with users' own
+        """One lane's `cli-model-listing` pass: list one request with its user's own
         sign-ins; claims nothing unless this deployment lists (the main VM)."""
         settings = self._services.settings
         if not settings.cli_model_listing_enabled:
@@ -6672,7 +6672,7 @@ class JobService:
                     home_root=settings.cli_home_root,
                     http=http,
                 ),
-                limit=self._settings.cli_model_listing_concurrency,
+                limit=1,
             )
 
     async def request_stale_cli_lists(self) -> int:

@@ -586,10 +586,11 @@ sweep the settings turn off is not in the loop's registry, so it stops. The task
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
 (`okf/runbooks/dataset-image-readiness.md`).
 CLI listings use a control-worker consumer only when `cli_model_listing_enabled`
-is true. It subscribes to `queue:cli-model-listing` on the private
-`ge_worker_queues` channel before reading `user_cli_models.requested`, drains
-pending requests at startup and after listener reconnect, and calls the existing
-`list_cli_models` writer. Beside the drains, its one start pass
+is true. Each of its `cli_model_listing_concurrency` (2) lanes subscribes to
+`queue:cli-model-listing` on the private `ge_worker_queues` channel before reading
+`user_cli_models.requested`, drains pending requests at startup and after listener
+reconnect, and calls the existing `list_cli_models` writer for one request at a time
+(2026-11-18). Beside the drains, its one start pass
 (`request_stale_cli_lists`, 2026-11-17) queues each model-list group the baked CLI
 has not listed, retrying until it passes once; no drain waits on it (2026-11-18).
 SQL insert, delete and `requested` changes notify at commit; this covers credential

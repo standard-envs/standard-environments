@@ -313,8 +313,8 @@ async def request_listing(
         ]
     else:
         # Review (2026-11-18), shown invalid: the migration empties `requested`, so the
-        # outgoing release meets this shape only while it overlaps this one in a
-        # deploy; its read or claim then fails and rolls back, and nothing is lost.
+        # outgoing release reads this shape only while both run during a deploy; its
+        # read or claim then fails and rolls back, and nothing is lost.
         row.requested = [
             *row.requested,
             {
@@ -699,8 +699,8 @@ async def _has_live_sign_in(
 async def drop_listing_group(
     session: AsyncSession, *, user_id: str, harness: str, kind: CredentialKind
 ) -> None:
-    """Remove a group's lists and requests unless it has a live sign-in, checked after
-    locking its row `FOR UPDATE`, so one registered meanwhile keeps its request."""
+    """Drop a group's lists and requests unless a live sign-in is found under its row's
+    `FOR UPDATE` lock, so one added after the sweep's check keeps its request."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=False)
     if row is None:
         return

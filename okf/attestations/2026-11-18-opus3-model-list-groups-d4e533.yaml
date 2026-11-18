@@ -186,3 +186,24 @@
   status: unknown
   method: "Dependency-only: Correction to this file's earlier record for this note: its stored-list admission sentence did not hold (it said admission reads the sign-in's own list and requests a missing one). That sentence was rewritten for groups and read against jobs._listed_for_admission and model_catalogs.user_listed_catalog; the replaced-secret rule was added beside it. The rest of the note was not re-read."
   details: "Stored-list admission reads the launching sign-in's group, queues no listing, and admits a replaced secret's sign-in against the group's current list on every lane."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:19:05Z"
+  kind: reread
+  status: pass
+  method: "Read decision 3's start-pass, deploy-overlap and lanes sentences against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass, request_stale_listings), worker main.serve and settings.cli_model_listing_concurrency (default 2), user_cli_models (request_listing's old-shape branch and its note, group_entries, _claimable, claim_listings) and migration 20261117_user_cli_model_groups (requested emptied); read decision 5's drop and refusal sentences against drop_listing_group, its one caller in run_listing_sweep, and _write's fingerprint and live checks. Decisions 1, 2, 4 and 6 and the Consequences were not re-read this round."
+  details: "Review round 1 (2026-11-18): the start pass runs beside the drains, retries with doubling waits and fails after the other CLIs' groups are queued when a baked CLI reports no version; the deploy overlap with the outgoing API and release is stated; the consumer drains in GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY (2) lanes and one user cannot hold both; the sweep drops a group only after re-checking live sign-ins under the row lock; a refusal is stored only while its sign-in holds the login its try began with."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:19:06Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer paragraph against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass, request_stale_listings), main.serve's run_listing_consumer call, settings.cli_model_listing_concurrency (default 2), service.list_cli_models (limit 1) and user_cli_models.claim_listings; the rest of the note was not re-read."
+  details: "Review round 1 (2026-11-18): the consumer runs GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY (2) independent lanes, each subscribing before its first read and claiming one request at a time; its start pass runs beside the drains, retries from one second with doubling waits and no ceiling, and fails once the other CLIs' groups are queued when a baked CLI reports no version."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:19:07Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listings paragraph against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass), main.serve's run_listing_consumer call, settings.cli_model_listing_concurrency (default 2) and service.list_cli_models (limit 1); the rest of the note was not re-read."
+  details: "Review round 1 (2026-11-18): each of the consumer's cli_model_listing_concurrency (2) lanes subscribes before its first read and lists one request at a time, and the start pass runs beside the drains, retrying until it passes once."

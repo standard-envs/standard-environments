@@ -789,9 +789,10 @@ async def list_models_api(
     if not catalog.models and catalog.reason is None:
         # An empty 200 would otherwise overwrite the sign-in's last good list
         return ListingResult(reason=CatalogUnavailableReason.INVALID_RESPONSE)
-    # Review (2026-11-17), shown invalid: only a 401 or 403 yields credential_unusable
-    # here. The secret is passed in, so no vault read can miss, and register and
-    # replace both parse a grok session with the parser `_fetch` uses.
+    # Review (2026-11-18), shown invalid: credential_unusable here is a 401 or 403, or
+    # a grok session `grok_session_entry` cannot parse, which register and replace
+    # have refused since grok sign-ins began (#1080); the secret is passed in, so no
+    # vault read can miss.
     refused = catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     return ListingResult(
         models=catalog.models,

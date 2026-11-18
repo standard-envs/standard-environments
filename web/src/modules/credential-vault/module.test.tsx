@@ -212,13 +212,16 @@ describe("refresh models", () => {
     expect(await screen.findByText("Listing models again: codex")).toBeInTheDocument();
   });
 
-  it("says when no release of its CLI can list it yet", async () => {
+  it("says in its own color when no release of its CLI can list it yet", async () => {
     const user = userEvent.setup();
     renderVault([listed], {}, { "credentials.refreshModels": vi.fn(async () => []) });
 
     await user.click(screen.getByRole("button", { name: "Refresh models" }));
 
-    expect(await screen.findByText("No release of its CLI to list with yet")).toBeInTheDocument();
+    // Review (2026-11-18): a refresh that queued nothing must not read as a success.
+    const notice = await screen.findByText("No release of its CLI to list with yet");
+    expect(notice).toHaveClass("text-muted");
+    expect(notice).not.toHaveClass("text-ok");
   });
 
   it("shows why a refresh was refused", async () => {

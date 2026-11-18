@@ -191,6 +191,12 @@ export interface Credential {
   readonly revokedAt?: string;
 }
 
+/** One CLI release that Refresh models queued a listing for (API `CliListingRead`). */
+export interface CliListing {
+  readonly harness: string;
+  readonly version: string;
+}
+
 /** A balance copied from the provider's billing page (USD), and the day read. */
 export interface CredentialStatedBalance {
   readonly amount: string;
