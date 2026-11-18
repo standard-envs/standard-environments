@@ -468,34 +468,41 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatc
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
 
 
-async def test_the_start_pass_runs_before_any_drain_until_it_passes_once(monkeypatch):
-    """The consumer's start pass runs before its first drain, is retried with the
-    queue's backoff when it fails, and never runs again once it has passed."""
+async def test_the_start_pass_retries_beside_the_drains_until_it_passes_once(
+    monkeypatch,
+):
+    """Review (2026-11-18): the start pass runs beside the drains, so a CLI whose probe
+    keeps failing holds none back; it retries with doubling waits until it passes."""
     wakes = WorkerWakes()
     wakes.resync()
     monkeypatch.setattr(listing, "worker_wakes", wakes)
     monkeypatch.setattr(listing, "next_listing_delay", AsyncMock(return_value=None))
     stop = asyncio.Event()
     calls: list[str] = []
-    waited: list[float | None] = []
+    retried: list[float] = []
 
     async def start() -> int:
-        """Fail the first pass, as a database restart would."""
+        """Fail twice, as a CLI whose version probe times out would, then pass."""
         calls.append("start")
-        if calls.count("start") == 1:
-            raise RuntimeError("database away")
+        if calls.count("start") < 3:
+            raise RuntimeError("codex --version timed out")
         return 0
 
     async def drain() -> int:
-        """Stop the consumer after its second drain."""
+        """Record the drain."""
         calls.append("drain")
-        if calls.count("drain") == 2:
-            stop.set()
         return 0
 
-    async def wait(_changed, _stop, delay):
-        """Record the wait instead of sleeping it."""
-        waited.append(delay)
+    async def wait(_changed, _stop, _delay):
+        """Give the start pass its turn instead of sleeping; stop once it has passed."""
+        await asyncio.sleep(0)
+        if calls.count("start") == 3:
+            stop.set()
+
+    async def retry(_stop, delay):
+        """Record the start pass's wait and give the drains their turn."""
+        retried.append(delay)
+        await asyncio.sleep(0)
 
     @contextlib.asynccontextmanager
     async def no_session():
@@ -503,11 +510,12 @@ async def test_the_start_pass_runs_before_any_drain_until_it_passes_once(monkeyp
         yield None
 
     monkeypatch.setattr(listing, "_wait_for_listing_change", wait)
+    monkeypatch.setattr(listing, "_wait_to_retry_start", retry)
     await asyncio.wait_for(
         listing.run_listing_consumer(no_session, drain, stop, start=start), HANG_GUARD
     )
-    assert calls == ["start", "start", "drain", "drain"]
-    assert waited == [1.0, None, None]
+    assert calls == ["drain", "start", "drain", "start", "drain", "start"]
+    assert retried == [1.0, 2.0]
 
 
 async def test_a_new_request_ends_a_failure_wait_before_it_expires(queue, monkeypatch):

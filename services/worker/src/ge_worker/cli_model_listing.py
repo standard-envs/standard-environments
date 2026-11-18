@@ -117,6 +117,8 @@ class _Attempt:
     result: ListingResult
     #: The secret ref the CLI or API ran with; None when neither ran.
     secret_ref: str | None = None
+    #: The login the try began with; a refusal is kept only while the sign-in holds it.
+    fingerprint: str | None = None
     #: A refresh error's own message, for the failure line.
     detail: str | None = None
 
@@ -148,37 +150,60 @@ async def run_listing_consumer(
     stop: asyncio.Event,
     start: Callable[[], Awaitable[int]] | None = None,
 ) -> None:
-    """Run `start` once, then drain requests on startup and reconnect, retaining
-    expired-lease recovery; a failed `start` retries with the queue's backoff."""
+    """Drain requests on startup and reconnect, retaining expired-lease recovery, while
+    `start` runs beside the drains until it passes once (`_start_pass`)."""
     # Review: "no row ends a long failure wait" was shown invalid: the next request's
     # notice does and its passes repeat until none waits; production logs since
     # 2026-10-28 show a longest run of 1 failed pass (Code rule 12).
     backoff = 1.0
-    pending_start = start
-    # Display prepares one projection per pass; listings claim a batch per sweep.
-    # Both use WorkerWakes and own their queue-specific deadlines.
-    with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
-        while not stop.is_set():
-            changed.clear()
-            delay = None
-            if worker_wakes.available:
-                try:
-                    if pending_start is not None:
-                        await pending_start()
-                        pending_start = None
-                    if await list_pending():
+    starting = None if start is None else asyncio.create_task(_start_pass(start, stop))
+    try:
+        # Display prepares one projection per pass; listings claim a batch per sweep.
+        # Both use WorkerWakes and own their queue-specific deadlines.
+        with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
+            while not stop.is_set():
+                changed.clear()
+                delay = None
+                if worker_wakes.available:
+                    try:
+                        if await list_pending():
+                            backoff = 1.0
+                            continue
+                        async with sessions() as session:
+                            delay = await next_listing_delay(session)
                         backoff = 1.0
-                        continue
-                    async with sessions() as session:
-                        delay = await next_listing_delay(session)
-                    backoff = 1.0
-                except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
-                    if _lock_refused(exc):
-                        logger.warning("cli listing queue row locked; retrying")
-                    else:
-                        logger.exception("cli listing queue unavailable")
-                    delay, backoff = backoff, backoff * 2
-            await _wait_for_listing_change(changed, stop, delay)
+                    except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
+                        if _lock_refused(exc):
+                            logger.warning("cli listing queue row locked; retrying")
+                        else:
+                            logger.exception("cli listing queue unavailable")
+                        delay, backoff = backoff, backoff * 2
+                await _wait_for_listing_change(changed, stop, delay)
+    finally:
+        if starting is not None:
+            starting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await starting
+
+
+async def _start_pass(start: Callable[[], Awaitable[int]], stop: asyncio.Event) -> None:
+    """Run `start` until it passes once, waiting 1, 2, 4 ... s after each failure with
+    no ceiling (Code rule 12); no drain waits on it, so a stuck CLI holds none back."""
+    backoff = 1.0
+    while not stop.is_set():
+        try:
+            await start()
+            return
+        except Exception:  # noqa: BLE001 -- retry a failed start pass
+            logger.exception("cli listing start pass failed; retrying")
+        await _wait_to_retry_start(stop, backoff)
+        backoff *= 2
+
+
+async def _wait_to_retry_start(stop: asyncio.Event, delay: float) -> None:
+    """Wait `delay` seconds before the start pass runs again, or until shutdown."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), delay)
 
 
 async def request_stale_listings(
@@ -188,8 +213,9 @@ async def request_stale_listings(
     binary_for: Callable[[ListingRow], Path | None] = baked_binary,
 ) -> int:
     """The consumer's start pass: queue each group with a live sign-in and no entry
-    at the version this host's CLI reports, as after a deploy bakes a newer one."""
+    at the version this host's CLI reports, then fail if a baked CLI reported none."""
     baked: dict[str, str] = {}
+    unprobed: list[str] = []
     # Review (2026-11-18), shown invalid: no two `USER_LISTED` providers share a harness
     # (one each for codex, claude-code, antigravity-cli, grok-build and cursor-cli); if
     # two did, the start pass would only probe that CLI twice at worker start.
@@ -204,11 +230,17 @@ async def request_stale_listings(
         if binary is None:
             continue
         version = await baked_version(row, binary=binary, home_root=home_root)
-        if version is not None:
+        if version is None:
+            unprobed.append(provider.harness or "")
+        else:
             baked[provider.harness or ""] = version
     async with sessions() as session, session.begin():
         queued = await request_unlisted_groups(session, baked=baked)
     logger.info("cli listing start pass queued %d groups", queued)
+    if unprobed:
+        # The consumer runs the pass again, which queues these CLIs' groups once each
+        # reports its version.
+        raise RuntimeError(f"no version from the baked {', '.join(unprobed)} CLI")
     return queued
 
 
@@ -348,6 +380,13 @@ async def _attempt(
     """One sign-in's listing of the group: refresh it if due, then list under its
     refresh lock and publish any rotation; None if replaced or revoked meanwhile."""
     sessions = deps.sessions
+    async with sessions() as session:
+        login = await session.scalar(
+            sa.select(UserCredential.fingerprint).where(
+                UserCredential.credential_id == credential_id,
+                UserCredential.user_id == claim.user_id,
+            )
+        )
     provider = MODEL_PROVIDERS[row.provider_id].credential_provider
     refreshable = (provider, claim.kind) in REFRESHABLE
     if refreshable:
@@ -372,10 +411,12 @@ async def _attempt(
                 if vault_miss
                 else ListingCause.REFRESH_REFUSED,
             )
-            return _Attempt(credential_id, refused, detail=str(exc))
+            return _Attempt(credential_id, refused, fingerprint=login, detail=str(exc))
         except OAuthRefreshUnavailable as exc:
             unavailable = _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
-            return _Attempt(credential_id, unavailable, detail=str(exc))
+            return _Attempt(
+                credential_id, unavailable, fingerprint=login, detail=str(exc)
+            )
     lock = (
         _refresh_lock(sessions, credential_id)
         if refreshable
@@ -390,7 +431,7 @@ async def _attempt(
                 CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
                 ListingCause.SIGNIN_MISSING,
             )
-            return _Attempt(credential_id, missing)
+            return _Attempt(credential_id, missing, fingerprint=login)
         result = await _list(deps, row, binary, credential_id, claim.kind, started)
         secret_ref = started.secret_ref
         if result.rotated_signin is not None:
@@ -402,7 +443,7 @@ async def _attempt(
                 # Replaced or revoked meanwhile: the run records nothing, and its
                 # request is retried once the lease ends.
                 return None
-    return _Attempt(credential_id, result, secret_ref=secret_ref)
+    return _Attempt(credential_id, result, secret_ref=secret_ref, fingerprint=login)
 
 
 async def _list(
@@ -541,15 +582,25 @@ async def _write(
             )
             if not list(await session.scalars(tried.with_for_update(read=True))):
                 return
-        refused = [a.credential_id for a in attempts if a.result.reason is unusable]
-        if refused:
-            # A sign-in revoked mid-run joins no group's `unusable`.
+        refusals = [
+            (a.credential_id, a.fingerprint)
+            for a in attempts
+            if a.result.reason is unusable
+        ]
+        refused: list[UUID] = []
+        if refusals:
+            # A sign-in revoked, or replaced since its try, joins no group's `unusable`;
+            # the share lock orders this write against a replace, as the lister's does.
             refused = list(
                 await session.scalars(
-                    sa.select(UserCredential.credential_id).where(
-                        UserCredential.credential_id.in_(refused),
+                    sa.select(UserCredential.credential_id)
+                    .where(
+                        sa.tuple_(
+                            UserCredential.credential_id, UserCredential.fingerprint
+                        ).in_(refusals),
                         UserCredential.revoked_at.is_(None),
                     )
+                    .with_for_update(read=True)
                 )
             )
         await record_listing(

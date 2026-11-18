@@ -64,9 +64,8 @@ BEFORE: dict[str, Any] = {
     },
     "0.163.0": {REVOKED: _listed("0.163.0", 5, ["gpt-6.2-nova"])},
 }
-#: Each group's newest good list per release, naming its lister and the refused
-#: sign-in; a group with a good list keeps no failure, as the sweep records it, and
-#: every entry gains the `cause` key a reader may index (review finding, 2026-11-17).
+#: Each group's newest good list per release with its lister, refused sign-in and a
+#: `cause` key; a group with a good list keeps no failure, as the sweep records it.
 AFTER: dict[str, Any] = {
     "0.157.1": {
         "oauth_subscription": {

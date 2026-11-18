@@ -589,9 +589,9 @@ CLI listings use a control-worker consumer only when `cli_model_listing_enabled`
 is true. It subscribes to `queue:cli-model-listing` on the private
 `ge_worker_queues` channel before reading `user_cli_models.requested`, drains
 pending requests at startup and after listener reconnect, and calls the existing
-`list_cli_models` writer. Before the first drain, its one start pass
+`list_cli_models` writer. Beside the drains, its one start pass
 (`request_stale_cli_lists`, 2026-11-17) queues each model-list group the baked CLI
-has not listed.
+has not listed, retrying until it passes once; no drain waits on it (2026-11-18).
 SQL insert, delete and `requested` changes notify at commit; this covers credential
 registration and replacement, Refresh models, lease claims and completed results.
 The consumer waits without holding a database session. An empty queue has no timer;

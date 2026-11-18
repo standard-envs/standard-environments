@@ -426,11 +426,13 @@ The control worker runs the CLI listing consumer only where
 `GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM. It subscribes to the private
 `ge_worker_queues` channel before reading durable requests, drains at startup and
 listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
-(2) claims per pass through the existing writer. Before its first drain it runs one
+(2) claims per pass through the existing writer. Beside its drains it runs one
 start pass (`request_stale_listings`, 2026-11-17). The pass reads the version each baked
 CLI reports and queues every model-list group with a live sign-in and no entry at that
 version, including a group never listed, so each group is listed once with a newly
-baked CLI. A failed start pass retries with the same backoff. Committed inserts, deletions
+baked CLI. A start pass that fails retries from one second, doubling with no ceiling,
+and no drain waits on it; a baked CLI that reports no version fails the pass once the
+other CLIs' groups are queued (2026-11-18). Committed inserts, deletions
 and `requested` changes wake it, including credential registration and replacement,
 Refresh models, claims and results.
 An empty queue holds no database session or timer. Pending leases wake at their

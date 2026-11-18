@@ -104,7 +104,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live
    sign-in at the group's newest listed release, else the newest cataloged one. The
    consumer's start pass queues each group with a live sign-in and no entry at the
-   version this host's baked CLI reports, a group never listed included. A failed
+   version this host's baked CLI reports, a group never listed included. It runs
+   beside the drains, so none waits on it, and retries from one second, doubling with
+   no ceiling, until it passes once; a baked CLI that reports no version fails it
+   after the other CLIs' groups are queued (2026-11-18). A failed
    entry counts as an entry, so a failed group is listed again only on one of the
    four events. The sweep
    tries the asked sign-ins first, then `listed_with`, then the group's other live
@@ -120,7 +123,12 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Settings a way to list a key the launcher refuses before any card exists. During
    the deploy, an API from before groups can still write a request that names a
    sign-in, not a group. The claim lists that sign-in's group, joining the group's
-   waiting request, and drops a request whose sign-in row is gone. The sweep leases requests (`FOR UPDATE
+   waiting request, and drops a request whose sign-in row is gone. Until Deploy that
+   API also finds no list under a sign-in, so its cards read `listing` and its
+   launches are told to retry until its own worker lists each sign-in again, under the
+   sign-in's id, which no group read uses. The migration empties `requested`, so the
+   outgoing release meets a group's request only while it overlaps the new one; its
+   read or claim then fails and rolls back, and nothing is lost (2026-11-18). The sweep leases requests (`FOR UPDATE
    SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). A
    group's tries run one after another, so the sweep renews the lease before each
    try after the first (`renew_listing_lease`, 2026-11-18). The
@@ -162,7 +170,11 @@ keeps no state on its host and Harbor already installs the picked release per tr
    token, vault or stderr text. A request whose two leases expired, which
    `claim_listings` records as `listing_timed_out`, logs no line. Revoking or
    replacing a sign-in takes it out of its groups' `unusable` and `asked`; revoking
-   a group's last live sign-in drops the group's lists and requests. A replacement
+   a group's last live sign-in drops the group's lists and requests. The sweep drops
+   a group it found with no live sign-in only after checking that again under the
+   group row's lock, so a sign-in registered meanwhile keeps its request. A refusal
+   is stored only while its sign-in still holds the login (`fingerprint`) its try
+   began with, so a key replaced during a sweep joins no `unusable` (2026-11-18). A replacement
    keeps the group's lists, so the sign-in reads and is admitted against them until
    the listing it queued is stored (2026-11-18, the orchestrator: the list belongs to
    the kind, and the queued relisting corrects it).

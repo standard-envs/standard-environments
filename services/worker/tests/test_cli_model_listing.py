@@ -415,6 +415,49 @@ async def test_a_request_for_a_revoked_sign_in_is_dropped_unrun(
     assert row.requested == [] and row.versions == {}
 
 
+async def test_a_sign_in_registered_as_its_empty_group_drops_keeps_its_request(
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch
+) -> None:
+    """Review (2026-11-18): a sign-in registered after the sweep found its group with
+    none live keeps its queued listing, as the drop reads live sign-ins under lock."""
+    from ge_worker import cli_model_listing
+
+    gone = await _agy(sessions, store, request=False)
+    async with sessions() as session, session.begin():
+        await revoke_credential(session, store, credential_id=gone, user_id="lister")
+        # A refresh that enqueued just before the revoke committed.
+        await request_listing(
+            session,
+            user_id="lister",
+            harness="antigravity-cli",
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            version="1.2.14",
+            asked=gone,
+        )
+    drop = cli_model_listing.drop_listing_group
+    joined: list[UUID] = []
+
+    async def drop_after_a_registration(session, **group) -> None:
+        """Register a sign-in of the group, then run the real `drop_listing_group`."""
+        joined.append(
+            await _agy(sessions, store, secret=_agy_token("new"), label="new")
+        )
+        await drop(session, **group)
+
+    monkeypatch.setattr(
+        cli_model_listing, "drop_listing_group", drop_after_a_registration
+    )
+    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    assert cli.calls == []
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    waiting = [r["asked"] for r in row.requested if r["claimed_until"] is None]
+    assert waiting == [[str(joined[0])]]
+
+
 async def test_a_request_naming_another_users_sign_in_is_dropped_unrun(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
@@ -890,6 +933,41 @@ async def test_the_start_pass_queues_each_group_the_baked_cli_has_not_listed(
     assert list((tmp_path / "homes").iterdir()) == []
 
 
+async def test_a_cli_whose_version_probe_fails_fails_the_start_pass_after_the_rest(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """Review (2026-11-18): an installed CLI whose `--version` probe fails makes the
+    start pass fail once the other CLIs' groups are queued; the consumer retries it."""
+    await _agy(sessions, store, request=False)
+    await _seed(
+        sessions,
+        store,
+        harness="codex",
+        version="0.159.3",
+        provider=CredentialProvider.OPENAI,
+        secret=_codex_auth(),
+        request=False,
+    )
+    agy = FakeCli(tmp_path, "exit 99", "1.2.14")
+
+    def install(row) -> Path | None:
+        """agy as baked, a codex whose probe cannot start, and no other CLI."""
+        baked = {"antigravity-cli": agy.path, "codex": tmp_path / "no-codex"}
+        return baked.get(row.harness)
+
+    with pytest.raises(RuntimeError, match="codex"):
+        await request_stale_listings(
+            sessions, home_root=tmp_path / "homes", binary_for=install
+        )
+
+    async with sessions() as session:
+        rows = list(await session.scalars(sa.select(UserCliModels)))
+    assert {
+        row.harness: [(r["kind"], r["version"]) for r in row.requested] for row in rows
+    } == {"antigravity-cli": [("oauth_subscription", "1.2.14")]}
+    assert list((tmp_path / "homes").iterdir()) == []
+
+
 async def test_claude_lists_over_anthropics_models_api(
     isolated_engine, sessions, store, tmp_path
 ) -> None:
@@ -1319,6 +1397,51 @@ async def test_a_rotation_refused_because_the_sign_in_was_replaced_writes_nothin
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="codex")
     assert row.versions == {}
+
+
+async def test_a_refusal_whose_key_is_replaced_before_the_write_is_not_kept(
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch
+) -> None:
+    """Review (2026-11-18): a sign-in whose secret is replaced after its try was refused
+    joins no `unusable`, so its new key reads the group's list."""
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_worker import cli_model_listing
+
+    async with sessions() as session, session.begin():
+        await _catalog(session, "antigravity-cli", "1.2.14")
+    dead = await _agy(sessions, store, secret=_agy_token("dead"), label="dead")
+    good = await _agy(sessions, store, secret=_agy_token("good"), label="good")
+    write = cli_model_listing._write
+
+    async def write_after_a_replace(*args, **kwargs) -> None:
+        """Replace the refused sign-in's secret, then write as the sweep does."""
+        async with sessions() as session, session.begin():
+            await replace_credential_secret(
+                session,
+                store,
+                credential_id=dead,
+                user_id="lister",
+                secret=_agy_token("fresh"),
+                salt=SALT,
+            )
+        await write(*args, **kwargs)
+
+    monkeypatch.setattr(cli_model_listing, "_write", write_after_a_replace)
+    cli = _failing_agy(tmp_path, listing=_agy_listing())
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+        read = await user_listed_catalog(
+            session,
+            MODEL_PROVIDERS["agy"],
+            await session.get(UserCredential, dead),
+            version=None,
+        )
+    entry = row.versions["1.2.14"]["oauth_subscription"]
+    assert (entry["listed_with"], entry["unusable"]) == (str(good), [])
+    assert read.freshness is CatalogFreshness.FRESH and read.models
 
 
 async def test_the_listing_holds_the_lock_a_platform_refresh_takes(

@@ -113,6 +113,10 @@ def upgrade() -> None:
                 {"user_id": user_id},
             )
         }
+        # Review (2026-11-18), shown invalid: until Deploy the outgoing API finds no
+        # list under a sign-in here, so its own worker lists that sign-in again under
+        # its id, which `group_entries` skips; a launch meanwhile is told to retry,
+        # and nothing is lost.
         _write(user_id, harness, _grouped(versions, sign_ins))
 
 

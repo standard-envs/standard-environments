@@ -312,6 +312,9 @@ async def request_listing(
             for request in row.requested
         ]
     else:
+        # Review (2026-11-18), shown invalid: the migration empties `requested`, so the
+        # outgoing release meets this shape only while it overlaps this one in a
+        # deploy; its read or claim then fails and rolls back, and nothing is lost.
         row.requested = [
             *row.requested,
             {
@@ -427,6 +430,10 @@ async def record_listing(
     now = await database_now(session)
     group = kind.value
     lister = None if listed_with is None else str(listed_with)
+    # Review (2026-11-18), shown invalid: a refused sign-in leaves `unusable` only by
+    # listing, replacement or revocation (2026-11-17 ruling); a later failure for
+    # another reason is no verdict on its key, and dropping it would admit launches
+    # with a key its provider last refused.
     unusable = {
         sign_in
         for sign_in in unusable_sign_ins(row.versions, group)
@@ -667,13 +674,40 @@ async def next_listing_delay(session: AsyncSession) -> float | None:
     return max(0.0, float(delay)) if delay is not None else None
 
 
+async def _has_live_sign_in(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+) -> bool:
+    """Whether the user holds a live sign-in of `provider`'s `kind` group."""
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    UserCredential.user_id == user_id,
+                    UserCredential.provider == provider,
+                    UserCredential.kind == kind,
+                    UserCredential.revoked_at.is_(None),
+                )
+            )
+        )
+    )
+
+
 async def drop_listing_group(
     session: AsyncSession, *, user_id: str, harness: str, kind: CredentialKind
 ) -> None:
-    """Remove a group's lists and requests, as when no live sign-in of it is left;
-    takes the row `FOR UPDATE`."""
+    """Remove a group's lists and requests unless it has a live sign-in, checked after
+    locking its row `FOR UPDATE`, so one registered meanwhile keeps its request."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=False)
     if row is None:
+        return
+    listed = listing_row(harness)
+    assert listed is not None, f"{harness} has no listing row"
+    provider = MODEL_PROVIDERS[listed.provider_id].credential_provider
+    if await _has_live_sign_in(session, user_id=user_id, provider=provider, kind=kind):
         return
     versions, requested = _without_group(row, kind.value)
     if versions != row.versions or requested != row.requested:
@@ -695,15 +729,10 @@ async def forget_sign_in(
     a group with no live sign-in left loses its lists and requests. Locks by harness."""
     key = str(credential_id)
     group = kind.value
-    live = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(UserCredential)
-        .where(
-            UserCredential.user_id == user_id,
-            UserCredential.provider == provider,
-            UserCredential.kind == kind,
-            UserCredential.revoked_at.is_(None),
-        )
+    # Register, replace and revoke each hold the secret registry lock until commit,
+    # so no sign-in joins the group between this read and the row locks below.
+    live = await _has_live_sign_in(
+        session, user_id=user_id, provider=provider, kind=kind
     )
     rows = await session.scalars(
         sa.select(UserCliModels)
