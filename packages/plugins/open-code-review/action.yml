@@ -1,0 +1,58 @@
+name: open-code-review
+description: >-
+  Run Open Code Review on a pull request with the CLI, model and credential the platform's Open
+  Code Review card picks, and post its findings. For the other repositories on the review runners;
+  general-environments runs the same steps from .github/workflows/open-code-review.yml, which
+  takes them from a pull request's own head.
+inputs:
+  se-api-key:
+    description: >-
+      An SE API key of the admin who saved the Open Code Review card in Settings, Plugins. The
+      card says which CLI, model and credential review the pull request.
+    required: true
+  api-url:
+    description: The platform API the card is read from.
+    default: https://dev.standardenvs.com/api/ge
+  github-token:
+    description: Token that may write pull request reviews and comments.
+    required: true
+runs:
+  using: composite
+  steps:
+    # The order client and the command table come from this action's own commit, copied out of
+    # the runner's action folder so every later step reads the same files.
+    - name: Read the card
+      id: card
+      shell: bash
+      env:
+        SE_API_KEY: ${{ inputs.se-api-key }}
+        CR_API_URL: ${{ inputs.api-url }}
+        CR_PR: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        tool="$RUNNER_TEMP/review-tool"
+        rm -rf "$tool" && mkdir -p "$tool/code-review"
+        cp -R "$GITHUB_ACTION_PATH/../code-review/src" "$tool/code-review/src"
+        cp -R "$GITHUB_ACTION_PATH" "$tool/open-code-review"
+        bash "$tool/open-code-review/read-card.sh" "$tool"
+    # The workflow's own step, kept the same by test_the_shared_action_runs_the_workflows_steps.
+    - name: Let Codex sandbox its commands
+      if: steps.card.outputs.off != 'true'
+      shell: bash
+      run: |
+        if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+          sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+    - uses: davidbzyk/open-code-review@bc7b189da8dd3455a2780302840c22cdd474332b # agent-cli-protocol, from v1.13.6
+      if: steps.card.outputs.off != 'true'
+      with:
+        ocr_version: source
+        llm_protocol: agent-cli
+        llm_model: ${{ steps.card.outputs.model }}
+        llm_timeout: "1200"
+        stream_progress: "true"
+        github_token: ${{ inputs.github-token }}
+    - name: Report unreviewed files
+      if: steps.card.outputs.off != 'true'
+      shell: bash
+      run: bash "$RUNNER_TEMP/review-tool/open-code-review/report-unreviewed.sh"

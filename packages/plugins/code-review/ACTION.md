@@ -8,7 +8,10 @@ updated on every push.
 This folder is the tool itself. In general-environments it is maintained here
 (`okf/architectures/code-review-plugin.md`) and takes its settings from the platform. A copy that
 `action/install.sh` from the code-review repository installed in another repository still signs
-in from that repository's own secrets until it is moved over.
+in from that repository's own secrets until it is moved over. Another of the owner's repositories
+can instead call this folder by commit, after checking out the pull request's head:
+`uses: davidbzyk/general-environments/packages/plugins/code-review@<commit>` with the same inputs
+(Other repositories in `okf/architectures/code-review-plugin.md`).
 
 ## Choose the CLI, model and credential
 

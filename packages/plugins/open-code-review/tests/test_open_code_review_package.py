@@ -102,13 +102,107 @@ def test_the_workflow_reads_the_card_and_no_repository_variable():
 
     text = (REPO / ".github/workflows/open-code-review.yml").read_text()
     job = yaml.safe_load(text)["jobs"]["review"]
-    card, _, review = job["steps"][1:]
+    card, _, review, report = job["steps"][1:]
+    script = (PLUGINS / "open-code-review/read-card.sh").read_text()
 
     assert "vars." not in text and "CODEX_AUTH_JSON_B64" not in text
     # The job holds an admin's SE key, so it runs for exactly the pull requests code-review does.
     guarded = yaml.safe_load((REPO / ".github/workflows/code-review.yml").read_text())
     assert " ".join(job["if"].split()) == " ".join(guarded["jobs"]["review"]["if"].split())
     assert card["env"]["SE_API_KEY"] == "${{ secrets.SE_API_KEY }}"
-    assert "--plugin open-code-review" in card["run"] and "agent_cli.py" in card["run"]
-    assert review["if"] == "steps.card.outputs.off != 'true'"
+    assert 'bash "$tool/open-code-review/read-card.sh" "$tool"' in card["run"]
+    assert "--plugin open-code-review" in script and "agent_cli.py" in script
+    assert review["if"] == report["if"] == "steps.card.outputs.off != 'true'"
     assert review["with"]["llm_model"] == "${{ steps.card.outputs.model }}"
+    # Without it a file's failure reaches the log only as "provider or subtask request failed".
+    assert review["with"]["stream_progress"] == "true"
+    assert "report-unreviewed.sh" in report["run"]
+
+
+def test_the_shared_action_runs_the_workflows_steps():
+    """Other repositories run action.yml; it reads the same card with the same scripts and runs
+    the same pinned reviewer with the same settings as this repository's workflow."""
+    import yaml
+
+    job = yaml.safe_load((REPO / ".github/workflows/open-code-review.yml").read_text())
+    _, card, sandbox, review, report = job["jobs"]["review"]["steps"]
+    action = yaml.safe_load((PLUGINS / "open-code-review/action.yml").read_text())
+    shared_card, shared_sandbox, shared_review, shared_report = action["runs"]["steps"]
+
+    assert action["runs"]["using"] == "composite"
+    assert shared_card["id"] == "card"
+    assert shared_card["env"]["SE_API_KEY"] == "${{ inputs.se-api-key }}"
+    assert 'bash "$tool/open-code-review/read-card.sh" "$tool"' in shared_card["run"]
+    assert shared_sandbox["run"] == sandbox["run"]
+    assert shared_review["uses"] == review["uses"]
+    assert {k: v for k, v in shared_review["with"].items() if k != "github_token"} == {
+        k: v for k, v in review["with"].items() if k != "github_token"
+    }
+    assert shared_review["with"]["github_token"] == "${{ inputs.github-token }}"
+    assert shared_report["run"] == report["run"]
+    for step in (shared_sandbox, shared_review, shared_report):
+        assert step["if"] == "steps.card.outputs.off != 'true'"
+
+
+def _report(result_path: Path) -> str:
+    """What report-unreviewed.sh prints for one review result file."""
+    import subprocess
+
+    script = PLUGINS / "open-code-review/report-unreviewed.sh"
+    done = subprocess.run(["bash", str(script), str(result_path)], capture_output=True, text=True, check=True)
+    return done.stdout
+
+
+def test_a_partial_review_names_each_unreviewed_file_and_warns(tmp_path):
+    """The shape PR 2208's review wrote on 2026-11-18: 12 of 27 files failed, job green."""
+    import json
+
+    result = tmp_path / "ocr-result.json"
+    failed = [
+        {
+            "path": "services/api/schemas.py",
+            "classification": "provider",
+            "reason": "provider or subtask request failed",
+        },
+        # A path is pull-request text; on its own line it must not start a workflow command.
+        {"path": "a\n::error::x", "classification": "provider", "reason": "r"},
+    ]
+    result.write_text(
+        json.dumps(
+            {
+                "status": "partial",
+                "message": "Review partially complete: 2 finding(s); 12 of 27 selected item(s) failed.",
+                "manifest": {"coverage": {"failed": failed}},
+            }
+        )
+    )
+
+    lines = _report(result).splitlines()
+
+    assert lines[0] == ('unreviewed: "services/api/schemas.py" (provider: "provider or subtask request failed")')
+    assert lines[1].startswith('unreviewed: "a\\n::error::x"')
+    assert lines[2] == (
+        "::warning title=Open Code Review::Review partially complete: 2 finding(s); 12 of 27 selected item(s) failed."
+    )
+    assert not any(line.startswith("::error") for line in lines)
+
+
+def test_a_complete_review_reports_nothing_and_a_missing_result_warns(tmp_path):
+    """A complete review prints nothing; no result file is a warning, not a failed step."""
+    import json
+
+    result = tmp_path / "ocr-result.json"
+    result.write_text(
+        json.dumps(
+            {
+                "status": "complete",
+                "message": "Review complete: 0 finding(s) across 1 selected item(s).",
+                "manifest": {"coverage": {"failed": []}},
+            }
+        )
+    )
+
+    assert _report(result) == ""
+    assert _report(tmp_path / "missing.json").startswith(
+        "::warning title=Open Code Review::no readable review result at "
+    )

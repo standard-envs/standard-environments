@@ -1,0 +1,34 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T13:47:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Open Code Review section and the new Its log and Other repositories bullets against .github/workflows/open-code-review.yml, packages/plugins/open-code-review/{action.yml,read-card.sh,report-unreviewed.sh} and the two new tests in packages/plugins/open-code-review/tests/test_open_code_review_package.py; ran both card steps against a stub order server (ok and off). The 30-minute PR 2208 numbers come from run 44262277545's log and the gateway's Cloud Run request log for 07:54-08:32 UTC. Did not re-read the review-team, evals or Settings-card sections."
+  details: "Read the card now runs read-card.sh; the review step streams progress; a Report unreviewed files step warns on a partial review; new Other repositories bullet for the shared action and GE's Actions access; the OCR section now says it shares the order client."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T13:47:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read The CI path paragraph only, against .github/workflows/open-code-review.yml and packages/plugins/open-code-review/action.yml; the eval sections were not re-read."
+  details: "Names the shared action beside the workflow and drops the stale 'this change does not touch the workflow'."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T13:47:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the route-serves paragraph against review_job in services/api/src/ge_api/services/review_runners.py (the install list is the allowlist) and the App's install list on 2026-11-18; the rest of the note was not re-read."
+  details: "The App is also installed on harbor-workspace, deep-alert-triage and teleprompter; an installed repository whose workflows ask for none of the labels starts nothing."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T13:47:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read row TM-37 only, against the fork-PR workflow setting and collaborator list of the four repositories read through the GitHub API on 2026-11-18; no other row was re-read."
+  details: "TM-37 names the four installed repositories, push access to any of them as the boundary, general-environments' Actions access set to the owner's repositories, and the fork-PR setting off on all four."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/ocr-logs-and-shared-action"
+  at: "2026-11-18T13:47:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because security-threat-model.md changed row TM-37. Searched this note for TM-37, review runner, Actions access, self-hosted, open-code-review and 'installed on': no hits; the note was not re-read."
