@@ -99,10 +99,28 @@ def _grouped(versions: dict[str, Any], sign_ins: dict[str, str]) -> dict[str, An
     listed = {
         kind for held in grouped.values() for kind, e in held.items() if e["models"]
     }
+    # As within one release, a kind with a failure that is not a refusal keeps no
+    # refusal, since a read that falls back to the newest entry would show it to all.
+    failed = {
+        kind
+        for held in grouped.values()
+        for kind, e in held.items()
+        if e["reason"] not in (None, "credential_unusable")
+    }
     return {
         version: kept
         for version, held in grouped.items()
-        if (kept := {k: e for k, e in held.items() if e["models"] or k not in listed})
+        if (
+            kept := {
+                k: e
+                for k, e in held.items()
+                if e["models"]
+                or (
+                    k not in listed
+                    and (k not in failed or e["reason"] != "credential_unusable")
+                )
+            }
+        )
     }
 
 

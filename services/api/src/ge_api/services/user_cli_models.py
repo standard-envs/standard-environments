@@ -70,6 +70,8 @@ class ListingClaim:
     kind: CredentialKind
     version: str
     attempts: int
+    #: When its request was queued; with `attempts`, it names the lease this claim took.
+    requested_at: str
     #: The sign-ins whose events queued it, tried first in the order they asked.
     asked: tuple[UUID, ...] = ()
 
@@ -145,6 +147,10 @@ def _checked(
 ) -> dict[str, Any]:
     """A kept list stamped as the group's newest try: when it failed, the version it
     was recorded at (the worker's `_stored_version`) and the refusals in force."""
+    # Review (2026-11-18), shown invalid: `checked_version` holds only the newest
+    # failed release, so a worker started again on an older release whose listing
+    # failed relists the group once (`_tried`); keeping every failed release would
+    # store a history to save that one listing.
     return {
         **entry,
         "checked_at": now.isoformat(),
@@ -200,10 +206,14 @@ def _kept_list(
     return max(good, key=lambda item: item[1]["listed_at"], default=None)
 
 
-def _serves(request: dict[str, Any], kind: str) -> bool:
-    """True when `request` is this group's and leased: one queued after the lease
-    waits for the next sweep, so an ask made during a listing is not lost."""
-    return request.get("kind") == kind and request["claimed_until"] is not None
+def _holds(request: dict[str, Any], claim: ListingClaim) -> bool:
+    """True when `request` is the one `claim` leased. A re-claim raises its attempts and
+    an ask made meanwhile is a new request, so an earlier claim matches neither."""
+    return (
+        request.get("kind") == claim.kind.value
+        and request["requested_at"] == claim.requested_at
+        and request["attempts"] == claim.attempts
+    )
 
 
 def _grouped(
@@ -419,6 +429,10 @@ async def request_unlisted_groups(
                     or any(r.get("kind") == kind.value for r in held.requested)
                 ):
                     continue
+                # Review (2026-11-18), shown invalid: the read above takes no lock,
+                # so a refresh that finishes before `request_listing` locks the row
+                # leaves one more listing queued for the group; locking each row read
+                # would keep it locked until the start pass's one commit.
                 await request_listing(
                     session,
                     user_id=user_id,
@@ -443,11 +457,16 @@ async def record_listing(
     cause: ListingCause | None = None,
     listed_with: UUID | None = None,
     refused: Iterable[UUID] = (),
+    claim: ListingClaim | None = None,
 ) -> None:
-    """Store the group's list at `version` (a failure keeps a good one) and drop its
-    leased request; `refused` joins `unusable` and `listed_with` leaves it."""
+    """Store the group's list at `version` (a failure keeps a good one) and drop the
+    request `claim` holds; `refused` joins `unusable` and `listed_with` leaves it."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
+    if claim is not None and not any(_holds(r, claim) for r in row.requested):
+        # A run past its lease stores nothing once its request was claimed again or
+        # dropped, so it cannot change what a newer claim stored.
+        return
     now = await database_now(session)
     group = kind.value
     lister = None if listed_with is None else str(listed_with)
@@ -475,7 +494,8 @@ async def record_listing(
             unusable=unusable,
         )
         row.versions = _with_entry(row.versions, version, group, entry)
-    row.requested = [r for r in row.requested if not _serves(r, group)]
+    if claim is not None:
+        row.requested = [r for r in row.requested if not _holds(r, claim)]
     row.updated_at = now
     await session.flush()
 
@@ -618,6 +638,7 @@ async def claim_listings(
                         kind=CredentialKind(request["kind"]),
                         version=request["version"],
                         attempts=attempts,
+                        requested_at=request["requested_at"],
                         asked=tuple(UUID(sign_in) for sign_in in request["asked"]),
                     )
                 )
@@ -648,25 +669,18 @@ async def claim_listings(
 
 
 async def renew_listing_lease(
-    session: AsyncSession,
-    *,
-    user_id: str,
-    harness: str,
-    kind: CredentialKind,
-    lease: timedelta,
+    session: AsyncSession, *, claim: ListingClaim, lease: timedelta
 ) -> None:
-    """Set the group's leased request to expire `lease` from now: before each try after
-    the first, or at once when a run records nothing; a dropped one stays dropped."""
-    row = await _locked_row(session, user_id=user_id, harness=harness, create=False)
+    """Set the request `claim` holds to expire `lease` from now: before each try after
+    the first, or at once when a run records nothing; a request it lost stays as is."""
+    row = await _locked_row(
+        session, user_id=claim.user_id, harness=claim.harness, create=False
+    )
     if row is None:
         return
     until = (await database_now(session) + lease).isoformat()
-    # Review (2026-11-18), shown invalid: a run past its lease that records answers the
-    # ask as an in-time run would, since a record drops the leased request whatever the
-    # result. An ask made meanwhile waits unleased (`_serves`), and a late renewal
-    # postpones a retry by at most one lease.
     renewed = [
-        {**request, "claimed_until": until} if _serves(request, kind.value) else request
+        {**request, "claimed_until": until} if _holds(request, claim) else request
         for request in row.requested
     ]
     if renewed != row.requested:

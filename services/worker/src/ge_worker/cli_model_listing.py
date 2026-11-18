@@ -322,13 +322,7 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
             # Tries run one after another, so the sweep renews the lease before each
             # try after the first.
             async with sessions() as session, session.begin():
-                await renew_listing_lease(
-                    session,
-                    user_id=claim.user_id,
-                    harness=claim.harness,
-                    kind=claim.kind,
-                    lease=LISTING_LEASE,
-                )
+                await renew_listing_lease(session, claim=claim, lease=LISTING_LEASE)
         attempt = await _attempt(deps, claim, row, binary, credential_id)
         if attempt is None:
             async with sessions() as session, session.begin():
@@ -580,15 +574,9 @@ def _failed(
 
 
 async def _end_lease(session: AsyncSession, claim: ListingClaim) -> None:
-    """End the group's lease now, for a run that records nothing because a sign-in it
-    used was replaced or revoked meanwhile, so the next claim retries the group."""
-    await renew_listing_lease(
-        session,
-        user_id=claim.user_id,
-        harness=claim.harness,
-        kind=claim.kind,
-        lease=timedelta(0),
-    )
+    """End the lease of a run that records nothing, as a sign-in it used was replaced or
+    revoked; the attempt counts, so after the second no claim retries the group."""
+    await renew_listing_lease(session, claim=claim, lease=timedelta(0))
 
 
 async def _write(
@@ -661,6 +649,7 @@ async def _write(
             cause=result.cause,
             listed_with=None if lister is None else lister.credential_id,
             refused=refused,
+            claim=claim,
         )
     failures: list[tuple[UUID | None, ListingResult, str | None]] = [
         (a.credential_id, a.result, a.detail) for a in attempts

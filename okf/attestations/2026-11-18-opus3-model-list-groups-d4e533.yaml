@@ -354,3 +354,10 @@
   status: pass
   method: "Read decision 1's stored-failure sentence against cli_model_listing._write (the live check on the sign-ins the sweep tried, else found) and _list_one's no-binary branch (found=sign_ins), and decision 5's replacement sentences against credentials.replace_credential_secret (forget_sign_in, then request_sign_in_listings), user_cli_models.request_listing (asked appended to the waiting request), _sign_ins (asked first) and _list_one (stops at the first good list). The rest of the note was not reread for this amendment."
   details: "Review round 4 amendment (2026-11-18): a host without the CLI stores listing_unsupported only while a sign-in its sweep found is live; a replaced sign-in that joins a waiting ask after earlier sign-ins goes untried, its refusal unrecorded, when one of those lists."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T08:22:44Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's migration sentences against the migration's _grouped (the new filter that keeps no refusal for a kind holding a non-refusal failure at another release) and model_catalogs.user_listed_catalog's fallback to the newest entry; decision 3's lease paragraph against user_cli_models._holds, record_listing (the stale-claim return and the drop of the held request only), renew_listing_lease, claim_listings (attempts and the max_attempts failed branch) and the worker's _end_lease; and the timeout logging sentence against claim_listings. The other decisions were not re-read this round."
+  details: "Review round 5 (2026-11-18): renew, end and record act only on the request the claim took, named by requested_at and the claim's attempts; a stale run stores nothing, losing its good list when the re-claim also fails, and nothing relists the group until Refresh models, a key of that kind added or replaced, or a newer baked CLI; a discarded run's attempt counts, as on main; the migration keeps no refusal for a kind with a non-refusal failure at another release; a request whose two claims stored nothing times out."

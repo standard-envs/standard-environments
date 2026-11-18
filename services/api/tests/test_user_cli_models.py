@@ -4,6 +4,7 @@ models per credential kind and the listings still requested (plan U4, KTD1/KTD2)
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -13,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import User, UserCliModels, UserCredential
 from ge_api.services.user_cli_models import (
+    ListingClaim,
     claim_listings,
     drop_listing_group,
     next_listing_delay,
     read_listing,
     record_listing,
+    renew_listing_lease,
     request_listing,
     request_unlisted_groups,
     unusable_sign_ins,
@@ -68,6 +71,7 @@ async def _record(
     version: str = "0.159.3",
     models: list[dict] | None = None,
     reason: str | None = None,
+    claim: ListingClaim | None = None,
 ) -> None:
     """Record `sign_in`'s listing of the `kind` group as the sweep does: a good list
     names its lister, and a refusal marks the sign-in unusable."""
@@ -82,6 +86,7 @@ async def _record(
         reported_version=version,
         listed_with=sign_in if reason is None else None,
         refused=[sign_in] if reason == "credential_unusable" else [],
+        claim=claim,
     )
 
 
@@ -224,7 +229,7 @@ async def test_an_ask_while_the_group_lists_waits_for_the_next_sweep(session) ->
     [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
     assert await _ask(session, user_id=user_id, asked=B)
 
-    await _record(session, user_id=user_id, kind=claim.kind)
+    await _record(session, user_id=user_id, kind=claim.kind, claim=claim)
 
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert claim.asked == (A,)
@@ -362,7 +367,9 @@ async def test_recording_a_group_drops_only_its_leased_request(session) -> None:
     await _ask(session, user_id=user_id, kind=KEY, asked=B, version="0.157.1")
     [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
 
-    await _record(session, user_id=user_id, kind=claim.kind, version="0.159.3")
+    await _record(
+        session, user_id=user_id, kind=claim.kind, version="0.159.3", claim=claim
+    )
 
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert claim.kind is SUB
@@ -406,7 +413,7 @@ async def test_a_claim_leases_each_request_once(session) -> None:
     first = next(r for r in row.requested if r["kind"] == claimed[0].kind.value)
     assert first["claimed_until"] and first["attempts"] == 1
     assert 0 < await next_listing_delay(session) <= 300
-    await _record(session, user_id=user_id, kind=claimed[0].kind)
+    await _record(session, user_id=user_id, kind=claimed[0].kind, claim=claimed[0])
     rest = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
     none_left = await claim_listings(session, lease=timedelta(minutes=5), limit=5)
 
@@ -478,7 +485,7 @@ async def test_overlapping_claim_transactions_share_the_principal_lease(
     first = next(batch[0] for batch in batches if batch)
     async with sessions() as session, session.begin():
         assert 0 < await next_listing_delay(session) <= 300
-        await _record(session, user_id=user_id, kind=first.kind)
+        await _record(session, user_id=user_id, kind=first.kind, claim=first)
     second = await claim()
     assert len(second) == 1 and second[0].kind != first.kind
 
@@ -577,7 +584,7 @@ async def test_one_slot_serves_an_older_waiter_before_a_requeued_listing(
         await _ask(session, user_id=user_id)
     claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
     assert [claim.user_id for claim in claimed] == [first]
-    await _record(session, user_id=first)
+    await _record(session, user_id=first, claim=claimed[0])
     await _ask(session, user_id=first)
 
     claimed = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
@@ -901,3 +908,79 @@ async def test_the_row_refuses_a_malformed_document(
     with pytest.raises(sa.exc.IntegrityError):
         async with session.begin_nested():
             await session.execute(statement, {"v": value})
+
+
+async def test_a_record_past_its_lease_leaves_an_ask_made_meanwhile_queued(
+    session,
+) -> None:
+    """Review (2026-11-18): a run past its lease, whose request a second claim took,
+    frees no lease when it records, so an ask made meanwhile is not lost."""
+    user_id = await _user(session)
+    await _ask(session, user_id=user_id, asked=A)
+    [stale] = await claim_listings(session, lease=timedelta(seconds=-1), limit=1)
+    [held] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert await _ask(session, user_id=user_id, asked=B)
+
+    await _record(session, user_id=user_id, claim=stale)
+    later = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await _record(session, user_id=user_id, claim=held)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert (later, _asks(row)) == ([], [("oauth_subscription", [str(B)])])
+    assert row.requested[0]["claimed_until"] is None
+
+
+@pytest.mark.parametrize(
+    "lease", [timedelta(0), timedelta(hours=1)], ids=["end", "renew"]
+)
+async def test_a_claim_past_its_lease_leaves_the_next_claims_lease_alone(
+    session, lease
+) -> None:
+    """Review (2026-11-18): ending or renewing a lease acts only on the request its
+    claim still holds, so a run past its lease leaves a newer claim's lease alone."""
+    user_id = await _user(session)
+    await _ask(session, user_id=user_id)
+    [stale] = await claim_listings(session, lease=timedelta(seconds=-1), limit=1)
+    await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    held = copy.deepcopy(row.requested)
+
+    await renew_listing_lease(session, claim=stale, lease=lease)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.requested == held
+
+
+@pytest.mark.parametrize(
+    ("sign_in", "models", "reason"),
+    [
+        (A, [], "provider_unavailable"),
+        (B, [], "credential_unusable"),
+        (A, MODELS[:1], None),
+    ],
+    ids=["a-failure", "a-refusal-of-its-lister", "an-older-list"],
+)
+async def test_a_claim_past_its_lease_stores_nothing_over_the_next_claims_list(
+    session, sign_in, models, reason
+) -> None:
+    """Review (2026-11-18): once a second claim took the request and stored its list,
+    the first claim's late failure, refusal or older list changes none of it."""
+    user_id = await _user(session)
+    await _ask(session, user_id=user_id)
+    [stale] = await claim_listings(session, lease=timedelta(seconds=-1), limit=1)
+    [held] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await _record(session, user_id=user_id, sign_in=B, claim=held)
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    stored = copy.deepcopy(row.versions)
+
+    await _record(
+        session,
+        user_id=user_id,
+        sign_in=sign_in,
+        models=models,
+        reason=reason,
+        claim=stale,
+    )
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.versions == stored

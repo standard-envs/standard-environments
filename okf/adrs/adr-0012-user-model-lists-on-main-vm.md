@@ -84,7 +84,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    per-sign-in entries into groups: per release and kind it keeps the newest good
    entry, a failure only for a kind with no good list (its newest failure that is
    not a refusal, as the sweep stores, else a refusal), and puts each live sign-in
-   whose own newest entry was `credential_unusable` in `unusable`. Its downgrade
+   whose own newest entry was `credential_unusable` in `unusable`. It keeps no
+   refusal for a kind whose other releases hold a failure that is not a refusal,
+   since a read falls back to the group's newest entry, which would give that
+   refusal to sign-ins never refused (2026-11-18). Its downgrade
    puts each good list back under its `listed_with` and drops failures. The upgrade
    keeps the queued requests, which the claim folds into their groups (2026-11-18);
    the downgrade drops them, since main reads only per-sign-in requests.
@@ -149,7 +152,19 @@ keeps no state on its host and Harbor already installs the picked release per tr
    group's tries run one after another, so the sweep renews the lease before each
    try after the first (`renew_listing_lease`, 2026-11-18). A run that stores
    nothing, because a sign-in it used was replaced or revoked meanwhile, ends its
-   lease at once, so the next claim retries the group (2026-11-18). The
+   lease at once. Its attempt still counts, as on main, so after a request's last
+   attempt the next claim records `listing_timed_out` or keeps the group's good
+   list instead of retrying. A replace queues its own request, so only a revoke
+   during a request's last attempt leaves the group untried (2026-11-18).
+   Renewing, ending and recording act only on the request the claim took, named by
+   its `requested_at` and the claim's attempt count. A run past its lease whose
+   request was claimed again or dropped therefore changes no request and stores
+   nothing, so it cannot end or renew a newer claim's lease, drop an ask made
+   meanwhile, or overwrite a newer claim's list (2026-11-18). Storing nothing loses
+   the good list such a run took when the re-claim fails too. In both cases nothing
+   lists the group again
+   until the user presses Refresh models, adds or replaces a key of that kind, or
+   a deploy bakes a newer CLI release. The
    enabled control worker drains durable requests at startup and reconnect in
    `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) independent lanes, each subscribing
    before its first read and claiming one request at a time, so one user's long group
@@ -189,8 +204,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    each sign-in whose attempt failed, including one whose group kept its good list. The
    line names the harness, version, credential, reason, cause and exit status, and
    for a refresh, the error's own message (logged since 2026-10-23). It never holds
-   token, vault or stderr text. A request whose two leases expired, which
-   `claim_listings` records as `listing_timed_out`, logs no line. Revoking or
+   token, vault or stderr text. A request whose two claims stored nothing, which
+   `claim_listings` then records as `listing_timed_out`, logs no line. Revoking or
    replacing a sign-in takes it out of its groups' `unusable` and `asked`; revoking
    a group's last live sign-in drops the group's lists and requests. The sweep drops
    a group it found with no live sign-in only after checking that again under the

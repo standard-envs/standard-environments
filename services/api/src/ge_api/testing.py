@@ -1258,10 +1258,10 @@ async def seed_cli_listing(
         )
         for slug, efforts, default in entries
     ]
-    # Review (2026-11-18), shown invalid: this stands for the sweep's claim leasing the
-    # group's one waiting request, which `record_listing` then drops. Keeping unleased
-    # ones leaves registration's request queued, which no finished sweep does, and 7 of
-    # this fixture's 40 callers then fail.
+    # Review (2026-11-18), shown invalid: this stands for the sweep's claim of the
+    # group's one waiting request and the record that drops it (given no claim,
+    # `record_listing` drops none). Keeping unleased ones leaves registration's request
+    # queued, which no finished sweep does; 7 of this fixture's 40 callers then fail.
     held = await read_listing(session, user_id=credential.user_id, harness=harness)
     if held is not None:
         held.requested = [
