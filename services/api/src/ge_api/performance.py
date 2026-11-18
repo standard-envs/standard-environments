@@ -158,6 +158,9 @@ class RequestTimingMiddleware:
             return
         timings = RequestTimings()
         token = _timings.set(timings)
+        # Review finding shown invalid: not reset in the `finally` below, since a slow
+        # step that ends its request ends after it and must still read the route.
+        # Uvicorn runs each request in its own task, so no later request inherits it.
         _request_scope.set(scope)
         started = perf_counter()
         # The loop thread's CPU time while this request is open, counting every task.

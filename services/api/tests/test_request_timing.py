@@ -527,6 +527,31 @@ async def test_a_slow_step_inside_a_request_names_its_route_template(caplog):
     assert "thing-7f3a" not in json.dumps(line)
 
 
+async def test_a_slow_step_that_ends_its_request_still_names_its_route(caplog):
+    """A handler that computes and returns without awaiting ends its slow step after the
+    middleware's `finally`, so the request's route must outlive that `finally`."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    app = TimedFastAPI()
+
+    @app.get("/sums/{sum_id}")
+    async def total(sum_id: str) -> dict[str, str]:
+        """Hold the loop past the threshold and return without yielding."""
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+        return {"sum": sum_id}
+
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await asyncio.create_task(client.get("/sums/sum-9c1d"))
+    finally:
+        stop()
+    assert response.status_code == 200
+    (line,) = _slow_steps(caplog)
+    assert line["route"] == "/sums/{sum_id}"
+
+
 async def test_a_task_factory_set_before_the_timer_still_builds_tasks_and_comes_back(
     caplog,
 ):
