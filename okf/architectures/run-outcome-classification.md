@@ -2147,7 +2147,12 @@ projection). Readers:
 (`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
 and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
 into a scope's rounds (the dataset leaderboard, the private leaderboard and its saved
-comparisons, Run scores and the `round-registry` sweep). The rows are
+comparisons, Run scores and the `round-registry` sweep). A stored row counts only when the
+trial and its lineage root both fall in the scope. Since 2026-11-18 a trial that is its own
+root passes the root check without a second read of the scope's trials, and Postgres looks
+up a regrade's root in one hashed read of them. The check's cost now grows with the scope's
+trials, not with their square; at 10,626 tasks the old check took 1.2 s of a 1.4 s rounds
+read. The rows are
 derived and never edited: `eligible` is the expression the leaderboards used to rebuild
 on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
