@@ -353,14 +353,18 @@ _AGENT_ONLY_REWARD_FILES = (
 )
 
 
+def _trial_records(payload: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+    """Trial record followed by any step mappings in `step_results`."""
+    steps = payload.get("step_results")
+    candidates = [payload, *(steps if isinstance(steps, list) else ())]
+    return tuple(record for record in candidates if isinstance(record, Mapping))
+
+
 def _has_any_rewards(payload: Mapping[str, Any]) -> bool:
     """True when top-level `verifier_result` or any step entry carries rewards."""
-    if holds_rewards(payload.get("verifier_result")):
-        return True
-    steps = payload.get("step_results")
-    return isinstance(steps, list) and any(
-        isinstance(step, Mapping) and holds_rewards(step.get("verifier_result"))
-        for step in steps
+    return any(
+        holds_rewards(record.get("verifier_result"))
+        for record in _trial_records(payload)
     )
 
 
@@ -381,13 +385,18 @@ def _has_verifier_reward_files(trial: TaskPath) -> bool:
 
 def _has_started_verifier(payload: Mapping[str, Any]) -> bool:
     """True when the trial or any step records a started verifier phase."""
-    steps = payload.get("step_results")
-    records = [payload, *(steps if isinstance(steps, list) else ())]
     return any(
-        isinstance(record, Mapping)
-        and isinstance(verifier := record.get("verifier"), Mapping)
+        isinstance(verifier := record.get("verifier"), Mapping)
         and verifier.get("started_at") is not None
-        for record in records
+        for record in _trial_records(payload)
+    )
+
+
+def _has_exception(payload: Mapping[str, Any]) -> bool:
+    """True when the trial or any step carries a typed `exception_info` mapping."""
+    return any(
+        isinstance(record.get("exception_info"), Mapping)
+        for record in _trial_records(payload)
     )
 
 
@@ -400,7 +409,7 @@ def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | Non
         handle.settled_at_agent
         and not handle.graded_in_place
         and (
-            not isinstance(payload.get("exception_info"), Mapping)
+            not _has_exception(payload)
             or agent_outputs_recorded(payload)
             or _has_any_rewards(payload)
             or _has_verifier_reward_files(trial)

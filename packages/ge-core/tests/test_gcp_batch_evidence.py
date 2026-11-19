@@ -778,6 +778,79 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
             },
             None,
         ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "verifier_result": {"rewards": {"reward": 1.0}},
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "verifier_result": {"rewards": {"score": 1.0}},
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            {"verifier/reward.json": b'{"reward": 1.0}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": {"n_input_tokens": 5},
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "verifier": {"started_at": "2026-11-18T22:41:00Z"},
+                        "exception_info": {"exception_type": "AgentTimeoutError"},
+                    }
+                ],
+            },
+            None,
+        ),
         ({"agent_result": None}, None),
     ],
     ids=[
@@ -793,6 +866,11 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
         "recorded-step-agent-output",
         "forged-timeout-verifier-started",
         "forged-step-timeout-verifier-started",
+        "step-exception-top-reward",
+        "step-exception-step-reward",
+        "step-exception-reward-file",
+        "step-exception-recorded-output",
+        "step-exception-started-verifier",
         "missing-exception",
     ],
 )
@@ -804,6 +882,28 @@ def test_settled_at_agent_rejects_rewards_files_or_recorded_output(
     assert tree.inspect() == FilesystemEvidence(
         "invalid", "batch_grader_incomplete", False
     )
+
+
+def test_settled_at_agent_accepts_multistep_failure_without_output(
+    tmp_path: Path,
+) -> None:
+    """A settled multi-step trial whose exception sits only on a step is attested."""
+    tree = InPlaceTree(
+        tmp_path,
+        result={
+            "agent_result": None,
+            "exception_info": None,
+            "step_results": [
+                {
+                    "step_name": "solve",
+                    "agent_result": None,
+                    "exception_info": {"exception_type": "TaskImageBuildError"},
+                }
+            ],
+        },
+        settled=True,
+    )
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
 
 
 def test_settled_at_agent_keeps_genuine_timeout_without_verifier_start(
