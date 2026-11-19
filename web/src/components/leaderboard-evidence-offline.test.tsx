@@ -20,8 +20,8 @@ function disconnected() {
   const page = {benchmarkId: boardId, groupId: null, partitionId: null};
   const part = JSON.stringify(["pageEvidence", pageId, "row"]);
   const row = rowSchema.parse({...fixture.items[0], evidence: [], evidence_count: fixture.items[0].evidence.length, evidence_part: part, evidence_ref: {page, pageId, boardId}});
-  let connectionListener = (_state: {name: string}) => undefined;
-  let partListener = (_rows: unknown[], _state: string) => undefined;
+  let connectionListener: (state: {name: string}) => void = () => undefined;
+  let partListener: (rows: unknown[], state: string) => void = () => undefined;
   const state = {current: {name: "disconnected"}, subscribe(listener: typeof connectionListener) {connectionListener = listener; return () => undefined;}};
   const materialize = vi.fn(() => ({addListener(listener: typeof partListener) {partListener = listener; listener([], "unknown"); return () => undefined;}, destroy() {}}));
   fakes.zero = {connection: {state}, materialize};

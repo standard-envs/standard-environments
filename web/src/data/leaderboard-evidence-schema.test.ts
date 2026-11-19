@@ -6,6 +6,7 @@ it("accepts either inline evidence or a complete part reference, never a missing
   const page = structuredClone(fixture);
   expect(storedPageSchema.safeParse(page).success).toBe(true);
   const {evidence: _evidence, ...row} = page.items[0];
+  void _evidence;
   page.items[0] = row as typeof page.items[number];
   expect(storedPageSchema.safeParse(page).success).toBe(false);
   Object.assign(page.items[0], {evidence_count: 3, evidence_part: "part"});
