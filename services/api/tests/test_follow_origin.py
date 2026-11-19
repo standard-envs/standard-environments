@@ -133,6 +133,34 @@ async def test_settings_follow_origin_round_trip_and_validation(
     assert put_exc.value.status_code == 404
 
 
+async def test_follow_origin_routes_require_authentication(
+    api_app, session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Unauthenticated callers get 401 across settings, benchmark, and fork routes."""
+    from dataclasses import replace
+
+    from ge_core.adapters.dev_identity import DevHeaderIdentity
+    from ge_core.config import IdentitySettings
+
+    fork_id, bench_id, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    api_app.state.services = replace(
+        api_app.state.services,
+        identity=DevHeaderIdentity(IdentitySettings(dev_default_user_id=None)),
+    )
+    for headers in (None, {"Authorization": "Bearer invalid"}):
+        get_resp = await client.get("/settings/follow-origin", headers=headers)
+        assert get_resp.status_code == 401, get_resp.text
+        for path in (
+            "/settings/follow-origin",
+            f"/custom-benchmarks/{bench_id}/follow-origin",
+            f"/forks/{fork_id}/follow-origin",
+        ):
+            resp = await client.put(
+                path, headers=headers, json={"follow_origin": "auto"}
+            )
+            assert resp.status_code == 401, f"{path}: {resp.status_code} {resp.text}"
+
+
 async def test_single_chain_sql_resolution_precedence(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
