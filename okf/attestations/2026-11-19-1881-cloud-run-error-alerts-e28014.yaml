@@ -17,10 +17,10 @@
   at: "2026-11-19T20:24:30Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because gcp-control-plane.md changed; the alerting change itself is documented in gcp-control-plane.md and main-vm.md."
+  method: "Dependency-only: named only because gcp-control-plane.md changed. Searched the note for alert, Cloud Run, severity and monitoring; no passage describes the alerting filter, so it was not re-read."
 - note: "okf/architectures/compute-usage-metering.md"
   by: "lane9/1881-cloud-run-error-alerts"
   at: "2026-11-19T20:24:30Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because gcp-control-plane.md changed; the alerting change itself is documented in gcp-control-plane.md and main-vm.md."
+  method: "Dependency-only: named only because gcp-control-plane.md changed. Searched the note for alert, Cloud Run, severity and monitoring; no passage describes the alerting filter, so it was not re-read."
