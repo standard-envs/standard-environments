@@ -1170,6 +1170,9 @@ async def _launched_generation(sessions, store, tmp_path, gateway):  # noqa: ANN
     return activities, session_id, await activities.launch(str(session_id), 1)
 
 
+# Review (module size): the release tests below share this module's
+# `_launched_generation` and `FakeGateway` and extend the finish tests above them; no
+# rule caps a test module's size, and a split would only move those imports.
 async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_answers(
     sessions, store, tmp_path
 ) -> None:

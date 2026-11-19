@@ -41,6 +41,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from temporalio.exceptions import ApplicationError
 
 from ge_api.db.tables import (
     CostAttribution,
@@ -103,7 +104,7 @@ from ge_worker.activities import JobActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import claim, drive, run_id_for
-from ge_worker.workflows.payloads import Phase
+from ge_worker.workflows.payloads import JobStep, Phase
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -4456,6 +4457,9 @@ async def test_the_sweep_ends_the_judge_route_of_a_finished_job(
     assert routes[RunStatus.RUNNING].ended_at is None
 
 
+# Review (module size): the release tests below need this module's `_own_key_service`,
+# `_own_key_job` and `_judge_route_row` and extend the `finish` tests above them; no
+# rule caps a test module's size, and a split would import three private helpers.
 async def test_the_finish_step_revokes_the_judge_key_with_no_sweep(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -4512,6 +4516,37 @@ async def test_a_refused_judge_revoke_is_asked_again_until_the_gateway_answers(
     assert judge.released_at is not None
 
 
+async def test_a_release_from_a_replaced_workflow_revokes_neither_key(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A delayed release step that carries a replaced chain's run id leaves the
+    successor's job key and judge key live."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "release-replaced"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.FAILED
+    session.add(job)
+    await session.flush()
+    judge = _judge_route_row(lifecycle, job, credential)
+    session.add(judge)
+    await session.commit()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(workflow_run_id="a-replacement-chain")
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+
+    await service.release_gateway(job.job_id, "test-run-fixture")
+
+    route = await session.get(JobGatewayRoute, job.job_id, populate_existing=True)
+    await session.refresh(judge)
+    assert (route.released_at, judge.released_at) == (None, None)
+    assert lifecycle.released == []
+
+
 @pytest.mark.parametrize(
     ("lost", "errors"),
     [(None, [0, 0, 0, 0, 0, 1, 1, 1]), (6, [0, 0, 0, 0, 0, 1, 1])],
@@ -4519,8 +4554,8 @@ async def test_a_refused_judge_revoke_is_asked_again_until_the_gateway_answers(
 async def test_a_judge_key_live_at_the_release_steps_ceiling_logs_one_error(
     session, users, bundle_storage, tmp_path, caplog, lost, errors
 ) -> None:
-    """The sixth try (after waits of 2, 4, 8, 16 and 32 s) logs the one ERROR for a
-    judge key the gateway keeps refusing; if that try is lost, the next one does."""
+    """Through the job activity's keepalive, the sixth try logs one ERROR for a judge
+    key the gateway keeps refusing; a lost sixth try is made up by the next."""
     from retrying_activity import RetryingActivity
 
     lifecycle, service, credential = await _own_key_service(
@@ -4537,13 +4572,13 @@ async def test_a_judge_key_live_at_the_release_steps_ceiling_logs_one_error(
     session.add(_judge_route_row(lifecycle, job, credential))
     await session.commit()
     await service.finish(job.job_id, "test-run-fixture")
+    activities = JobActivities(service, None, TemporalSettings(), host_queue=None)
+    step = JobStep(str(job.job_id), "test-run-fixture")
     retries, errors_after = RetryingActivity(), []
     caplog.clear()
     for attempt in (n for n in range(1, 9) if n != lost):
-        with pytest.raises(RuntimeError, match="still not revoked"):
-            await retries.attempt(
-                attempt, service.release_gateway, job.job_id, "test-run-fixture"
-            )
+        with pytest.raises(ApplicationError, match="still not revoked"):
+            await retries.attempt(attempt, activities.release_gateway, step)
         errors_after.append(sum(r.levelno == logging.ERROR for r in caplog.records))
 
     assert errors_after == errors

@@ -100,3 +100,10 @@
   status: pass
   method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against plugin_runs.escalate_stuck_release (it logs from the sixth try and records the log with an activity heartbeat that the next try reads as heartbeat_details) and its three call sites; the heartbeat carry-over was checked on Temporal's time-skipping test server. Not read: the other paragraphs of either note."
   details: "A judge, plugin-run or conversation key logs the one ERROR on the first try from the sixth on that reaches it; a sixth try lost before logging is made up by the seventh."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-19T00:47:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the activity-heartbeat paragraph and the release-step escalation paragraph against activity_heartbeat.heartbeating (its beat repeats activity.info().heartbeat_details) and plugin_runs.escalate_stuck_release; the job activity's @boundary keepalive is the only one that wraps a release step. Not read: the rest of the note."
+  details: "The shared keepalive repeats the details the last try saved, so the escalation heartbeat survives a job step's retries."

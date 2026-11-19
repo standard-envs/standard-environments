@@ -242,7 +242,8 @@ activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
 beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 5,
 image and runner image 3): its build failures are not typed yet, so an uncapped policy would
 retry a real build failure forever.
-Job and plugin activities share the independent `activity_heartbeat` helper; plugin
+Job and plugin activities share the independent `activity_heartbeat` helper, whose pulses
+repeat the details the last try saved, so a retry never erases a marker a step left; plugin
 imports do not initialize the job service stack.
 Already scheduled activities retain the timeouts recorded in their history. Launch
 cancellation waits for activity completion while a shield keeps the cancellation
@@ -318,8 +319,8 @@ stops growing, about a minute). A judge, plugin-run or conversation key has no c
 its step logs the same ERROR once, on the first try from the sixth on that reaches it (Temporal's
 own attempt number; a heartbeat marks it sent, so a sixth try lost before logging is made up by
 the seventh; `escalate_stuck_release` in `plugin_runs.py`, which the job step's judge branch
-calls too). A gateway restart raises no ERROR on any of the four. The gateway-route sweep and log-context purge rows
-still run until the follow-up removes them.
+calls too). A gateway restart raises no ERROR on any of the four. The gateway-route sweep and
+log-context purge rows still run until the follow-up removes them.
 
 ## Ownership and fencing
 

@@ -2940,6 +2940,9 @@ async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
     assert route.ended_at is not None and route.released_at is None
 
 
+# Review (module size): the release tests below share this module's `_seed`, `_route`
+# and `FakeGateway` and extend the `finish` tests above them; no rule caps a test
+# module's size, and a split would only move those imports.
 async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_answers(
     sessions, store, tmp_path
 ) -> None:

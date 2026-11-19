@@ -19,9 +19,10 @@ async def heartbeating() -> AsyncIterator[None]:
     every = min(_HEARTBEAT_EVERY, timeout.total_seconds() / 4) if timeout else 30.0
 
     async def beat() -> None:
-        """Pulse until the activity step exits or is cancelled."""
+        """Pulse until the activity step exits or is cancelled, repeating the details
+        the last try left so a retry's keepalive never erases them."""
         while True:
-            activity.heartbeat()
+            activity.heartbeat(*activity.info().heartbeat_details)
             await asyncio.sleep(every)
 
     task = asyncio.create_task(beat())
