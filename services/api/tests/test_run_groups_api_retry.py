@@ -2845,6 +2845,7 @@ async def test_concurrently_decided_source_is_excluded_from_held(
         dataset_id, tasks = await _benchmark(seed, count=1)
 
     async def independent_session():
+        """Commit run-group seeding separately so concurrent retries can lock rows."""
         async with factory() as db:
             try:
                 yield db
@@ -2889,6 +2890,7 @@ async def test_concurrently_decided_source_is_excluded_from_held(
         decided_concurrently = False
 
         async def decide_after_selection(*args, **kwargs):
+            """Settle the source concurrently right after candidate selection."""
             nonlocal decided_concurrently
             result = await original_scalars(*args, **kwargs)
             if not decided_concurrently:
