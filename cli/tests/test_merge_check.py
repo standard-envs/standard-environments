@@ -254,7 +254,7 @@ def test_main_moving_during_the_check_asks_for_one_more_run(
 def test_a_textual_conflict_is_reported_without_running_anything(
     clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """GitHub would refuse a conflicting merge too, so the check stops at the tree."""
+    """GitHub would refuse a conflicting merge too, so the check runs nothing."""
     base = _git(clone, "rev-parse", "HEAD")
     _land_on_main(clone, {"services/demo/main.py": "VALUE = 3\n"})
     _open_pr(clone, 12, base, {"services/demo/main.py": "VALUE = 4\n"})

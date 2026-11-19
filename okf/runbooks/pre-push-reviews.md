@@ -396,19 +396,20 @@ gate invocation reuses its completion path.
 
 ## Merge-result check
 
+Just before a merge, the merger runs `uv run python scripts/merge_check.py <pr>`
+from a checkout of this repository, which tests the PR on the main it will land on.
 The hook tests a branch head against that branch's own merge base, so two PRs that
 each pass can still break main once both are squashed onto it (#2272 and #2273,
-2026-11-19). Just before a merge, the merger runs
-`uv run python scripts/merge_check.py <pr>` from a checkout of this repository. It
-fetches main and the PR's `refs/pull/<pr>/head`, and exits 0 at once when the head
-already contains main, because the push gate then ran on that exact tree.
+2026-11-19). The check fetches main and the PR's `refs/pull/<pr>/head`, and exits 0
+at once when the head already contains main, because the push gate then ran on that
+exact tree.
 
 Otherwise it builds the squash result with `git merge-tree` and checks it out
-detached in the gate's temp folder; a conflict exits 1 before anything runs.
+detached in the gate's temp folder. A conflict exits 1 before anything runs.
 Tier 1 imports the entry points named on the import line of
 `images/control-plane/Dockerfile`, then runs `pytest --collect-only` on each
-`testpaths` suite in its own run, since collecting them together trips a basename
-clash. Tier 2 runs the test files the PR added or changed since its merge base
+`testpaths` suite in its own run, because the api and worker suites both hold a
+`test_human_reviews.py` and one run cannot collect both. Tier 2 runs the test files the PR added or changed since its merge base
 through the gate's runner (`run_touched_tests.execute`), on one lane slot and that
 slot's worker database, without the lint the push already ran. A test that only
 main changed is not run again.

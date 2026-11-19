@@ -18,7 +18,7 @@ except ModuleNotFoundError:
 
 #: How every check below starts Python in the merged tree.
 PYTHON: tuple[str, ...] = ("uv", "run", "python")
-#: The control-plane image already imports its entry points; that line is the list.
+#: The control-plane image build imports its entry points; that import line is the list.
 DOCKERFILE = "images/control-plane/Dockerfile"
 IMPORT_SMOKE = re.compile(r'python -c "import ([\w., ]+);')
 #: The author of the throwaway merge commit, which never leaves this checkout.
@@ -55,7 +55,8 @@ def _tier_one() -> int:
     if done.returncode:
         return _report("import", done)
     pytest = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]
-    # One run per suite: two suites hold a `test_human_reviews.py`, which clash in one.
+    # One run per suite: api and worker both hold `test_human_reviews.py`, and one run
+    # collecting both fails.
     for suite in pytest["ini_options"]["testpaths"]:
         if not Path(suite).is_dir():
             continue
@@ -104,7 +105,7 @@ def check(pr: int, remote: str) -> int:
             except subprocess.CalledProcessError:
                 print("merge-check: changed tests failed", flush=True)
                 return 1
-    # One look, never a loop: a merge that landed meanwhile asks for one more run.
+    # Read main once more, never in a loop: a merge that landed meanwhile exits 3.
     if (now := _main_tip(remote)) != main:
         print(
             f"merge-check: main moved from {main} to {now} during the check; run again"
