@@ -424,57 +424,100 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
     assert not (workspace / ".review-tool").exists()
 
 
-def _keep_traces(tmp_path: Path, files: list[str], env: dict[str, str]):  # noqa: ANN202
-    """Run keep-traces.sh as the job runs it: (completed process, the folder it fills)."""
+def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=None, tool=True):  # noqa: ANN001, ANN202
+    """Run keep-traces.sh as the job runs it, after read-card.sh wrote `order`'s facts and the
+    names of `env`: (completed process, the folder it fills)."""
     import json
     import os
     import subprocess
 
     temp, home = tmp_path / "temp", tmp_path / "home"
-    (temp / "review-tool/code-review").mkdir(parents=True)
-    (temp / "review-tool/code-review/src").symlink_to(PLUGINS / "code-review/src")
-    order = temp / "open-code-review-order"
-    order.mkdir()
-    (order / "order.json").write_text(json.dumps({"status": "ok", "files": files}))
-    (order / "env-names").write_text("".join(f"{name}\n" for name in env))
+    if tool:
+        (temp / "review-tool/code-review").mkdir(parents=True)
+        (temp / "review-tool/code-review/src").symlink_to(PLUGINS / "code-review/src")
+    folder = temp / "open-code-review-order"
+    folder.mkdir(parents=True)
+    (folder / "order.json").write_text(json.dumps({"status": "ok", **order}))
+    (folder / "env-names").write_text("".join(f"{name}\n" for name in env))
     out = temp / "open-code-review-traces"
+    job_env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp)}
     done = subprocess.run(
         ["bash", str(REPO / "packages/plugins/open-code-review/keep-traces.sh"), str(out)],
-        env={"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp), **env},
+        env={**job_env, **env, **(inherited or {})},
         capture_output=True,
         text=True,
     )
     return done, out
 
 
-def test_the_kept_traces_hold_every_turn_with_this_jobs_credentials_blanked(tmp_path):
-    """Every session file of each CLI is copied with the key, the login's token and the GitHub
-    token blanked, and its token counts kept; a link out of the folder is not followed."""
+def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(tmp_path):
+    """Claude Code's and agy's session files are copied with the key, the GitHub token and an
+    inherited token blanked, while the model name and token counts stay; a linked folder and an
+    unreadable file are left out with a warning, and the job goes on."""
     import json
+    import os
 
-    key, token = "ge-sk-" + "k" * 30, "ghs_" + "t" * 36
-    refresh = "rt_" + "r" * 40
+    key, token, runtime = "ge-sk-" + "k" * 30, "ghs_" + "t" * 36, "rt." + "x" * 40
+    model = "claude-haiku-5-5"  # 16 characters: as long as the shortest credential
     home = tmp_path / "home"
-    claude = home / ".claude/projects/-ws/s1.jsonl"
-    claude.parent.mkdir(parents=True)
-    turn = {"message": {"usage": {"input_tokens": 1200, "output_tokens": 340}}, "tool": f"env: {key} {token}"}
-    claude.write_text(json.dumps(turn) + "\n")
-    login = home / ".codex/auth.json"
-    (home / ".codex/sessions/2026").mkdir(parents=True)
-    login.write_text(json.dumps({"tokens": {"refresh_token": refresh}}))
-    (home / ".codex/sessions/2026/rollout.jsonl").write_text(f"cat auth.json -> {refresh}\n")
-    (home / ".codex/sessions/2026/login").symlink_to(login)
+    claude = home / ".claude/projects/-ws"
+    claude.mkdir(parents=True)
+    usage = {"input_tokens": 1200, "output_tokens": 340}
+    turn = {"message": {"model": model, "usage": usage}, "tool": f"env: {key} {token} {runtime}"}
+    (claude / "s1.jsonl").write_text(json.dumps(turn) + "\n")
+    (claude / "locked.jsonl").write_text(key)
+    (claude / "locked.jsonl").chmod(0)
+    brain = home / ".gemini/antigravity-cli/brain/c1"
+    brain.mkdir(parents=True)
+    (brain / "steps.json").write_text(json.dumps({"out": key}))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "other.jsonl").write_text("{}\n")
+    (home / ".opencodereview").mkdir()
+    (home / ".opencodereview/sessions").symlink_to(elsewhere)
+    env = {"ANTHROPIC_API_KEY": key, "ANTHROPIC_MODEL": model, "GITHUB_TOKEN": token}
 
-    done, out = _keep_traces(tmp_path, [".codex/auth.json"], {"ANTHROPIC_API_KEY": key, "GITHUB_TOKEN": token})
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, env, {"ACTIONS_RUNTIME_TOKEN": runtime})
 
     assert done.returncode == 0, done.stderr
     kept = (out / "claude-code/-ws/s1.jsonl").read_text()
-    assert key not in kept and token not in kept
-    assert json.loads(kept)["message"]["usage"] == {"input_tokens": 1200, "output_tokens": 340}
-    rollout = (out / "codex/2026/rollout.jsonl").read_text()
-    assert refresh not in rollout and "[credential removed]" in rollout
+    assert key not in kept and token not in kept and runtime not in kept
+    assert json.loads(kept)["message"] == {"model": model, "usage": usage}
+    assert key not in (out / "antigravity-cli/c1/steps.json").read_text()
+    assert not (out / "open-code-review").exists()
+    if os.geteuid() != 0:  # root reads a file whatever its mode
+        assert not (out / "claude-code/-ws/locked.jsonl").exists()
+        assert "claude-code file -ws/locked.jsonl not kept: PermissionError" in done.stdout
+        assert "traces kept: claude-code 1 file(s), antigravity-cli 1 file(s)" in done.stdout
+
+
+def test_a_sign_in_is_blanked_also_where_a_trace_holds_it_as_json(tmp_path):
+    """A login string with a quote or backslash is stored escaped in a JSONL trace, and that form
+    is blanked too; a sign-in's variables all count as credentials; a link to the login is not
+    copied."""
+    import json
+
+    refresh = 'rt_"' + "r" * 20 + "\\" + "r" * 20
+    home = tmp_path / "home"
+    login = home / ".codex/auth.json"
+    (home / ".codex/sessions/2026").mkdir(parents=True)
+    login.write_text(json.dumps({"tokens": {"refresh_token": refresh}}))
+    rollout = home / ".codex/sessions/2026/rollout.jsonl"
+    account = "chatgpt-account-0042"  # a sign-in variable whose name says nothing of a secret
+    rollout.write_text(json.dumps({"cmd": f"cat auth.json -> {refresh}", "env": account}) + "\n")
+    (home / ".codex/sessions/2026/login").symlink_to(login)
+    order = {"credential": "sign_in", "files": [".codex/auth.json"]}
+
+    done, out = _keep_traces(tmp_path, order, {"CHATGPT_ACCOUNT": account})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "codex/2026/rollout.jsonl").read_text()
+    assert refresh not in kept and json.dumps(refresh)[1:-1] not in kept
+    assert json.loads(kept) == {
+        "cmd": "cat auth.json -> [credential removed]",
+        "env": "[credential removed]",
+    }
     assert not (out / "codex/2026/login").exists()
-    assert "traces kept: claude-code 1 file(s), codex 1 file(s)" in done.stdout
 
 
 def test_no_trace_is_kept_when_a_login_cannot_be_checked_against(tmp_path):
@@ -483,9 +526,19 @@ def test_no_trace_is_kept_when_a_login_cannot_be_checked_against(tmp_path):
     session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
     session.parent.mkdir(parents=True)
     session.write_text("{}\n")
+    order = {"credential": "sign_in", "files": [".codex/auth.json"]}
 
-    done, out = _keep_traces(tmp_path, [".codex/auth.json"], {"ANTHROPIC_API_KEY": "x" * 20})
+    done, out = _keep_traces(tmp_path, order, {"ANTHROPIC_API_KEY": "x" * 20})
 
     assert done.returncode == 0, done.stderr
     assert not out.exists()
     assert "::warning title=Open Code Review traces::no traces kept" in done.stdout
+
+
+def test_a_script_that_stops_short_still_leaves_the_job_green(tmp_path):
+    """Without the order client to import, the script stops; the step warns and exits 0."""
+    done, out = _keep_traces(tmp_path, {"files": []}, {}, tool=False)
+
+    assert done.returncode == 0, done.stderr
+    assert "keeping the traces stopped (exit 1)" in done.stdout
+    assert not out.exists()
