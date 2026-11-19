@@ -40,3 +40,10 @@
   status: pass
   method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/components/FeatureFrames.astro, landing/public/assets/features/shots/explore-2-v4*.webp and landing/tests/landing-build.test.mjs; walked http://localhost:4321/ at 1x and 2x DPR in headless Chrome. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
   details: "Re-captured explore-2-v4 aligned to Outcome and quality (Ranked, with 95% intervals) and verified srcset width descriptors against VP8L binary image dimensions."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-grader-screenshot"
+  at: "2026-11-19T20:09:12Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/styles/features.css and landing/tests/landing-build.test.mjs. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Split per-card ordered slide/srcset assertions from shipped media inventory in landing-build.test.mjs and removed stale 1600x1000 comment in features.css."

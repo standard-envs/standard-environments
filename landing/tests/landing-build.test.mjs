@@ -248,61 +248,118 @@ function readVp8lSize(buf, label) {
   return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
 }
 
+const EXPECTED_SHOT_SLUGS = [
+  "create-1-v3",
+  "create-2-v3",
+  "run-v3",
+  "explore-1-v3",
+  "explore-2-v4",
+  "explore-3-v3",
+  "explore-4-v3",
+  "refine-1-v3",
+  "refine-2-v3",
+  "refine-3-v3",
+  "plugins-v3",
+];
+
+/** Read each feature card's ordered { kicker, labels, srcs, altPrefixes } from built index.html. */
+function readCardMediaMap(document) {
+  return [...document.querySelectorAll(".deckCard")].map(/** Extract one card's media bindings. */ (card) => ({
+    kicker: card.querySelector(".deckK")?.textContent?.trim() ?? "",
+    labels: [...card.querySelectorAll("[data-slide-btn]")].map(/** Read slide button label. */ (b) => b.textContent?.trim() ?? ""),
+    srcs: [...card.querySelectorAll("img.mediaShot")].map(/** Read screenshot src. */ (img) => img.getAttribute("src") ?? ""),
+    altPrefixes: [...card.querySelectorAll("img.mediaShot")].map(/** Read leading words of alt text. */ (img) => (img.getAttribute("alt") ?? "").slice(0, 28)),
+  }));
+}
+
 test(
-  "the built site renders responsive VP8L screenshot srcsets and ships every 16:10 feature media asset",
-  /** Verify every mediaShot pairs URLs with exact width descriptors matching VP8L binary dimensions and drops retired files. */
+  "each feature card binds its ordered slides and pairs every srcset descriptor with VP8L dimensions",
+  /** Verify ordered per-card slide bindings and check srcset width descriptors against VP8L binary dimensions. */
   () => {
     assert.throws(
       /** Reject a candidate whose 640w substring lives only in the filename with no width descriptor. */ () =>
         parseSrcsetCandidates("/assets/features/shots/run-v3-640w.webp"),
       /malformed srcset candidate/,
     );
-
     const { document } = parseHTML(readBuilt(site.out, "index.html"));
-    const runImg = [...document.querySelectorAll(".deckCard")]
-      .find(/** Match the 2 · Run feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "2 · Run")
-      ?.querySelector("img.mediaShot");
-    assert.equal(runImg?.getAttribute("src"), "/assets/features/shots/run-v3.webp");
-    const exploreSlideTwo = [...document.querySelectorAll(".deckCard")]
-      .find(/** Match the 3 · Explore feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "3 · Explore")
-      ?.querySelector('img.slideImg[data-slide="1"]');
-    assert.equal(exploreSlideTwo?.getAttribute("src"), "/assets/features/shots/explore-2-v4.webp");
-    const refineCard = [...document.querySelectorAll(".deckCard")].find(
-      /** Match the 4 · Refine feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "4 · Refine",
-    );
-    assert.equal(refineCard?.querySelectorAll("img.slideImg").length, 3, "Refine card must render 3 slides");
+    assert.deepEqual(readCardMediaMap(document), [
+      {
+        kicker: "1 · Create",
+        labels: ["1 · Workbench & checks", "2 · Benchmark builder"],
+        srcs: ["/assets/features/shots/create-1-v3.webp", "/assets/features/shots/create-2-v3.webp"],
+        altPrefixes: ["Task Workbench showing an is", "Build with agent workspace w"],
+      },
+      {
+        kicker: "2 · Run",
+        labels: [],
+        srcs: ["/assets/features/shots/run-v3.webp"],
+        altPrefixes: ["Launch benchmark screen conf"],
+      },
+      {
+        kicker: "3 · Explore",
+        labels: ["1 · Cost & tokens", "2 · Outcome & intervals", "3 · Significance", "4 · SE Analyze"],
+        srcs: [
+          "/assets/features/shots/explore-1-v3.webp",
+          "/assets/features/shots/explore-2-v4.webp",
+          "/assets/features/shots/explore-3-v3.webp",
+          "/assets/features/shots/explore-4-v3.webp",
+        ],
+        altPrefixes: [
+          "RandomBench Analyze board co",
+          "RandomBench Outcome and qual",
+          "RandomBench Head to head and",
+          "SE Analyze master summary ar",
+        ],
+      },
+      {
+        kicker: "4 · Refine",
+        labels: ["1 · Repo sync", "2 · Task QA & diff", "3 · Prompts editor"],
+        srcs: [
+          "/assets/features/shots/refine-1-v3.webp",
+          "/assets/features/shots/refine-2-v3.webp",
+          "/assets/features/shots/refine-3-v3.webp",
+        ],
+        altPrefixes: [
+          "Support Escalation & Refund ",
+          "Task QA conversation explain",
+          "Prompts workspace editing re",
+        ],
+      },
+      {
+        kicker: "Campaigns",
+        labels: [],
+        srcs: ["/assets/features/campaigns-v3-poster-v2.webp"],
+        altPrefixes: ["RandomBench campaign board s"],
+      },
+      {
+        kicker: "In-app plugins",
+        labels: [],
+        srcs: ["/assets/features/shots/plugins-v3.webp"],
+        altPrefixes: ["Settings Plugins screen show"],
+      },
+    ]);
 
-    const shotSlugs = [
-      "create-1-v3",
-      "create-2-v3",
-      "run-v3",
-      "explore-1-v3",
-      "explore-2-v4",
-      "explore-3-v3",
-      "explore-4-v3",
-      "refine-1-v3",
-      "refine-2-v3",
-      "refine-3-v3",
-      "plugins-v3",
-    ];
     for (const img of document.querySelectorAll("img.mediaShot")) {
       const src = img.getAttribute("src") ?? "";
       const entries = parseSrcsetCandidates(img.getAttribute("srcset") ?? "");
       const expectedWidths = img.classList.contains("reducedOnly") ? [640, 1280] : [640, 1280, 1920];
-      assert.deepEqual(
-        entries.map(/** Extract parsed width descriptor. */ (e) => e.width),
-        expectedWidths,
-        `unexpected srcset descriptor widths on ${src}`,
-      );
+      assert.deepEqual(entries.map(/** Extract parsed width descriptor. */ (e) => e.width), expectedWidths, `unexpected widths on ${src}`);
       for (const { path: candidatePath, width: descriptorWidth } of entries) {
         assert.ok(readBuilt(site.out, candidatePath) !== null, `${candidatePath} missing from built site`);
         const actual = readVp8lSize(readFileSync(join(site.out, candidatePath)), candidatePath);
-        assert.equal(actual.width, descriptorWidth, `${candidatePath} VP8L pixel width ${actual.width} does not match ${descriptorWidth}w descriptor`);
+        assert.equal(actual.width, descriptorWidth, `${candidatePath} VP8L width ${actual.width} != ${descriptorWidth}w`);
         assert.equal(actual.width * 10, actual.height * 16, `${candidatePath} (${actual.width}x${actual.height}) is not 16:10`);
       }
       assert.ok(img.getAttribute("sizes"), `missing sizes attribute on ${src}`);
     }
+  },
+);
 
+test(
+  "the built site ships the exact feature media inventory and omits retired assets",
+  /** Verify rendered media paths match the expected VP8L/video inventory in dist/ and retired files stay absent. */
+  () => {
+    const { document } = parseHTML(readBuilt(site.out, "index.html"));
     const renderedPaths = new Set([
       ...[...document.querySelectorAll("img.mediaShot")].map(
         /** Extract rendered feature screenshot src path without leading slash. */ (el) => (el.getAttribute("src") ?? "").replace(/^\//, ""),
@@ -318,7 +375,7 @@ test(
       ),
     ]);
     const expectedAssets = [
-      ...shotSlugs.flatMap(/** Expand each shot slug into its 640w, 1280w, and 1920w WebP paths. */ (slug) => [
+      ...EXPECTED_SHOT_SLUGS.flatMap(/** Expand each shot slug into its 640w, 1280w, and 1920w WebP paths. */ (slug) => [
         `assets/features/shots/${slug}-640w.webp`,
         `assets/features/shots/${slug}-1280w.webp`,
         `assets/features/shots/${slug}.webp`,
@@ -331,9 +388,7 @@ test(
     assert.deepEqual([...renderedPaths].sort(), [...expectedAssets].sort(), "rendered media paths in index.html drifted from expected assets");
     for (const asset of expectedAssets) {
       assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
-      if (asset.endsWith(".webp")) {
-        readVp8lSize(readFileSync(join(site.out, asset)), asset);
-      }
+      if (asset.endsWith(".webp")) readVp8lSize(readFileSync(join(site.out, asset)), asset);
     }
     for (const retired of [
       "assets/features/shots/create-1.webp",

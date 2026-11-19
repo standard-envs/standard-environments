@@ -89,7 +89,7 @@
   color: var(--fg);
 }
 
-/* 16:10 (1600x1000) desktop real-app media frames */
+/* 16:10 desktop real-app media frames */
 .mediaFrame {
   position: relative;
   min-width: 0;
