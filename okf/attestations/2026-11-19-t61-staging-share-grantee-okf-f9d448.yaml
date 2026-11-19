@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "lane7/t61-staging-share-grantee-okf"
+  at: "2026-11-19T19:26:17Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Stage bullet against services/api/src/ge_api/plugin_inputs.py (_stage_trial), routers/jobs.py (_readable_job), routers/trials.py (_owned_run_folder_trial), services/trial_artifacts.py (owned_run_folder_trial, resolve_trial_artifacts) and services/trial_records.py (recorded). The rest of the note was not re-read."
+  details: "Documented who gets what in default-tree (phase=None) run-analysis staging per principal ruling (#2366, 2026-11-19): share grantees admitted by _readable_job intentionally get recorded evidence files staged (never run config), strangers get 404 before staging, and /trials/{id}/files* plus phase=agent staging stay owner-only."
