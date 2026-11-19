@@ -995,15 +995,22 @@ since in production they were mostly quotas that reset hours later.
   `provider_unavailable`, because Docker classifies no agent record, but a multi-step Docker run
   does through its steps (`classify_step_failures`), and then retries like any other.
 
-- **A decision a lock skipped is reported, never dropped.** The scheduler takes a source's run
-  group, current-execution rows and own row with `skip_locked`, and a source any of them skipped
-  comes back in `AutomaticRetryBatchResult.held` and stays undecided. A job's `finish` raises
-  `RetryDecisionHeld` for its own held source and runs again (`temporal-orchestration.md`). A slot
-  whose decision is already recorded no longer counts toward a source's completeness (since
-  2026-11-18), so a packed job with one decided slot gets its other slots decided, not held.
-  The startup drain skips held sources while deciding later eligible sources, then retries
-  the held ones on failure backoff. The deployment orphan reconcile recovers a failed job
-  with an undecided retry if its workflow ended before `finish` could decide it.
+- **A decision a lock skipped is reported, never dropped.** A batch over every due source takes
+  each source's run group, current-execution rows and own row with `skip_locked`. A source any of
+  them skipped comes back in `AutomaticRetryBatchResult.held` and stays undecided. A call that
+  names its sources, as a job's `finish` does, waits for those locks instead, so its `held` is
+  empty. Its wait has a 2 s `lock_timeout`, after which the call fails and its caller retries it
+  (`temporal-orchestration.md`). A slot whose decision is already recorded no longer counts toward
+  a source's completeness (since 2026-11-18), so a packed job with one decided slot gets its other
+  slots decided, not held. A source left with no undecided slot, because another call decided it
+  while this one waited, is not among the call's decided `sources`. The call reports it in
+  `decided_elsewhere`, with every other candidate that stopped being due before the call reached
+  it. The startup drain counts those as progress, so a batch made only of them does not end the
+  drain. The startup drain skips held
+  sources while deciding later eligible sources, then names the held ones, a batch's source limit
+  at a time, in calls that wait for their locks. After such a call times out, a skip-locked batch
+  decides the held sources whose locks freed. The deployment orphan reconcile recovers a failed job with an undecided retry if
+  its workflow ended before `finish` could decide it.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that

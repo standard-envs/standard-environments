@@ -601,16 +601,23 @@ consumer keeps `gateway-sync-asks`, since its failure wait ignores ask notices o
 process's start pass, each process asks once at start while a change waits, a failed
 pass waits and runs again, and the run continues as new when the server suggests it, since
 an ask adds history without a pass (`okf/runbooks/worker-loop.md`). The automatic-retry sweep
-has no row since ticket 35c1 (2026-11-18): each failed job's `job_finish` decides its own retry, and
-when a lock on its run group, its current-execution rows or its own row skipped the source
-(`AutomaticRetryBatchResult.held`) the step raises `RetryDecisionHeld` after the earlier steps and
-the decision's commit and before the trial copies and reviews. The activity's retry, which has no
-attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copies and reviews wait
-while the lock is held. A control worker drains failed sources no finish decided, from before
-the move or a workflow that ended first, at start. It excludes held sources while draining
-other eligible batches, then retries the held sources after failure-only backoff. A candidate
-decided concurrently still counts as processed. A supervisor restarts a failed drain, and a
-restart resumes unfinished work. The existing deployment orphan reconcile also checks failed
+has no row since ticket 35c1 (2026-11-18): each failed job's `job_finish` decides its own retry.
+Since ticket 2272-polling-findings (2026-11-19) a call that names its sources locks their run
+groups, then their current-execution rows, then the source rows, each sorted and none with
+`skip_locked`. The decision therefore waits in Postgres for a holder to commit instead of reading
+the rows again on a timer. Each of those three lock waits has a 2 s `lock_timeout`. A wait
+that runs past it fails the step after the earlier steps' commit and before the trial copies and
+reviews, and the activity's retry (no attempt cap, 2 s doubling to 1 min) runs the step again.
+The writes that follow those locks wait with no timeout. At start, a control worker drains the
+failed sources no `finish` decided, which come from before the move or from a workflow that ended
+first. Its batches skip locked sources and decide the others. Once nothing else is due, a call
+names the skipped sources, up to a batch's source limit, and waits for their locks the same way.
+A wait past the timeout is a failed batch the drain backs off on; a skip-locked batch then decides
+the sources whose locks freed and holds the rest for the next waiting call. The failure backoff
+resets only after a call that leaves no source held, so the drain waits longer after each timeout
+on a lock that stays stuck. A candidate another call decided first is no longer due. A call reports
+it in `decided_elsewhere`, never as its own decision, and the drain counts it as progress. A supervisor restarts a failed drain, and a restart resumes unfinished
+work. The existing deployment orphan reconcile also checks failed
 retry-eligible jobs with undecided current slots: a workflow that is no longer running loses
 its owner, and the dispatcher starts a new one to finish it. The drain logs completion counts,
 progress past held sources and persistent failures; the reconcile logs terminal rows seen and

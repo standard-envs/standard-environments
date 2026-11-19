@@ -1,6 +1,9 @@
 """Startup retry drain supervision."""
 
+from typing import Any
 from unittest.mock import AsyncMock
+
+from db_errors import lock_timeout
 
 from ge_worker import main
 
@@ -22,8 +25,11 @@ async def test_a_failed_drain_is_restarted_after_a_failure_wait(monkeypatch) -> 
     sleep.assert_awaited_once_with(5)
 
 
-async def test_a_held_source_escalates_and_the_drain_reports_completion(caplog) -> None:
-    """A source held beyond the existing retry window is reported, then counted."""
+async def test_a_held_source_is_decided_by_one_waiting_call_and_never_a_sleep(
+    caplog,
+) -> None:
+    """Once the skip-locked batches find nothing else, one call names the held source,
+    so Postgres holds that call until the lock is free and the drain never sleeps."""
     import logging
     from types import SimpleNamespace
     from uuid import uuid4
@@ -34,24 +40,133 @@ async def test_a_held_source_escalates_and_the_drain_reports_completion(caplog) 
     held = AutomaticRetryBatchResult(0, 0, 0, 0, held=(source,))
     decided = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(source,))
     empty = AutomaticRetryBatchResult(0, 0, 0, 0)
-    service = SimpleNamespace(
-        automatic_retry_batch=AsyncMock(
-            side_effect=[item for _ in range(5) for item in (held, empty)]
-            + [decided, empty]
-        )
+    batch = AsyncMock(side_effect=[held, empty, decided, empty])
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+    sleep.assert_not_awaited()
+    assert [call.kwargs for call in batch.await_args_list] == [
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (source,)},
+        {"source_job_ids": (source,)},
+        {"exclude_source_job_ids": ()},
+    ]
+    assert any(
+        "decided=1" in record.message
+        and "held_retried=1" in record.message
+        and "batches=4" in record.message
+        for record in caplog.records
+    )
+
+
+async def test_a_waiting_call_that_decides_nothing_reports_no_held_source_retried(
+    caplog,
+) -> None:
+    """When a held source's own `finish` decides it first, the waiting call decides
+    nothing, so the completion log counts it in neither `decided` nor `held_retried`."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    held = AutomaticRetryBatchResult(0, 0, 0, 0, held=(uuid4(),))
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    service: Any = SimpleNamespace(
+        automatic_retry_batch=AsyncMock(side_effect=[held, empty, empty, empty])
     )
     with caplog.at_level(logging.INFO, logger="ge_worker"):
         await main._drain_automatic_retries(service, sleep=AsyncMock())
     assert any(
-        record.levelno == logging.ERROR and str(source) in record.message
+        "decided=0" in record.message
+        and "held_retried=0" in record.message
+        and "batches=4" in record.message
         for record in caplog.records
     )
+
+
+async def test_a_timed_out_waiting_call_backs_off_then_a_batch_decides_a_freed_source(
+    caplog,
+) -> None:
+    """After a waiting call times out on one stuck lock, the drain backs off once, a
+    batch decides the source whose lock freed, and the stuck one is named again."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    stuck, freed = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    batch = AsyncMock(
+        side_effect=[
+            AutomaticRetryBatchResult(0, 0, 0, 0, held=(stuck, freed)),
+            empty,
+            lock_timeout(),
+            AutomaticRetryBatchResult(1, 0, 1, 0, sources=(freed,), held=(stuck,)),
+            empty,
+            AutomaticRetryBatchResult(1, 0, 1, 0, sources=(stuck,)),
+            empty,
+        ]
+    )
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+
+    sleep.assert_awaited_once_with(5)
+    calls = [
+        {key: set(ids) for key, ids in call.kwargs.items()}
+        for call in batch.await_args_list
+    ]
+    assert calls == [
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {stuck, freed}},
+        {"source_job_ids": {stuck, freed}},
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {stuck}},
+        {"source_job_ids": {stuck}},
+        {"exclude_source_job_ids": set()},
+    ]
     assert any(
-        "decided=1" in record.message
-        and "held_retried=5" in record.message
-        and "batches=12" in record.message
+        "decided=2" in record.message
+        and "held_retried=1" in record.message
+        and "batches=6" in record.message
         for record in caplog.records
     )
+
+
+async def test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates(
+    caplog,
+) -> None:
+    """A batch that re-holds a stuck source does not reset the failure backoff, so the
+    waits grow and the drain logs ERROR past the step's maximum retry interval."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    stuck = uuid4()
+    held = AutomaticRetryBatchResult(0, 0, 0, 0, held=(stuck,))
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    timed_out_cycles = [
+        step for _ in range(5) for step in (lock_timeout(), held, empty)
+    ]
+    decided = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(stuck,))
+    batch = AsyncMock(side_effect=[held, empty, *timed_out_cycles, decided, empty])
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+
+    assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 20, 30, 30]
+    assert [
+        record.levelname
+        for record in caplog.records
+        if "batch failed" in record.getMessage()
+    ] == ["WARNING"] * 4 + ["ERROR"]
 
 
 async def test_repeated_drain_crashes_escalate_after_backoff(
@@ -114,32 +229,3 @@ async def test_batch_failure_backoff_resets_after_clean_batch() -> None:
     await main._drain_automatic_retries(service, sleep=sleep)
 
     assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 5]
-
-
-async def test_held_backoff_resets_after_prior_held_source_settles(caplog) -> None:
-    """A newly held source starts at the initial delay once prior held sources clear."""
-    import logging
-    from types import SimpleNamespace
-    from uuid import uuid4
-
-    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
-
-    first, second = uuid4(), uuid4()
-    held_first = AutomaticRetryBatchResult(0, 0, 0, 0, held=(first,))
-    decided_first = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(first,))
-    held_second = AutomaticRetryBatchResult(0, 0, 0, 0, held=(second,))
-    decided_second = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(second,))
-    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
-    service = SimpleNamespace(
-        automatic_retry_batch=AsyncMock(
-            side_effect=[held_first, empty, held_first, empty, decided_first]
-            + [held_second, empty, decided_second, empty]
-        )
-    )
-    sleep = AsyncMock()
-
-    with caplog.at_level(logging.WARNING, logger="ge_worker"):
-        await main._drain_automatic_retries(service, sleep=sleep)
-
-    assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 5]
-    assert not any(record.levelno == logging.ERROR for record in caplog.records)

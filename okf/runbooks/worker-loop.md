@@ -1761,18 +1761,23 @@ The `child exception was never retrieved` ERROR line from `temporalio.worker._wo
 
 ### Startup retry drain observation
 
-A control worker logs `automatic retry startup drain complete` with source decisions,
-held retry observations, batch count and elapsed seconds when its start drain finishes.
-On service shutdown, tracked live-preview waits are cancelled; a worker durability
-test covers a wait parked on a live job.
+A control worker logs `automatic retry startup drain complete` when its start drain
+finishes. The line carries source decisions, `held_retried` (held sources a waiting call
+later decided), batch count and elapsed seconds. On service shutdown, tracked live-preview
+waits are cancelled; a worker durability test covers a wait parked on a live job.
 `automatic retry startup progress_past_held` counts sources processed while others are held.
 `orphan reconcile complete` reports each deployment's total released and terminal retry
-candidates seen and released. Batch failures and held sources wait on the existing worker
-backoff. Once the waits for an unresolved source or a failing batch reach the job step's
-maximum retry interval, the next failure logs ERROR; repeated unexpected drain-task deaths escalate likewise.
-Those logs require a failure to recur; a task stuck inside an operation produces no new
-log until that operation returns. ERROR log severity is visible in Cloud Logging; Error
-Reporting grouping for a held-source message without an exception is not verified.
+candidates seen and released. Since ticket 2272-polling-findings (2026-11-19), held sources
+wait in Postgres and log nothing while they wait. Each waiting call names up to a batch's
+source limit of them. A lock wait past its 2 s `lock_timeout` is a batch failure, after
+which a skip-locked batch decides the sources whose locks freed and holds the rest. Batch
+failures wait on the existing worker backoff, and once those waits reach the job step's
+maximum retry interval the next failure logs ERROR. The backoff resets only after a call
+that leaves no source held, so the drain reaches that ERROR when one lock stays stuck through
+every waiting call;
+repeated unexpected drain-task deaths
+escalate likewise. Those logs require a failure to recur; a task stuck inside an operation
+produces no new log until that operation returns. ERROR log severity is visible in Cloud Logging.
 
 During the first 24 hours after release, inspect these logs and run this read-only query
 on the deployment's database, replacing `:deployment` with the deployment name:

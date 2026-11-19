@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock
 import asyncpg
 import pytest
 import sqlalchemy as sa
-import sqlalchemy.dialects.postgresql.asyncpg  # noqa: F401 -- the adapter the fixture translates through
 import test_cli_model_listing as listing_doubles
+from db_errors import asyncpg_error
 from test_cli_model_listing import (
     FakeCli,
     _agy,
@@ -547,17 +547,6 @@ async def test_a_new_request_ends_a_failure_wait_before_it_expires(queue, monkey
     assert queue.cli.calls == ["antigravity-cli"]
 
 
-def _queue_read_error(driver_error: Exception) -> sa.exc.DBAPIError:
-    """A queue read's error as SQLAlchemy's asyncpg adapter raises it: the driver's
-    error translated to its DBAPI class, with the SQLSTATE copied onto it."""
-    dbapi = sa.dialects.postgresql.asyncpg.PGDialect_asyncpg.import_dbapi()
-    translated = dbapi._asyncpg_error_translate[asyncpg.PostgresError](
-        f"{type(driver_error)}: {driver_error}"
-    )
-    translated.pgcode = translated.sqlstate = driver_error.sqlstate
-    return sa.exc.DBAPIError("SELECT ... FOR UPDATE NOWAIT", {}, translated)
-
-
 def _fail_queue_read_once(monkeypatch, error: Exception) -> list[int]:
     """Make the first queue read raise `error`; return the list of read attempts."""
     original = listing.next_listing_delay
@@ -580,7 +569,10 @@ async def test_refused_queue_row_lock_logs_warning_and_retries(
     """A NOWAIT refusal is contention: no ERROR record, and the read is retried."""
     attempts = _fail_queue_read_once(
         monkeypatch,
-        _queue_read_error(asyncpg.exceptions.LockNotAvailableError("row locked")),
+        asyncpg_error(
+            asyncpg.exceptions.LockNotAvailableError("row locked"),
+            "SELECT ... FOR UPDATE NOWAIT",
+        ),
     )
     with caplog.at_level(logging.WARNING, logger="ge_worker.cli_model_listing"):
         queue.start()
