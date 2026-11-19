@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: searched the note for launched_on, _own_launch, launch_need, job_launch_needs, LaunchNeed, own_type, own_gpu_types, sibling, submitted_on, mixed, GpuUnavailable and hosting; none describes the group's quota fit or the kept launch need (its siblings and mixed hits are about storage variants and rewards); the body was not read."
   details: "This change makes machine_types._own_launch count a GPU sibling with no host at the group's vCPUs at its stored shape instead of leaving it out."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2322-gpu-sibling-stored-shape"
+  at: "2026-11-19T10:58:37Z"
+  kind: reread
+  status: pass
+  method: "Reread the left-out sentences of the Run-group placement waves paragraph after re-wrapping them, against machine_types._own_launch (the submitted-sibling note) and placement._group_shapes; the rest of the note was not re-read."
+  details: "Wording only: the same left-outs, now wrapped as separate sentences."

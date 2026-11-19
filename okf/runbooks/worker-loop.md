@@ -598,11 +598,12 @@ that runs before the per-region one now fits every sibling, so a spent
 `CPUS_ALL_REGIONS` or `GPUS_ALL_REGIONS` refuses a group only when no sibling fits.
 Left out: a GPU sibling against a GPU candidate of another shape counts at the
 candidate, only a GPU sibling's first shape is priced, and a GPU grader is not. An
-unnamed GPU sibling already submitted follows the group by candidate and keeps its stored
-shape, but the count still sizes it to the group's vCPUs; recording that on the need
-waits for a case where it matters. An unnamed CPU sibling of a GPU group counts on the configured `machine_type`, although the
-runner tries the candidate's own `machine_types` list; the group fit of a GPU-led group
-receives the GPU-shapes settings (`phase_placement`), so that list is not visible to it.
+unnamed GPU sibling already submitted follows the group by candidate and keeps its
+stored shape, but the count still sizes it to the group's vCPUs; recording that on the
+need waits for a case where it matters. An unnamed CPU sibling of a GPU group counts on
+the configured `machine_type`, although the runner tries the candidate's own
+`machine_types` list; the group fit of a GPU-led group receives the GPU-shapes settings
+(`phase_placement`), so that list is not visible to it.
 The zone offer check below reads the same launch types, so a zone must also offer each
 such sibling's own type.
 
