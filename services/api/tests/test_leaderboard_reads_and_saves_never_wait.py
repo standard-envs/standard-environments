@@ -45,7 +45,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsWrite,
 )
-from ge_api.services import analyze_stats, leaderboard_groups
+from ge_api.services import analyze_parts, analyze_stats, leaderboard_groups
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.custom_benchmarks import load_owned
@@ -626,12 +626,13 @@ async def test_a_stale_empty_rebuild_does_not_delete_a_stored_page_after_a_save(
         assert [item["model_group_name"] for item in page["items"]] == ["Restored 0"]
 
 
+@pytest.mark.parametrize("held", [False, True])
 @pytest.mark.parametrize("window", ["after_stamp", "before_stamp"])
 async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
-    isolated_engine: AsyncEngine, monkeypatch, window: str
+    isolated_engine: AsyncEngine, monkeypatch, window: str, held: bool
 ) -> None:
     """When two rebuilds of the same definition overlap, the older build discards its
-    stale output under `lock_setup` before or after the newer build's `_stamp_built`."""
+    stale output under `lock_setup` across full and held (`document=None`) builds."""
     from ge_api.services import leaderboard_model_refresh as refresh
 
     factory, _principal, row = await _built_setup(isolated_engine, "benchmark")
@@ -644,6 +645,7 @@ async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
     b_stored, release_b = asyncio.Event(), asyncio.Event()
     calls = 0
     real_page = groups.model_group_page
+    real_document = analyze_stats._document
     real_stamp = refresh._stamp_built
 
     async def tagged_page(session, context, **kwargs):
@@ -659,6 +661,19 @@ async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
             await release_a.wait()
         return page
 
+    async def maybe_held_document(
+        session, source, items, incomplete, group, windows=None, board=None
+    ):
+        """Optionally simulate a held board (`document=None`)."""
+        trials, runs, document, inputs = await real_document(
+            session, source, items, incomplete, group, windows, board
+        )
+        if held:
+            if board is not None and (kept := analyze_parts.HELD.get()) is not None:
+                kept.add(board)
+            return trials, runs, None, inputs
+        return trials, runs, document, inputs
+
     async def pause_before_stamp(sessions, settings_id, stamp, left):
         """Optionally hold build B after its board commit and before `_stamp_built`."""
         if window == "before_stamp" and not b_stored.is_set():
@@ -667,6 +682,7 @@ async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
         await real_stamp(sessions, settings_id, stamp, left)
 
     monkeypatch.setattr(groups, "model_group_page", tagged_page)
+    monkeypatch.setattr(analyze_stats, "_document", maybe_held_document)
     monkeypatch.setattr(refresh, "_stamp_built", pause_before_stamp)
     build_a = asyncio.create_task(rebuild_model_group_settings(factory, kind, owner_id))
     build_b: asyncio.Task[RebuildPass] | None = None
@@ -707,3 +723,43 @@ async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
         assert res_a == RebuildPass(again=False, failed=False)
     else:
         assert res_b == RebuildPass(again=False, failed=False)
+
+
+async def test_a_run_end_mark_after_a_held_board_decision_keeps_the_setup_dirty(
+    isolated_engine: AsyncEngine, monkeypatch
+) -> None:
+    """A run-end `mark_setups` after `_document` holds a board advances `updated_at`
+    without moving `computed_at`; `lock_and_verify_setup` must not overwrite `stamp`."""
+    factory, _principal, row = await _built_setup(isolated_engine, "benchmark")
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    async with factory() as seed:
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+    real_document = analyze_stats._document
+    marked = False
+
+    async def hold_then_mark_run_end(
+        session, source, items, incomplete, group, windows=None, board=None
+    ):
+        """Hold the board for an active run, then commit a run-end DATA mark."""
+        nonlocal marked
+        trials, runs, _document, inputs = await real_document(
+            session, source, items, incomplete, group, windows, board
+        )
+        if not marked:
+            marked = True
+            if board is not None and (kept := analyze_parts.HELD.get()) is not None:
+                kept.add(board)
+            async with factory() as other:
+                await mark_setups(other, kind, [row.id], analyze_parts.DATA)
+                await other.commit()
+            return trials, runs, None, inputs
+        return trials, runs, _document, inputs
+
+    monkeypatch.setattr(analyze_stats, "_document", hold_then_mark_run_end)
+    result = await rebuild_model_group_settings(factory, kind, owner_id)
+    assert marked
+    assert result == RebuildPass(again=True, failed=False)
+    async with factory() as after:
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and stamped.dirty

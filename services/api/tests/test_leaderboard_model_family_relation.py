@@ -264,7 +264,7 @@ async def test_shared_family_relation_preserves_complete_page(
 
 
 async def test_model_group_page_classifies_all_groups_in_one_evidence_pass(
-    session, users
+    session, users, monkeypatch
 ):
     """`model_group_page` classifies every group against one bound definitions relation
     in one scorer pass while preserving per-group filters and `_selection` windows."""
@@ -315,6 +315,17 @@ async def test_model_group_page_classifies_all_groups_in_one_evidence_pass(
             ),
         ],
     )
+    captured_merged: dict[str, list[tuple[str, dict[str, object]]]] = {}
+    real_model_rows = groups._model_rows
+
+    def spy_model_rows(group_defs, task_keys, scored, merged, *, round_group=None):
+        """Record the deduplicated `(original_config_digest, config)` pairs."""
+        captured_merged.update(merged)
+        return real_model_rows(
+            group_defs, task_keys, scored, merged, round_group=round_group
+        )
+
+    monkeypatch.setattr(groups, "_model_rows", spy_model_rows)
     with statement_log(session) as statements:
         page = await groups.model_group_page(
             session, context, body=body, include_usage=False, use_prepared=False
@@ -327,6 +338,8 @@ async def test_model_group_page_classifies_all_groups_in_one_evidence_pass(
     assert "model_group_filtered_" not in scorer_sql[0]
     assert "model_group_definitions" in scorer_sql[0]
     rows_by_name = {row.model_group_name: row for row in page.items}
+    assert len(rows_by_name["Windowed A"].evidence) == 6
+    assert len(captured_merged[str(body.groups[0].group_id)]) == 3
     assert {e.task_version for e in rows_by_name["Window 1 Only"].evidence} == {1}
     assert {e.task_version for e in rows_by_name["Windowed A"].evidence} == {1, 2}
     # "Window 1 Only" only sampled v1 directly, but its window is (1, 2) and

@@ -34,3 +34,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for rebuild_model_group_settings, store_model_group_settings, store_model_setup, lock_and_verify_setup, setup_definition_digest, _group_definition_rows, and model_group_page (0 matches); the rest of okf/architectures/campaigns.md was not read because it was named only by its dependency on okf/architectures/analyze-board.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini-4-argon-high"
+  at: "2026-11-19T15:26:03Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/analyze-board.md lines 1120-1160 against services/api/src/ge_api/services/leaderboard_model_refresh.py (SetupBuildSnapshot, read_setup_build_snapshot, lock_and_verify_setup), services/api/src/ge_api/services/leaderboard_model_groups.py (model_group_page, store_model_group_settings), and services/api/src/ge_api/services/analyze_stats.py (store_model_setup), and updated 'Marks and the rebuild' (lines 1131-1136); the rest of the note was not re-read in round 4."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini-4-argon-high"
+  at: "2026-11-19T15:26:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for SetupBuildSnapshot, read_setup_build_snapshot, lock_and_verify_setup, store_model_setup, store_model_group_settings, and model_group_page (0 matches); the rest of okf/architectures/campaigns.md was not read because it was named only by its dependency on okf/architectures/analyze-board.md."

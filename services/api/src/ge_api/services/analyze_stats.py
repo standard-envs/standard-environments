@@ -115,6 +115,7 @@ from ge_api.services.leaderboard_groups import (
     read_groups as read_saved_groups,
 )
 from ge_api.services.leaderboard_model_refresh import (
+    SetupBuildSnapshot,
     lock_and_verify_setup,
     mark_model_group_settings,
     mark_setups,
@@ -1519,12 +1520,11 @@ async def store_model_setup(
     compared: Sequence[UUID] = (),
     *,
     windows: Mapping[UUID, tuple[int, int]],
-    definition_digest: str | None = None,
-    before_stamps: tuple[datetime | None, datetime | None] | None = None,
+    snapshot: SetupBuildSnapshot,
 ) -> bool:
-    """Compute a setup's board lock-free, then lock and store if its definition digest
-    still matches; no page drops the row and its parts by trigger."""
-    kind = setup_kind(settings)
+    """Compute a setup's board lock-free, then lock and store if its pre-compute
+    snapshot still matches; no page drops the row and its parts by trigger."""
+    kind = snapshot.kind
     table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
     assert owner_id is not None
@@ -1576,9 +1576,7 @@ async def store_model_setup(
     # store a stale page) does not hold: saves take no `lock_setup` by design (PR 09)
     # and mark the board `definition` (`serves_stored_page` refuses it) while moving
     # `updated_at`, so `_stamp_built` leaves `dirty=True` for the next pass.
-    if not await lock_and_verify_setup(
-        session, settings.id, definition_digest, before_stamps
-    ):
+    if not await lock_and_verify_setup(session, settings.id, snapshot):
         return False
     kept = await session.get(
         table,

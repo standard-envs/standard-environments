@@ -1129,8 +1129,10 @@ stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_r
 Its builds compute `model_group_page`, `_document` and `_trial_tasks` without holding the
 setup's advisory lock, then take `lock_setup` (`analyze-setup:<id>`, via
 `lock_and_verify_setup`) only to store and never hold the setup's row. Under `lock_setup`,
-`store_model_setup` checks that `setup_definition_digest` and the setup and board
-`computed_at` stamps still match those read before compute; if a save changed the
+`store_model_setup` checks that `setup_definition_digest` and the pre-compute snapshot
+(`read_setup_build_snapshot`: the setup and board `computed_at` stamps and stored page md5
+digest, queried as scalar columns so `settings.updated_at` in `session.identity_map` is
+never overwritten) still match; if a save changed the
 definition or an overlapping build already stored a newer result while the build computed,
 it writes neither the stale page nor the board, leaves the board marks and `dirty` in
 place, and sets `RebuildPass.again` when the setup remains dirty. `model_group_page` materializes the setup's selected-family

@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
@@ -860,10 +860,12 @@ async def model_group_page(
         # row per `root_trial_id` and `model_group_definitions` keys each group once, so
         # `row.samples` retains every matched `(original_config_digest, config)` pair.
         for key, row in scored.items():
-            merged[key] = [
-                (sample["original_config_digest"], sample["config"])
-                for sample in row.samples
-            ]
+            merged[key] = list(
+                {
+                    sample["original_config_digest"]: sample["config"]
+                    for sample in row.samples
+                }.items()
+            )
     aggregated = _model_rows(
         groups,
         task_keys,
@@ -915,14 +917,12 @@ async def store_model_group_settings(
     dataset setup's over the community output, a personal one's as its creator; a setup
     with no viewer or no available revision keeps no row."""
     from ge_api.services.analyze_stats import store_model_setup
-
-    table = SETUP_KINDS[setup_kind(settings_row)].table
-    before_stamps = (
-        settings_row.computed_at,
-        await session.scalar(
-            sa.select(table.computed_at).where(table.settings_id == settings_row.id)
-        ),
+    from ge_api.services.leaderboard_model_refresh import (
+        read_setup_build_snapshot,
+        setup_definition_digest,
     )
+
+    snapshot = await read_setup_build_snapshot(session, settings_row)
     principal: Principal | None = None
     benchmark = None
     available = True
@@ -948,14 +948,16 @@ async def store_model_group_settings(
     page = None
     compared: list[UUID] = []
     windows: dict[UUID, tuple[int, int]] = {}
-    definition_digest: str | None = None
     if available:
         owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
         assert owner_id is not None
         owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
         context = await model_group_context(session, owner)
         if context.row is not None:
-            definition_digest = canonical_run_group_digest(_definition(context))
+            snapshot = replace(
+                snapshot,
+                definition_digest=canonical_run_group_digest(_definition(context)),
+            )
         # The board counts failures in the windows this read saw, as the page does.
         windows = {
             group.group_id: (group.task_version_from, group.task_version_to)
@@ -975,10 +977,11 @@ async def store_model_group_settings(
                     )
             except BenchmarkRevisionNotFound:
                 page = None
-    if definition_digest is None:
-        from ge_api.services.leaderboard_model_refresh import setup_definition_digest
-
-        definition_digest = await setup_definition_digest(session, settings_row.id)
+    if snapshot.definition_digest is None:
+        snapshot = replace(
+            snapshot,
+            definition_digest=await setup_definition_digest(session, settings_row.id),
+        )
     return await store_model_setup(
         session,
         settings_row,
@@ -986,6 +989,5 @@ async def store_model_group_settings(
         page,
         compared,
         windows=windows,
-        definition_digest=definition_digest,
-        before_stamps=before_stamps,
+        snapshot=snapshot,
     )
