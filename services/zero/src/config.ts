@@ -46,7 +46,7 @@ export function transportEnvironment(environment: NodeJS.ProcessEnv = process.en
 
 /** Build the environment both Zero children start with: the operator's values, then the launcher's fixed settings. */
 export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirectory: string, queryPort: number): NodeJS.ProcessEnv {
-  // Moved here from launcher.ts unchanged; both stay until a server-side invalidation hook replaces them (Code rule 11).
+  // Both auth timers stay until a server-side invalidation hook replaces them (Code rule 11).
   // polling-allowed: security ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS Zero's allow-list re-check
   // polling-allowed: security ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS Zero's query re-transform
   return {...environment, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
