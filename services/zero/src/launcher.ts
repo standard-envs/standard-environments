@@ -16,6 +16,7 @@ async function main(): Promise<void> {
   const dataDirectory = replicaDirectory();
   await mkdir(dataDirectory, {recursive: true, mode: 0o700});
   const operatorDirectory = await mkdtemp(join(dataDirectory, 'operators-'));
+  // One env for both children: the query server never reads the ZERO_WEBSOCKET_* names.
   const env = {...process.env, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(process.env), ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
     ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',

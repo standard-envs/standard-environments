@@ -35,6 +35,7 @@ export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): 
 /** Deflate zero-cache's WebSocket frames unless the operator set the flag or its options. A cold 1,749-part board went
  *  from 10.1 MB to 0.67 MB on the wire at level 3 (okf/architectures/zero-display-sync.md, "Wire size"). */
 export function transportEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  // An empty operator value is still the operator's, as for every other ZERO_* variable the launcher passes through.
   return {
     ZERO_WEBSOCKET_COMPRESSION: environment.ZERO_WEBSOCKET_COMPRESSION ?? 'true',
     ZERO_WEBSOCKET_COMPRESSION_OPTIONS: environment.ZERO_WEBSOCKET_COMPRESSION_OPTIONS ?? '{"zlibDeflateOptions":{"level":3}}',
