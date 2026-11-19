@@ -156,7 +156,7 @@ def test_analyze_guide_says_where_a_finished_report_opens():
 def test_analyze_and_trial_guides_explain_byok_model_labels():
     """The guides explain BYOK prefix removal and preserve the recorded route."""
     analyze = _inline(_block("analyze", "analyze-se-analyze-p-2")["content"]).lower()
-    assert "openai/byok/" in analyze
+    assert "openai/byok/anthropic/claude-haiku-5-5 appears as anthropic/claude-haiku-5-5" in analyze
     assert "saved model record keeps the full route" in analyze
     judge = _inline(_block("analyze", "analyze-judge-p")["content"]).lower()
     assert "openai/byok/" in judge
