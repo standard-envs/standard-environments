@@ -195,3 +195,16 @@ def test_a_level_beside_a_kept_default_is_refused(agent: str) -> None:
         jobs._refuse_a_level_beside_a_kept_default(
             [agent], {reasoning_effort_kwarg(agent): "high"}
         )
+
+
+async def test_a_gateway_launch_of_three_clis_reads_the_catalog_once() -> None:
+    """Admission fetches the provider's list once per launch, not once per CLI."""
+    catalogs = _Catalogs([_model(ROUTED, ["low", "high"])])
+    catalogs.freshness = jobs.CatalogFreshness.STALE
+    await jobs._refuse_a_gateway_tier_without_effort(
+        catalogs,  # type: ignore[arg-type]
+        ["claude-code", "mini-swe-agent", "codex"],
+        ROUTED,
+        {},
+    )
+    assert catalogs.read == ["openrouter"]
