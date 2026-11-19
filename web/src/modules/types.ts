@@ -33,7 +33,6 @@ import type {
   AgentVerdict,
   AtifTrajectory,
   AuthoringDocument,
-  CliListing,
   Credential,
   CredentialOption,
   CredentialDraft,
@@ -150,11 +149,12 @@ export interface ActionMap {
   "credentials.update": (credentialId: string, patch: CredentialPatch) => Promise<void>;
   /** One click. `void` is a host that no-oped the write. */
   "credentials.checkUsage": () => Promise<readonly CredentialUsage[] | void>;
-  /** Queues each model list this sign-in joins; resolves to the CLI releases
-   *  queued, or `void` from a host that no-oped the write. */
+  /** Queues a fresh listing for this sign-in. `void` is a host that no-oped the write. */
   "credentials.refreshModels": (
     credentialId: string,
-  ) => Promise<readonly CliListing[] | void>;
+  ) => Promise<readonly { harness: string; version: string }[] | void>;
+  /** Clears every cached catalog. `void` is a host that no-oped the write. */
+  "credentials.refreshCatalog": () => Promise<readonly string[] | void>;
   /** Resolves to the connector bundle (shown once); `undefined` when the
    *  host no-oped the write. */
   "endpoints.create": (draft: EndpointDraft) => Promise<EndpointCreated | undefined>;
@@ -241,6 +241,8 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.update": null,
   "credentials.checkUsage": null,
   "credentials.refreshModels": null,
+  // The catalog clear is platform-wide and the server requires Admin.
+  "credentials.refreshCatalog": "isAdmin",
   // Same reasoning as credentials: an endpoint has no owner but the caller.
   "endpoints.create": null,
   "endpoints.revoke": null,

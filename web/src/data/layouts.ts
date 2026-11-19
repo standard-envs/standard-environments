@@ -215,6 +215,8 @@ export const settingsLayout: LayoutConfig = {
             allowRevoke: true,
             allowEdit: true,
             allowUsageCheck: true,
+            allowModelsRefresh: true,
+            allowCatalogRefresh: true,
           },
         },
         {

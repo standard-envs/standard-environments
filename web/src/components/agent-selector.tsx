@@ -62,7 +62,6 @@ import { ModelSettingsForm } from "@/components/model-settings-form";
 import type { SettingsSave } from "@/components/model-sampling-form";
 import { HarnessVersionPicker } from "@/components/harness-version-picker";
 import {
-  type CardPick,
   cardRow,
   cardRowKey,
   carryHarnessVersions,
@@ -602,7 +601,6 @@ export function AgentSelector({
   ownRoutesOnly = false,
   targetLocked = false,
   onLoadAgentModels,
-  onRelist,
   rows,
   rowErrors = NO_ROW_ERRORS,
   unreadable = NO_UNREADABLE,
@@ -675,8 +673,6 @@ export function AgentSelector({
     credentialId?: string,
     version?: string,
   ) => Promise<AgentRosterEntry>;
-  /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
-  onRelist?: (pick: CardPick, credentialId: string) => Promise<void>;
 }) {
   const live = useLiveEvents();
   const { identity } = useIdentity();
@@ -695,8 +691,6 @@ export function AgentSelector({
   const [pendingHarness, setPendingHarness] = useState("");
   const [loadingHarnesses, setLoadingHarnesses] = useState<readonly string[]>([]);
   const [pickRefusal, setPickRefusal] = useState<string | null>(null);
-  // Cards whose sign-in is being listed again, until the new list lands.
-  const [relistingKeys, setRelistingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
@@ -1397,23 +1391,11 @@ export function AgentSelector({
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
           // A stored CLI list (main VM): past the listing wait's deadline, or failed,
-          // the card says so and offers to list the sign-in again.
+          // the card says so. Refresh lives on Settings credentials.
           const listedCatalog = agent.modelCatalog.userListed ? agent.modelCatalog : undefined;
           // The row's wait may be another sign-in's; only this card's own listing stalls it.
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
-          // A gateway card's credential funds the gateway; the stored list is the native sign-in's.
-          const relistCredentialId = target.gateway
-            ? agent.satisfyingCredentialId
-            : (target.credentialId ?? agent.satisfyingCredentialId);
-          // A good list is offered too: a model the account gained since it was
-          // listed appears only once the sign-in is listed again.
-          const relistable =
-            onRelist !== undefined &&
-            relistCredentialId !== undefined &&
-            listedCatalog !== undefined &&
-            (listingStalled || listedCatalog.reason !== "listing");
-          const relisting = relistingKeys.has(cardRowKey(target));
           // The main VM lists only its baked CLI: the wait is the sign-in's, and a
           // pick with no list of its own shows the newest list, named by its release.
           const shownReason = listingStalled
@@ -2021,35 +2003,6 @@ export function AgentSelector({
                 <span className="font-mono text-[10px] text-faint">
                   {`models listed at ${target.harness} ${listedElsewhere}`}
                 </span>
-              ) : null}
-              {relistable ? (
-                <button
-                  type="button"
-                  className="font-mono text-[10px] text-faint hover:underline disabled:no-underline"
-                  aria-label={`Refresh ${target.harness} models`}
-                  disabled={relisting}
-                  onClick={() => {
-                    const key = cardRowKey(target);
-                    // A retry starts clean: an earlier refresh's failure no longer applies.
-                    setPickRefusal(null);
-                    setRelistingKeys((keys) => new Set(keys).add(key));
-                    onRelist(target, relistCredentialId)
-                      .catch((error: unknown) =>
-                        setPickRefusal(
-                          `${target.harness}: ${error instanceof Error ? error.message : String(error)}`,
-                        ),
-                      )
-                      .finally(() =>
-                        setRelistingKeys((keys) => {
-                          const next = new Set(keys);
-                          next.delete(key);
-                          return next;
-                        }),
-                      );
-                  }}
-                >
-                  {relisting ? "refreshing models…" : "refresh models"}
-                </button>
               ) : null}
             </li>
           );

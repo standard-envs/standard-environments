@@ -775,6 +775,24 @@ describe("fetchAgentModels", () => {
     expect(queued).toEqual([{ harness: "codex", version: "0.159.3" }]);
   });
 
+  it("clears every cached catalog and returns the ids the server cleared", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ cleared: ["openai"] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cleared = await client.refreshCredentialCatalog();
+
+    const url = String(fetchMock.mock.calls[0]?.[0]);
+    expect(url).toMatch(/\/settings\/credentials\/catalogs\/refresh$/);
+    expect(url).not.toContain("provider=");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST" });
+    expect(cleared).toEqual(["openai"]);
+  });
+
   it.each([
     ["sent", { funding_route: "byo_api_key" }],
     ["omitted", {}],
@@ -3110,6 +3128,7 @@ describe("credentials", () => {
     // `credentialSourceWireSchema` (430) validates the four-value billing-tier
     // enum other wire schemas share -- a closed string enum, never a secret.
     // `refreshCredentialModels` returns the harness/version pairs it queued.
+    // `refreshCredentialCatalog` returns cleared catalog ids, never a secret.
     // `credentialKindWireSchema`/`credentialProviderWireSchema` (round agent credential)
     // validate the closed kind enum and a provider name -- never a secret.
     expect(names.sort()).toEqual([
@@ -3124,6 +3143,7 @@ describe("credentials", () => {
       "fetchCredentialOptions",
       "fetchCredentials",
       "fetchStoredCredentialUsage",
+      "refreshCredentialCatalog",
       "refreshCredentialModels",
       "revokeCredential",
       "setDefaultCredential",

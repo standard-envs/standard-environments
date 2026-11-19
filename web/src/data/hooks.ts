@@ -2453,9 +2453,14 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
-      // A good list keeps serving until the new one lands, so nothing here re-reads.
-      "credentials.refreshModels": (credentialId: string) =>
-        api.refreshCredentialModels(credentialId),
+      // One click. A new listing shows up on the next agents read.
+      "credentials.refreshModels": async (credentialId: string) => {
+        const queued = await api.refreshCredentialModels(credentialId);
+        await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
+        return queued;
+      },
+      // One click, no provider: the server clears every cached catalog.
+      "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
       "endpoints.create": async (draft: EndpointDraft) => {
@@ -2535,7 +2540,7 @@ export function useVault(
         return progress;
       },
     }),
-    [credentialKey, invalidatePrivateMetadata, queryClient],
+    [credentialKey, devUserId, invalidatePrivateMetadata, queryClient],
   );
 
   const resources: ResourceEnvelope = useMemo(

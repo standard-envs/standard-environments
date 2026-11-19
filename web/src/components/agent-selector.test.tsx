@@ -4627,7 +4627,6 @@ describe("stored CLI lists (main VM)", () => {
   const renderCard = (
     row: AgentRosterEntry,
     target: RunTargetSelection = card,
-    onRelist = vi.fn().mockResolvedValue(undefined),
     onTargetsChange = vi.fn(),
   ) => {
     render(
@@ -4637,11 +4636,10 @@ describe("stored CLI lists (main VM)", () => {
         onLoadAgentModels={modelsFrom([row])}
         targets={[target]}
         onTargetsChange={onTargetsChange}
-        onRelist={onRelist}
         pickHarnessVersions
       />,
     );
-    return { onRelist, onTargetsChange };
+    return { onTargetsChange };
   };
 
   it("gives a card left with no model its sign-in's first model once the stored list lands (#1784 review)", () => {
@@ -4681,8 +4679,16 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.queryByRole("button", { name: "Refresh codex models" })).toBeNull();
   });
 
-  it("says the main VM has not listed the sign-in once polling gives up, and refreshes it", async () => {
-    const view = renderCard(
+  it("offers no refresh models control on a good stored list", () => {
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+    );
+    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
+    expect(screen.queryByText("refresh models")).toBeNull();
+  });
+
+  it("says the main VM has not listed the sign-in once polling gives up", () => {
+    renderCard(
       codex(
         { freshness: "unavailable", reason: "listing", models: [] },
         { listingWait: { since: 0, stalled: true } },
@@ -4693,11 +4699,8 @@ describe("stored CLI lists (main VM)", () => {
     expect(
       screen.getByText("The main VM has not listed this credential's codex models yet."),
     ).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-    expect(view.onRelist).toHaveBeenCalledWith(
-      expect.objectContaining({ harness: "codex" }),
-      CREDENTIAL_ID,
-    );
+    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
+    expect(screen.queryByText("refresh models")).toBeNull();
   });
 
   it("shows no stall on a card whose own list is fresh while another sign-in waits (L5 review #2)", () => {
@@ -4711,74 +4714,41 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.queryByText(/has not listed this credential/)).toBeNull();
   });
 
-  it("offers a refresh on a good list, so a model the account gained since appears", async () => {
-    let finish: () => void = () => undefined;
-    const onRelist = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  it("keeps a good stored list free of a refresh control", () => {
     renderCard(
       codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
-      card,
-      onRelist,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-
-    expect(onRelist).toHaveBeenCalledWith(
-      expect.objectContaining({ harness: "codex" }),
-      CREDENTIAL_ID,
-    );
-    const refreshing = screen.getByRole("button", { name: "Refresh codex models" });
-    expect(refreshing).toBeDisabled();
-    expect(refreshing).toHaveTextContent("refreshing models…");
-    finish();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Refresh codex models" })).toBeEnabled(),
-    );
+    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
+    expect(screen.queryByText("refresh models")).toBeNull();
   });
 
-  it("clears a failed refresh's message when the card is refreshed again", async () => {
-    const onRelist = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("The main VM has not listed this credential's codex models yet."))
-      .mockResolvedValue(undefined);
+  it("shows no refresh failure on a stored list", () => {
     renderCard(
       codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
-      card,
-      onRelist,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-    expect(await screen.findByText(/has not listed this credential's codex models/)).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-
-    await waitFor(() =>
-      expect(screen.queryByText(/has not listed this credential's codex models/)).toBeNull(),
-    );
+    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
+    expect(screen.queryByText(/has not listed this credential's codex models/)).toBeNull();
   });
 
-  it("refreshes the native sign-in's list on a gateway-routed card, not its API key", async () => {
-    const onRelist = vi.fn().mockResolvedValue(undefined);
+  it("offers no refresh on a gateway-routed card", () => {
     renderCard(
       codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
       { ...card, gateway: "litellm", credentialId: "openai-api-key" },
-      onRelist,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-
-    expect(onRelist).toHaveBeenCalledWith(
-      expect.objectContaining({ harness: "codex" }),
-      CREDENTIAL_ID,
-    );
+    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
+    expect(screen.queryByText("refresh models")).toBeNull();
   });
 
-  it("shows a failed list's reason with a refresh action", async () => {
-    const view = renderCard(
+  it("shows a failed list's reason without a refresh action", () => {
+    renderCard(
       codex({ freshness: "unavailable", reason: "listing_timed_out", models: [] }),
     );
 
     expect(screen.getByText(/could not list this sign-in's models/)).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
-    expect(view.onRelist).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
   });
 
   const pickWhileListing = (loads: AgentRosterEntry[]) => {

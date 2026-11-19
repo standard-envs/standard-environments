@@ -2001,6 +2001,26 @@ export async function refreshCredentialModels(
   return credentialModelsRefreshWireSchema.parse(payload).requested;
 }
 
+const catalogRefreshWireSchema = z.object({
+  cleared: z.array(z.string()),
+});
+
+/** Drops every cached provider catalog. Resolves with the ids the server cleared. */
+export async function refreshCredentialCatalog(): Promise<readonly string[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/credentials/catalogs/refresh`,
+    { method: "POST" },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return catalogRefreshWireSchema.parse(payload).cleared;
+}
+
 /* ── self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
 
 /**
