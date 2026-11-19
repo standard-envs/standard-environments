@@ -184,7 +184,9 @@ class GatewayCatalogSource:
                 self._stored is not None
                 and freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
             ):
-                # 37: display reads take the stored row; admission stays live.
+                # 37: display reads take the stored row; admission stays live. Review
+                # (no admission or rate limit before this read) does not hold: Code
+                # rule 12 bars a cap with no incident; rule 13 bars holding the list.
                 return await self._stored.read() or unavailable_catalog(
                     self._provider,
                     self._provider.harbor_model_prefix,
