@@ -546,8 +546,8 @@ async def test_a_key_its_groups_refusal_never_named_reads_listing(
 async def test_a_pending_legacy_refresh_marks_only_its_owning_group_as_listing(
     session, secret_store, users
 ) -> None:
-    """PR 2208 follow-up (4624897487): a pre-upgrade request keyed by `credential_id`
-    keeps its group in `listing` before the first claim, leaving other groups alone."""
+    """A pre-upgrade request keyed by `credential_id` keeps its group in `listing`
+    before the first claim, leaving other groups alone."""
     import copy
     import json
     from uuid import uuid4

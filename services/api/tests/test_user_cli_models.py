@@ -788,9 +788,7 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
     ]
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -811,9 +809,7 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[{**legacy[0], "context_windows": []}],
         reason=None,
@@ -848,9 +844,7 @@ async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[
             {
@@ -916,9 +910,7 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
     ]
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -932,9 +924,7 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
     # The sweep's relist fails: the good list is kept and stamped checked_version.
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason="listing_timed_out",
@@ -973,9 +963,7 @@ async def test_a_legacy_grok_list_failed_before_the_backfill_still_relists_once(
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[
             {
@@ -1038,9 +1026,7 @@ async def test_a_successful_relist_without_the_bound_field_is_not_queued_again(
     ]
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -1053,9 +1039,7 @@ async def test_a_successful_relist_without_the_bound_field_is_not_queued_again(
     # The sweep's relist succeeds but the CLI still lists no selectable sizes.
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -1096,9 +1080,7 @@ async def test_an_exhausted_grok_backfill_does_not_run_again_after_a_restart(
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[
             {
@@ -1416,8 +1398,8 @@ async def test_a_claim_past_its_lease_stores_nothing_over_the_next_claims_list(
 async def test_an_older_releases_spent_request_joins_the_groups_waiting_one(
     session,
 ) -> None:
-    """PR 2208 follow-up (4611488206): a per-sign-in request whose two leases ran out
-    stayed a request of its own, then timed out over the group's real failure."""
+    """A per-sign-in request whose two leases ran out stays a request of its own,
+    then times out over the group's real failure."""
     user_id = await _user(session)
     session.add(
         UserCredential(
@@ -1476,8 +1458,8 @@ async def test_an_older_releases_spent_request_joins_the_groups_waiting_one(
 async def test_a_transient_failure_that_keeps_a_good_list_retains_prior_refusals(
     session,
 ) -> None:
-    """PR 2208 follow-up (4621322177): a later transient failure for another key keeps
-    both the good list and earlier refusals in `unusable` via `_checked`."""
+    """A later transient failure for another key keeps both the good list and earlier
+    refusals in `unusable` via `_checked`."""
     user_id = await _user(session)
     await _record(session, user_id=user_id, sign_in=B)
     await _record(

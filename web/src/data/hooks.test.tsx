@@ -1324,7 +1324,8 @@ describe("useVault", () => {
     expect(loads).toHaveBeenCalledTimes(1);
   });
 
-  it("re-reads credentials when refreshModels queues nothing so a credential revoked elsewhere updates", async () => {
+  /** Verify an empty refreshModels reply re-reads credentials so external revocation shows. */
+  async function verifyEmptyRefreshRereadsRevokedCredential(): Promise<void> {
     const live = {
       id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
       provider: "openai" as const,
@@ -1345,20 +1346,41 @@ describe("useVault", () => {
       .mockResolvedValueOnce([{ ...live, revokedAt: "2026-11-19T12:00:00Z", usable: false, health: "revoked" }]);
     vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
     const { Wrapper } = wrapper({ gcTime: Infinity });
-    const mounted = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
-    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
 
-    await act(async () => {
+    /** Mount useVault against the contributor fixture. */
+    function useContributorVault() {
+      return useVault("dev-contributor");
+    }
+
+    const mounted = renderHook(useContributorVault, { wrapper: Wrapper });
+
+    /** Wait until initial vault loading settles. */
+    function assertLoaded(): void {
+      expect(mounted.result.current.isLoading).toBe(false);
+    }
+
+    await waitFor(assertLoaded);
+
+    /** Invoke credentials.refreshModels for the live credential. */
+    async function triggerRefresh(): Promise<void> {
       await mounted.result.current.actions["credentials.refreshModels"]?.(live.id);
-    });
+    }
+
+    await act(triggerRefresh);
 
     expect(loads).toHaveBeenCalledTimes(2);
-    await waitFor(() =>
+
+    /** Assert the refreshed credential picked up revokedAt from GET /settings/credentials. */
+    function assertRevoked(): void {
       expect(mounted.result.current.resources.credentials?.[0]?.revokedAt).toBe(
         "2026-11-19T12:00:00Z",
-      ),
-    );
-  });
+      );
+    }
+
+    await waitFor(assertRevoked);
+  }
+
+  it("re-reads credentials when refreshModels queues nothing so a credential revoked elsewhere updates", verifyEmptyRefreshRereadsRevokedCredential);
 
   it("reports a failed stored-usage read apart from the credential list", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);

@@ -643,8 +643,8 @@ async def test_a_host_without_the_cli_stores_nothing_for_a_sign_in_revoked_meanw
 async def test_a_failure_with_no_release_of_its_own_is_stored_at_one_a_try_reported(
     isolated_engine, sessions, store, tmp_path
 ) -> None:
-    """PR 2208 follow-up (4611488213): a refresh failure, which runs no CLI, was kept
-    at the request's release though the next try reported the one the worker runs."""
+    """A refresh failure, which runs no CLI, stays at the request's release even
+    when the next try reports the release the worker runs."""
     for secret, label, queue in (
         (_codex_expiring("rt-first"), "first", True),
         (_codex_auth("rt-second"), "second", False),

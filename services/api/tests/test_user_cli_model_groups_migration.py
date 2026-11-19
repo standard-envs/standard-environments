@@ -205,8 +205,8 @@ def _up_and_down(database_url, during=None) -> tuple[Any, Any]:
 
 
 def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
-    """2026-11-17 (orchestrator ruling 5): one real-shaped row up and down; the upgrade
-    keeps a queued request (2026-11-18), and the downgrade drops it."""
+    """One real-shaped row up and down: the upgrade keeps a queued request, and the
+    downgrade drops it."""
     upgraded, downgraded = _up_and_down(database_url)
 
     assert upgraded == (AFTER, [WAITING])
@@ -217,8 +217,8 @@ def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
 def test_the_downgrade_puts_back_the_later_of_two_lists_for_one_sign_in(
     database_url, hour
 ):
-    """PR 2208 follow-up (4611488196): an outgoing worker that lists LISTER during the
-    deploy leaves both shapes at 0.159.3, whose group list LISTER took at hour 2."""
+    """An outgoing worker that lists LISTER during the deploy leaves both shapes at
+    0.159.3, whose group list LISTER took at hour 2."""
     outgoing = _listed("0.159.3", hour, ["gpt-6.1-sol"])
 
     def outgoing_lists(connection: sa.Connection) -> None:

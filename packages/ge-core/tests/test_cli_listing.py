@@ -191,7 +191,7 @@ async def test_a_version_probe_that_exits_non_zero_names_no_release(tmp_path) ->
 async def test_a_version_probe_that_times_out_names_no_release(
     tmp_path, monkeypatch
 ) -> None:
-    """PR 2208 follow-up (4623841817): a `--version` timeout returns None cleanly."""
+    """A `--version` timeout returns None cleanly."""
     monkeypatch.setattr(cli_listing, "TIMEOUT_SECONDS", 0.3)
     binary = tmp_path / "bin" / "slow-agy"
     binary.parent.mkdir(parents=True, exist_ok=True)

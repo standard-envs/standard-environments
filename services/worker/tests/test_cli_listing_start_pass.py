@@ -138,8 +138,8 @@ async def test_a_cli_whose_version_probe_fails_fails_the_start_pass_after_the_re
 async def test_an_absent_versioned_cli_is_skipped_while_available_clis_queue(
     isolated_engine, sessions, store, tmp_path
 ) -> None:
-    """PR 2208 follow-up (4624897481): `binary_for(...) is None` skips an absent
-    versioned CLI so the start pass succeeds and queues only available CLIs."""
+    """`binary_for(...) is None` skips an absent versioned CLI so the start pass
+    succeeds and queues only available CLIs."""
     await _agy(sessions, store, request=False)
     await _seed(
         sessions,
@@ -171,8 +171,8 @@ async def test_an_absent_versioned_cli_is_skipped_while_available_clis_queue(
 async def test_a_cli_whose_version_probe_times_out_fails_the_start_pass_after_the_rest(
     isolated_engine, sessions, store, tmp_path, monkeypatch
 ) -> None:
-    """PR 2208 follow-up (4623841817): a `--version` timeout still queues other CLIs
-    before raising `RuntimeError` for retry."""
+    """A `--version` timeout still queues other CLIs before raising `RuntimeError`
+    for retry."""
     await _agy(sessions, store, request=False)
     await _seed(
         sessions,

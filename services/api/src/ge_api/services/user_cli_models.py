@@ -562,7 +562,7 @@ async def record_listing(
         if sign_in != lister
     } | {str(sign_in) for sign_in in refused}
     kept = _kept_list(row.versions, version, kind)
-    tried = bound_catalog_fields(harness)
+    tried = bound_catalog_fields(group.harness)
     if reason is not None and kept is not None:
         entry = _checked(kept[1], now, version, unusable, tried)
         row.versions = _with_entry(row.versions, kept[0], kind, entry)

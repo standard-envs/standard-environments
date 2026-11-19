@@ -269,8 +269,8 @@ export default function CredentialVault({
       ) : null}
       {catalogNote ? (
         <p
-          // Review (2026-11-19), shown invalid: empty status stays text-ok. text-faint is the usage
-          // line and would blend into the row; status keeps its own color.
+          // Empty status stays text-ok; text-faint is the usage line and would
+          // blend into the row, so status keeps its own color.
           className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-ok"
           role="status"
         >
@@ -571,8 +571,8 @@ function CredentialRow({
           {usage ? <UsageLine usage={usage} /> : null}
           {modelsNote && !revoked ? (
             <p
-              // Review 2026-11-19: empty queue takes warning color rather than success
-              // green or usage's text-faint; a queued list stays in ok green.
+              // Empty queue takes warning color rather than success green or
+              // usage's text-faint; a queued list stays in ok green.
               className={cn(
                 "mt-1 font-mono text-[10.5px]",
                 modelsNote.empty ? "text-warn" : "text-ok",
