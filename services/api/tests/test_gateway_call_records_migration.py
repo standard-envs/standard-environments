@@ -1,5 +1,6 @@
 """The recording switch and its ask, run against a real migrated database."""
 
+import pytest
 import sqlalchemy as sa
 from alembic import command
 from test_migrations import _alembic_config
@@ -145,5 +146,68 @@ def test_the_trace_fields_migration_round_trips_and_indexes_se_key_calls(databas
                     for c in sa.inspect(conn).get_columns("gateway_call_records")
                 }
             assert up_cols >= TRACE_FIELD_COLUMNS
+        finally:
+            engine.dispose()
+
+
+def test_the_trace_fields_migration_recovers_an_invalid_concurrent_index(
+    database_url: str,
+) -> None:
+    """An interrupted concurrent build leaving an invalid same-named index (after the
+    nullable columns already committed) is dropped and rebuilt valid on retry."""
+    with temporary_migrated_database(database_url, purpose="call-record-retry") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE_TRACE_FIELDS)
+        engine = sa.create_engine(
+            url.replace("+asyncpg", "+psycopg"), isolation_level="AUTOCOMMIT"
+        )
+        try:
+            with engine.connect() as conn:
+                conn.execute(
+                    sa.text(
+                        "ALTER TABLE gateway_call_records ADD COLUMN se_key_prefix TEXT"
+                    )
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO gateway_call_records "
+                        "(object_name, call_id, user_id, key_kind, status, "
+                        "se_key_prefix) VALUES "
+                        "('users/u/1.json.gz', 'c1', 'u', 'se', 'success', "
+                        "'fdf8c44318fa'), "
+                        "('users/u/2.json.gz', 'c2', 'u', 'se', 'success', "
+                        "'fdf8c44318fa')"
+                    )
+                )
+                with pytest.raises(sa.exc.IntegrityError):
+                    conn.execute(
+                        sa.text(
+                            "CREATE UNIQUE INDEX CONCURRENTLY "
+                            "ix_gateway_call_records_user_se_key_started "
+                            "ON gateway_call_records (user_id)"
+                        )
+                    )
+                assert (
+                    conn.scalar(
+                        sa.text(
+                            "SELECT indisvalid FROM pg_index WHERE indexrelid = "
+                            "'ix_gateway_call_records_user_se_key_started'::regclass"
+                        )
+                    )
+                    is False
+                )
+
+            command.upgrade(config, "head")
+            with engine.connect() as conn:
+                valid, definition = conn.execute(
+                    sa.text(
+                        "SELECT indisvalid, pg_get_indexdef(indexrelid) FROM pg_index "
+                        "WHERE indexrelid = "
+                        "'ix_gateway_call_records_user_se_key_started'::regclass"
+                    )
+                ).one()
+            assert valid is True
+            assert "user_id, se_key_prefix, started_at" in definition
+            assert "se_key_prefix IS NOT NULL" in definition
         finally:
             engine.dispose()
