@@ -384,3 +384,243 @@ def test_a_clone_outlasts_the_servers_statement_timeout(
 
     with temporary_migrated_database(migrated_database, purpose="timeout") as url:
         assert "_timeout_" in url
+
+
+def _table_autovacuum_state(
+    database_url: str,
+) -> list[tuple[str, float, list[str] | None, bool, bool, bool]]:
+    """Return table statistics and autovacuum state for every ordinary public table."""
+    engine = sa.create_engine(
+        database_url.replace("+asyncpg", "+psycopg"), poolclass=sa.pool.NullPool
+    )
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                sa.text(
+                    "SELECT c.relname, c.reltuples, c.reloptions, "
+                    "s.last_analyze IS NOT NULL, s.last_autoanalyze IS NOT NULL, "
+                    "s.last_autovacuum IS NOT NULL "
+                    "FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid "
+                    "WHERE n.nspname = 'public' AND c.relkind = 'r' "
+                    "ORDER BY c.relname"
+                )
+            ).all()
+            return [
+                (name, float(tuples), options, analyzed, autoanalyzed, autovacuumed)
+                for name, tuples, options, analyzed, autoanalyzed, autovacuumed in rows
+            ]
+    finally:
+        engine.dispose()
+
+
+def _assert_autovacuum_disabled(
+    database_url: str,
+    *,
+    require_unanalyzed: bool = True,
+    expected_tuples: dict[str, float] | None = None,
+) -> dict[str, float]:
+    """Assert every public table disables autovacuum and stays un-autoanalyzed."""
+    rows = _table_autovacuum_state(database_url)
+    assert rows
+    missing = [
+        name
+        for name, _tuples, options, _analyzed, _autoanalyzed, _autovacuumed in rows
+        if "autovacuum_enabled=false" not in (options or ())
+    ]
+    assert missing == []
+    tuples_by_table = {name: tuples for name, tuples, *_rest in rows}
+    if require_unanalyzed:
+        auto = [
+            name
+            for name, _tuples, _options, _analyzed, autoanalyzed, autovacuumed in rows
+            if autoanalyzed or autovacuumed
+        ]
+        assert auto == []
+        if expected_tuples is not None:
+            assert tuples_by_table == expected_tuples
+        else:
+            analyzed = {
+                name: tuples
+                for name, tuples, _options, manually_analyzed, _aa, _av in rows
+                if tuples != -1.0 and not manually_analyzed
+            }
+            assert analyzed == {}
+    return tuples_by_table
+
+
+def _legacy_migrations_digest() -> str:
+    """Compute the pre-change migrations-only template digest."""
+    import hashlib
+
+    root = testing.API_ROOT / "migrations"
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:12]
+
+
+def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
+    migrated_database: str,
+) -> None:
+    """Worker, session, and cloned databases keep autovacuum off and reltuples at -1."""
+    _assert_autovacuum_disabled(migrated_database, require_unanalyzed=False)
+
+    base = sa.engine.make_url(migrated_database)
+    assert base.database is not None
+    probe_name = f"{base.database[:40]}_avprobe"
+    probe_base = base.set(database=probe_name).render_as_string(hide_password=False)
+    worker_url = testing.worker_database_url(probe_base, "gw99")
+    worker_name = sa.engine.make_url(worker_url).database
+    assert worker_name is not None
+    stale_template = (
+        f"{testing._template_stem(probe_name)}_tpl_{_legacy_migrations_digest()}"
+    )
+    admin = sa.create_engine(
+        base.set(database="postgres", drivername="postgresql+psycopg"),
+        isolation_level="AUTOCOMMIT",
+        poolclass=sa.pool.NullPool,
+    )
+    try:
+        with admin.connect() as connection:
+            testing._create_database(connection, stale_template)
+        testing.recreate_worker_database(worker_url, "gw99")
+        testing.migrate_test_database(sa.engine.make_url(worker_url))
+        expected_tuples = _assert_autovacuum_disabled(worker_url)
+
+        # Simulate a reused test database that was vacuumed/analyzed on an earlier run.
+        reused_engine = sa.create_engine(
+            worker_url.replace("+asyncpg", "+psycopg"),
+            isolation_level="AUTOCOMMIT",
+            poolclass=sa.pool.NullPool,
+        )
+        try:
+            with reused_engine.connect() as connection:
+                connection.execute(
+                    sa.text("ALTER TABLE run_groups RESET (autovacuum_enabled)")
+                )
+                connection.execute(sa.text("VACUUM (ANALYZE) run_groups"))
+                connection.execute(sa.text("ANALYZE jobs"))
+                connection.execute(sa.text("ANALYZE tasks"))
+                connection.execute(sa.text("ANALYZE trials"))
+                stale_tuples = connection.scalar(
+                    sa.text(
+                        "SELECT reltuples FROM pg_class WHERE relname = 'run_groups'"
+                    )
+                )
+                assert stale_tuples == 0.0
+        finally:
+            reused_engine.dispose()
+
+        def with_auto_maintenance(
+            _conn, _cursor, statement, parameters, _context, _executemany
+        ):
+            """Expose synthetic autoanalyze/autovacuum timestamps to the cleanup SQL."""
+            target = "LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid"
+            if target not in statement:
+                return statement, parameters
+            replacement = (
+                "LEFT JOIN ("
+                "SELECT relid, last_vacuum, "
+                "CASE WHEN relname = 'tasks' THEN now() ELSE last_autovacuum END "
+                "AS last_autovacuum, "
+                "last_analyze, "
+                "CASE WHEN relname = 'jobs' THEN now() ELSE last_autoanalyze END "
+                "AS last_autoanalyze "
+                "FROM pg_catalog.pg_stat_user_tables"
+                ") s ON s.relid = c.oid"
+            )
+            return statement.replace(target, replacement, 1), parameters
+
+        sa.event.listen(
+            sa.Engine, "before_cursor_execute", with_auto_maintenance, retval=True
+        )
+        try:
+            testing.migrate_test_database(sa.engine.make_url(worker_url))
+        finally:
+            sa.event.remove(sa.Engine, "before_cursor_execute", with_auto_maintenance)
+        reused_rows = dict(
+            (name, (tuples, options))
+            for name, tuples, options, *_rest in _table_autovacuum_state(worker_url)
+        )
+        assert reused_rows["run_groups"][0] == -1.0
+        assert "autovacuum_enabled=false" in (reused_rows["run_groups"][1] or ())
+        assert reused_rows["jobs"][0] == -1.0
+        assert reused_rows["tasks"][0] == -1.0
+        assert reused_rows["trials"][0] == 0.0
+
+        with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
+            _assert_autovacuum_disabled(cloned, expected_tuples=expected_tuples)
+        assert not _database_exists(
+            base.set(database=stale_template).render_as_string(hide_password=False)
+        )
+    finally:
+        with admin.connect() as connection:
+            testing._drop(connection, worker_name)
+        admin.dispose()
+        _drop_templates_of(probe_base)
+
+
+def test_autovacuum_disable_refuses_non_test_databases(migrated_database: str) -> None:
+    """Autovacuum configuration refuses any database outside `ge_test*`."""
+    url = sa.engine.make_url(migrated_database)
+
+    for name in ("postgres", "ge", "ge_production", "ge_test-x"):
+        with pytest.raises(ValueError, match="only a ge_test database"):
+            testing._disable_autovacuum(url.set(database=name))
+
+
+@pytest.mark.parametrize(
+    ("version_info", "clears_stats"),
+    [((17, 6), False), ((18, 0), True)],
+)
+def test_autovacuum_stats_reset_is_gated_on_server_version(
+    monkeypatch: pytest.MonkeyPatch,
+    version_info: tuple[int, ...],
+    clears_stats: bool,
+) -> None:
+    """Only servers at PostgreSQL 18 or newer run `pg_clear_relation_stats`."""
+    from types import SimpleNamespace
+
+    executed: list[str] = []
+
+    class _Connection:
+        """Fake connection recording executed statements."""
+
+        def __enter__(self):
+            """Enter context manager."""
+            return self
+
+        def __exit__(self, *_args) -> None:
+            """Exit context manager."""
+            return None
+
+        def execute(self, statement) -> None:
+            """Record *statement*'s SQL string."""
+            executed.append(str(statement))
+
+    class _Engine:
+        """Fake engine exposing a fixed server version."""
+
+        dialect = SimpleNamespace(server_version_info=version_info)
+
+        def connect(self) -> _Connection:
+            """Return a recording connection."""
+            return _Connection()
+
+        def dispose(self) -> None:
+            """No-op dispose."""
+            return None
+
+    monkeypatch.setattr(testing.sa, "create_engine", lambda *_a, **_kw: _Engine())
+    testing._disable_autovacuum(
+        sa.engine.make_url("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_18")
+    )
+    expected = (
+        [testing._DISABLE_AUTOVACUUM_SQL, testing._CLEAR_STALE_STATS_SQL]
+        if clears_stats
+        else [testing._DISABLE_AUTOVACUUM_SQL]
+    )
+    assert executed == expected

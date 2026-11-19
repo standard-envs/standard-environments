@@ -226,8 +226,18 @@ def test_a_schema_another_chain_built_is_rebuilt_when_the_upgrade_trips_on_it(
         stamped = _stamped(engine)
         with engine.connect() as connection:
             rebuilt = connection.scalar(sa.text("SELECT to_regclass('left_behind')"))
+            missing_autovacuum = connection.scalars(
+                sa.text(
+                    "SELECT c.relname FROM pg_class c "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'public' AND c.relkind = 'r' "
+                    "AND NOT COALESCE("
+                    "'autovacuum_enabled=false' = ANY(c.reloptions), false)"
+                )
+            ).all()
     assert stamped == [alembic_head()]
     assert rebuilt is None
+    assert missing_autovacuum == []
 
 
 def test_a_database_another_run_is_using_is_never_rebuilt(
