@@ -110,14 +110,14 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
     const resume = /** Hand the open panel back to its live part on reconnect. */ (next: {name: string}) => {
       if (next.name === "connected") {
         setOpened(/** Track the identity that the connected replica can now answer. */ previous => previous?.key === key && previous.zero === zero && !previous.offline ? previous : {key, zero, offline: false});
-        if (wasOffline) setAnswer(undefined);
+        if (wasOffline && (opened?.offline || opened?.key !== key || opened?.zero !== zero)) setAnswer(undefined);
       }
       wasOffline = next.name !== "connected";
     };
     const unsubscribe = state.subscribe(resume);
     resume(state.current);
     return unsubscribe;
-  }, [open, zero, key]);
+  }, [open, zero, key, opened]);
   useEffect(/** Read the authorized page once when the panel opens disconnected. */ () => {
     if (!fallback || !zero || zero.connection.state.current.name === "connected") return;
     let active = true;

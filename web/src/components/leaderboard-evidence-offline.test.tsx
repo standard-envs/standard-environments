@@ -131,6 +131,25 @@ it("does not start REST when a panel opened connected later disconnects", () => 
   expect(fakes.read).not.toHaveBeenCalled();
 });
 
+it("keeps the live grades after reconnect when the identity does not change", () => {
+  const {row, boardId, reconnect, disconnect, publish} = disconnected();
+  reconnect();
+  const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  act(() => publish([{digest, content: fixture.items[0].evidence}]));
+  expect(screen.getAllByText("0.2750")).toHaveLength(2);
+  act(disconnect);
+  act(reconnect);
+  expect(screen.getAllByText("0.2750")).toHaveLength(2);
+  act(disconnect);
+  act(reconnect);
+  expect(screen.getAllByText("0.2750")).toHaveLength(2);
+  expect(screen.queryByText("Loading task grades…")).toBeNull();
+  expect(fakes.read).not.toHaveBeenCalled();
+});
+
 it("shows unavailable after an open connected panel changes identity offline, then follows Zero on reconnect", () => {
   const {row, boardId, reconnect, disconnect, publish} = disconnected();
   reconnect();

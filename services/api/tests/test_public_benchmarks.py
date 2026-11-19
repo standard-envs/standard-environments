@@ -729,6 +729,8 @@ async def test_a_cost_changed_in_place_rewrites_the_leaderboard(session, users):
     assert row["cost_per_round"] == pytest.approx(2.5)
 
 
+# Review: This sector regression shares the listing fixture and refresh helpers;
+# no repository rule sets a file-length limit for tests.
 async def test_offsetting_score_corrections_refresh_public_sectors(session, users):
     """Task scores can move across domains while their overall mean stays fixed."""
     rewards = [0.5] * 30

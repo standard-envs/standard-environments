@@ -444,7 +444,11 @@ async def _rows(session, benchmark):
     )
 
 
-async def test_stored_page_omits_evidence_but_rest_keeps_it(client, session, users):
+# Review: These storage and authorization cases share the same scored-board fixture;
+# no repository rule sets a file-length limit for tests.
+async def test_stored_page_omits_evidence_but_rest_keeps_it(
+    client, session, users, monkeypatch
+):
     """Stored rows name their evidence while the authorized REST page keeps it."""
     benchmark, group_id, _runs = await _saved(client, session)
     response = await _read(client, benchmark, group_id=group_id)
@@ -460,6 +464,35 @@ async def test_stored_page_omits_evidence_but_rest_keeps_it(client, session, use
     assert rows
     assert all("evidence" not in row for row in rows)
     assert all("evidence_count" in row and "evidence_part" in row for row in rows)
+    saved = next(
+        row
+        for row in await _rows(session, benchmark)
+        if row.group_id == UUID(group_id) and row.page and row.page["items"]
+    )
+    stored_item = saved.page["items"][0]
+    stored_digest = await session.scalar(
+        sa.select(AnalyzeBoardPart.digest).where(
+            AnalyzeBoardPart.board_id == saved.board_id,
+            AnalyzeBoardPart.part == stored_item["evidence_part"],
+        )
+    )
+    assert stored_digest is not None
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "stored_leaderboard_page",
+        AsyncMock(return_value=None),
+    )
+    live = await _read(client, benchmark, group_id=group_id)
+    assert live.status_code == 200, live.text
+    live_row = next(
+        row
+        for row in live.json()["items"]
+        if row["configuration_id"] == stored_item["configuration_id"]
+    )
+    assert live_row["evidence"]
+    assert (
+        live_row["evidence_digest"] == stored_item["evidence_digest"] == stored_digest
+    )
 
 
 async def test_stored_page_without_digest_still_restores(client, session, users):

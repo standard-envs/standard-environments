@@ -89,3 +89,10 @@
   status: pass
   method: "Re-read the stored-page, evidence authorization and offline Details paragraphs against the Zero query schema, web authorization route and Evidence component; did not re-read other sections."
   details: "The bridge accepts the optional board request while query selection stays strict; an open Details panel whose identity changes offline shows unavailable until reconnect."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T12:37:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard evidence and offline Details paragraph against Evidence and its reconnect regression; did not re-read other sections."
+  details: "An open live panel retains its delivered grades across a disconnect and reconnect with unchanged identity; changed identities and offline answers still return to the live part."
