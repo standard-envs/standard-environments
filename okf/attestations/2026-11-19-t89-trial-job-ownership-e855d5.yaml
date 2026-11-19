@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:55:15Z"
+  kind: reread
+  status: pass
+  method: "Read the trial classification and replay text against the ingest upsert, replay candidate ownership check, and existing quarantine report."
+  details: "Documented the trial-to-job binding and its effect on local, hosted, and retained ingest."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:55:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the scoring survey for trial and job identity, ingestion, and reward row references. The survey was not re-read as a whole."
+  details: "The upstream note records a job-ownership gate before the existing score logic."

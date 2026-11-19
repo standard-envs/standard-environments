@@ -926,6 +926,7 @@ async def test_a_stored_failed_split_refusal_is_rescored(
     assert report.rescored_agent_exit_trial_ids == ([trial_id] if called else [])
     assert report.repaired_job_ids == ([job_id] if called else [])
     trial = await session.get(Trial, trial_id)
+    assert trial is not None and trial.job_id == job_id
     submission = await session.get(JobSubmission, job_id)
     if dry_run or not called:
         assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"

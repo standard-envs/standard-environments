@@ -253,6 +253,12 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 
 ## The classification (decided at ingest)
 
+Docker, GKE, GCP Batch and retained imports keep each stored trial UUID with its
+recorded job. Ingest quarantines a UUID from another job as `trial-job-mismatch`
+before changing its trial, rewards or cost. Receipt replay checks the same job
+before updating usage. A standalone import can re-ingest a trial whose job is
+still null. A regrade records its own trial UUID and links to the source.
+
 `ge_core.harbor.attempt_outcome` reads the trial document and its evidence:
 
 | Outcome | Meaning | Where it shows |

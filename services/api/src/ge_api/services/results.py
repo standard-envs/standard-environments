@@ -323,6 +323,12 @@ _EVIDENCE_REASON = "_ge_evidence_reason"
 #: What the gateway logged against the job's virtual key (166); job-scoped.
 GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
+_TRIAL_JOB_MISMATCH = "trial-job-mismatch"
+_EXACT_QUARANTINE_REASONS = {
+    "unsupported absent evidence reason": "invalid-evidence-authority",
+    "unsupported invalid evidence reason": "invalid-evidence-authority",
+    _TRIAL_JOB_MISMATCH: _TRIAL_JOB_MISMATCH,
+}
 _INVALID_EVIDENCE_REASONS = frozenset(
     {
         "agent_session_absence_unproven",
@@ -457,11 +463,8 @@ class _TrialReadBatch:
 def _quarantine_reason(exc: BaseException) -> str:
     """Return a stable, value-free category for an expected trial refusal."""
     message = str(exc)
-    if message in {
-        "unsupported absent evidence reason",
-        "unsupported invalid evidence reason",
-    }:
-        return "invalid-evidence-authority"
+    if (reason := _EXACT_QUARANTINE_REASONS.get(message)) is not None:
+        return reason
     if "collide after credential redaction" in message:
         return "reward-dimension-collision"
     if "duplicate reward dimension" in message:
@@ -970,6 +973,9 @@ async def _receipt_replay_outcome(
                     conflict(candidate, trial_id)
                 else:
                     unprotected_changed.append(trial_id)
+                continue
+            if existing.job_id != job_id:
+                conflicts.append(QuarantinedTrial(trial_id, _TRIAL_JOB_MISMATCH))
                 continue
             if is_protected:
                 try:
@@ -2479,24 +2485,23 @@ async def ingest_trial_result(
         "harbor_payload": harbor_payload,
     }
 
+    insert_trial = pg_insert(Trial).values(**values)
     persisted_source = await session.scalar(
-        pg_insert(Trial)
-        .values(**values)
-        .on_conflict_do_update(
+        insert_trial.on_conflict_do_update(
             index_elements=[Trial.trial_id],
             set_={
                 **{
                     key: value
                     for key, value in values.items()
-                    if key not in {"credential_source", "owner_only"}
+                    if key not in {"job_id", "credential_source", "owner_only"}
                 },
                 "owner_only": sa.or_(Trial.owner_only, private_execution),
             },
-        )
-        .returning(Trial.credential_source)
+            where=Trial.job_id.is_not_distinct_from(insert_trial.excluded.job_id),
+        ).returning(Trial.credential_source)
     )
-    if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
-        raise RuntimeError("trial credential provenance was not persisted")
+    if persisted_source is None:
+        raise ValueError(_TRIAL_JOB_MISMATCH)
     persisted_configuration_source = configuration_credential_source(
         persisted_source, source_agent_source
     )

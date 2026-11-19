@@ -23,11 +23,13 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import CHECKSUM, DIGEST, job_result, trial_result
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     UNKNOWN_PROVIDER,
@@ -39,6 +41,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services import results as results_service
 from ge_api.services.results import _scrubbed, _TrialCandidate, _TrialEvidence
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
@@ -782,14 +785,180 @@ async def test_trial_results_are_not_duplicated_into_the_job_payload(
 
 
 async def test_job_ingest_is_idempotent(session, users, submission) -> None:
+    """An identical same-job replay still accepts each trial."""
     result = job_result([trial_result(), trial_result()])
-    await ingest_job_result(session, submission.job_id, result)
-    await ingest_job_result(session, submission.job_id, result)
+    initial = await ingest_job_result(session, submission.job_id, result)
+    replay = await ingest_job_result(session, submission.job_id, result)
+    assert replay.n_trials == initial.n_trials == 2
+    assert replay.quarantined == ()
 
     jobs = await session.scalar(sa.select(sa.func.count()).select_from(Job))
     trials = await session.scalar(sa.select(sa.func.count()).select_from(Trial))
     assert jobs == 1
     assert trials == 2
+
+
+def _trial_output(root: Path, job: JobSubmission, payloads: list[dict]) -> Path:
+    """Write ordinary trial outputs for the local or graded-in-place test job."""
+    output = root
+    if job.environment == "gcpbatch":
+        output = root / str(job.job_id) / "agent" / "jobs" / str(job.job_id)
+    for payload in payloads:
+        trial_dir = output / payload["trial_name"]
+        trial_dir.mkdir(parents=True)
+        (trial_dir / "result.json").write_text(json.dumps(payload))
+    if job.environment == "gcpbatch":
+        from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+        from ge_core.gcp_batch.manifest import BatchPhase
+        from ge_core.harbor.batch_evidence import tree_digest
+
+        job_root = output.parents[2]
+        phase_root = job_root / "agent"
+        state = phase_root / "evidence" / (".harbor-state-" + "a" * 32)
+        state.mkdir(parents=True)
+        (state / "hmac.key").write_bytes(b"test")
+        (state / "child-exit.json").write_text("{}")
+        handle = GcpBatchHandle(
+            job_id=job.job_id,
+            project="p",
+            region="r",
+            bucket="b",
+            phase=BatchPhase.AGENT,
+            agent=PhaseRecord(
+                state="SUCCEEDED",
+                harbor_status="succeeded",
+                output_digest=tree_digest(phase_root),
+            ),
+            graded_in_place=True,
+        )
+        (job_root / "handle.json").write_text(handle.model_dump_json())
+    return output
+
+
+async def _trial_write_snapshot(
+    session: AsyncSession, trial_id: UUID
+) -> tuple[list[str], ...]:
+    """Read every stored column of the trial, reward, and cost rows as JSON text."""
+    snapshots = []
+    for model in (Trial, TrialReward, CostAttribution):
+        table = model.__table__
+        statement = (
+            sa.select(sa.cast(sa.func.row_to_json(table.table_valued()), sa.Text))
+            .select_from(table)
+            .where(table.c.trial_id == trial_id)
+            .order_by(*table.primary_key.columns)
+        )
+        snapshots.append(list(await session.scalars(statement)))
+    return tuple(snapshots)
+
+
+@pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
+async def test_ingest_quarantines_a_trial_owned_by_another_job(
+    session, users, submission, tmp_path: Path, environment: str
+) -> None:
+    """One duplicate UUID leaves the original rows intact and the sibling ingests."""
+    original = trial_result()
+    trial_id = UUID(original["id"])
+    await ingest_job_result(session, submission.job_id, job_result([original]))
+    before = await _trial_write_snapshot(session, trial_id)
+    assert all(before)
+    incoming = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment=environment,
+        harbor_job_config={},
+    )
+    session.add(incoming)
+    await session.flush()
+    duplicate = trial_result(id=original["id"], verifier_result=None)
+    sibling = trial_result()
+    output = _trial_output(tmp_path, incoming, [duplicate, sibling])
+
+    summary = await ingest_job_result(
+        session,
+        incoming.job_id,
+        job_result([duplicate, sibling], trial_results=[]),
+        output_dir=output,
+    )
+
+    assert [(item.trial_id, item.reason) for item in summary.quarantined] == [
+        (trial_id, "trial-job-mismatch")
+    ]
+    assert summary.n_trials == 1
+    assert await _trial_write_snapshot(session, trial_id) == before
+    stored_sibling = await session.get(Trial, UUID(sibling["id"]))
+    assert stored_sibling is not None and stored_sibling.job_id == incoming.job_id
+    if environment == "gcpbatch":
+        assert (
+            stored_sibling.harbor_payload["_ge_evidence_authority"] == "batch_attested"
+        )
+
+
+async def test_receipt_replay_refuses_a_trial_owned_by_another_job(
+    session, users, submission, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Receipt authority cannot make another job's trial eligible for replay."""
+    original = trial_result()
+    trial_id = UUID(original["id"])
+    evidence = _TrialEvidence(authority="batch_attested", receipt_digest=DIGEST)
+    candidate = _TrialCandidate(result=original, evidence=evidence)
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([original]),
+        _trial_candidates=[candidate],
+    )
+    before = await _trial_write_snapshot(session, trial_id)
+    incoming = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        harbor_job_config={},
+    )
+    session.add(incoming)
+    await session.flush()
+    payload = job_result([])
+    await ingest_job_result(session, incoming.job_id, payload)
+    backfill = AsyncMock(wraps=results_service._backfill_replayed_usage)
+    monkeypatch.setattr(results_service, "_backfill_replayed_usage", backfill)
+
+    summary = await ingest_job_result(
+        session, incoming.job_id, payload, _trial_candidates=[candidate]
+    )
+
+    assert [(item.trial_id, item.reason) for item in summary.quarantined] == [
+        (trial_id, "trial-job-mismatch")
+    ]
+    assert summary.n_trials == 0
+    backfill.assert_not_awaited()
+    assert await _trial_write_snapshot(session, trial_id) == before
+
+
+async def test_grading_retry_ingests_a_new_trial_and_preserves_its_source(
+    session, users, submission
+) -> None:
+    """A regrade's lineage is distinct from the trial UUID it stores."""
+    original = trial_result()
+    source_trial_id = UUID(original["id"])
+    await ingest_job_result(session, submission.job_id, job_result([original]))
+    before = await _trial_write_snapshot(session, source_trial_id)
+    retry = JobSubmission(
+        submitted_by=submission.submitted_by,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        retry_of_trial_id=source_trial_id,
+        source_agent_job_id=submission.job_id,
+    )
+    session.add(retry)
+    await session.flush()
+    regraded = trial_result(trial_name=original["trial_name"])
+
+    summary = await ingest_job_result(session, retry.job_id, job_result([regraded]))
+
+    assert summary.n_trials == 1 and summary.quarantined == ()
+    stored = await session.get(Trial, UUID(regraded["id"]))
+    assert stored is not None and stored.job_id == retry.job_id
+    assert await _trial_write_snapshot(session, source_trial_id) == before
 
 
 async def test_cost_is_attributed_per_trial_and_deduplicated(
