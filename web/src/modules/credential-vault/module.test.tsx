@@ -2078,6 +2078,22 @@ describe("refresh models and catalog", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("shows a refused catalog refresh as an alert", async () => {
+    const user = userEvent.setup();
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshCatalog": vi.fn(async () => {
+        throw new Error("the main VM refused");
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("the main VM refused");
+    expect(alert.className).toContain("text-warn");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeEnabled();
+  });
+
   it("treats a host that no-oped the write as no status", async () => {
     const user = userEvent.setup();
     renderVault([credential()], refreshConfig, {
