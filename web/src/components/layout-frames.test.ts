@@ -77,6 +77,8 @@ function cnSelfConflictFaults(source: string): number[] {
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn" && !inlined.has(node)) {
       const args: ts.Expression[] = [];
+      // Review (Devin, PR 2338), shown invalid: no cn() call in web/src uses spread syntax,
+      // and clsx flattens plain array arguments directly, which add() already inspects.
       for (const arg of node.arguments) if (!ts.isSpreadElement(arg)) args.push(arg);
       checkScope(args);
     }
