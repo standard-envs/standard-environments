@@ -17,28 +17,28 @@
   at: "2026-11-19T19:54:49Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+  method: "Dependency-only: named only because landing/** files and the changed bytask notes depend on them. Searched the note for bytask, By task, public-schema and publicBenchmark; no passage describes the bytask reader, so it was not re-read."
 - note: "okf/architectures/campaigns.md"
   by: "lane9/2033-bytask-read-both-names"
   at: "2026-11-19T19:54:49Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+  method: "Dependency-only: named only because landing/** files and the changed bytask notes depend on them. Searched the note for bytask, By task, public-schema and publicBenchmark; no passage describes the bytask reader, so it was not re-read."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "lane9/2033-bytask-read-both-names"
   at: "2026-11-19T19:54:49Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+  method: "Dependency-only: named only because landing/** files and the changed bytask notes depend on them. Searched the note for bytask, By task, public-schema and publicBenchmark; no passage describes the bytask reader, so it was not re-read."
 - note: "okf/architectures/analyze-board.md"
   by: "lane9/2033-bytask-read-both-names"
   at: "2026-11-19T19:54:49Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+  method: "Dependency-only: named only because landing/** files and the changed bytask notes depend on them. Searched the note for bytask, By task, public-schema and publicBenchmark; no passage describes the bytask reader, so it was not re-read."
 - note: "okf/architectures/benchmark-builder.md"
   by: "lane9/2033-bytask-read-both-names"
   at: "2026-11-19T19:54:49Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+  method: "Dependency-only: named only because landing/** files and the changed bytask notes depend on them. Searched the note for bytask, By task, public-schema and publicBenchmark; no passage describes the bytask reader, so it was not re-read."
