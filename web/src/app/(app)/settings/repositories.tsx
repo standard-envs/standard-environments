@@ -346,8 +346,8 @@ export function Repositories() {
             No repositories connected yet.
           </p>
         ) : null}
-        {/* Review note: keeping cached rows beside a refresh alert is a Settings parity
-            bug fix (#2176), not a new feature or rule, so docs_seed guides need no edit. */}
+        {/* Review finding shown invalid: docs_seed Settings guides omit generic transient
+            refresh-error alerts, so this alert stays beside cached rows with no guide edit. */}
         {sources.error ? (
           <p role="alert" className="text-[12px] text-err">
             {sources.error.message}

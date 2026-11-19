@@ -32,6 +32,8 @@ covers:
   - "web/src/data/repo-sources-client.ts"
   - "web/src/app/(app)/settings/repositories.tsx"
   - "web/src/app/(app)/settings/repositories.test.tsx"
+  - "web/src/app/(app)/settings/repositories-refresh.test.tsx"
+  - "web/src/app/(app)/settings/repositories.test-support.tsx"
   - "web/src/app/(app)/github/repo-picker.tsx"
   - "web/src/app/(app)/github/callback/page.tsx"
   - "web/src/app/(app)/github/callback/page.test.tsx"
