@@ -104,12 +104,15 @@ count without hashing that file, and it was added to the policy's closure
 `custom_agent_binding` and `load_custom_agent_class`, which find a binding and
 import its class, moved from `harbor/custom_agents.py` to
 `harbor/custom_agent_loader.py`, a shared path. `harbor/import_environment.py`,
-which selects LiteLLM's local cost map for that import, became a shared path too.
+which selects LiteLLM's local cost map for that import and (`launch_options._agent_class`
+included, 2026-11-18) notes the import site and clears tracebacks on module-scoped import
+errors so optional dependencies never pin caller frames, became a shared path too.
 Neither the loader code nor `import_environment.py` was hashed before.
 `custom_agents.py` now holds only binding data, which the hash covers field by
 field. A hashed file may import only `CUSTOM_AGENT_BINDINGS`,
 `CustomAgentBinding` and `ModelAPIOperation` from it; the closure test flags any
-other name. This moved every direct port's source hash once (2026-11-16, #2024).
+other name. This moved every direct port's source hash once (2026-11-16, #2024),
+and the 2026-11-18 import-traceback note edit moved it once more.
 Fourteen retained real-run records prove all twelve policies. Each records the
 source hash it ran on, and proofs are matched on harness and protocol, not on
 that hash, so they still hold after these source edits. The runner image contract covers the complete declared source

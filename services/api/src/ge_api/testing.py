@@ -528,23 +528,78 @@ def _release_anyio_root_tasks() -> None:
         run_vars.pop(root_task, None)
 
 
+def _release_closed_background_tasks() -> bool:
+    """Drop finished or closed-loop tasks from `ge_api.db.background` registries."""
+    bg_mod = sys.modules.get("ge_api.db.background")
+    if bg_mod is None:
+        return False
+    released = False
+    for task in list(bg_mod._running):
+        if task.done() or task.get_loop().is_closed():
+            bg_mod._running.discard(task)
+            if not task.done():
+                task._log_destroy_pending = False
+                task.get_coro().close()
+            released = True
+    for key, task in list(bg_mod._retries.items()):
+        if task.done() or task.get_loop().is_closed():
+            bg_mod._retries.pop(key, None)
+            bg_mod._asked_again.discard(key)
+            if not task.done():
+                task._log_destroy_pending = False
+                task.get_coro().close()
+            released = True
+    return released
+
+
+def _release_module_sessionmakers() -> bool:
+    """Drop non-process module sessionmakers left on `ge_api.services.*` by tests."""
+    # Keep a sessionmaker bound to `db.session._engine` so a wider lifespan fixture
+    # stays wired; per-test `worker_sessions` and isolated engines go.
+    db_mod = sys.modules.get("ge_api.db.session")
+    bg_mod = sys.modules.get("ge_api.db.background")
+    process_engine = getattr(db_mod, "_engine", None)
+    released = False
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith("ge_api.services."):
+            continue
+        for attr, value in list(vars(module).items()):
+            if isinstance(value, async_sessionmaker) and (
+                process_engine is None or value.kw.get("bind") is not process_engine
+            ):
+                setattr(module, attr, None)
+                start_pass = getattr(module, "START_PASS", None)
+                if (
+                    bg_mod is not None
+                    and start_pass is not None
+                    and (retry := bg_mod._retries.pop(start_pass, None)) is not None
+                ):
+                    bg_mod._asked_again.discard(start_pass)
+                    retry.cancel()
+                released = True
+    return released
+
+
 @pytest.fixture(autouse=True)
 def forget_fastapi_callables() -> Iterator[None]:
-    """After a test that ran FastAPI, empty its per-callable caches and collect, so its
-    finalizers run in its own teardown; one that never ran FastAPI does not collect."""
+    """After a test that ran FastAPI or armed a start pass, clear caches and collect so
+    finalizers run in teardown; one that did neither does not collect."""
     yield
     _release_anyio_root_tasks()
+    released_background = _release_closed_background_tasks()
+    released_sessions = _release_module_sessionmakers()
     models = sys.modules.get("fastapi.dependencies.models")
     caches = [
         value
         for value in (vars(models).values() if models else ())
         if callable(getattr(value, "cache_clear", None))
     ]
-    if not any(cache.cache_info().currsize for cache in caches):
-        return
-    for cache in caches:
-        cache.cache_clear()
-    gc.collect()
+    had_fastapi = any(cache.cache_info().currsize for cache in caches)
+    if had_fastapi:
+        for cache in caches:
+            cache.cache_clear()
+    if had_fastapi or released_sessions or released_background:
+        gc.collect()
 
 
 @pytest.fixture
@@ -552,11 +607,14 @@ async def isolated_engine(
     database_url: str,
 ) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
     """A migrated physical database for tests that commit or alter schema."""
+    from ge_api.db.background import stop_beside
+
     with temporary_migrated_database(database_url, purpose="destructive") as url:
         isolated = create_async_engine(url, poolclass=sa.pool.NullPool)
         try:
             yield isolated
         finally:
+            await stop_beside()
             await isolated.dispose()
 
 
@@ -584,10 +642,14 @@ class SuiteSession:
 
 @pytest.fixture
 async def engine(migrated_database: str) -> AsyncIterator[sa.ext.asyncio.AsyncEngine]:
+    """A per-test async engine with no connection pooling."""
+    from ge_api.db.background import stop_beside
+
     engine = create_async_engine(migrated_database, poolclass=sa.pool.NullPool)
     try:
         yield engine
     finally:
+        await stop_beside()
         await engine.dispose()
 
 

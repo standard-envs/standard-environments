@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/eq-hook-mem"
+  at: "2026-11-18T23:05:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Direct benchmark policies closure paragraph against ge_core/harbor/import_environment.py (serialized_harbor_imports, _drop_stored_import_tracebacks) and ge_core/harbor/launch_options.py (_agent_class). Other sections of the note were not re-read."
+  details: "Documented that serialized_harbor_imports in import_environment.py, now also entered by launch_options._agent_class, clears tracebacks on module-scoped import errors on newly loaded modules so optional Harbor dependencies never pin caller frames."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/eq-hook-mem"
+  at: "2026-11-18T23:18:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Direct benchmark policies closure paragraph against ge_core/harbor/import_environment.py (serialized_harbor_imports, _note_and_clear_traceback, _drop_stored_import_tracebacks) and ge_core/harbor/launch_options.py (_agent_class). Other sections of the note were not re-read."
+  details: "Documented that serialized_harbor_imports in import_environment.py, now also entered by launch_options._agent_class, records the failing import site as a note and clears tracebacks on module-scoped import errors so optional Harbor dependencies never pin caller frames."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/eq-hook-mem"
+  at: "2026-11-19T00:13:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Direct benchmark policies closure paragraph against ge_core/harbor/import_environment.py, ge_core/harbor/launch_options.py, and custom_agent_source_sha256. Other sections of the note were not re-read."
+  details: "Documented the 2026-11-18 import-traceback note edit in import_environment.py and that it moves each direct port's source hash once while retained smoke proofs continue to match on harness and protocol."

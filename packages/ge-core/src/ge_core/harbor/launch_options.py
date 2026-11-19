@@ -15,6 +15,7 @@ from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
 )
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 
 __all__ = [
@@ -139,14 +140,16 @@ def provider_row_for_harness(harness: str) -> ModelProvider | None:
 
 
 def _agent_class(harness: str) -> type[Any]:
+    """Load the direct or factory Harbor agent class for *harness*."""
     binding = custom_agent_binding(harness)
     if binding is not None:
         return load_custom_agent_class(binding)
-    from harbor.agents.factory import AgentFactory
+    with local_litellm_model_cost_map():
+        from harbor.agents.factory import AgentFactory
 
-    for name in AgentFactory._AGENT_MAP:
-        if getattr(name, "value", name) == harness:
-            return AgentFactory.get_agent_class(name)
+        for name in AgentFactory._AGENT_MAP:
+            if getattr(name, "value", name) == harness:
+                return AgentFactory.get_agent_class(name)
     raise LaunchOptionRefused(f"{harness} is not a pinned Harbor agent")
 
 
