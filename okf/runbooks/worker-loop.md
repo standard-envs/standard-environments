@@ -585,8 +585,8 @@ type a launch was noted on (`submitted_on`) is the group's, so it is ignored for
 A need kept before the column, and a regrade child, which launches no agent, have none
 and count at the candidate's type as before. Left out: a GPU sibling against a GPU
 candidate of another shape counts at the candidate, only a GPU sibling's first shape is
-priced, a GPU grader is not, and the fit reads quota only, not whether the shape is
-offered in the candidate's zones.
+priced, and a GPU grader is not. The zone offer check below reads the same launch types,
+so a zone must also offer each such sibling's own type.
 
 Before any count, both the pick (`group_eligible_candidates`) and the waiting
 verdict (`binding_metric`) keep each candidate's try list to the types that hold every

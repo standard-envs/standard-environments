@@ -44,12 +44,24 @@ def _region(machine_type: str):
     )
 
 
-def _capacity(machine_type: str, *, l4: float | None, cpus: float = 200.0):
-    """us-east1 with *cpus* of CPU quota and *l4* free L4 GPUs (no row when None)."""
+def _capacity(
+    machine_type: str,
+    *,
+    l4: float | None,
+    cpus: float = 200.0,
+    offered: set[str] | None = None,
+):
+    """us-east1 with *cpus* of CPU quota and *l4* free L4 GPUs (no row when None); its
+    zone offers *offered*, by default the candidate and both siblings' own types."""
     quotas = _quotas("us-east1", cpus=cpus)
     if l4 is not None:
         quotas[("us-east1", L4_METRIC)] = (2.0, 2.0 - l4)
-    return FakeCapacity(quotas, {"us-east1-b": {machine_type}})
+    types = (
+        offered
+        if offered is not None
+        else {machine_type, "e2-standard-4", "g2-standard-8"}
+    )
+    return FakeCapacity(quotas, {"us-east1-b": types})
 
 
 async def _fit(machine_type: str, capacity: FakeCapacity, needs: Counter[LaunchNeed]):
@@ -114,6 +126,32 @@ async def test_a_cpu_candidate_paces_gpu_siblings_by_the_project_gpu_cap():
     assert fitted.pacing == QuotaPacing(
         metric=GLOBAL_GPUS_METRIC, headroom=1.0, limit=4.0
     )
+
+
+async def test_a_cpu_candidates_zone_must_offer_the_gpu_siblings_own_type():
+    """A zone offering only the CPU candidate refuses a group with a g2 sibling."""
+    capacity = _capacity("e2-standard-4", l4=2.0, offered={"e2-standard-4"})
+    found = await eligible_candidates(
+        _region("e2-standard-4"),
+        capacity,
+        machine_type="e2-standard-4",
+        vm_count=2,
+        needs=Counter({CPU: 1, GPU: 1}),
+    )
+    assert found == []
+
+
+async def test_a_gpu_candidates_zone_must_offer_the_cpu_siblings_own_type():
+    """A zone offering only the g2 candidate refuses a group with an e2 sibling."""
+    capacity = _capacity("g2-standard-8", l4=2.0, offered={"g2-standard-8"})
+    found = await eligible_candidates(
+        _region("g2-standard-8"),
+        capacity,
+        machine_type="g2-standard-8",
+        vm_count=2,
+        needs=Counter({CPU: 1, GPU: 1}),
+    )
+    assert found == []
 
 
 async def test_the_binding_metric_prices_cpu_siblings_on_a_gpu_candidate():

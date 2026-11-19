@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched the note for launched_on, launch_need, job_launch_needs, LaunchNeed, own_type, sibling, submitted_on and mixed; none names the group's quota fit or the kept launch need; the body was not read."
   details: "This change types a group sibling's launch by its own kind (a GPU or CPU shape) in machine_types.launched_on and adds the nullable job_launch_needs.own_type column."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:55:44Z"
+  kind: reread
+  status: pass
+  method: "Read the left-out sentences and the zone-offer paragraph of Run-group placement waves against placement._zone_offer_checks, machine_types.launches and launched_on after merging #2290; the rest of the note was not re-read."
+  details: "The zone offer check reads the same launch types, so it now covers a sibling's own type; the earlier left-out saying the fit reads quota only is replaced."
