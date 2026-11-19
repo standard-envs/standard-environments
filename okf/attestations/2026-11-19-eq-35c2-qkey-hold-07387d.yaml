@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-35c2-qkey-hold"
+  at: "2026-11-19T02:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 51-70 and grepped the note for settings-credentials, gateway, revoke and seed; it names the credentials guide only as the Settings section title and bans the words platform keys, which the added sentence avoids. test_docs_seed_content.py and test_owner_keys_copy.py pass (34). Did not read the rest of the note."
+  details: "One sentence added to the credentials guide's What a run receives paragraph; no change to how guides are authored."

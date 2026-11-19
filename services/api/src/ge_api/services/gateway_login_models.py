@@ -187,7 +187,7 @@ async def sweep_stale_login_models(
     *,
     alias: str | None = None,
 ) -> int:
-    """Delete the gateway entries of revoked logins and of replaced keys no run
+    """Delete the gateway entries of revoked logins and replaced keys that no run
     still uses (only *alias*'s when given); a failed delete waits for the next pass."""
     in_use = sa.or_(
         sa.select(JobGatewayRoute.secret_ref)
@@ -217,13 +217,11 @@ async def sweep_stale_login_models(
         .where(
             sa.or_(
                 UserCredential.revoked_at.is_not(None),
-                # An activated run keeps the key it registered until it ends.
-                sa.and_(
-                    UserCredential.secret_ref
-                    != GatewayLoginModel.credential_secret_ref,
-                    ~in_use,
-                ),
+                UserCredential.secret_ref != GatewayLoginModel.credential_secret_ref,
             ),
+            # A run keeps the entry it registered until it ends; a revoked login's
+            # deleted entry would let that run fall through to the operator's key.
+            ~in_use,
             GatewayLoginModel.removed_at.is_(None),
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
             # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
@@ -260,9 +258,9 @@ async def forget_released_login_models(
 ) -> int:
     """Once *routes* have released their keys, delete each login entry they held that
     its login's revoke or key change made stale."""
-    # Review: a revoked login's entry goes whatever runs still use it, as on `main`
-    # (ticket `q-key-fallthrough`). Two releases that commit together may each count
-    # the other as in use; the entry then waits for the next sweep pass.
+    # Review: a run still holding a revoked login's entry keeps it (ticket
+    # `q-key-fallthrough`). Two releases that commit together may each count the other
+    # as in use; the entry then waits for the next sweep pass.
     aliases = {
         route.deployment_alias
         for route in routes

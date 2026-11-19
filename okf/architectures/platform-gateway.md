@@ -351,10 +351,12 @@ bare name is spread across every login's entry.
 
 Terminal release revokes the key and deletes its stored copy, then deletes the entries the
 released keys held that their login no longer needs (`forget_released_login_models`, the sweep
-below limited to those aliases). A revoked login's entry goes at the first release that touches
-it, even while another run still uses it: the revoke already asked each job on it to cancel, and
-the periodic sweep deleted it that way before this change. A replaced key's entry waits for the
-last run holding it.
+below limited to those aliases). An entry waits for the last run that names it to release,
+whether its login was revoked or its key replaced; until 2026-11-19 a revoked login's entry went
+at the first release that touched it, so a run still using it fell through to the operator's key
+(below). The revoke already asked each run on the login to cancel, and the cancel-to-release
+time is not measured. Two releases that commit together may each count the other as in use; the
+entry then waits for the next sweep pass.
 
 What a run gets on an entry deleted under it was measured on LiteLLM 1.100.4 on 2026-11-18 (one
 proxy process, the production config's catch-all routes, a local upstream). A canonical name no
@@ -365,8 +367,10 @@ calls over 15 s all did, and the login's key answered again once its entry was w
 Neither a gateway with several pods nor the real OpenRouter was measured.
 
 `sweep_stale_login_models` runs with the gateway-route sweep and deletes the same two kinds of
-entry, marking each row removed: those of revoked logins, and those whose key was replaced
-in Stored Credentials once no unreleased run still names the entry. A failed delete stays
+entry once no unreleased run still names it, marking each row removed: those of revoked
+logins, and those whose key was replaced in Stored Credentials. An unreleased job route holds
+the entry with no time bound, a plugin run's only while its key could still live
+(`VIRTUAL_KEY_DAYS`). A failed delete stays
 pending for the next pass. The login's next run on that model writes the entry with the new
 key and price, and any of its runs still in flight then finish on them: the entry is one
 per login and model, not per run. The sweep covers the current gateway only; before a

@@ -8128,6 +8128,7 @@ async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
     assert lifecycle.forgotten == []
 
     job.status = RunStatus.SUCCEEDED
+    job.gateway_route.released_at = datetime.now(UTC)
     await revoke_credential(
         session,
         service._services.secrets,
@@ -8149,6 +8150,64 @@ async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
     assert lifecycle.forgotten == [alias]
     assert row.removed_at is not None
     assert await sweep_stale_login_models(session, lifecycle) == 0
+
+
+@pytest.mark.parametrize("holder", ["job", "plugin_run"])
+async def test_a_revoked_logins_entry_stays_until_its_last_run_releases(
+    session, users, bundle_storage, tmp_path, holder
+) -> None:
+    """A run still holding a revoked login's entry keeps it on the gateway, or the
+    run falls through to the operator's key; the entry goes once the run releases."""
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, f"ci-revoked-hold-{holder}"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    route = job.gateway_route
+    if holder == "plugin_run":
+        job.gateway_route.released_at = datetime.now(UTC)
+        route = PluginRunGatewayRoute(
+            run_id=uuid4(),
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job.job_id}",
+            model=job.gateway_route.model,
+            cli_model=job.gateway_route.model.partition("/")[2],
+            protocol=job.gateway_route.protocol,
+            secret_ref=f"plugin-run-key:{job.job_id}",
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=credential.provider,
+            upstream_model=job.gateway_route.upstream_model,
+            deployment_alias=alias,
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            catalog_observed_at=datetime.now(UTC),
+            minted_at=datetime.now(UTC),
+        )
+        session.add(route)
+    await session.flush()
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    assert await sweep_stale_login_models(session, lifecycle) == 0
+    assert lifecycle.forgotten == []
+
+    route.released_at = datetime.now(UTC)
+    await session.flush()
+
+    assert await sweep_stale_login_models(session, lifecycle) == 1
+    assert lifecycle.forgotten == [alias]
+    row = await session.get(GatewayLoginModel, alias)
+    assert row is not None and row.removed_at is not None
 
 
 async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
