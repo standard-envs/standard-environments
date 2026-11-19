@@ -2560,3 +2560,265 @@ async def test_startup_drain_continues_after_another_finish_decides_its_batch(
         )
     assert race_happened
     assert decisions and all(decision is not None for decision in decisions)
+
+
+async def test_drain_progresses_past_held_source(
+    api_app, isolated_engine, caplog
+) -> None:
+    """Startup drains all stranded sources, including one initially locked."""
+    from functools import partial
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_worker.main import _drain_automatic_retries
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=2)
+
+    async def independent_session():
+        """Give the request its own committed session."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api_app), base_url="http://testserver"
+        ) as independent_client:
+            request = _request_with_retry(
+                dataset_id,
+                tasks,
+                key="startup-retry-drain",
+                max_retries=0,
+                spend_ceiling="0",
+            )
+            created = await independent_client.post(
+                "/run-groups", json=request, headers=as_user(USER)
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    assert len(source_ids) == 2
+    async with factory.begin() as seed:
+        for index, source_id in enumerate(source_ids):
+            source = await seed.get(JobSubmission, source_id)
+            assert source is not None
+            source.status = RunStatus.FAILED
+            source.failure_stage = "agent"
+            source.failure_reason = "runner_transport"
+            source.failure_retryable = True
+            source.finished_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(
+                seconds=index
+            )
+        deployment = source.deployment
+
+    worker = SimpleNamespace(
+        _sessionmaker=factory,
+        _settings=WorkerSettings(
+            _env_file=None, max_run_group_retry_sources_per_tick=1
+        ),
+        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        deployment=deployment,
+        prepare_human_reviews=AsyncMock(),
+    )
+    worker._schedule_automatic_retries = partial(
+        JobService._schedule_automatic_retries, worker
+    )
+    worker.automatic_retry_batch = partial(JobService.automatic_retry_batch, worker)
+    async with factory() as blocker:
+        await blocker.begin()
+        assert (
+            await blocker.scalar(
+                sa.select(RunGroupAttemptCurrentExecution)
+                .where(RunGroupAttemptCurrentExecution.job_id == source_ids[0])
+                .limit(1)
+                .with_for_update()
+            )
+            is not None
+        )
+
+        sleeps = []
+
+        async def release_after_progress(delay):
+            """The later source must be decided before waiting on the held source."""
+            sleeps.append(delay)
+            async with factory() as check:
+                decisions = list(
+                    await check.scalars(
+                        sa.select(
+                            RunGroupAttemptExecution.automatic_retry_decision
+                        ).where(RunGroupAttemptExecution.job_id == source_ids[1])
+                    )
+                )
+            assert decisions and all(decision is not None for decision in decisions)
+            await blocker.rollback()
+
+        caplog.set_level("INFO", logger="ge_worker")
+        await asyncio.wait_for(
+            _drain_automatic_retries(worker, sleep=release_after_progress), 30
+        )
+    assert sleeps
+    assert any("progress_past_held=" in record.message for record in caplog.records)
+
+
+async def test_terminal_retry_orphan_restarts_after_real_workflow_termination(
+    api_app, isolated_engine, tmp_path, caplog
+) -> None:
+    """A terminated finish workflow is recovered after the startup pass has ended."""
+    import shutil
+
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+
+    from ge_core.adapters.factory import build_services
+    from ge_core.config import Settings, TemporalSettings
+    from ge_worker.activities import JobActivities, job_workflow_id
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+    from ge_worker.workflows.job_workflow import JobWorkflow
+    from ge_worker.workflows.payloads import JobInput
+
+    binary = shutil.which("temporal")
+    if binary is None:
+        pytest.skip("the temporal CLI is not installed")
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        """Commit the API request before the worker reads the row."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api_app), base_url="http://testserver"
+        ) as client:
+            responses = []
+            for key in ("terminated-finish", "foreign-finish", "nonretry-finish"):
+                responses.append(
+                    await client.post(
+                        "/run-groups",
+                        json=_request_with_retry(
+                            dataset_id, tasks, key=key, max_retries=0, spend_ceiling="0"
+                        ),
+                        headers=as_user(USER),
+                    )
+                )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert all(response.status_code == 202 for response in responses)
+    source_id, foreign_id, nonretry_id = (
+        UUID(response.json()["children"][0]["job_id"]) for response in responses
+    )
+    foreign_group_id = UUID(responses[1].json()["group_id"])
+    queue = "terminal-orphan-test"
+    async with await WorkflowEnvironment.start_local(
+        dev_server_existing_path=binary, ui=False
+    ) as env:
+        handle = await env.client.start_workflow(
+            JobWorkflow.run,
+            JobInput(job_id=str(source_id)),
+            id=job_workflow_id(source_id),
+            task_queue=queue,
+        )
+        async with factory.begin() as seed:
+            source = await seed.get(JobSubmission, source_id)
+            assert source is not None
+            source.workflow_run_id = handle.first_execution_run_id
+            source.status = RunStatus.FAILED
+            source.failure_stage = "agent"
+            source.failure_reason = "runner_transport"
+            source.failure_retryable = True
+            deployment = source.deployment
+            foreign = await seed.get(JobSubmission, foreign_id)
+            foreign_group = await seed.get(RunGroup, foreign_group_id)
+            nonretry = await seed.get(JobSubmission, nonretry_id)
+            assert (
+                foreign is not None
+                and foreign_group is not None
+                and nonretry is not None
+            )
+            foreign.deployment = foreign_group.deployment = "another-deployment"
+            foreign.workflow_run_id = "foreign-owner"
+            foreign.status = RunStatus.FAILED
+            foreign.failure_stage = "agent"
+            foreign.failure_reason = "runner_transport"
+            foreign.failure_retryable = True
+            nonretry.workflow_run_id = "nonretry-owner"
+            nonretry.status = RunStatus.FAILED
+            nonretry.failure_stage = "agent"
+            nonretry.failure_reason = "model_execution"
+            nonretry.failure_retryable = False
+        settings = WorkerSettings(_env_file=None)
+        services = build_services(
+            Settings(data_dir=tmp_path / "data", deployment_name=deployment)
+        )
+        service = JobService(factory, services, settings)
+        activities = JobActivities(
+            service, env.client, TemporalSettings(), host_queue=queue
+        )
+        assert await activities.reconcile_orphans() == 0
+        await handle.terminate()
+        caplog.set_level("INFO", logger="ge_worker.activities")
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobWorkflow],
+            activities=[activities.bind, activities.state, activities.finish],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            assert await activities.reconcile_orphans() == 1
+            assert await activities.start_workflows() == 1
+            await asyncio.wait_for(
+                env.client.get_workflow_handle(job_workflow_id(source_id)).result(), 30
+            )
+    async with factory() as check:
+        foreign = await check.get(JobSubmission, foreign_id)
+        nonretry = await check.get(JobSubmission, nonretry_id)
+        assert foreign is not None and foreign.workflow_run_id == "foreign-owner"
+        assert nonretry is not None and nonretry.workflow_run_id == "nonretry-owner"
+        decisions = list(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id == source_id
+                )
+            )
+        )
+    assert decisions and all(decision is not None for decision in decisions)
+    assert any(
+        "terminal_retry_seen=1" in record.message
+        and "terminal_retry_released=1" in record.message
+        for record in caplog.records
+    )

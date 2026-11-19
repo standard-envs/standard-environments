@@ -162,9 +162,12 @@ async def _drain_automatic_retries(
     started = time.monotonic()
     attempt = batches = decided = held_retried = failed_wait = 0
     held_waits: dict[UUID, int] = {}
+    held_sources: set[UUID] = set()
     while True:
         try:
-            result = await service.automatic_retry_batch()
+            result = await service.automatic_retry_batch(
+                exclude_source_job_ids=tuple(held_sources)
+            )
         except Exception as exc:  # noqa: BLE001 -- retry failed batches
             delay = _backoff_delay(attempt)
             level = logging.ERROR if failed_wait >= alert_after else logging.WARNING
@@ -179,13 +182,24 @@ async def _drain_automatic_retries(
             failed_wait += delay
             attempt += 1
             continue
+        failed_wait = 0
         batches += 1
         decided += len(result.sources)
         if result.held:
             held_retried += len(result.held)
+            held_sources.update(result.held)
+        if result.sources and held_sources:
+            logger.info(
+                "automatic retry startup progress_past_held=%s held=%s",
+                len(result.sources),
+                len(held_sources),
+            )
+        if result.evaluated or result.sources or result.held:
+            continue
+        if held_sources:
             overdue = [
                 str(job_id)
-                for job_id in result.held
+                for job_id in held_sources
                 if held_waits.get(job_id, 0) >= alert_after
             ]
             delay = _backoff_delay(attempt)
@@ -198,27 +212,25 @@ async def _drain_automatic_retries(
             else:
                 logger.warning(
                     "automatic retry sources held count=%s; retrying in %ss",
-                    len(result.held),
+                    len(held_sources),
                     delay,
                 )
             await sleep(delay)
             held_waits = {
-                job_id: held_waits.get(job_id, 0) + delay for job_id in result.held
+                job_id: held_waits.get(job_id, 0) + delay for job_id in held_sources
             }
+            held_sources.clear()
             attempt += 1
             continue
-        held_waits.clear()
-        attempt = failed_wait = 0
-        if not result.evaluated and not result.sources:
-            logger.info(
-                "automatic retry startup drain complete decided=%s held_retried=%s "
-                "batches=%s elapsed_seconds=%.3f",
-                decided,
-                held_retried,
-                batches,
-                time.monotonic() - started,
-            )
-            return
+        logger.info(
+            "automatic retry startup drain complete decided=%s held_retried=%s "
+            "batches=%s elapsed_seconds=%.3f",
+            decided,
+            held_retried,
+            batches,
+            time.monotonic() - started,
+        )
+        return
 
 
 async def _supervise_automatic_retry_drain(

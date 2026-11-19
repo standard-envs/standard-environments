@@ -585,13 +585,14 @@ when a lock on its run group, its current-execution rows or its own row skipped 
 the decision's commit and before the trial copies and reviews. The activity's retry, which has no
 attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copies and reviews wait
 while the lock is held. A control worker drains failed sources no finish decided, from before
-the move or a workflow that ended first, at start. It commits batches until empty; held sources
-and failed batches retry after failure-only backoff, and a supervisor restarts a failed drain.
-A candidate decided concurrently still counts as a processed source, so the drain
-continues to the next batch. A restart resumes unfinished work. The drain logs completion
-counts and escalates
-repeated batch failures or a held source after the job step retry interval; the worker
-runbook gives an on-demand query for undecided sources. The live-preview
+the move or a workflow that ended first, at start. It excludes held sources while draining
+other eligible batches, then retries the held sources after failure-only backoff. A candidate
+decided concurrently still counts as processed. A supervisor restarts a failed drain, and a
+restart resumes unfinished work. The existing deployment orphan reconcile also checks failed
+retry-eligible jobs with undecided current slots: a workflow that is no longer running loses
+its owner, and the dispatcher starts a new one to finish it. The drain logs completion counts,
+progress past held sources and persistent failures; the reconcile logs terminal rows seen and
+released. The worker runbook gives an on-demand query for undecided sources. The live-preview
 sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
 (`docker`, `gke`; `gcpbatch` ships its output to its bucket, so its worker keeps no entry, task or
 wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status

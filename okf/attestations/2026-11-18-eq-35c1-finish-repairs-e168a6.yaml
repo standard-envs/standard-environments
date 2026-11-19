@@ -131,3 +131,45 @@
   status: pass
   method: "Read the retry drain and preview retirement passages against the concurrently settled batch, failure-only retirement retry and job-event recheck; other passages not re-read."
   details: "The drain continues after a concurrent decision; retirement retries without querying unchanged job state and uses the existing job-step retry interval."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:43:32Z"
+  kind: reread
+  status: pass
+  method: "Read retry recovery and orphan passages against shared eligibility, reconcile and dispatcher queries, and startup held-source exclusion; other passages not re-read."
+  details: "The deployment reconcile recovers retry-eligible terminal orphan workflows; the startup drain continues past held sources and logs its progress."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:43:32Z"
+  kind: reread
+  status: pass
+  method: "Read retry recovery and orphan passages against shared eligibility, reconcile and dispatcher queries, and startup held-source exclusion; other passages not re-read."
+  details: "The deployment reconcile recovers retry-eligible terminal orphan workflows; the startup drain continues past held sources and logs its progress."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:43:32Z"
+  kind: reread
+  status: pass
+  method: "Read retry recovery and orphan passages against shared eligibility, reconcile and dispatcher queries, and startup held-source exclusion; other passages not re-read."
+  details: "The deployment reconcile recovers retry-eligible terminal orphan workflows; the startup drain continues past held sources and logs its progress."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the retry drain and orphan reconciliation changes against the architectural and operational notes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the retry drain and orphan reconciliation changes against the architectural and operational notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the retry drain and orphan reconciliation changes against the architectural and operational notes."

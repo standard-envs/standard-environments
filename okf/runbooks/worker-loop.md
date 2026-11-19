@@ -703,9 +703,12 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   Other `WorkerFailFast` faults still exit 1. This applies to local and hosted workers;
   an immutable hosted image needs deployment replacement if its schema is stale.
   Recovery never applies migrations or bypasses the schema check.
-- A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. A
-  terminated or lost workflow is found by the `orphan-reconcile` row, which
-  clears `workflow_run_id` so the dispatcher starts a fresh one from the row.
+- A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. The
+  `orphan-reconcile` row releases a lost active workflow, or a temporal job in this
+  deployment that failed without cancellation, has a registered retryable failure and
+  an undecided current slot. The dispatcher can then start its fresh workflow. It does
+  not recover finish follow-ups for succeeded, cancelled, non-retryable, already-decided
+  or external terminal jobs: their rows have no durable finish-completion marker.
 - Missing task bytes or incompatible schema require fixing the authoritative
   artifact or migration state before retrying.
 - Capacity, credential, agent, and verifier failures must retain their structured
@@ -1711,9 +1714,11 @@ The `child exception was never retrieved` ERROR line from `temporalio.worker._wo
 
 A control worker logs `automatic retry startup drain complete` with source decisions,
 held retry observations, batch count and elapsed seconds when its start drain finishes.
-Batch failures and held sources wait on the existing worker backoff. Once the waits for
-an unresolved source or a failing batch reach the job step's maximum retry interval,
-the next failure logs ERROR; repeated unexpected drain-task deaths escalate likewise.
+`automatic retry startup progress_past_held` counts sources processed while others are held.
+`orphan reconcile complete` reports each deployment's total released and terminal retry
+candidates seen and released. Batch failures and held sources wait on the existing worker
+backoff. Once the waits for an unresolved source or a failing batch reach the job step's
+maximum retry interval, the next failure logs ERROR; repeated unexpected drain-task deaths escalate likewise.
 Those logs require a failure to recur; a task stuck inside an operation produces no new
 log until that operation returns. ERROR log severity is visible in Cloud Logging; Error
 Reporting grouping for a held-source message without an exception is not verified.

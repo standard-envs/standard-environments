@@ -31,7 +31,10 @@ async def test_a_held_source_escalates_and_the_drain_reports_completion(caplog) 
     decided = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(source,))
     empty = AutomaticRetryBatchResult(0, 0, 0, 0)
     service = SimpleNamespace(
-        automatic_retry_batch=AsyncMock(side_effect=[held] * 5 + [decided, empty])
+        automatic_retry_batch=AsyncMock(
+            side_effect=[item for _ in range(5) for item in (held, empty)]
+            + [decided, empty]
+        )
     )
     with caplog.at_level(logging.INFO, logger="ge_worker"):
         await main._drain_automatic_retries(service, sleep=AsyncMock())
@@ -42,7 +45,7 @@ async def test_a_held_source_escalates_and_the_drain_reports_completion(caplog) 
     assert any(
         "decided=1" in record.message
         and "held_retried=5" in record.message
-        and "batches=7" in record.message
+        and "batches=12" in record.message
         for record in caplog.records
     )
 

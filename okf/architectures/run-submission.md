@@ -995,6 +995,9 @@ since in production they were mostly quotas that reset hours later.
   `RetryDecisionHeld` for its own held source and runs again (`temporal-orchestration.md`). A slot
   whose decision is already recorded no longer counts toward a source's completeness (since
   2026-11-18), so a packed job with one decided slot gets its other slots decided, not held.
+  The startup drain skips held sources while deciding later eligible sources, then retries
+  the held ones on failure backoff. The deployment orphan reconcile recovers a failed job
+  with an undecided retry if its workflow ended before `finish` could decide it.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that

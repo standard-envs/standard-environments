@@ -3501,6 +3501,7 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
         limit,
         gateway_route_lifecycle,
         source_job_ids=None,
+        exclude_source_job_ids=(),
         deployment=None,
     ):
         calls.append((session_arg, now, limit, gateway_route_lifecycle, deployment))

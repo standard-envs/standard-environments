@@ -6949,10 +6949,14 @@ class JobService:
         from before the move or a run whose workflow ended first."""
         return (await self.automatic_retry_batch()).evaluated
 
-    async def automatic_retry_batch(self) -> AutomaticRetryBatchResult:
+    async def automatic_retry_batch(
+        self, *, exclude_source_job_ids: Sequence[UUID] = ()
+    ) -> AutomaticRetryBatchResult:
         """Commit one batch and prepare reviews for the sources it decided."""
         async with self._sessionmaker() as session:
-            result = await self._schedule_automatic_retries(session)
+            result = await self._schedule_automatic_retries(
+                session, exclude_source_job_ids=exclude_source_job_ids
+            )
             await session.commit()
         # A decision settles its slot with no finish event, so prepare its reviews
         # once the decision has committed, as a finish step does for its own job.
@@ -6961,7 +6965,11 @@ class JobService:
         return result
 
     async def _schedule_automatic_retries(
-        self, session: AsyncSession, *, source_job_ids: list[UUID] | None = None
+        self,
+        session: AsyncSession,
+        *,
+        source_job_ids: list[UUID] | None = None,
+        exclude_source_job_ids: Sequence[UUID] = (),
     ) -> AutomaticRetryBatchResult:
         """Evaluate failed group sources; returns the batch's counts and sources."""
         result = await schedule_automatic_run_group_retries(
@@ -6970,6 +6978,7 @@ class JobService:
             limit=self._settings.max_run_group_retry_sources_per_tick,
             gateway_route_lifecycle=self._services.gateway_route_lifecycle,
             source_job_ids=source_job_ids,
+            exclude_source_job_ids=exclude_source_job_ids,
             deployment=self.deployment,
         )
         if result.evaluated:
