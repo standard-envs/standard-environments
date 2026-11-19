@@ -9,5 +9,5 @@ archive_suffixes = [
 # the agent's own output. `/etc` and `/var/www` stay evidence.
 system_state_paths = '[^/]+/(?:steps/[^/]+/)?state/files/(?:usr|var/cache|var/lib|var/log)/'
 
-# Regraded split-phase trials keep their source environment build logs in the `phase=agent` tree (#2281).
+# Regraded split-phase trials keep their source environment build logs in the `phase=agent` tree.
 agent_phase_paths = '[^/]+/(?:steps/[^/]+/)?image-build-[^/]+'

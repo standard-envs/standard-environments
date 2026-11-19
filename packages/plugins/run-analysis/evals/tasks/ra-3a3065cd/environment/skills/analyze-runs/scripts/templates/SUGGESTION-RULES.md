@@ -18,9 +18,7 @@ than naming the input the grader checks. Test every suggestion by asking whether
 the same for another task in this benchmark; if not, generalize it or drop it. A task that gives
 the agent the same instruction and files as another and is only graded another way is not another
 task for this test. A habit both record is still that one problem's key. When the agent
-answered but only incompletely, the honest suggestion is often none. Never write that a suggestion
-leaks no answer, because a later check decides that. A change aimed at the one setting, convention
-or value that decides this task's answer is a leak however it is worded.
+answered but only incompletely, the honest suggestion is often none.
 
 Suggest a grader change only when the files show the grader scoring a correct output wrong, or
 two criteria checking the same thing so one defect is scored twice. Never suggest a change that

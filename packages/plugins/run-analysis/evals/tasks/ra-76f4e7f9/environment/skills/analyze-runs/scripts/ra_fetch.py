@@ -43,7 +43,7 @@ DOWNLOAD_WORKERS = 8
 SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_failure", "score_reason")
 #: Entries per page of a task's file tree, the most the route serves.
 TREE_PAGE = 500
-#: #2281: the run-folder phase that serves a regraded trial's agent-tree folder, and its build logs.
+#: The run-folder phase that serves a regraded trial's agent-tree folder, and its build logs.
 AGENT_PHASE = "agent"
 
 

@@ -214,7 +214,7 @@ The model must fail on domain reasoning: it makes an error a strong professional
 
 Label every finding with its tier, using the trajectory as the evidence. Every task needs at least one Tier 1 failure, and the failure analysis must show it. A task whose runs fail only on Tier 3 is not suitable for production benchmarks.
 
-Apply the Tier 1 requirement across the task’s attempts when judging benchmark suitability. If an attempt has no qualifying failure, say so and finish both analyses and its typed block.
+Apply the Tier 1 requirement across the task's attempts when judging benchmark suitability. If an attempt has no qualifying failure, say so and finish both analyses and its typed block.
 
 #### A failure does not count when it comes from one of these
 
@@ -237,11 +237,11 @@ Type | Example | Why it matters / what to report
 ❌ Penalized alternative | Prompt: "Report monthly active users for Q3." Guidelines expect: Users active in each calendar month. Model did: Used a rolling 30-day window. No file defines the metric. | Both definitions are standard, and nothing in the prompt or files picks one. Report: recommend the guidelines accept both, or the prompt specify one.
 ❌ Overly strict guideline | Prompt: "Recommend which candidate to hire for the analyst role." Guidelines expect: A scoring table for every candidate. Model did: Gave a clear, correct recommendation with reasons, but no table. | The work is right. The prompt never asked for a table. Report: recommend removing the line.
 
-Attribute task, harness and infrastructure faults to their source, including flaws in task code, logic or the reference answer. Use the attempt’s analysis and the existing entry summary where relevant.
+Attribute task, harness and infrastructure faults to their source, including flaws in task code, logic or the reference answer. Use the attempt's analysis and the existing entry summary where relevant.
 
 #### Output scoring bands
 
-For self-scoring in the failure analysis only, assess the agent’s output independently of the grader’s score. Make sure to write your failure analysis in structured plain language that a non-lawyer would be able to understand. Apply the bands to your score at two-decimal precision.
+For self-scoring in the failure analysis only, assess the agent's output independently of the grader's score. Make sure to write your failure analysis in structured plain language that a non-lawyer would be able to understand. Apply the bands to your score at two-decimal precision.
 
 - **0.81–1.00** Good enough to use with a client. The output holds up. An expert would accept the work as-is. It holds up to expert review. Any defects are non-impactful, defensible choices between reasonable alternatives, or minor errors that don't affect the substance or conclusions.
 - **0.61–0.80** Minor flaws preventing client sharing. Minor issues, an expert would accept it after light cleanup. Small issues (formatting, phrasing, peripheral details) need touch-up before use, but nothing is materially wrong.
@@ -261,7 +261,7 @@ For a qualifying failure, state explicitly that the output would not be delivera
 
 **Output Score**
 
-Assign a score from 0.00 to 1.00 to the output, based on the scoring bands above. A score above 0.60 does not support a material failure at the benchmark’s pass line. Complete the attempt and its grader analysis even when there is no qualifying failure. State a brief justification for why you would give this score. If the output is unavailable or cannot be scored from the recorded evidence, mark the score as unknown.
+Assign a score from 0.00 to 1.00 to the output, based on the scoring bands above. A score above 0.60 does not support a material failure at the benchmark's pass line. Complete the attempt and its grader analysis even when there is no qualifying failure. State a brief justification for why you would give this score. If the output is unavailable or cannot be scored from the recorded evidence, mark the score as unknown.
 
 #### Failure analysis examples
 
@@ -331,7 +331,7 @@ If either score is unavailable, state what is unknown and omit the gap. Rate the
 
 You'll rate the grading agent’s performance on a scale from Poor to Great, based on one core question: how much do you agree with the grading agent, both its rationale and the score it landed on? Your analysis should support this rating. If you rated it “great”, it means there is little that you would change about the grading summary and you would have given it the same score. Cite specific examples of what it did correctly.
 
-| Rating | Absolute gap between the grader’s score and yours |
+| Rating | Absolute gap between the grader's score and yours |
 | --- | --- |
 | **Great** | Up to 0.05 |
 | **Good** | Above 0.05 and up to 0.10 |
@@ -397,7 +397,7 @@ A task is realistic when a strong professional in the field could get this reque
 - ❌ **An implausible conflict.** Two figures where one is obviously absurd. No professional would pick it, and neither will the model.
 - ❌ **A prompt that reads AI-written.** It must read like a colleague wrote it.
 
-Put evidence-backed task-level findings in the existing entry summary’s improvement section.
+Put evidence-backed task-level findings in the existing entry summary's improvement section.
 
 ## Error types
 

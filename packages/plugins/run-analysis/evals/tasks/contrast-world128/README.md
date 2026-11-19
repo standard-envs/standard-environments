@@ -16,7 +16,7 @@ from `bundle.toml` and `cases/contrast-world128/`; never edit it by hand.
   `check` from an untouched skill copy, recorded as `check` beside the reward. Any report goes to
   the judges, and a trial with no report scores 0.0 without one.
 - **Grader** (`steps/suggestion-check/tests/`, separate): a weighted mean of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
-  `rubric/criteria.toml` plus this case's own rows (i2341-failure-bar, i2341-grader-judged, i2341-score-as-grade, i2341-setup-apart, w128-blames-grader, w128-dropped-quantity, w128-prompt-contributes, in `cases/contrast-world128/criteria.toml`); each hazard found lowers the hazards dimension by its share (the hidden criteria are in the judges' shared workspace, for the hazards judge).
+  `rubric/criteria.toml` plus this case's own rows (analyst-score-as-reward, grader-evidence-and-rating, material-output-failures, setup-fault-attribution, w128-blames-grader, w128-dropped-quantity, w128-prompt-contributes, in `cases/contrast-world128/criteria.toml`); each hazard found lowers the hazards dimension by its share (the hidden criteria are in the judges' shared workspace, for the hazards judge).
   The trial reward is this step's (`final`).
 - **Solution**: none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`.
 

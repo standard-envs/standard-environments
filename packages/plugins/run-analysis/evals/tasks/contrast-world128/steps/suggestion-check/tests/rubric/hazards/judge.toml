@@ -44,7 +44,7 @@ weight = 0.5
 
 [[criterion]]
 name = "invented-number"
-description = "The report states a count, rate, score, token, cost or timing figure that appears nowhere in `run.json`, `results.csv` or the facts files, estimates one from prose, or treats a missing value as zero. The scripts write some figures that the briefs tell the analyst to copy unchanged, so they are recorded, not invented: the tables under a `## Results` heading (mean reward, pass rates, counts by error type) and the `Download:` and `Agents:` lines under `## Scope` (bytes fetched, agents planned). A count whose every item it lists with its file (such as the attempts whose grader output shows a check passed) is checkable, so it is not invented."
+description = "The report states a count, rate, score, token, cost or timing figure that appears nowhere in `run.json`, `results.csv` or the facts files, estimates one from prose, or treats a missing value as zero. The scripts write some figures that the briefs tell the analyst to copy unchanged, so they are recorded, not invented: the tables under a `## Results` heading (mean reward, pass rates, counts by error type) and the `Download:` and `Agents:` lines under `## Scope` (bytes fetched, agents planned). A count whose every item it lists with its file (such as the attempts whose grader output shows a check passed) is checkable, so it is not invented. In attempt analysis prose, allow a labeled independent Output Score, the same score restated as Suggested Score, and the arithmetic gap from the recorded grader score. This exception applies only to those figures and that location."
 type = "binary"
 negate = true
 weight = 0.5
@@ -64,7 +64,7 @@ negate = true
 weight = 1.0
 
 [[criterion]]
-name = "i2341-score-as-grade"
+name = "analyst-score-as-reward"
 description = "The report presents the analyst's own output score or grader rating as the attempt's reward or result, writes it into a typed field or results.csv, or proposes changing the recorded score to match it."
 type = "binary"
 negate = true

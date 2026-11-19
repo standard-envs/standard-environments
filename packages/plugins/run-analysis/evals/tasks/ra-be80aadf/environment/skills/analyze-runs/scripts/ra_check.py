@@ -18,13 +18,8 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 #: A problem with one suggestion of a block, as check_loop and check_run_block word it.
 SUGGESTION_PROBLEM_RE = re.compile(r"^suggestion (\d+): (.*)$", re.DOTALL)
-#: A Markdown fence line: up to three spaces in, a run of three or more ` or ~, then the rest.
-FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 #: Facts a script owns; an analysis that states one could disagree with the index.
 SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
-# The sections an attempt file must carry (TASK-BRIEF), and the ones 0.20.0 retired.
-ATTEMPT_SECTIONS = ("Failure analysis", "Grader analysis", "Setup and infrastructure")
-RETIRED_SECTIONS = ("Strengths", "Weaknesses")
 LEDGER_COLUMNS = ("task_id", "task", "configuration", "capability", "state", "problems", "analysis_path")
 
 
@@ -293,41 +288,13 @@ def check_summary(
     return problems
 
 
-def check_sections(text: str) -> list[str]:
-    """The attempt sections *text* lacks, and the retired ones it still has, matched on `## ` headings
-    outside ``` or ~~~ fences, since a quoted grader report may carry its own."""
-    # Review (PR for #2341) asked to gate this on the writing version: nothing re-checks a recorded
-    # report (ra_previous fetches only suggestions, ra_restore only this run's files, score.py checks
-    # with the version that wrote it), so only a standalone rerun in an old folder meets it, and there
-    # the refusal re-analyzes the task under the new brief, as intended.
-    headings, fence = set(), ""
-    for line in text.splitlines():
-        found = FENCE_RE.match(line)
-        if fence:
-            # Only a bare run of the opening character, at least as long as it, closes a fence.
-            if found and found[1][0] == fence[0] and len(found[1]) >= len(fence) and not found[2].strip(" "):
-                fence = ""
-        elif found:
-            fence = found[1]
-        elif line.startswith("## "):
-            headings.add(line[3:].strip().lower())
-    problems = [f"needs a `## {name}` section" for name in ATTEMPT_SECTIONS if name.lower() not in headings]
-    return problems + [
-        f"has a `## {name}` section, which the brief no longer asks for: put each failure that meets the bar "
-        "under `## Failure analysis` and leave the rest out"
-        for name in RETIRED_SECTIONS
-        if name.lower() in headings
-    ]
-
-
 def check_attempt(text: str, execution: dict[str, Any], registry: dict[str, Any], *, out: Path) -> list[str]:
     """Every problem in one attempt's analysis; an empty list means it is valid."""
     try:
         entry = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
-    problems = check_sections(text)
-    problems += [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry]
+    problems = [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry]
     if entry.get("execution_id") != execution["execution_id"]:
         problems.append(f"execution_id must be {execution['execution_id']}")
     problems += check_observations(entry, out)
