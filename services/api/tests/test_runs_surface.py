@@ -2742,6 +2742,78 @@ async def test_run_hides_restricted_trial_scores(
     assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
 
 
+async def test_run_derives_no_reward_solved_or_config_from_an_owner_only_trial(
+    client, session, corpus, api_app, monkeypatch
+) -> None:
+    """Neither `/runs` nor `/runs/by-tasks` leaks a private trial's best grade, solved
+    verdict or configuration to a visitor, stranger, grantee or admin."""
+    hidden = await _trial(
+        session,
+        job=corpus["bench_failed"],
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 1.0},
+    )
+    hidden.owner_only = True
+    hidden.evaluation_config = None
+    hidden.evaluation_config_digest = None
+    readable = await _trial(
+        session,
+        job=corpus["bench_failed"],
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.25},
+    )
+    corpus["bench_failed"].status = RunStatus.SUCCEEDED
+    stats = await session.get(Job, corpus["bench_failed"].job_id)
+    stats.n_total_trials = stats.n_completed_trials = 2
+    stats.n_errored_trials = 0
+    for retained in (hidden, readable):
+        retained.finished_at = NOW
+        retained.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+    from ge_api.deps import get_optional_user
+
+    def anonymous_user() -> None:
+        """Bypass the dev fixture's default identity for this anonymous request."""
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setitem(api_app.dependency_overrides, get_optional_user, anonymous_user)
+        visitor_row = _row((await client.get("/runs")).json(), corpus["bench_failed"])
+    for who, row in [
+        ("visitor", visitor_row),
+        *[
+            (who, _row(await _page(client, who), corpus["bench_failed"]))
+            for who in (STRANGER, MEMBER, ADMIN)
+        ],
+    ]:
+        assert row["best_reward"] == 0.25, who
+        assert row["solved"] is False, who
+        assert len(row["evaluation_configurations"]) == 1, who
+        assert row["evaluation_configuration_unresolved_count"] == 0, who
+        assert row["evaluation_configuration_unrecorded"] == [], who
+
+    batch = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(STRANGER),
+        json={"task_ids": [str(corpus["benchmark_task"].task_id)], "limit": 5},
+    )
+    assert batch.status_code == 200
+    [by_task_row] = batch.json()["tasks"][0]["items"]
+    assert by_task_row["best_reward"] == 0.25
+    assert by_task_row["solved"] is False
+    assert by_task_row["evaluation_configuration_unresolved_count"] == 0
+
+    owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
+    assert owner["best_reward"] == 1.0
+    assert owner["solved"] is True
+    assert owner["evaluation_configuration_unresolved_count"] == 1
+    assert owner["evaluation_configuration_unrecorded"] == [
+        {"reason": None, "text": "No reason was stored.", "count": 1}
+    ]
+
+
 async def test_trial_scores_bind_large_inventory_as_one_array() -> None:
     """Large histories must not consume one PostgreSQL bind per retained trial."""
     from unittest.mock import AsyncMock, MagicMock

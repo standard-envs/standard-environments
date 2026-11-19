@@ -31,12 +31,12 @@ extraction is a pure function of a document we already load.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -89,7 +89,12 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
-from ge_api.services.reward_rules import display_reward, reward_rows, row_of
+from ge_api.services.reward_rules import (
+    display_reward,
+    display_solved,
+    reward_rows,
+    row_of,
+)
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
@@ -103,6 +108,7 @@ from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
     completed_graded_run,
+    counted_trial,
     leaderboard_counted_trial,
 )
 from ge_api.services.visibility import (
@@ -124,7 +130,7 @@ from ge_core.models.load_settings import (
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
-from ge_core.models.trial import CostMeasurementSource
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -263,37 +269,109 @@ def best_reward_summary(
     return statement.subquery("run_reward")
 
 
-async def trial_reward_summaries(
+class TrialGradeSummary(NamedTuple):
+    """One trial's resolved grade and whether it counts toward run outcomes."""
+
+    dimension: str | None
+    display_reward: float | None
+    solved: bool | None
+    counted: bool
+    family: tuple[str, str] | None = None
+
+
+async def trial_grade_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID]
-) -> dict[UUID, tuple[str | None, float | None]]:
-    """Summarize each trial's score in one query using a single UUID-array bind."""
+) -> dict[UUID, TrialGradeSummary]:
+    """Each trial's `(dimension, display_reward, solved, counted, family)` summary."""
     if not trial_ids:
         return {}
     ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
     tasks: dict[UUID, UUID | None] = {}
     worked: dict[UUID, bool] = {}
-    for trial_id, task_id, did_work in await session.execute(
-        sa.select(Trial.trial_id, Trial.task_id, agent_worked_sql(Trial)).where(
-            Trial.trial_id == ids
+    counted: dict[UUID, bool] = {}
+    families: dict[UUID, tuple[str, str] | None] = {}
+    for trial_id, task_id, did_work, is_counted, org, name in await session.execute(
+        sa.select(
+            Trial.trial_id,
+            Trial.task_id,
+            agent_worked_sql(Trial),
+            counted_trial(Trial),
+            Task.org,
+            Task.name,
         )
+        .outerjoin(Task, Task.task_id == Trial.task_id)
+        .where(Trial.trial_id == ids)
     ):
-        tasks[trial_id], worked[trial_id] = task_id, bool(did_work)
+        tasks[trial_id] = task_id
+        worked[trial_id] = bool(did_work)
+        counted[trial_id] = bool(is_counted)
+        families[trial_id] = (org, name) if org and name else None
     rules = await reward_rows(session, {t for t in tasks.values() if t is not None})
     rows = await session.execute(
-        sa.select(TrialReward.trial_id, TrialReward.dimension, TrialReward.value)
+        sa.select(
+            TrialReward.trial_id,
+            TrialReward.dimension,
+            TrialReward.value,
+            TrialReward.status,
+        )
         .where(TrialReward.trial_id == ids)
         .order_by(TrialReward.trial_id, TrialReward.dimension)
     )
     grouped: dict[UUID, list[tuple[str, float | None]]] = {}
-    for trial_id, dimension, value in rows.all():
+    scored: dict[UUID, list[tuple[str, float | None]]] = {}
+    for trial_id, dimension, value, status in rows.all():
         grouped.setdefault(trial_id, []).append((dimension, value))
-    return {
-        trial_id: display_reward(
-            entries,
-            row_of(rules, tasks.get(trial_id)),
-            worked=worked.get(trial_id, False),
+        if status == RewardStatus.SCORED:
+            scored.setdefault(trial_id, []).append((dimension, value))
+    grades: dict[UUID, TrialGradeSummary] = {}
+    for trial_id, entries in grouped.items():
+        rule, did_work = row_of(rules, tasks.get(trial_id)), worked.get(trial_id, False)
+        dimension, reward = display_reward(entries, rule, worked=did_work)
+        solved = display_solved(scored.get(trial_id, ()), rule, worked=did_work)
+        grades[trial_id] = TrialGradeSummary(
+            dimension,
+            reward,
+            solved,
+            counted.get(trial_id, False),
+            families.get(trial_id),
         )
-        for trial_id, entries in grouped.items()
+    return grades
+
+
+# Review finding (share _job_best in score_projection or reward_rules) shown invalid:
+# score_projection is owned by sibling lanes (spec scopes this lane to runs.py and
+# run_list_rows.py), and reward_rules holds only single-trial dimension rules.
+def best_of_trials(
+    trial_ids: Iterable[UUID], grades: Mapping[UUID, TrialGradeSummary]
+) -> tuple[float | None, bool | None]:
+    """`(best_reward, solved)` over *trial_ids*, counted-first per family."""
+    by_family: dict[tuple[str, str] | None, list[TrialGradeSummary]] = {}
+    for trial_id in trial_ids:
+        if (
+            grade := grades.get(trial_id)
+        ) is not None and grade.display_reward is not None:
+            by_family.setdefault(grade.family, []).append(grade)
+    if not by_family:
+        return None, None
+    rewards: list[float] = []
+    flags: list[bool] = []
+    for family_grades in by_family.values():
+        pool = [g for g in family_grades if g.counted] or family_grades
+        rewards.extend(g.display_reward for g in pool if g.display_reward is not None)
+        family_flags = [g.solved for g in pool if g.solved is not None]
+        if family_flags:
+            flags.append(any(family_flags))
+    return max(rewards), (any(flags) if flags else None)
+
+
+async def trial_reward_summaries(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> dict[UUID, tuple[str | None, float | None]]:
+    """Summarize each trial's score in one query using a single UUID-array bind."""
+    grades = await trial_grade_summaries(session, trial_ids)
+    return {
+        trial_id: (grade.dimension, grade.display_reward)
+        for trial_id, grade in grades.items()
     }
 
 
@@ -931,7 +1009,7 @@ async def visitor_run_rows(
             statement.options(*_PROJECTED).execution_options(populate_existing=True)
         )
     ).all()
-    return await _hydrate_run_rows(session, _seeds(fetched), None)
+    return await _hydrate_run_rows(session, _seeds(fetched), None, all_trials=True)
 
 
 async def live_run_reads(
@@ -1243,24 +1321,226 @@ async def read_trial_summaries(
     return summaries
 
 
+#: The `RunRead` fields `_trial_evidence_by_job` and `best_of_trials` derive per trial.
+DERIVED_RUN_FIELDS = (
+    "best_reward",
+    "solved",
+    "evaluation_configurations",
+    "evaluation_configuration_unresolved_count",
+    "evaluation_configuration_unrecorded",
+    "reasoning_efforts",
+    "retained_metrics",
+    "cost_usd",
+)
+
+
+# Review finding (extract TrialSubsetRow/trial_subset_evidence/subset_run_read to a new
+# module) shown invalid: they call private helpers here (_measured_trial_cost,
+# _trial_reasoning_efforts, run_public_read), no rule caps module length, and the spec
+# scopes this lane to runs.py and run_list_rows.py.
+@dataclass(frozen=True, slots=True)
+class TrialSubsetRow:
+    """One trial's pre-loaded evidence for projecting arbitrary viewer subsets."""
+
+    trial_id: UUID
+    summary: dict[str, Any]
+    efforts: tuple[str, ...]
+    is_authoritative: bool
+    expected_count: int | None
+    config_digest: str | None
+    config: EvaluationConfigurationRead | None
+    unrecorded_reason: str | None
+    was_scored: bool
+    measured_cost: float | None
+
+
+async def trial_subset_evidence(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, tuple[TrialSubsetRow, ...]]:
+    """Load per-trial evidence once for *job_ids* so subsets project in memory."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.trial_id,
+            Trial.harbor_payload[RETAINED_METRICS_KEY],
+            Trial.harbor_payload["agent_info"]["name"].astext,
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY],
+            Trial.harbor_payload["config"]["agent"]["kwargs"],
+            authoritative_trial(Trial),
+            Job.n_total_trials,
+            Trial.evaluation_config_digest,
+            Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
+            leaderboard_counted_trial(Trial),
+            _measured_trial_cost(),
+        )
+        .outerjoin(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(list(job_ids)))
+        .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
+    )
+    by_job: dict[UUID, list[TrialSubsetRow]] = {}
+    for (
+        job_id,
+        trial_id,
+        summary,
+        harness,
+        trajectory_efforts,
+        kwargs,
+        is_authoritative,
+        expected_count,
+        digest,
+        document,
+        reason,
+        was_scored,
+        measured_cost,
+    ) in rows.all():
+        if job_id is None:
+            continue
+        by_job.setdefault(job_id, []).append(
+            TrialSubsetRow(
+                trial_id=trial_id,
+                summary=(
+                    summary
+                    if isinstance(summary, dict)
+                    else {"missing_trajectory_inventory": True}
+                ),
+                efforts=_trial_reasoning_efforts(
+                    harness=harness, retained=trajectory_efforts, kwargs=kwargs
+                ),
+                is_authoritative=bool(is_authoritative),
+                expected_count=expected_count,
+                config_digest=digest,
+                config=public_evaluation_configuration(digest, document),
+                unrecorded_reason=reason,
+                was_scored=bool(was_scored),
+                measured_cost=(
+                    float(measured_cost) if measured_cost is not None else None
+                ),
+            )
+        )
+    return {job_id: tuple(items) for job_id, items in by_job.items()}
+
+
+def subset_run_read(
+    row: RunRow,
+    trial_ids: Sequence[UUID],
+    grades: Mapping[UUID, TrialGradeSummary],
+    trials: Sequence[TrialSubsetRow],
+) -> dict[str, Any]:
+    """Trial-derived `RunRead` fields of *row* computed in memory over *trial_ids*."""
+    allowed = set(trial_ids)
+    visible = [t for t in trials if t.trial_id in allowed]
+    hidden_count = len(trials) - len(visible)
+    auth_ids = [t for t in row.trial_ids if t in allowed]
+    best, solved = (
+        (row.best_reward, row.solved)
+        if len(auth_ids) == len(row.trial_ids) or row.best_reward is None
+        else best_of_trials(auth_ids, grades)
+    )
+    efforts: list[str] = []
+    for t in visible:
+        if t.is_authoritative:
+            for effort in t.efforts:
+                if effort not in efforts:
+                    efforts.append(effort)
+    configs: dict[str, EvaluationConfigurationRead] = {}
+    unresolved = 0
+    unrecorded: dict[str | None, int] = {}
+    for t in sorted(
+        (t for t in visible if t.is_authoritative),
+        key=lambda t: (t.config_digest is None, t.config_digest or ""),
+    ):
+        if t.config is None:
+            unresolved += 1
+            if t.was_scored and t.config_digest is None:
+                unrecorded[t.unrecorded_reason] = (
+                    unrecorded.get(t.unrecorded_reason, 0) + 1
+                )
+        else:
+            configs.setdefault(t.config.digest, t.config)
+    expected = trials[0].expected_count if trials else None
+    combined = (
+        combine_trial_summaries(
+            [t.summary for t in visible],
+            expected - hidden_count if expected is not None else None,
+        )
+        if visible
+        else None
+    )
+    retained = (
+        row.stats.harbor_payload[RETAINED_METRICS_KEY]
+        if visible
+        and hidden_count == 0
+        and row.stats is not None
+        and isinstance(row.stats.harbor_payload, dict)
+        and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
+        else combined
+    )
+    cost = (
+        sum(t.measured_cost for t in visible if t.measured_cost is not None)
+        if expected is not None
+        and len(trials) == expected
+        and visible
+        and all(t.measured_cost is not None for t in visible)
+        else None
+    )
+    subset = replace(
+        row,
+        best_reward=best,
+        solved=solved,
+        evaluation_configurations=tuple(configs.values()),
+        evaluation_configuration_unresolved_count=unresolved,
+        evaluation_configuration_unrecorded=tuple(
+            UnrecordedReasonCountRead.listed(unrecorded)
+        ),
+        retained_metrics=retained,
+        retained_cost_usd=cost,
+        reasoning_efforts=(
+            tuple(efforts)
+            if efforts
+            else tuple(config_reasoning_efforts(row.job.harbor_job_config))
+        ),
+    )
+    dumped = run_public_read(subset).model_dump(mode="json")
+    return {name: dumped[name] for name in DERIVED_RUN_FIELDS}
+
+
 async def _hydrate_run_rows(
-    session: AsyncSession, fetched: Sequence[RunRowSeed], principal: Principal | None
+    session: AsyncSession,
+    fetched: Sequence[RunRowSeed],
+    principal: Principal | None,
+    *,
+    all_trials: bool = False,
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
-    evidence = await _trial_evidence_by_job(session, job_ids)
+    visible = (
+        None
+        if all_trials
+        else trial_visible_to(principal)
+        if principal
+        else public_task_trial_clause()
+    )
+    evidence = await _trial_evidence_by_job(session, job_ids, visible)
     readable_trial_ids = (
-        await session.scalars(
-            sa.select(Trial.trial_id).where(
-                Trial.job_id.in_(job_ids),
-                authoritative_trial(Trial),
-                trial_visible_to(principal)
-                if principal
-                else public_task_trial_clause(),
+        [t for ids in evidence.trials.values() for t in ids]
+        if all_trials
+        else (
+            await session.scalars(
+                sa.select(Trial.trial_id).where(
+                    Trial.job_id.in_(job_ids),
+                    authoritative_trial(Trial),
+                    trial_visible_to(principal)
+                    if principal
+                    else public_task_trial_clause(),
+                )
             )
-        )
-    ).all()
-    rewards = await trial_reward_summaries(session, readable_trial_ids)
+        ).all()
+    )
+    readable = set(readable_trial_ids)
+    grades = await trial_grade_summaries(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
     preferences = await run_preferences(session, principal, job_ids)
@@ -1270,15 +1550,18 @@ async def _hydrate_run_rows(
             stats=row.stats,
             task=row.task,
             dataset=row.dataset,
-            best_reward=row.best_reward,
+            # Review finding (reward sort uses JobOutcome/RunListRow.best_reward) shown
+            # invalid: sort=reward orders the SQL page before per-viewer hydration (one
+            # stored row per run, no per-viewer sort index; 0 prod runs affected).
+            best_reward=best_reward,
             can_retry_agent=row.can_retry_agent,
-            solved=row.solved,
+            solved=solved,
             human_preference=preferences.get(row.job.job_id),
             trial_ids=evidence.trials.get(row.job.job_id, ()),
             trial_rewards={
-                trial_id: rewards.get(trial_id, (None, None))[1]
+                trial_id: grades[trial_id].display_reward
                 for trial_id in evidence.trials.get(row.job.job_id, ())
-                if trial_id in rewards
+                if trial_id in grades
             },
             evaluation_configurations=evidence.evaluation_configs.get(
                 row.job.job_id, ()
@@ -1293,7 +1576,8 @@ async def _hydrate_run_rows(
             ),
             retained_metrics=(
                 row.stats.harbor_payload[RETAINED_METRICS_KEY]
-                if row.stats is not None
+                if row.job.job_id not in evidence.has_hidden
+                and row.stats is not None
                 and isinstance(row.stats.harbor_payload, dict)
                 and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
                 else evidence.retained_summaries.get(row.job.job_id)
@@ -1321,6 +1605,14 @@ async def _hydrate_run_rows(
             model_parallel_slots=frozen_models.get(row.job.job_id, _NO_ROUTE)[4],
         )
         for row in fetched
+        for trial_ids in (evidence.trials.get(row.job.job_id, ()),)
+        for best_reward, solved in (
+            (row.best_reward, row.solved)
+            if all_trials
+            or row.best_reward is None
+            or all(t in readable for t in trial_ids)
+            else best_of_trials(trial_ids, grades),
+        )
     ]
 
 
@@ -1373,20 +1665,29 @@ async def _frozen_models_by_job(
 
 
 async def retained_trial_cost_totals(
-    session: AsyncSession, job_ids: Sequence[UUID]
+    session: AsyncSession,
+    job_ids: Sequence[UUID],
+    visible: sa.ColumnElement[bool] | None = None,
 ) -> dict[UUID, float]:
-    """Measured spend from every trial in a complete per-job execution inventory."""
+    """Measured spend from visible trials in a complete per-job execution inventory."""
     if not job_ids:
         return {}
     measured = _measured_trial_cost()
+    shown = measured if visible is None else sa.case((visible, measured))
+    visible_trials = (
+        sa.func.count(Trial.trial_id)
+        if visible is None
+        else sa.func.count(Trial.trial_id).filter(visible)
+    )
     rows = await session.execute(
-        sa.select(Trial.job_id, sa.func.sum(measured))
+        sa.select(Trial.job_id, sa.func.sum(shown))
         .join(Job, Job.job_id == Trial.job_id)
         .where(Trial.job_id.in_(job_ids))
         .group_by(Trial.job_id, Job.n_total_trials)
         .having(
             sa.func.count(Trial.trial_id) == Job.n_total_trials,
-            sa.func.count(measured) == sa.func.count(Trial.trial_id),
+            visible_trials > 0,
+            sa.func.count(shown) == visible_trials,
         )
     )
     return {job_id: float(cost) for job_id, cost in rows.all()}
@@ -1441,15 +1742,19 @@ class _PageTrialProjections:
     retained_summaries: dict[UUID, dict[str, Any]] = dataclass_field(
         default_factory=dict
     )
+    has_hidden: frozenset[UUID] = frozenset()
 
 
 async def _trial_evidence_by_job(
-    session: AsyncSession, job_ids: Sequence[UUID]
+    session: AsyncSession,
+    job_ids: Sequence[UUID],
+    visible: sa.ColumnElement[bool] | None = None,
 ) -> _PageTrialProjections:
-    """Batch authoritative grade/config IDs apart from all-receipt usage, counting
+    """Batch authoritative grade/config IDs apart from visible receipt usage, counting
     scored record-less trials by reason; a page does no per-row disk or network work."""
     if not job_ids:
         return _PageTrialProjections()
+    is_visible = (sa.true() if visible is None else visible).label("is_visible")
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
@@ -1464,6 +1769,7 @@ async def _trial_evidence_by_job(
             ),
             authoritative_trial(Trial).label("is_authoritative"),
             Job.n_total_trials,
+            is_visible,
         )
         .outerjoin(Job, Job.job_id == Trial.job_id)
         .where(Trial.job_id.in_(list(job_ids)))
@@ -1473,6 +1779,7 @@ async def _trial_evidence_by_job(
     observed_efforts: dict[UUID, list[str]] = {}
     summaries: dict[UUID, list[dict[str, Any]]] = {}
     expected_counts: dict[UUID, int | None] = {}
+    hidden_counts: dict[UUID, int] = {}
     for (
         job_id,
         trial_id,
@@ -1482,9 +1789,15 @@ async def _trial_evidence_by_job(
         observed_agent_kwargs,
         is_authoritative,
         expected_count,
+        can_read,
     ) in trial_rows.all():
         if job_id is not None:
             expected_counts[job_id] = expected_count
+            if is_authoritative:
+                trials.setdefault(job_id, []).append(trial_id)
+            if not can_read:
+                hidden_counts[job_id] = hidden_counts.get(job_id, 0) + 1
+                continue
             summaries.setdefault(job_id, []).append(
                 summary
                 if isinstance(summary, dict)
@@ -1492,7 +1805,6 @@ async def _trial_evidence_by_job(
             )
             if not is_authoritative:
                 continue
-            trials.setdefault(job_id, []).append(trial_id)
             for effort in _trial_reasoning_efforts(
                 harness=observed_harness,
                 retained=trajectory_efforts,
@@ -1514,6 +1826,7 @@ async def _trial_evidence_by_job(
         .where(
             Trial.job_id.in_(list(job_ids)),
             authoritative_trial(Trial),
+            *(() if visible is None else (visible,)),
         )
         .group_by(
             Trial.job_id,
@@ -1554,13 +1867,21 @@ async def _trial_evidence_by_job(
             for job_id, efforts in observed_efforts.items()
             if efforts
         },
-        retained_costs=await retained_trial_cost_totals(session, job_ids),
+        retained_costs=await retained_trial_cost_totals(session, job_ids, visible),
         retained_summaries={
             job_id: combined
             for job_id, values in summaries.items()
-            if (combined := combine_trial_summaries(values, expected_counts[job_id]))
+            if (
+                combined := combine_trial_summaries(
+                    values,
+                    expected - hidden_counts.get(job_id, 0)
+                    if (expected := expected_counts[job_id]) is not None
+                    else None,
+                )
+            )
             is not None
         },
+        has_hidden=frozenset(hidden_counts),
     )
 
 

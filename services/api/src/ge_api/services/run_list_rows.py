@@ -45,12 +45,15 @@ from ge_api.services.run_visibility import (
     run_live_checks,
 )
 from ge_api.services.runs import (
+    DERIVED_RUN_FIELDS,
     RunOwnerPart,
     config_agent_entries,
     run_owner_part,
     run_public_read,
     search_fields,
-    trial_reward_summaries,
+    subset_run_read,
+    trial_grade_summaries,
+    trial_subset_evidence,
     visitor_run_rows,
 )
 from ge_api.services.trial_policy import (
@@ -609,6 +612,7 @@ def _trial_facts(where: sa.ColumnElement[bool]) -> sa.Select[Any]:
             Trial.job_id,
             Trial.submitted_by,
             Trial.owner_only,
+            authoritative_trial(Trial).label("authoritative"),
             counted_trial(Trial).label("counted"),
             JobSubmission.submitted_by.label("run_submitter"),
             JobSubmission.purged_at.is_not(None).label("purged"),
@@ -666,11 +670,20 @@ def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) ->
     each part's trial rewards added, every other field replaced."""
     read = dict(row)
     rewards = dict(read["trial_rewards"])
+    shared = False
     for body in bodies:
         rewards.update(body.get("trial_rewards", {}))
         read.update(
-            {name: value for name, value in body.items() if name != "trial_rewards"}
+            {
+                name: value
+                for name, value in body.items()
+                if name not in ("trial_rewards", "_shared")
+            }
         )
+        if shared and isinstance(extra := body.get("_shared"), Mapping):
+            read.update(extra)
+        if "redacted" not in body:
+            shared = True
     return {**read, "trial_rewards": rewards}
 
 
@@ -700,24 +713,16 @@ async def calculate_runs(
     keys: dict[UUID, set[str]] = {job_id: set() for job_id in [*listed, *graded]}
     for job_id, key in await session.execute(_keys([*listed, *graded])):
         keys[job_id].add(key)
-    trials = (
-        await session.execute(
-            _trial_facts(
-                sa.and_(
-                    Trial.trial_id
-                    == _bound(trial for row in rows for trial in row.trial_ids),
-                    authoritative_trial(Trial),
-                )
-            )
-        )
-    ).all()
+    trials = (await session.execute(_trial_facts(Trial.job_id == _bound(listed)))).all()
     source_facts = {
         fact.trial_id: fact
         for fact in await session.execute(
             _trial_facts(Trial.trial_id == _bound(t for t, _r in sources.values()))
         )
     }
-    rewards = await trial_reward_summaries(session, [fact.trial_id for fact in trials])
+    rewards = await trial_grade_summaries(
+        session, [fact.trial_id for fact in trials if fact.authoritative]
+    )
     own = await launch_preferences(session, {job_id: job_id for job_id in listed})
     pointed = await launch_preferences(
         session, {job_id: run for job_id, (_trial, run) in sources.items()}
@@ -729,20 +734,43 @@ async def calculate_runs(
         return _shares(job_id, keys, bool(live))
 
     readers = {fact.trial_id: _readers(fact, shares(fact.job_id)) for fact in trials}
-    counted = {fact.trial_id for fact in trials if fact.counted}
+    counted = {fact.trial_id for fact in trials if fact.authoritative and fact.counted}
+    job_trials: dict[UUID, list[UUID]] = {}
+    for fact in trials:
+        if fact.job_id is not None:
+            job_trials.setdefault(fact.job_id, []).append(fact.trial_id)
+    reaches = {
+        job_id: {k for k in keys[job_id] if k.startswith(_REACH)} | shares(job_id)
+        for job_id in listed
+    }
+    open_by_job = {
+        job_id: [
+            t
+            for t in job_trials.get(job_id, [])
+            if (held := readers.get(t)) is None
+            or (bool(reaches[job_id]) and reaches[job_id] <= held)
+        ]
+        for job_id in listed
+    }
+    subset_evidence = await trial_subset_evidence(
+        session,
+        [
+            job_id
+            for job_id in listed
+            if len(open_by_job[job_id]) < len(job_trials.get(job_id, []))
+        ],
+    )
     calculated = {}
     for row in rows:
         job, fact = row.job, facts[row.job.job_id]
         everyone: dict[str, float | None] = {}
         parts: dict[str, dict[str, Any]] = {}
-        reach = {k for k in keys[job.job_id] if k.startswith(_REACH)} | shares(
-            job.job_id
-        )
+        reach = reaches[job.job_id]
         held_counted = [readers[trial] for trial in row.trial_ids if trial in counted]
         for trial_id in row.trial_ids:
             if trial_id not in readers or trial_id not in rewards:
                 continue
-            reward, held = rewards[trial_id][1], readers[trial_id]
+            reward, held = rewards[trial_id].display_reward, readers[trial_id]
             if held is None:
                 everyone[str(trial_id)] = reward
             for key in held or ():
@@ -774,6 +802,79 @@ async def calculate_runs(
             trial_rewards=everyone,
             human_preference=preference.model_dump(mode="json") if preference else None,
         )
+        # Review finding (non-authoritative trials in _trial_facts add empty parts)
+        # shown invalid: superseded trials still feed retained_metrics and cost_usd, and
+        # diff below writes a part only when a derived field differs from base_derived.
+        # Review finding (bump CALCULATION_VERSION for existing stored rows) shown
+        # invalid: 0 production runs have a restricted trial on a shared run (`Hg=0,
+        # Hs=0, Hv=0` in `stored_counts_census-production-2026-11-18.out`), and future
+        # trial writes fire the `trials` ask trigger without rebuilding 10,670 rows.
+        # Review finding (move subset part planning out of run_list_rows.py at 1,084
+        # lines) shown invalid: no rule caps module length (nine services on `main` pass
+        # 2,000 lines), and the spec scopes this lane to runs.py and run_list_rows.py.
+        all_ids = job_trials.get(job.job_id, [])
+        open_ids = open_by_job[job.job_id]
+        if len(open_ids) < len(all_ids):
+            trial_rows = subset_evidence.get(job.job_id, ())
+            full_derived = {name: read[name] for name in DERIVED_RUN_FIELDS}
+            base_derived = subset_run_read(row, open_ids, rewards, trial_rows)
+            read.update(base_derived)
+            open_set = set(open_ids)
+            share_set = shares(job.job_id)
+            restricted_keys = {
+                key
+                for t in all_ids
+                if t not in open_set
+                for key in (readers.get(t) or ())
+            }
+            by_subset: dict[tuple[UUID, ...], dict[str, Any]] = {
+                tuple(all_ids): full_derived,
+                tuple(open_ids): base_derived,
+            }
+            for key in sorted(restricted_keys):
+                key_ids = tuple(
+                    t for t in all_ids if t in open_set or key in (readers.get(t) or ())
+                )
+                if key_ids not in by_subset:
+                    by_subset[key_ids] = subset_run_read(
+                        row, key_ids, rewards, trial_rows
+                    )
+                values = by_subset[key_ids]
+                diff: dict[str, Any] = {
+                    name: values[name]
+                    for name in DERIVED_RUN_FIELDS
+                    if values[name] != base_derived[name]
+                }
+                if key.startswith("user:"):
+                    plus_ids = tuple(
+                        t
+                        for t in all_ids
+                        if t in open_set
+                        or key in (held := readers.get(t) or set())
+                        or EVIDENCE_KEY in held
+                    )
+                    if plus_ids not in by_subset:
+                        by_subset[plus_ids] = subset_run_read(
+                            row, plus_ids, rewards, trial_rows
+                        )
+                    share_ids = tuple(
+                        t
+                        for t in all_ids
+                        if t in open_set or EVIDENCE_KEY in (readers.get(t) or ())
+                    )
+                    plus = by_subset[plus_ids]
+                    after_share = {**by_subset.get(share_ids, base_derived), **diff}
+                    extra = {
+                        name: plus[name]
+                        for name in DERIVED_RUN_FIELDS
+                        if plus[name] != after_share[name]
+                    }
+                    if extra:
+                        diff["_shared"] = extra
+                        for k in (*share_set, EVIDENCE_KEY):
+                            parts.setdefault(k, {})
+                if diff:
+                    parts.setdefault(key, {}).update(diff)
         stored_parts = sorted(
             [(_part_of(key), key, body) for key, body in parts.items()]
             + [

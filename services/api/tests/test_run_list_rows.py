@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     DatasetPipelineDefinition,
     DatasetPipelineRun,
+    Job,
     JobEnv,
     JobGatewayRoute,
     JobSubmission,
@@ -614,6 +615,251 @@ async def test_a_trial_another_user_submitted_is_read_by_that_user(
             sa.select(RunListPart).where(RunListPart.job_id == job.job_id)
         )
     }
+
+
+async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_from_it(
+    session, users
+) -> None:
+    """A reader refused an owner-only trial gets no best reward, solved flag, config,
+    effort, retained metrics or retained cost derived from it, live or stored."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.visibility = TaskVisibility.BENCHMARK
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    job, shown = await _graded_trial(
+        session, group, task, model="model-a", reward=0.1, cost=0.1
+    )
+    extra, uncounted = await _graded_trial(
+        session, group, task, model="model-a", reward=0.5, cost=0.1, member=False
+    )
+    uncounted.job_id = job.job_id
+    uncounted.exception_type = "RuntimeError"
+    other, hidden = await _graded_trial(
+        session, group, task, model="model-b", reward=0.99, cost=0.9, member=False
+    )
+    hidden.job_id = job.job_id
+    hidden.owner_only = True
+    await session.delete(extra)
+    await session.delete(other)
+    stats = await session.get(Job, job.job_id)
+    assert stats is not None
+    stats.n_total_trials = stats.n_completed_trials = 3
+    stats.harbor_payload = {
+        "_ge_retained_metrics": {
+            "total_trajectories": 3,
+            "observed_trajectories": 3,
+            "known_prompt_tokens": 100,
+            "prompt_tokens_covered_trajectories": 3,
+        }
+    }
+    for trial, effort, tokens in (
+        (shown, "low", 5),
+        (uncounted, "low", 5),
+        (hidden, "high", 90),
+    ):
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "agent_info": {"name": "codex"},
+            "_ge_reasoning_efforts": [effort],
+            "_ge_retained_metrics": {
+                "total_trajectories": 1,
+                "observed_trajectories": 1,
+                "known_prompt_tokens": tokens,
+                "prompt_tokens_covered_trajectories": 1,
+            },
+        }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+
+    for name in (
+        "benchmark grantee",
+        "grant-less account",
+        "visitor",
+        "operator",
+    ):
+        expected, assembled = await _both_reads(session, VIEWERS[name], job.job_id)
+        assert assembled == expected, name
+        assert expected["best_reward"] == 0.1, name
+        assert expected["solved"] is False, name
+        assert [c["model_name"] for c in expected["evaluation_configurations"]] == [
+            "model-a"
+        ], name
+        assert expected["reasoning_efforts"] == ["low"], name
+        assert expected["cost_usd"] == pytest.approx(0.2), name
+        assert expected["retained_metrics"]["known_prompt_tokens"] == 10, name
+
+    owner_live, owner_stored = await _both_reads(
+        session, VIEWERS["benchmark owner"], job.job_id
+    )
+    assert owner_stored == owner_live
+    assert owner_live["best_reward"] == 0.99
+    assert owner_live["solved"] is False
+    assert {c["model_name"] for c in owner_live["evaluation_configurations"]} == {
+        "model-a",
+        "model-b",
+    }
+    assert set(owner_live["reasoning_efforts"]) == {"low", "high"}
+    assert owner_live["cost_usd"] == pytest.approx(1.1)
+    assert owner_live["retained_metrics"]["known_prompt_tokens"] == 100
+
+
+async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
+    session, users
+) -> None:
+    """Empty open subsets leak no job metrics, and multi-key or revoked shares match."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.visibility = TaskVisibility.PRIVATE
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    all_private_job, private_trial = await _graded_trial(
+        session, group, task, model="model-a", reward=0.9, cost=0.4
+    )
+    private_trial.owner_only = True
+    private_trial.evaluation_config = None
+    private_trial.evaluation_config_digest = None
+    private_trial.evaluation_config_unrecorded = "cli_version_missing"
+    private_stats = await session.get(Job, all_private_job.job_id)
+    assert private_stats is not None
+    private_stats.harbor_payload = {
+        "_ge_retained_metrics": {
+            "total_trajectories": 1,
+            "observed_trajectories": 1,
+            "known_prompt_tokens": 77,
+            "prompt_tokens_covered_trajectories": 1,
+        }
+    }
+    shared_job_row, shared_trial = await _graded_trial(
+        session,
+        group,
+        task,
+        submitted_by=OWNER,
+        model="model-a",
+        reward=0.9,
+        cost=0.3,
+    )
+    shared_job_row.submitted_by = STRANGER
+    other, owner_only_trial = await _graded_trial(
+        session,
+        group,
+        task,
+        submitted_by=STRANGER,
+        model="model-b",
+        reward=0.2,
+        cost=0.7,
+        member=False,
+    )
+    owner_only_trial.job_id = shared_job_row.job_id
+    owner_only_trial.owner_only = True
+    await session.delete(other)
+    shared_stats = await session.get(Job, shared_job_row.job_id)
+    assert shared_stats is not None
+    shared_stats.n_total_trials = shared_stats.n_completed_trials = 2
+    await session.flush()
+    await project_family(session, task.org, task.name)
+
+    for name in ("benchmark grantee", "operator"):
+        live, stored_read = await _both_reads(
+            session, VIEWERS[name], all_private_job.job_id
+        )
+        assert stored_read == live, name
+        assert stored_read["retained_metrics"] is None, name
+        assert stored_read["best_reward"] is None, name
+        assert stored_read["evaluation_configuration_unresolved_count"] == 0, name
+        assert stored_read["evaluation_configuration_unrecorded"] == [], name
+    owner_priv_live, owner_priv_stored = await _both_reads(
+        session, VIEWERS["benchmark owner"], all_private_job.job_id
+    )
+    assert owner_priv_stored == owner_priv_live
+    assert owner_priv_stored["evaluation_configuration_unresolved_count"] == 1
+    assert (
+        owner_priv_stored["evaluation_configuration_unrecorded"][0]["reason"]
+        == "cli_version_missing"
+    )
+
+    for name in ("benchmark owner", "benchmark grantee", "operator"):
+        live, stored_read = await _both_reads(
+            session, VIEWERS[name], shared_job_row.job_id
+        )
+        assert stored_read == live, name
+    grantee_live, grantee_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert grantee_stored["best_reward"] == grantee_live["best_reward"] == 0.9
+    assert {c["model_name"] for c in grantee_stored["evaluation_configurations"]} == {
+        "model-a",
+        "model-b",
+    }
+    owner_only_trial.cost_usd = None
+    owner_only_trial.cost_measurement_source = None
+    await session.flush()
+    unmeasured_live, unmeasured_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert unmeasured_stored == unmeasured_live
+    assert unmeasured_stored["cost_usd"] is None
+    shared_job_row.submitted_by = OWNER
+    shared_trial.submitted_by = STRANGER
+    await session.flush()
+    same_sub_live, same_sub_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert same_sub_stored == same_sub_live
+    assert same_sub_stored["cost_usd"] is None
+    shared_job_row.submitted_by = STRANGER
+    shared_trial.submitted_by = OWNER
+    await session.flush()
+    await _grant_state(session, benchmark, task, "withdrawn")
+    revoked_live, revoked_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert revoked_stored == revoked_live
+    assert revoked_stored["best_reward"] == 0.2
+    assert [c["model_name"] for c in revoked_stored["evaluation_configurations"]] == [
+        "model-b"
+    ]
+
+
+async def test_multi_family_subset_ranking_keeps_per_family_counted_fallback(
+    session, users
+) -> None:
+    """Multi-family subset grading applies counted-first per family before combining."""
+    benchmark, tasks = await _benchmark(session, 2)
+    family_a, family_b = tasks
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    job, uncounted_a = await _graded_trial(
+        session, group, family_a, model="model-a", reward=1.0, cost=0.1
+    )
+    uncounted_a.exception_type = "RuntimeError"
+    other_b, counted_b = await _graded_trial(
+        session, group, family_b, model="model-a", reward=0.1, cost=0.1, member=False
+    )
+    counted_b.job_id = job.job_id
+    other_hidden, hidden_b = await _graded_trial(
+        session, group, family_b, model="model-b", reward=None, cost=0.1, member=False
+    )
+    hidden_b.job_id = job.job_id
+    hidden_b.owner_only = True
+    await session.delete(other_b)
+    await session.delete(other_hidden)
+    await session.flush()
+    await project_family(session, family_a.org, family_a.name)
+    await project_family(session, family_b.org, family_b.name)
+
+    for name in ("benchmark grantee", "operator", "benchmark owner"):
+        live, stored_read = await _both_reads(session, VIEWERS[name], job.job_id)
+        assert stored_read == live, name
+        assert live["best_reward"] == 1.0, name
+        assert live["solved"] is True, name
 
 
 async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(
