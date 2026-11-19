@@ -81,6 +81,13 @@ def job_owned(principal: Principal) -> sa.ColumnElement[bool]:
     return JobSubmission.submitted_by == principal.user_id
 
 
+def viewer_owns(trial: Trial, principal: Principal) -> bool:
+    """An owner reads their trial; admin access excludes private skill evidence."""
+    return trial.submitted_by == principal.user_id or (
+        principal.is_admin and not trial.owner_only
+    )
+
+
 def run_group_evidence_allowed(
     principal: Principal, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:

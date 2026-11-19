@@ -57,8 +57,12 @@ from ge_api.services.trial_artifacts import (
     read_sealed_trajectory,
     resolve_job_trial,
 )
-from ge_api.services.trial_projection import viewer_owns
-from ge_api.services.visibility import campaign_job, private_job, trial_evidence_allowed
+from ge_api.services.visibility import (
+    campaign_job,
+    private_job,
+    trial_evidence_allowed,
+    viewer_owns,
+)
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY

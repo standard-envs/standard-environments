@@ -85,7 +85,7 @@ from ge_api.services.trial_policy import (
     leaderboard_counted_trial,
     no_answer_counts,
 )
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import trial_visible_to, viewer_owns
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -103,13 +103,6 @@ logger = logging.getLogger(__name__)
 #: Set to null in the public view. Named once, here, so the list and detail
 #: routes cannot drift apart on what "redacted" means.
 REDACTED_FIELDS = ("trial_uri", "submitted_by")
-
-
-def viewer_owns(trial: Trial, principal: Principal) -> bool:
-    """An owner reads their trial; admin access excludes private skill evidence."""
-    return trial.submitted_by == principal.user_id or (
-        principal.is_admin and not trial.owner_only
-    )
 
 
 def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead:

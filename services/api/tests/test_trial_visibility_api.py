@@ -53,6 +53,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 # Analysis lifecycle cases share this module's public/private trial corpus and
@@ -2803,3 +2804,53 @@ def test_a_trial_read_selects_counted_trials_without_the_run_group_module(
     }
 
     assert "ge_api.services.group_trial_outcomes" not in imported
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["services/trial_artifacts.py", "services/trial_stream.py"],
+)
+def test_trial_artifact_and_stream_services_do_not_import_trial_projection(
+    module: str,
+) -> None:
+    """`trial_projection` imports from `trial_artifacts`, so ownership checks live in
+    `services/visibility.py` rather than creating a reverse import."""
+    tree = ast.parse((Path(ge_api.__file__).parent / module).read_text())
+    imported = {
+        node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+    } | {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+
+    assert "ge_api.services.trial_projection" not in imported
+
+
+@pytest.mark.parametrize(
+    ("submitted_by", "owner_only", "user_id", "role", "expected"),
+    [
+        ("alice", False, "alice", Role.CONTRIBUTOR, True),
+        ("alice", True, "alice", Role.CONTRIBUTOR, True),
+        ("alice", False, "bob", Role.CONTRIBUTOR, False),
+        ("alice", False, "admin-1", Role.ADMIN, True),
+        ("alice", True, "admin-1", Role.ADMIN, False),
+    ],
+)
+def test_visibility_viewer_owns_matches_submitter_admin_and_owner_only(
+    submitted_by: str,
+    owner_only: bool,
+    user_id: str,
+    role: Role,
+    expected: bool,
+) -> None:
+    """`visibility.viewer_owns` admits the submitter and, unless `owner_only`,
+    an admin."""
+    from types import SimpleNamespace
+
+    from ge_api.services.visibility import viewer_owns
+
+    trial = SimpleNamespace(submitted_by=submitted_by, owner_only=owner_only)
+    principal = Principal(user_id=user_id, email=f"{user_id}@example.com", role=role)
+    assert viewer_owns(trial, principal) is expected  # type: ignore[arg-type]

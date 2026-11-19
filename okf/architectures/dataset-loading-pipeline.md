@@ -930,7 +930,7 @@ a split job's `output_dir` is the grader tree and could hold a same-named folder
 is a 422, from the routes' `RunFolderPhase` pattern built on `AGENT_PHASE`. A downloaded file's
 name carries `agent-phase`, because job-level files such as `harbor.log` sit at the same path in
 both trees. Only the run folder's readers (`trial_artifacts.owned_run_folder_trial`:
-`viewer_owns`) may use it, on the routes and in plugin staging alike, and its files pass
+`visibility.viewer_owns`) may use it, on the routes and in plugin staging alike, and its files pass
 the same scrubber, which masks the run's exact credentials and then token shapes.
 
 `TrialDetail.agent_phase_folder` is true when the viewer owns the trial, it may be analyzed
