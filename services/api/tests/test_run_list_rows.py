@@ -24,7 +24,7 @@ from test_dataset_reads_api import _digest as _dataset_digest
 from test_dataset_reads_api import _publication
 from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
-from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state
+from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state, _origin
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -37,10 +37,12 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    RunGroupTask,
     RunListAsk,
     RunListKey,
     RunListPart,
     RunListRow,
+    Skill2EnvTaskOrigin,
     Task,
     Trial,
     TrialReward,
@@ -283,10 +285,13 @@ async def _regrade(
     return job
 
 
-async def _parity_corpus(session):
-    """`_corpus` with a trial only its submitter reads in the shared run, and a regrade
-    of the private shared run's trial, which no one else reads."""
-    jobs, benchmark, successor = await _corpus(session)
+async def _parity_corpus(session, *, include_unapproved_skill2env_cases: bool = True):
+    """The complete `_corpus` plus submitter-only trials and a
+    private shared-run regrade."""
+    jobs, benchmark, successor = await _corpus(
+        session,
+        include_unapproved_skill2env_cases=include_unapproved_skill2env_cases,
+    )
     group = await session.scalar(
         sa.select(RunGroup)
         .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
@@ -819,11 +824,67 @@ async def _asked(session) -> set[UUID]:
     return asked
 
 
+async def _group_held_unapproved_origin(session, jobs) -> Skill2EnvTaskOrigin | None:
+    """Find the unapproved origin held by the corpus's unapproved group run."""
+    return await session.scalar(
+        sa.select(Skill2EnvTaskOrigin)
+        .join(RunGroupTask, RunGroupTask.task_id == Skill2EnvTaskOrigin.task_id)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroupTask.group_id)
+        .where(
+            RunGroupJob.job_id == jobs["unapproved group run"].job_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
+    )
+
+
+async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> None:
+    """Deleting an unapproved group-held origin asks its group's run."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    group_job_id = jobs["unapproved group run"].job_id
+    origin = await _group_held_unapproved_origin(session, jobs)
+    assert origin is not None
+    assert (
+        await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.task_id == origin.task_id)
+            .limit(1)
+        )
+    ) is None
+    assert (
+        await session.scalar(
+            sa.select(Trial.job_id).where(Trial.task_id == origin.task_id).limit(1)
+        )
+    ) is None
+    await _asked(session)
+    await session.delete(origin)
+    await session.flush()
+    assert await _asked(session) == {group_job_id}
+
+
+async def test_unapproved_task_noop_write_hits_approval_guard(session, users) -> None:
+    """A public no-op write still trips the guard for an unapproved origin."""
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=False
+    )
+    task = await session.get(Task, jobs["generated"].task_id)
+    assert task is not None
+    await _origin(session, task, approved=False)
+    await session.flush()
+    with pytest.raises(sa.exc.DBAPIError) as refused:
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(Task)
+                .where(Task.task_id == task.task_id)
+                .values(visibility=task.visibility)
+            )
+    assert getattr(refused.value.orig, "sqlstate", None) == "P0001"
+
+
 async def test_every_asked_table_asks_from_a_real_write(
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
-    """For each registry row: an update that moves no asked column asks nothing, and
-    deleting or re-inserting a row asks at least the runs its seeds name."""
+    """Deletes and reinserts ask each row's seed runs; permitted no-op updates
+    ask nothing."""
     await _reviewed_regrade(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
@@ -836,15 +897,23 @@ async def test_every_asked_table_asks_from_a_real_write(
     for table, seeds, columns in stored.ASK_TABLES:
         key = [c.name for c in Base.metadata.tables[table].primary_key]
         reached = seeds.format(r="r")
-        found = (
-            await session.execute(
-                sa.text(
-                    f"SELECT {', '.join(f'r.{c}' for c in key)} FROM {table} r WHERE "
-                    f"EXISTS (SELECT 1 FROM ({reached}) seed(job_id) "
-                    "WHERE seed.job_id IS NOT NULL) LIMIT 1"
+        if table == "skill2env_task_origins":
+            origin = await _group_held_unapproved_origin(session, jobs)
+            assert origin is not None
+            found = (origin.task_id,)
+        elif table == "tasks":
+            found = (jobs["approved generated"].task_id,)
+        else:
+            found = (
+                await session.execute(
+                    sa.text(
+                        f"SELECT {', '.join(f'r.{c}' for c in key)} "
+                        f"FROM {table} r WHERE "
+                        f"EXISTS (SELECT 1 FROM ({reached}) seed(job_id) "
+                        "WHERE seed.job_id IS NOT NULL) LIMIT 1"
+                    )
                 )
-            )
-        ).first()
+            ).first()
         if found is None:
             unreached.append(table)
             continue
@@ -856,6 +925,10 @@ async def test_every_asked_table_asks_from_a_real_write(
             f"({reached}) seed(job_id) WHERE {on_row}"
         )
         named = set(await session.scalars(names, values))
+        if table == "skill2env_task_origins":
+            assert jobs["unapproved group run"].job_id in named
+        elif table == "tasks":
+            assert jobs["approved generated"].job_id in named
         if columns:
             same = ", ".join(f"{c} = {c}" for c in columns)
             try:
