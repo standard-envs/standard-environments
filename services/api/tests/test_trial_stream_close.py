@@ -1,5 +1,5 @@
-"""457: an open local stream closes once the docker lane's folder ships, each row
-committed as the worker commits it and the stream reading through its own sessions."""
+"""457, 2304: an open local stream on the real folder watch, each row committed as the
+worker commits it and the stream reading through its own sessions."""
 
 from __future__ import annotations
 
@@ -12,13 +12,20 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_trial_stream import FINAL_TRIAL_ID, _stream_job, _terminal_stream
 from test_trial_stream import stream_task as stream_task  # noqa: F401
+from watchfiles import Change
 
 from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import Job, Trial
 from ge_api.deps import get_session
 from ge_api.services.run_outputs import local_run_folder
 from ge_api.testing import as_user
-from ge_core.live_trajectory import LiveStreamState
+from ge_core.live_trajectory import (
+    LiveStreamMeta,
+    LiveStreamState,
+    append_step,
+    live_directory,
+    write_meta,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -90,3 +97,82 @@ async def test_an_open_local_stream_closes_from_the_database_once_the_folder_shi
     assert "live preview unavailable" not in response.text
     assert 'event: complete\ndata: {"state":"complete"' in response.text
     assert '"trajectory":null' in response.text
+
+
+async def test_an_open_local_stream_sends_the_step_the_lane_appends(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    """2304: a step and state the lane writes into the trial's live folder wake an open
+    stream through the folder watch alone, with no `job:<id>` notice."""
+    job, trial = await _stream_job(session, stream_task, tmp_path, run_folder=True)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    session.add(Job(job_id=job.job_id, n_total_trials=1))
+    await session.commit()
+
+    open_stream = asyncio.create_task(
+        client.get(
+            f"/trials/{stream_ref}/stream",
+            headers={**as_user("dev-contributor"), "Last-Event-ID": "2"},
+        )
+    )
+    await asyncio.sleep(0.2)
+    assert not open_stream.done()
+
+    append_step(
+        trial,
+        {
+            "step_id": 3,
+            "timestamp": "2026-08-19T19:02:27Z",
+            "source": "agent",
+            "message": "live answer",
+        },
+    )
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="codex",
+            model_name="gpt-5.2",
+            state=LiveStreamState.COMPLETE,
+            last_step_id=3,
+            trial_id=FINAL_TRIAL_ID,
+        ),
+    )
+
+    response = await asyncio.wait_for(open_stream, timeout=10)
+
+    assert response.status_code == 200, response.text
+    assert "id: 3\nevent: step" in response.text
+    assert '"message":"live answer"' in response.text
+    assert "event: complete" in response.text
+
+
+def test_the_trial_watch_keeps_only_live_files_and_the_run_folder(
+    tmp_path, monkeypatch
+) -> None:
+    """2304: the stream watches the live folder and the run folder's parent, flat, and
+    keeps live files and the run folder, never the trial's other files or a sibling."""
+    import ge_api.routers.trials as trials_router
+
+    asked: dict[str, object] = {}
+
+    def recording_awatch(*paths, **kwargs):
+        """Record the folders and options the stream asks the watcher for."""
+        asked.update(kwargs, paths=paths)
+
+    monkeypatch.setattr(trials_router, "awatch", recording_awatch)
+    run_folder = tmp_path / "job-a"
+    trial = run_folder / "jobs" / "job-a" / "widget__live"
+    live = live_directory(trial)
+    live.mkdir(parents=True)
+
+    trials_router._trial_folder_watch(trial, run_folder, asyncio.Event())
+    kept = asked["watch_filter"]
+
+    assert asked["paths"] == (live, tmp_path)
+    assert asked["recursive"] is False
+    assert kept(Change.modified, str(live / "steps.jsonl"))
+    assert kept(Change.deleted, str(run_folder))
+    assert not kept(Change.added, str(trial / "agent" / "codex.txt"))
+    assert not kept(Change.deleted, str(tmp_path / "job-b"))

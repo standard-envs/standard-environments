@@ -174,6 +174,7 @@ from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
     TrajectoryAvailability,
+    live_directory,
     read_meta,
     read_steps,
 )
@@ -685,21 +686,24 @@ async def stream_trial(
     )
 
 
-# Review (PR 1834): kept as one helper over three arguments, not a wrapper type. The
 def _trial_folder_watch(
     trial_dir: Path, run_folder: Path | None, stop: asyncio.Event
 ) -> AsyncGenerator[set[FileChange], None]:
-    """2304: the trial folder's own files, and the run folder's removal after the ship,
+    """2304: the trial's live files, and the run folder's removal after the ship,
     which a watch of the trial folder never reports on macOS."""
-    trial = os.path.realpath(trial_dir)
+    live_dir = live_directory(trial_dir)
+    live = os.path.realpath(live_dir)
     shipped = None if run_folder is None else os.path.realpath(run_folder)
 
+    # Review finding shown invalid (also keep the trial folder's removal when run_folder
+    # is None): nothing removes such a folder; the worker's and `--remove-shipped`'s
+    # removals both take only `local_run_folder(job)` and skip a shape it rejects.
     def kept(_change: Change, path: str) -> bool:
-        """A file directly in the trial folder, or the run folder itself."""
+        """A file in the trial's live folder, or the run folder itself."""
         real = os.path.realpath(path)
-        return os.path.dirname(real) == trial or real == shipped
+        return os.path.dirname(real) == live or real == shipped
 
-    folders = (trial_dir,) if run_folder is None else (trial_dir, run_folder.parent)
+    folders = (live_dir,) if run_folder is None else (live_dir, run_folder.parent)
     return awatch(
         *folders,
         watch_filter=kept,
@@ -710,6 +714,7 @@ def _trial_folder_watch(
     )
 
 
+# Review (PR 1834): kept as one helper over three arguments, not a wrapper type. The
 # stop event, the watch built on it and the task reading the watch are made together
 # and closed together here, so a type would only repackage them.
 async def _close_watch(
