@@ -1,0 +1,28 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/drop-gcs-companions"
+  at: "2026-11-19T05:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph against host_companions.COMPANIONS after the change; re-checked with curl -sI on 2026-11-19 that cdn.playwright.dev 307s Chrome for Testing (Playwright 1.64.1 and 1.65.1 builds) and proxy.golang.org 302s zips to storage.googleapis.com; test_cloud_storage_redirects_are_left_to_the_task passes. The rest of the note was not re-read."
+  details: "Companion paragraph now says no row adds storage.googleapis.com for go.dev, proxy.golang.org or cdn.playwright.dev and that a task lists it in allowed_hosts; go.dev keeps proxy.golang.org and sum.golang.org."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/fix/drop-gcs-companions"
+  at: "2026-11-19T05:35:20Z"
+  kind: reread
+  status: pass
+  method: "Read the build-hosts sentence against build_hosts in open-code-review/evals/generator/bundle.toml:26 (at 6d30fbb) and the generated ge-d04 and ge-x599-llm-judge task.toml allowed_hosts, which list storage.googleapis.com. The rest of the note was not re-read."
+  details: "The sentence now names storage.googleapis.com, where proxy.golang.org serves module zips, among the hosts the ocr stage's build_network lists."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/drop-gcs-companions"
+  at: "2026-11-19T05:35:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the companion paragraph after adding the registry.gitlab.com reason, checked against #1483's description (GitLab served layers from storage.googleapis.com to GCP). The rest of the note was not re-read."
+  details: "Names why registry.gitlab.com's row keeps storage.googleapis.com and what it exposes."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/drop-gcs-companions"
+  at: "2026-11-19T05:52:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the companion paragraph after narrowing its no-GCS sentence to the go.dev, proxy.golang.org and cdn.playwright.dev rows, against COMPANIONS in host_companions.py (registry.gitlab.com is the one row that still carries the host). The rest of the note was not re-read."
+  details: "The no-companion claim names the three download hosts, so it no longer contradicts the registry.gitlab.com exception."

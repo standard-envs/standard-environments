@@ -113,7 +113,7 @@ The next case is a row in the private copy's `evals/cases.toml` and a run of `py
 | `ocr` | `golang:1.27.3-trixie`, pinned by digest | `ocr`, built from the fork at `metadata.ocr_commit`: the newest fork commit that touched `cmd/`, `internal/`, `go.mod` or `go.sum` |
 | `codex` and final | The team task's own stages | git, ripgrep, Node, Codex, user `reviewer`, `/workspace/repo`, `/workspace/review`, the skills at `/opt/review-skills`, the collect script and rule file at `/opt/review-eval` |
 
-The build reaches `github.com` for the fork commit and `proxy.golang.org` and `sum.golang.org` for Go modules; `metadata.ge.build_network` lists them.
+The build reaches `github.com` for the fork commit, and `proxy.golang.org` and `sum.golang.org` for Go modules, whose zips the proxy serves from `storage.googleapis.com`; `metadata.ge.build_network` lists all four, from `build_hosts` in the fork's `evals/generator/bundle.toml`.
 
 ## One trial, in Harbor's order
 
