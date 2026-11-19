@@ -1,12 +1,12 @@
-"""The main VM's `cli-model-listing` sweep: claim requested listings, list each
-with the CLI the image baked and the user's own sign-in, and save the entry."""
+"""The main VM's `cli-model-listing` sweep: claim requested group listings, list each
+with the CLI the image baked and the group's sign-ins in turn, and save its entry."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -25,18 +25,26 @@ from ge_api.services.credentials import (
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.user_cli_models import (
+    UNVERSIONED,
     ListingClaim,
     claim_listings,
-    drop_credential_listings,
+    drop_listing_group,
+    last_listed_with,
     next_listing_delay,
+    read_listing,
     record_listing,
+    renew_listing_lease,
+    request_unlisted_groups,
+    unusable_sign_ins,
 )
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.cli_listing import (
+    ListingCause,
     ListingKind,
     ListingResult,
     ListingRow,
     baked_binary,
+    baked_version,
     list_models_api,
     list_with_cli,
     listing_row,
@@ -47,7 +55,11 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshUnavailable,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    CatalogSource,
+    ModelProvider,
+)
 from ge_core.pinned_clis import sweep_homes
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretNotFound, SecretStore
@@ -57,6 +69,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "LISTING_LEASE",
     "ListingDeps",
+    "request_stale_listings",
     "run_listing_consumer",
     "run_listing_sweep",
 ]
@@ -96,6 +109,20 @@ class _Started:
     secret_ref: str
 
 
+@dataclass(frozen=True)
+class _Attempt:
+    """One sign-in's try at its group's listing."""
+
+    credential_id: UUID
+    result: ListingResult
+    #: The secret ref the CLI or API ran with; None when neither ran.
+    secret_ref: str | None = None
+    #: The login the try began with; a refusal is kept only while the sign-in holds it.
+    fingerprint: str | None = None
+    #: A refresh error's own message, for the failure line.
+    detail: str | None = None
+
+
 def _lock_refused(error: Exception) -> bool:
     """Whether a queue read's NOWAIT lock was refused (SQLSTATE 55P03)."""
     return (
@@ -121,13 +148,40 @@ async def run_listing_consumer(
     sessions: async_sessionmaker[AsyncSession],
     list_pending: Callable[[], Awaitable[int]],
     stop: asyncio.Event,
+    start: Callable[[], Awaitable[int]] | None = None,
+    lanes: int = 1,
 ) -> None:
-    """Drain requests on startup and reconnect, retaining expired-lease recovery."""
+    """Drain requests in `lanes` independent lanes on startup and reconnect, retaining
+    expired-lease recovery, while `start` runs beside them until it passes once."""
+    drains = [
+        asyncio.create_task(_drain_lane(sessions, list_pending, stop))
+        for _ in range(lanes)
+    ]
+    tasks = (
+        drains
+        if start is None
+        else [*drains, asyncio.create_task(_start_pass(start, stop))]
+    )
+    try:
+        await asyncio.gather(*drains)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _drain_lane(
+    sessions: async_sessionmaker[AsyncSession],
+    list_pending: Callable[[], Awaitable[int]],
+    stop: asyncio.Event,
+) -> None:
+    """Drain on this lane's own wake until shutdown, so a long group in another lane
+    delays none of this lane's claims; `claim_listings` leases one request per user."""
     # Review: "no row ends a long failure wait" was shown invalid: the next request's
     # notice does and its passes repeat until none waits; production logs since
     # 2026-10-28 show a longest run of 1 failed pass (Code rule 12).
     backoff = 1.0
-    # Display prepares one projection per pass; listings claim a batch per sweep.
+    # Display prepares one projection per pass; a listing lane runs one sweep per pass.
     # Both use WorkerWakes and own their queue-specific deadlines.
     with worker_wakes.subscription([LISTING_QUEUE_SUBJECT]) as changed:
         while not stop.is_set():
@@ -148,6 +202,64 @@ async def run_listing_consumer(
                         logger.exception("cli listing queue unavailable")
                     delay, backoff = backoff, backoff * 2
             await _wait_for_listing_change(changed, stop, delay)
+
+
+async def _start_pass(start: Callable[[], Awaitable[int]], stop: asyncio.Event) -> None:
+    """Run `start` until it passes once, waiting 1, 2, 4 ... s after each failure with
+    no ceiling (Code rule 12); no drain waits on it, so a failing CLI delays none."""
+    backoff = 1.0
+    while not stop.is_set():
+        try:
+            await start()
+            return
+        except Exception:  # noqa: BLE001 -- retry a failed start pass
+            logger.exception("cli listing start pass failed; retrying")
+        await _wait_to_retry_start(stop, backoff)
+        backoff *= 2
+
+
+async def _wait_to_retry_start(stop: asyncio.Event, delay: float) -> None:
+    """Wait `delay` seconds before the start pass runs again, or until shutdown."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), delay)
+
+
+async def request_stale_listings(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    home_root: Path,
+    binary_for: Callable[[ListingRow], Path | None] = baked_binary,
+) -> int:
+    """The consumer's start pass: queue each group with a live sign-in and no try at
+    the version this host's CLI reports, then fail if a baked CLI reported none."""
+    baked: dict[str, str] = {}
+    unprobed: list[str] = []
+    # Review (2026-11-18), shown invalid: no two `USER_LISTED` providers share a harness
+    # (one each for codex, claude-code, antigravity-cli, grok-build and cursor-cli); if
+    # two did, the start pass would only probe that CLI twice at worker start.
+    for provider in MODEL_PROVIDERS.values():
+        row = listing_row(provider.harness or "")
+        if provider.catalog_source is not CatalogSource.USER_LISTED or row is None:
+            continue
+        if not row.per_version:
+            baked[provider.harness or ""] = UNVERSIONED
+            continue
+        binary = binary_for(row)
+        if binary is None:
+            continue
+        version = await baked_version(row, binary=binary, home_root=home_root)
+        if version is None:
+            unprobed.append(provider.harness or "")
+        else:
+            baked[provider.harness or ""] = version
+    async with sessions() as session, session.begin():
+        queued = await request_unlisted_groups(session, baked=baked)
+    logger.info("cli listing start pass queued %d groups", queued)
+    if unprobed:
+        # The consumer runs the pass again, which queues these CLIs' groups once each
+        # reports its version.
+        raise RuntimeError(f"no version from the baked {', '.join(unprobed)} CLI")
+    return queued
 
 
 async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
@@ -174,96 +286,193 @@ async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
 
 
 async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
-    """List one claim and write its entry; True when a CLI or API was called."""
+    """List one claimed group with its sign-ins in turn until one lists, and record
+    the group once; True when a CLI or API was called."""
     sessions = deps.sessions
+    unsupported = _failed(CatalogUnavailableReason.LISTING_UNSUPPORTED)
     row = listing_row(claim.harness)
-    async with sessions() as session:
-        credential = await session.get(UserCredential, claim.credential_id)
-    if (
-        credential is None
-        or credential.user_id != claim.user_id
-        or credential.revoked_at is not None
-    ):
-        # Revoked, or never theirs: nothing of it may be listed or kept.
-        async with sessions() as session, session.begin():
-            await drop_credential_listings(
-                session, user_id=claim.user_id, credential_id=claim.credential_id
-            )
-        return False
     if row is None:
-        await _write(
-            sessions, claim, _failed(CatalogUnavailableReason.LISTING_UNSUPPORTED)
-        )
+        # Review (2026-11-17), shown invalid: both unrun branches log no cause, and
+        # the line's harness tells them apart, since only a harness with no listing
+        # row reaches this one and only a CLI row reaches the baked-binary check.
+        # Review (2026-11-18), shown invalid: a live sign-in check here could not keep
+        # the group empty, as two ended leases store `listing_timed_out` unchecked and
+        # a revoke's `forget_sign_in` never reaches a harness with no listing row.
+        # Only a request queued before its CLI lost that row gets here.
+        await _write(sessions, claim, unsupported, ())
         return False
-    provider = MODEL_PROVIDERS[row.provider_id]
-    if credential.provider is not provider.credential_provider:
-        await _write(
-            sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
-        )
+    sign_ins = await _sign_ins(sessions, claim, MODEL_PROVIDERS[row.provider_id])
+    if not sign_ins:
+        # Every sign-in of the group is revoked: nothing of it may be listed or kept.
+        async with sessions() as session, session.begin():
+            await drop_listing_group(
+                session, user_id=claim.user_id, harness=claim.harness, kind=claim.kind
+            )
         return False
     binary: Path | None = None
     if row.kind is ListingKind.CLI:
         binary = deps.binary_for(row)
         if binary is None:
             # This host's image bakes no such CLI; only the main VM lists.
-            await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.LISTING_UNSUPPORTED)
-            )
+            await _write(sessions, claim, unsupported, (), found=sign_ins)
             return False
-    refreshable = (credential.provider, credential.kind) in REFRESHABLE
+    attempts: list[_Attempt] = []
+    for credential_id in sign_ins:
+        if attempts:
+            # Tries run one after another, so the sweep renews the lease before each
+            # try after the first.
+            async with sessions() as session, session.begin():
+                await renew_listing_lease(session, claim=claim, lease=LISTING_LEASE)
+        attempt = await _attempt(deps, claim, row, binary, credential_id)
+        if attempt is None:
+            async with sessions() as session, session.begin():
+                await _end_lease(session, claim)
+            return True
+        attempts.append(attempt)
+        if attempt.result.reason is None:
+            break
+    shown = attempts[-1]
+    if shown.result.reason is not None:
+        # A refused sign-in reads its refusal from `unusable`, so the sweep stores the
+        # group's first failure that is not a refusal, which its other sign-ins read.
+        shown = next(
+            (
+                attempt
+                for attempt in attempts
+                if attempt.result.reason
+                is not CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            ),
+            shown,
+        )
+    await _write(sessions, claim, shown.result, attempts)
+    return any(attempt.secret_ref is not None for attempt in attempts)
+
+
+async def _sign_ins(
+    sessions: async_sessionmaker[AsyncSession],
+    claim: ListingClaim,
+    provider: ModelProvider,
+) -> list[UUID]:
+    """The group's live sign-ins in trying order: those it was asked through, the one
+    that listed its good list, the rest newest first, refused ones last."""
+    async with sessions() as session:
+        live = list(
+            await session.scalars(
+                sa.select(UserCredential.credential_id)
+                .where(
+                    UserCredential.user_id == claim.user_id,
+                    UserCredential.provider == provider.credential_provider,
+                    UserCredential.kind == claim.kind,
+                    UserCredential.revoked_at.is_(None),
+                )
+                .order_by(
+                    UserCredential.created_at.desc(), UserCredential.credential_id
+                )
+            )
+        )
+        held = await read_listing(session, user_id=claim.user_id, harness=claim.harness)
+    versions = {} if held is None else held.versions
+    lister = last_listed_with(versions, claim.kind.value)
+    refused = unusable_sign_ins(versions, claim.kind.value)
+    asked = [str(sign_in) for sign_in in claim.asked]
+
+    def rank(credential_id: UUID) -> tuple[int, int]:
+        """Where this sign-in comes in the trying order."""
+        key = str(credential_id)
+        if key in asked:
+            return 0, asked.index(key)
+        if key == lister:
+            return 1, 0
+        return (3 if key in refused else 2), 0
+
+    return sorted(live, key=rank)
+
+
+async def _attempt(
+    deps: ListingDeps,
+    claim: ListingClaim,
+    row: ListingRow,
+    binary: Path | None,
+    credential_id: UUID,
+) -> _Attempt | None:
+    """One sign-in's listing of the group: refresh it if due, then list under its
+    refresh lock and publish any rotation; None if replaced or revoked meanwhile."""
+    sessions = deps.sessions
+    # Review (2026-11-18), shown invalid: a replace after this read clears the sign-in
+    # from `unusable` and adds it to `asked` on the group's unleased request, left
+    # queued by this run's record. Asked after others, it is tried only if none lists
+    # (one list serves the kind), and its refusal is stored under the new fingerprint.
+    async with sessions() as session:
+        login = await session.scalar(
+            sa.select(UserCredential.fingerprint).where(
+                UserCredential.credential_id == credential_id,
+                UserCredential.user_id == claim.user_id,
+            )
+        )
+    provider = MODEL_PROVIDERS[row.provider_id].credential_provider
+    refreshable = (provider, claim.kind) in REFRESHABLE
     if refreshable:
         try:
             async with sessions() as session, session.begin():
                 await refresh_subscription_credential_if_due(
                     session,
                     deps.store,
-                    credential_id=credential.credential_id,
+                    credential_id=credential_id,
                     user_id=claim.user_id,
                     within=REFRESH_LEAD,
                     http=deps.http,
                 )
         except (CredentialUnusable, OAuthRefreshRefused) as exc:
-            # The row keeps only the class; this names the cause (no token text).
-            logger.warning(
-                "listing refresh refused credential=%s: %s", claim.credential_id, exc
+            # Review (2026-11-17), shown invalid: each message here is a fixed string,
+            # a field name, an HTTP status or the sign-in's own label (credentials.py,
+            # oauth_refresh.py, grok_session.py); none quotes the secret.
+            vault_miss = isinstance(exc.__cause__, SecretNotFound)
+            refused = _failed(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                ListingCause.SIGNIN_MISSING
+                if vault_miss
+                else ListingCause.REFRESH_REFUSED,
             )
-            await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+            return _Attempt(credential_id, refused, fingerprint=login, detail=str(exc))
+        except OAuthRefreshUnavailable as exc:
+            unavailable = _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+            return _Attempt(
+                credential_id, unavailable, fingerprint=login, detail=str(exc)
             )
-            return False
-        except OAuthRefreshUnavailable:
-            await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
-            )
-            return False
     lock = (
-        _refresh_lock(sessions, credential.credential_id)
+        _refresh_lock(sessions, credential_id)
         if refreshable
         else contextlib.nullcontext()
     )
     async with lock:
-        started = await _read_sign_in(sessions, deps.store, claim)
+        started = await _read_sign_in(sessions, deps.store, claim, credential_id)
         if started is None:
-            await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+            # Revoked meanwhile, or live with a secret the vault no longer holds;
+            # `_write` stores a revoked one in no group.
+            missing = _failed(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                ListingCause.SIGNIN_MISSING,
             )
-            return False
-        result = await _list(deps, row, binary, claim, credential.kind, started)
+            return _Attempt(credential_id, missing, fingerprint=login)
+        result = await _list(deps, row, binary, credential_id, claim.kind, started)
         secret_ref = started.secret_ref
         if result.rotated_signin is not None:
             try:
-                secret_ref = await _publish(deps, claim, started, result.rotated_signin)
+                secret_ref = await _publish(
+                    deps, claim, credential_id, started, result.rotated_signin
+                )
             except CredentialUnusable:
-                return True  # replaced or revoked meanwhile; that path re-lists
-        await _write(sessions, claim, result, secret_ref=secret_ref)
-    return True
+                # Replaced or revoked meanwhile: the run records nothing, so `_list_one`
+                # ends its lease and the next claim retries the group.
+                return None
+    return _Attempt(credential_id, result, secret_ref=secret_ref, fingerprint=login)
 
 
 async def _list(
     deps: ListingDeps,
     row: ListingRow,
     binary: Path | None,
-    claim: ListingClaim,
+    credential_id: UUID,
     kind: CredentialKind,
     started: _Started,
 ) -> ListingResult:
@@ -274,7 +483,7 @@ async def _list(
             provider,
             secret=started.secret,
             kind=kind,
-            credential_id=claim.credential_id,
+            credential_id=credential_id,
             secret_store=deps.store,
             http=deps.http,
         )
@@ -290,13 +499,16 @@ async def _list(
 
 
 async def _read_sign_in(
-    sessions: async_sessionmaker[AsyncSession], store: SecretStore, claim: ListingClaim
+    sessions: async_sessionmaker[AsyncSession],
+    store: SecretStore,
+    claim: ListingClaim,
+    credential_id: UUID,
 ) -> _Started | None:
     """The live credential's secret and the ref it came from, or None."""
     async with sessions() as session:
         credential = await session.scalar(
             sa.select(UserCredential).where(
-                UserCredential.credential_id == claim.credential_id,
+                UserCredential.credential_id == credential_id,
                 UserCredential.user_id == claim.user_id,
                 UserCredential.revoked_at.is_(None),
             )
@@ -311,7 +523,11 @@ async def _read_sign_in(
 
 
 async def _publish(
-    deps: ListingDeps, claim: ListingClaim, started: _Started, blob: str
+    deps: ListingDeps,
+    claim: ListingClaim,
+    credential_id: UUID,
+    started: _Started,
+    blob: str,
 ) -> str:
     """Publish the sign-in the CLI rotated, retrying a transient failure; returns the
     secret ref now current. A replaced or revoked credential raises at once."""
@@ -321,7 +537,7 @@ async def _publish(
                 published = await publish_rotated_sign_in(
                     session,
                     deps.store,
-                    credential_id=claim.credential_id,
+                    credential_id=credential_id,
                     user_id=claim.user_id,
                     source_ref=started.secret_ref,
                     blob=blob,
@@ -334,7 +550,7 @@ async def _publish(
                 # The CLI spent the old token; its owner must sign in again.
                 logger.error(
                     "rotated sign-in for %s not published: %s",
-                    claim.credential_id,
+                    credential_id,
                     type(error).__name__,
                 )
                 return started.secret_ref
@@ -350,41 +566,110 @@ def _stored_version(claim: ListingClaim, result: ListingResult) -> str:
     return result.reported_version or claim.version
 
 
-def _failed(reason: CatalogUnavailableReason) -> ListingResult:
+def _failed(
+    reason: CatalogUnavailableReason, cause: ListingCause | None = None
+) -> ListingResult:
     """A listing that never ran, recorded with why."""
-    return ListingResult(reason=reason)
+    return ListingResult(reason=reason, cause=cause)
+
+
+async def _end_lease(session: AsyncSession, claim: ListingClaim) -> None:
+    """End the lease of a run that records nothing, as a sign-in it used was replaced or
+    revoked; the attempt counts, so after the second no claim retries the group."""
+    await renew_listing_lease(session, claim=claim, lease=timedelta(0))
 
 
 async def _write(
     sessions: async_sessionmaker[AsyncSession],
     claim: ListingClaim,
     result: ListingResult,
-    *,
-    secret_ref: str | None = None,
+    attempts: Sequence[_Attempt],
+    found: Sequence[UUID] = (),
 ) -> None:
-    """Record `result` only while the credential is live and holds the secret it
-    listed with; its row is locked first, as revoke and replace lock it."""
+    """Record the group's `result` while the sign-in that listed it is live with the
+    secret it listed with, locking its row as revoke and replace do; log failures."""
+    version = _stored_version(claim, result)
+    lister = next((a for a in attempts if a.result.reason is None), None)
+    unusable = CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     async with sessions() as session, session.begin():
-        live = sa.select(UserCredential.credential_id).where(
-            UserCredential.credential_id == claim.credential_id,
-            UserCredential.user_id == claim.user_id,
-            UserCredential.revoked_at.is_(None),
-        )
-        if secret_ref is not None:
-            live = live.where(UserCredential.secret_ref == secret_ref)
-        if await session.scalar(live.with_for_update(read=True)) is None:
-            return
+        if lister is not None:
+            live = sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id == lister.credential_id,
+                UserCredential.user_id == claim.user_id,
+                UserCredential.revoked_at.is_(None),
+                UserCredential.secret_ref == lister.secret_ref,
+            )
+            if await session.scalar(live.with_for_update(read=True)) is None:
+                await _end_lease(session, claim)
+                return
+        elif attempts or found:
+            # As on main, a failed or unrun listing is stored only while a sign-in
+            # the sweep tried, or found when it tried none, is live.
+            checked = [a.credential_id for a in attempts] or list(found)
+            live = sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(checked),
+                UserCredential.user_id == claim.user_id,
+                UserCredential.revoked_at.is_(None),
+            )
+            if not list(await session.scalars(live.with_for_update(read=True))):
+                await _end_lease(session, claim)
+                return
+        refusals = [
+            (a.credential_id, a.fingerprint)
+            for a in attempts
+            if a.result.reason is unusable
+        ]
+        refused: list[UUID] = []
+        if refusals:
+            # A sign-in revoked, or replaced since its try, joins no group's `unusable`;
+            # a share lock, as in the lister check, orders the write against a replace.
+            refused = list(
+                await session.scalars(
+                    sa.select(UserCredential.credential_id)
+                    .where(
+                        sa.tuple_(
+                            UserCredential.credential_id, UserCredential.fingerprint
+                        ).in_(refusals),
+                        UserCredential.revoked_at.is_(None),
+                    )
+                    .with_for_update(read=True)
+                )
+            )
         await record_listing(
             session,
             user_id=claim.user_id,
             harness=claim.harness,
-            credential_id=claim.credential_id,
+            kind=claim.kind,
             # A per-release list is named by the binary's version. An
             # unversioned list stays at the requested key, which is `*`.
-            version=_stored_version(claim, result),
+            version=version,
             models=[model_to_json(model) for model in result.models],
             reason=None if result.reason is None else result.reason.value,
             reported_version=result.reported_version,
+            cause=result.cause,
+            listed_with=None if lister is None else lister.credential_id,
+            refused=refused,
+            claim=claim,
+        )
+    failures: list[tuple[UUID | None, ListingResult, str | None]] = [
+        (a.credential_id, a.result, a.detail) for a in attempts
+    ] or [(None, result, None)]
+    for credential_id, failed, detail in failures:
+        if failed.reason is None:
+            continue
+        # The line holds ids and our own words, never token, vault or stderr text.
+        # Review (2026-11-17), shown invalid: a failure that keeps the group's good
+        # list stores only `checked_at`, so this line is its one record of a cause.
+        logger.warning(
+            "listing failed harness=%s version=%s credential=%s reason=%s cause=%s "
+            "exit=%s detail=%s",
+            claim.harness,
+            _stored_version(claim, failed),
+            credential_id,
+            failed.reason.value,
+            None if failed.cause is None else failed.cause.value,
+            failed.exit_status,
+            detail,
         )
 
 

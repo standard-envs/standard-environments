@@ -1,0 +1,370 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:38Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 1, 3, 4 and 5 and the Consequences against user_cli_models (record_listing, _kept_list, request_listing, request_sign_in_listings, forget_sign_in, request_unlisted_groups, claim_listings), model_catalogs.user_listed_catalog, cli_model_listing (_attempt, _write, request_stale_listings, run_listing_consumer), credentials (register, replace, revoke) and migration 5d3a9e1c7b42. Decisions 2 and 6 were read only where they mention lists; the rest of the note was not re-read."
+  details: "Model-list groups (2026-11-17): decision 1 stores one list per user, CLI and credential kind with listed_with and unusable, and says what migration 5d3a9e1c7b42 keeps and its downgrade restores; decision 3 says no read queues a listing, names the four things that do and the sweep's order, and retires RELIST_AFTER and #2184's 30-second retry; decisions 4 and 5 and a new consequence follow."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:39Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraph against model_catalogs.user_listed_catalog, routers/settings (refresh_credential_models, _read's lists_models), user_cli_models.request_sign_in_listings and web hooks.ts usePickerRoster.relist; the rest of the note was not re-read."
+  details: "Model-list groups (2026-11-17): a pick reads its sign-in's group list, no read asks for a listing, a refused sign-in reads credential_unusable while its group's list serves the rest, the refresh route queues one listing per group, and Settings offers Refresh models; the six-hour relist is gone."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:40Z"
+  kind: reread
+  status: pass
+  method: "Read 'Stored CLI lists' and the cursor-cli list sentences against model_catalogs.user_listed_catalog, user_cli_models (request_sign_in_listings, request_unlisted_groups, listing_groups) and routers/settings; the rest of the note was not re-read."
+  details: "Model-list groups (2026-11-17): a read takes the sign-in's group entry, no read queues a listing and the note names what does, a sign-in in unusable reads credential_unusable, claude-code and cursor-cli keep one list per group, the refresh route queues each group of a live sign-in, and Settings' Refresh models joins its callers."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:41Z"
+  kind: reread
+  status: pass
+  method: "Read the replace and revoke sentence against credentials.replace_credential_secret, revoke_credential and user_cli_models.forget_sign_in, and the Refresh models sentence against credential-vault/module.tsx, routers/settings._read and data/layouts.ts; the rest of the note was not re-read."
+  details: "Model-list groups (2026-11-17): replacing or revoking a credential takes it out of its model-list groups instead of dropping its lists, a kind's last live sign-in drops its group's lists, a replaced secret queues its groups, and a live row a CLI lists with carries Refresh models."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:42Z"
+  kind: reread
+  status: pass
+  method: "Read each note's CLI listing consumer paragraph against cli_model_listing.run_listing_consumer and request_stale_listings, service.request_stale_cli_lists and main.serve; the rest of each note was not re-read."
+  details: "Model-list groups (2026-11-17): the consumer runs one start pass before its first drain, queueing each group the baked CLI has not listed, and registration and Refresh models also wake it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:42Z"
+  kind: reread
+  status: pass
+  method: "Read each note's CLI listing consumer paragraph against cli_model_listing.run_listing_consumer and request_stale_listings, service.request_stale_cli_lists and main.serve; the rest of each note was not re-read."
+  details: "Model-list groups (2026-11-17): the consumer runs one start pass before its first drain, queueing each group the baked CLI has not listed, and registration and Refresh models also wake it."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because credentials.py, schemas.py, routers/settings.py, worker main.py or service.py, the web client, hooks or vault module, or the credentials guide changed. Searched each for model list, user_cli_models, cli_model_listing, relist, refresh models, listing consumer and listings:. The hits (ADR-0008's listing refresh under the refresh lock, Skill2Env admission's stored listing, the judge picker's listings: re-read, the threat model's listing admission row, live-events' listing queue notices, harness_models) still hold against user_listed_catalog, cli_model_listing and routers/settings. The notes were not otherwise read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:57:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed (launch tests now record refusals through seed_cli_listing, a launch with no list checks it queues nothing, a re-login retry keeps its group's list). Searched the body for test_jobs_api, model list, listing, credential and refresh models: its credential lines are about registering keys in Settings after sign-in, and no setup step reads a model list. The note was not otherwise read."
+  details: "No text change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T01:57:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Correction to this file's earlier record for this note: its stored-list admission sentence did not hold (it said admission reads the sign-in's own list and requests a missing one). That sentence was rewritten for groups and read against jobs._listed_for_admission and model_catalogs.user_listed_catalog; the replaced-secret rule was added beside it. The rest of the note was not re-read."
+  details: "Stored-list admission reads the launching sign-in's group, queues no listing, and admits a replaced secret's sign-in against the group's current list on every lane."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:19:05Z"
+  kind: reread
+  status: pass
+  method: "Read decision 3's start-pass, deploy-overlap and lanes sentences against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass, request_stale_listings), worker main.serve and settings.cli_model_listing_concurrency (default 2), user_cli_models (request_listing's old-shape branch and its note, group_entries, _claimable, claim_listings) and migration 20261117_user_cli_model_groups (requested emptied); read decision 5's drop and refusal sentences against drop_listing_group, its one caller in run_listing_sweep, and _write's fingerprint and live checks. Decisions 1, 2, 4 and 6 and the Consequences were not re-read this round."
+  details: "Review round 1 (2026-11-18): the start pass runs beside the drains, retries with doubling waits and fails after the other CLIs' groups are queued when a baked CLI reports no version; the deploy overlap with the outgoing API and release is stated; the consumer drains in GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY (2) lanes and one user cannot hold both; the sweep drops a group only after re-checking live sign-ins under the row lock; a refusal is stored only while its sign-in holds the login its try began with."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:19:06Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer paragraph against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass, request_stale_listings), main.serve's run_listing_consumer call, settings.cli_model_listing_concurrency (default 2), service.list_cli_models (limit 1) and user_cli_models.claim_listings; the rest of the note was not re-read."
+  details: "Review round 1 (2026-11-18): the consumer runs GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY (2) independent lanes, each subscribing before its first read and claiming one request at a time; its start pass runs beside the drains, retries from one second with doubling waits and no ceiling, and fails once the other CLIs' groups are queued when a baked CLI reports no version."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:19:07Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listings paragraph against cli_model_listing (run_listing_consumer, _drain_lane, _start_pass), main.serve's run_listing_consumer call, settings.cli_model_listing_concurrency (default 2) and service.list_cli_models (limit 1); the rest of the note was not re-read."
+  details: "Review round 1 (2026-11-18): each of the consumer's cli_model_listing_concurrency (2) lanes subscribes before its first read and lists one request at a time, and the start pass runs beside the drains, retrying until it passes once."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:30Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's entry fields and decision 3's start-pass and kept-list sentences against user_cli_models (_checked, _tried, record_listing, claim_listings' lease-expiry path, request_unlisted_groups) and model_catalogs' reader, which is unchanged."
+  details: "Review round 2 (2026-11-18): a failed or timed-out listing that keeps an older good list also stamps it checked_version, the release that listing was asked under, and the start pass counts that as a try, so the group is not queued again at that release."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer's start-pass sentences against request_stale_listings and request_unlisted_groups (_tried) in this diff."
+  details: "Review round 2 (2026-11-18): the start pass queues only a group the baked CLI has not tried; a failed try that kept an older list counts as one through the kept list's checked_version."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer's start-pass sentences against request_stale_listings and request_unlisted_groups (_tried) in this diff."
+  details: "Review round 2 (2026-11-18): the start pass queues only a group the baked CLI has not tried; a failed try that kept an older list counts as one through the kept list's checked_version."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed (the CLI listing start pass now skips a group already tried at the baked release). Searched capacity-model.md for temporal-orchestration, listing, model list and start pass: only its resource link to that note matches; the rest was not re-read."
+  details: "No text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T05:50:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed (one model-list table cell now says not yet tried instead of not yet taken). Searched docs-authoring.md for settings-credentials, docs_seed, model list, Refresh models and CLI version: it lists the seed files and guide structure, none of which changed; the rest was not re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T06:24:06Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's kept-list and migration sentences, decision 3's stamping sentence and the deploy-window sentence against user_cli_models._checked, record_listing, claim_listings' lease expiry and migration 5d3a9e1c7b42's upgrade and downgrade; the rest of the ADR was read in round 2 and not again."
+  details: "Review round 3 (2026-11-18): a kept list stamped by a failure or a lease expiry carries the group's refusals in force; the upgrade keeps queued requests for the claim to fold, and the downgrade drops them."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T06:24:07Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models sentences of the credential settings paragraph against refreshModels in web/src/modules/credential-vault/module.tsx and the credentials.refreshModels contract in web/src/modules/types.ts; the rest of the note was not re-read."
+  details: "Review round 3 (2026-11-18): Refresh models shows nothing when the module's host no-ops the write, instead of the no-release notice."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:11Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's kept-list and migration sentences and decision 3's start-pass, kept-list and lease sentences against user_cli_models (_checked, _kept_list, request_unlisted_groups, claim_listings), cli_model_listing (_stored_version, _list_one, _write, _end_lease) and migration 5d3a9e1c7b42's _grouped; the rest of the ADR was read in rounds 2 and 3 and not again."
+  details: "Review round 4 (2026-11-18): checked_version is the version a failure was recorded at; a failure keeps the group's list at that version before the newest elsewhere; the migration keeps a failure that is not a refusal; a run that stores nothing ends its lease; the start pass commits once."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models sentence of the credential settings paragraph against web/src/modules/credential-vault/module.tsx; it names the notices' text, not their colors, so moving the no-release notice from text-muted to text-warn changes no claim. The rest of the note was not re-read."
+  details: "Review round 4 (2026-11-18): no text change; the no-release notice takes the vault's notice color."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:13Z"
+  kind: reread
+  status: pass
+  method: "Read each note's CLI listing consumer paragraph against main.py's run_listing_consumer call, service.list_cli_models (limit=1 per lane pass) and cli_model_listing (_start_pass, _end_lease); the lanes, start-pass and no-drain-waits sentences hold, since claim_listings skips rows the start pass holds. The rest of each note was not re-read."
+  details: "Review round 4 (2026-11-18): no text change; service.py gains only a review note above limit=1."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:13Z"
+  kind: reread
+  status: pass
+  method: "Read each note's CLI listing consumer paragraph against main.py's run_listing_consumer call, service.list_cli_models (limit=1 per lane pass) and cli_model_listing (_start_pass, _end_lease); the lanes, start-pass and no-drain-waits sentences hold, since claim_listings skips rows the start pass holds. The rest of each note was not re-read."
+  details: "Review round 4 (2026-11-18): no text change; service.py gains only a review note above limit=1."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:20:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check only because service.py changed, and this round's service.py change is a review note above limit=1 with no code change. Searched each for run_listing_sweep, listing sweep, limit=1, cli_model_listing_concurrency and listing leases; the hits are attestation history, ADR-0008's sweep-refresh sentence and run-submission's unrelated limit=1 pagination, none touched by a comment. The notes were not otherwise read."
+  details: "Review round 4 (2026-11-18): attestation only; no note text changes."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T07:40:44Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's stored-failure sentence against cli_model_listing._write (the live check on the sign-ins the sweep tried, else found) and _list_one's no-binary branch (found=sign_ins), and decision 5's replacement sentences against credentials.replace_credential_secret (forget_sign_in, then request_sign_in_listings), user_cli_models.request_listing (asked appended to the waiting request), _sign_ins (asked first) and _list_one (stops at the first good list). The rest of the note was not reread for this amendment."
+  details: "Review round 4 amendment (2026-11-18): a host without the CLI stores listing_unsupported only while a sign-in its sweep found is live; a replaced sign-in that joins a waiting ask after earlier sign-ins goes untried, its refusal unrecorded, when one of those lists."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/opus3-model-list-groups"
+  at: "2026-11-18T08:22:44Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1's migration sentences against the migration's _grouped (the new filter that keeps no refusal for a kind holding a non-refusal failure at another release) and model_catalogs.user_listed_catalog's fallback to the newest entry; decision 3's lease paragraph against user_cli_models._holds, record_listing (the stale-claim return and the drop of the held request only), renew_listing_lease, claim_listings (attempts and the max_attempts failed branch) and the worker's _end_lease; and the timeout logging sentence against claim_listings. The other decisions were not re-read this round."
+  details: "Review round 5 (2026-11-18): renew, end and record act only on the request the claim took, named by requested_at and the claim's attempts; a stale run stores nothing, losing its good list when the re-claim also fails, and nothing relists the group until Refresh models, a key of that kind added or replaced, or a newer baked CLI; a discarded run's attempt counts, as on main; the migration keeps no refusal for a kind with a non-refusal failure at another release; a request whose two claims stored nothing times out."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/agent4"
+  at: "2026-11-19T02:17:35Z"
+  kind: reread
+  status: pass
+  method: "Read Decision and Enforcement and recovery against credentials.reresolve_for_retry, the retry replacement caller, and the credentials.py diff for registration, replacement and revocation."
+  details: "The model-list change updates listing requests and cached sign-in state. A retry still reads the original owned credential ID for each role it executes and validates its health before creating the replacement."

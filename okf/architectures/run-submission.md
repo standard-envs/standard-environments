@@ -812,13 +812,18 @@ tier, and `launch_option_kwargs` refuses it on any lane when no catalog model is
 admission, so a catalog-bound option (codex `reasoning_effort`) is refused
 there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored
-CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the launching
-sign-in's own stored list at each agent's frozen release (`_listed_for_admission`),
-and a release with no good list reads that sign-in's newest list, as the launcher does;
-a sign-in with no list yet is refused as being listed on the main VM (and a listing
-is requested), and a failed list is refused with its reason; either refusal names it
+CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the list of the
+launching sign-in's group (its user, CLI and credential kind, since 2026-11-17) at each
+agent's frozen release (`_listed_for_admission`). A release with no good list reads the
+group's newest list, as the launcher does. A group with no list yet is refused as being
+listed on the main VM. A failed list, or a sign-in whose own listing was refused
+(`credential_unusable`), is refused with its reason. Either refusal names the sign-in
 `credential '<label>'` since 2026-11-12, as an API key is listed the same way, and the
-round panels hold their start until the list is stored (`okf/architectures/campaigns.md`). Since 2026-11-09 a run
+round panels hold their start until the list is stored (`okf/architectures/campaigns.md`).
+Since 2026-11-17 admission queues no listing. On every lane, a sign-in whose secret the
+user replaced is admitted against its group's current list until the listing the
+replacement queued is stored. Before 2026-11-17 the replacement dropped the sign-in's
+lists, and admission refused it as being listed. Since 2026-11-09 a run
 names its reasoning level: on every lane and credential, a CLI that lists its own levels
 (Claude Code among them) or a model listed with tiers is refused without one
 (`_refuse_a_tiered_model_without_effort`, and `_refuse_a_gateway_tier_without_effort` on

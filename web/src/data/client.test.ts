@@ -2855,6 +2855,29 @@ describe("credentials", () => {
     expect(apiKey).not.toHaveProperty("defaultMaxConcurrency");
   });
 
+  it("marks the keys a CLI lists models with, so Settings offers Refresh models on them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            credentialWire({ lists_models: true }),
+            credentialWire({ lists_models: false }),
+            credentialWire(),
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    const [listed, unlisted, older] = await client.fetchCredentials();
+
+    expect(listed?.listsModels).toBe(true);
+    expect(unlisted).not.toHaveProperty("listsModels");
+    // An API from before the field omits it, and the key reads as listing nothing.
+    expect(older).not.toHaveProperty("listsModels");
+  });
+
   it("ignores a credential key this bundle does not know, so a newer API does not break a stale tab (442)", async () => {
     vi.stubGlobal(
       "fetch",

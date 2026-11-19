@@ -146,15 +146,17 @@ async def test_deferred_roster_runs_no_cli_and_keeps_every_verdict(
     client: httpx.AsyncClient, picker, session, users: dict[str, str]
 ) -> None:
     headers = picker
+    # Registering the Claude token asked for its group's list; no read asks again.
+    asked = await _requested(session, users["contributor"])
+    assert set(asked) == {"claude-code"}
     deferred = await client.get("/agents?limit=200&defer_models=true", headers=headers)
 
     assert deferred.status_code == 200, deferred.text
-    # Deferred reads ask the main VM for nothing; only a picked agent's read does.
-    assert await _requested(session, users["contributor"]) == {}
+    assert await _requested(session, users["contributor"]) == asked
     full = await client.get("/agents?limit=200", headers=headers)
     assert full.status_code == 200, full.text
     assert "models_deferred" not in full.json()
-    assert set(await _requested(session, users["contributor"])) == {"claude-code"}
+    assert await _requested(session, users["contributor"]) == asked
     page = deferred.json()
     assert page["models_deferred"] is True
     assert _verdicts(page) == _verdicts(full.json())
@@ -175,11 +177,12 @@ async def test_one_agent_read_equals_its_full_row_and_skips_other_clis(
     client: httpx.AsyncClient, picker, session, users: dict[str, str]
 ) -> None:
     headers = picker
+    asked = await _requested(session, users["contributor"])
     codex = await client.get("/agents?agent=codex", headers=headers)
 
     assert codex.status_code == 200, codex.text
-    # Reading codex asks for no other CLI's list.
-    assert await _requested(session, users["contributor"]) == {}
+    # Reading codex asks for no list, its own or another CLI's.
+    assert await _requested(session, users["contributor"]) == asked
     full = await client.get("/agents?limit=200", headers=headers)
     assert full.status_code == 200, full.text
     rows = {item["name"]: item for item in full.json()["items"]}
@@ -195,8 +198,8 @@ async def test_one_agent_read_equals_its_full_row_and_skips_other_clis(
 async def test_the_preferred_credential_catalog_is_enumerated_once(
     client: httpx.AsyncClient, picker, session, users: dict[str, str]
 ) -> None:
-    """The preferred row reuses its offered choice's list: one sign-in with no
-    list yet is requested from the main VM once, not once per read path."""
+    """The preferred row reuses its offered choice's list: registering a key asks
+    the main VM for its group's list once, and no read path asks again."""
     headers = as_user(users["dev"])
     created = await client.post(
         "/settings/credentials",
@@ -215,7 +218,7 @@ async def test_the_preferred_credential_catalog_is_enumerated_once(
     assert codex["satisfying_credential_id"] == created.json()["credential_id"]
     assert codex["model_catalog"]["reason"] == "listing"
     assert await _requested(session, users["dev"]) == {
-        "codex": [(created.json()["credential_id"], "0.159.3")]
+        "codex": [("api_key", [created.json()["credential_id"]], "0.159.3")]
     }
 
 
@@ -225,8 +228,8 @@ async def test_an_unknown_agent_is_a_404(client: httpx.AsyncClient, picker) -> N
     assert response.status_code == 404, response.text
 
 
-async def _requested(session, user_id: str) -> dict[str, list[tuple[str, str]]]:
-    """Listings each CLI has waiting for the main VM, by harness."""
+async def _requested(session, user_id: str) -> dict[str, list[tuple]]:
+    """Listings waiting for the main VM, by harness: kind, asked and version."""
     import sqlalchemy as sa
 
     from ge_api.db.tables import UserCliModels
@@ -237,7 +240,7 @@ async def _requested(session, user_id: str) -> dict[str, list[tuple[str, str]]]:
         .execution_options(populate_existing=True)
     )
     return {
-        row.harness: [(r["credential_id"], r["version"]) for r in row.requested]
+        row.harness: [(r["kind"], r["asked"], r["version"]) for r in row.requested]
         for row in rows
         if row.requested
     }

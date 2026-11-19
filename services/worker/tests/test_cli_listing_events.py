@@ -1,6 +1,7 @@
 """Committed requests and actual leases drive the existing CLI listing writer."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -27,6 +28,7 @@ from ge_api.services.user_cli_models import (
     request_listing,
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
+from ge_core.models.credential import CredentialKind
 from ge_worker import cli_model_listing as listing
 
 http = listing_doubles.http
@@ -144,8 +146,9 @@ async def enqueue(queue):
             session,
             user_id="lister",
             harness="antigravity-cli",
-            credential_id=queue.credential,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
             version="1.2.14",
+            asked=queue.credential,
         )
     return time.perf_counter()
 
@@ -174,7 +177,7 @@ async def test_startup_drains_pre_subscription_requests(queue):
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     assert row.requested == []
     assert (
-        row.versions["1.2.14"][str(queue.credential)]["models"][0]["id"]
+        row.versions["1.2.14"]["oauth_subscription"]["models"][0]["id"]
         == "gemini-3.8-flash"
     )
     assert queue.cli.calls == ["antigravity-cli"]
@@ -208,7 +211,7 @@ async def test_committed_requests_wake_with_data_parity_and_no_idle_reads(
                 committed = await enqueue(queue)
                 assert await queue.notices.get() == listing.LISTING_QUEUE_SUBJECT
                 claim = await claimed.get()
-                assert claim.credential_id == queue.credential
+                assert claim.asked == (queue.credential,)
                 assert queue.completed.empty()
                 release.set()
                 completed = await queue.completed.get()
@@ -219,7 +222,7 @@ async def test_committed_requests_wake_with_data_parity_and_no_idle_reads(
                     session, user_id="lister", harness="antigravity-cli"
                 )
             assert row.requested == []
-            outputs.append(row.versions["1.2.14"][str(queue.credential)]["models"])
+            outputs.append(row.versions["1.2.14"]["oauth_subscription"]["models"])
     finally:
         release.set()
     assert outputs[0] == outputs[1] == outputs[2]
@@ -248,8 +251,9 @@ async def test_request_commit_and_rollback_notifications(queue):
             session,
             user_id="lister",
             harness="antigravity-cli",
-            credential_id=queue.credential,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
             version="1.2.14",
+            asked=queue.credential,
         )
         assert queue.notices.empty()
         await session.rollback()
@@ -312,7 +316,7 @@ async def test_existing_idle_row_request_update_wakes_and_claims(queue, monkeypa
             == listing.LISTING_QUEUE_SUBJECT
         )
         claim = await asyncio.wait_for(claimed.get(), HANG_GUARD)
-        assert claim.credential_id == queue.credential
+        assert claim.asked == (queue.credential,)
     finally:
         release.set()
     await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
@@ -419,9 +423,7 @@ async def test_two_failed_leases_retire_request_without_cli_call(queue, monkeypa
     async with queue.deps.sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     assert row.requested == []
-    assert (
-        row.versions["1.2.14"][str(queue.credential)]["reason"] == "listing_timed_out"
-    )
+    assert row.versions["1.2.14"]["oauth_subscription"]["reason"] == "listing_timed_out"
     assert listing._list_one.await_count == 2
     assert not queue.cli.calls
 
@@ -464,6 +466,56 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatc
         listing.run_listing_consumer(object(), failing, stop), HANG_GUARD
     )
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+
+
+async def test_the_start_pass_retries_beside_the_drains_until_it_passes_once(
+    monkeypatch,
+):
+    """Review (2026-11-18): the start pass runs beside the drains, so a CLI whose probe
+    keeps failing delays no drain; it retries with doubling waits until it passes."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    monkeypatch.setattr(listing, "next_listing_delay", AsyncMock(return_value=None))
+    stop = asyncio.Event()
+    calls: list[str] = []
+    retried: list[float] = []
+
+    async def start() -> int:
+        """Fail twice, as a CLI whose version probe times out would, then pass."""
+        calls.append("start")
+        if calls.count("start") < 3:
+            raise RuntimeError("codex --version timed out")
+        return 0
+
+    async def drain() -> int:
+        """Record the drain."""
+        calls.append("drain")
+        return 0
+
+    async def wait(_changed, _stop, _delay):
+        """Give the start pass its turn instead of sleeping; stop once it has passed."""
+        await asyncio.sleep(0)
+        if calls.count("start") == 3:
+            stop.set()
+
+    async def retry(_stop, delay):
+        """Record the start pass's wait and give the drains their turn."""
+        retried.append(delay)
+        await asyncio.sleep(0)
+
+    @contextlib.asynccontextmanager
+    async def no_session():
+        """The queue read is stubbed, so no session is needed."""
+        yield None
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", wait)
+    monkeypatch.setattr(listing, "_wait_to_retry_start", retry)
+    await asyncio.wait_for(
+        listing.run_listing_consumer(no_session, drain, stop, start=start), HANG_GUARD
+    )
+    assert calls == ["drain", "start", "drain", "start", "drain", "start"]
+    assert retried == [1.0, 2.0]
 
 
 async def test_a_new_request_ends_a_failure_wait_before_it_expires(queue, monkeypatch):
@@ -550,3 +602,65 @@ async def test_other_queue_read_error_still_logs_error(queue, monkeypatch, caplo
     assert [r.levelno for r in records] == [logging.ERROR]
     assert records[0].exc_info is not None
     assert attempts == [1, 2]
+
+
+async def test_a_long_group_in_one_lane_holds_back_no_other_users_request(
+    queue, isolated_engine, sessions, store, tmp_path, http, monkeypatch
+):
+    """Review (2026-11-18): while one user's group of failing sign-ins is in flight in
+    one lane, another user's request queued meanwhile is listed by the other lane."""
+    queue.allow_held_connection = True
+    cli = listing_doubles._failing_agy(tmp_path, listing=_agy_listing())
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+    slow = [
+        await _agy(
+            sessions,
+            store,
+            secret=listing_doubles._agy_token(f"{word}-dead"),
+            user_id="slow",
+            label=f"{word} agy",
+        )
+        for word in ("one", "two", "three")
+    ]
+    in_flight, release = asyncio.Event(), asyncio.Event()
+    written = {"slow": asyncio.Event(), "lister": asyncio.Event()}
+    attempt, write = listing._attempt, listing._write
+
+    async def held_attempt(deps, claim, row, binary, credential_id):
+        """Hold the slow user's group in flight until the test releases it."""
+        if claim.user_id == "slow":
+            in_flight.set()
+            await release.wait()
+        return await attempt(deps, claim, row, binary, credential_id)
+
+    async def noted_write(sessions, claim, result, attempts):
+        """Note each user's write once the sweep has stored it."""
+        await write(sessions, claim, result, attempts)
+        written[claim.user_id].set()
+
+    monkeypatch.setattr(listing, "_attempt", held_attempt)
+    monkeypatch.setattr(listing, "_write", noted_write)
+    consumer = asyncio.create_task(
+        listing.run_listing_consumer(
+            sessions,
+            lambda: listing.run_listing_sweep(deps, limit=1),
+            queue.stop,
+            lanes=2,
+        )
+    )
+    try:
+        await asyncio.wait_for(in_flight.wait(), HANG_GUARD)
+        await enqueue(queue)
+        await asyncio.wait_for(written["lister"].wait(), HANG_GUARD)
+        assert not written["slow"].is_set()
+    finally:
+        release.set()
+        queue.stop.set()
+        await asyncio.wait_for(consumer, HANG_GUARD)
+
+    async with sessions() as session:
+        theirs = await read_listing(session, user_id="slow", harness="antigravity-cli")
+        mine = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    refused = theirs.versions["1.2.14"]["oauth_subscription"]["unusable"]
+    assert sorted(refused) == sorted(str(sign_in) for sign_in in slow)
+    assert mine.versions["1.2.14"]["oauth_subscription"]["models"]

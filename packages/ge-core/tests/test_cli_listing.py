@@ -16,8 +16,10 @@ from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.cli_listing import (
     LISTING_ROWS,
+    ListingCause,
     ListingKind,
     baked_binary,
+    baked_version,
     list_models_api,
     list_with_cli,
     listing_row,
@@ -55,14 +57,17 @@ def _subscription_auth(refresh_token: str = "rt-seeded") -> str:
     )
 
 
-def _fake_cli(tmp_path: Path, name: str, listing: str, version: str) -> Path:
-    """An executable answering `--version` with `version` and anything else with
-    the shell snippet `listing`, run with the row's HOME and env."""
+def _fake_cli(
+    tmp_path: Path, name: str, listing: str, version: str, *, version_exit: int = 0
+) -> Path:
+    """An executable answering `--version` with `version`, exiting `version_exit`, and
+    anything else with the shell snippet `listing`, run with the row's HOME and env."""
     path = tmp_path / "bin" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "#!/bin/sh\n"
-        f'if [ "$1" = "--version" ]; then echo {shlex.quote(version)}; exit 0; fi\n'
+        f'if [ "$1" = "--version" ]; then echo {shlex.quote(version)}; '
+        f"exit {version_exit}; fi\n"
         f"{listing}\n"
     )
     path.chmod(0o755)
@@ -164,6 +169,25 @@ async def test_agy_lists_with_the_sign_in_seeded_at_its_path(tmp_path) -> None:
     assert not list((tmp_path / "homes").iterdir()), "the home is removed"
 
 
+async def test_a_version_probe_that_exits_non_zero_names_no_release(tmp_path) -> None:
+    """Review finding (2026-11-18): a `--version` probe that fails names no release, so
+    neither the listing nor the start pass keys a list by what it printed."""
+    tsv = FIXTURES / "agy-1.2.14-models.tsv"
+    binary = _fake_cli(
+        tmp_path,
+        "agy",
+        f"cat {shlex.quote(str(tsv))}",
+        "agy: cannot read its config",
+        version_exit=2,
+    )
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+    baked = await baked_version(AGY, binary=binary, home_root=tmp_path / "probe")
+
+    assert (result.reason, result.reported_version) == (None, None)
+    assert baked is None
+
+
 async def test_a_sign_in_refusal_on_stderr_is_credential_unusable(tmp_path) -> None:
     """A sign-in refusal on stderr is credential unusable."""
     stderr = FIXTURES / "agy-1.2.14-models-signed-out.stderr"
@@ -174,11 +198,12 @@ async def test_a_sign_in_refusal_on_stderr_is_credential_unusable(tmp_path) -> N
     result = await _list(AGY, binary, tmp_path, secret="tok")
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert (result.cause, result.exit_status) == (ListingCause.SIGNIN_REFUSED, 1)
     assert result.models == ()
 
 
 async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
-    """A run past the timeout kills its process group."""
+    """A run past the timeout kills its process group and records no exit status."""
     pidfile = tmp_path / "child.pid"
     binary = _fake_cli(
         tmp_path, "agy", f"sleep 30 & echo $! > {pidfile}; wait", "1.2.14"
@@ -189,6 +214,7 @@ async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
     result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=3)
 
     assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+    assert result.exit_status is None
     assert await pid_dead(int(pidfile.read_text()))
 
 
@@ -270,6 +296,7 @@ async def test_a_codex_subscription_that_wrote_no_cache_is_a_dead_sign_in(
     result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert (result.cause, result.exit_status) == (ListingCause.ACCOUNT_LIST_FAILED, 0)
     assert result.models == ()
 
 
@@ -306,6 +333,8 @@ async def test_a_listing_that_is_not_json_is_an_invalid_response(tmp_path) -> No
     result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    # Exit 0 rules out cli_failed, and the registry has no cause for unparseable output.
+    assert (result.cause, result.exit_status) == (None, 0)
 
 
 # -- the baked CLI ---------------------------------------------------------
@@ -369,6 +398,7 @@ async def test_a_rejected_anthropic_token_is_credential_unusable(tmp_path) -> No
         )
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.cause is ListingCause.PROVIDER_REFUSED
 
 
 def test_each_row_names_its_provider_row_and_a_listable_release() -> None:
@@ -647,6 +677,7 @@ async def test_a_failure_without_the_refusal_reads_invalid_response(tmp_path) ->
     result = await _list(AGY, binary, tmp_path, secret="tok")
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert (result.cause, result.exit_status) == (ListingCause.CLI_FAILED, 3)
 
 
 async def test_the_home_is_removed_after_a_timeout(tmp_path) -> None:

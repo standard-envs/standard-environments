@@ -6369,34 +6369,41 @@ async def test_a_task_gate_is_refused_on_a_deployment_without_its_lane(
     assert after == before
 
 
-async def _listed(session: AsyncSession, *, user_id: str, credential_id: UUID) -> None:
-    """Record one Codex listing for `credential_id`, as the listing sweep does."""
-    from ge_api.services.user_cli_models import record_listing
+async def _listed(
+    session: AsyncSession, credential_id: UUID, reason: str | None = None
+) -> None:
+    """Record a Codex 0.159.3 listing of `credential_id`'s group, as the sweep does."""
+    from ge_api.testing import seed_cli_listing
 
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id=user_id,
+        credential_id,
         harness="codex",
-        credential_id=credential_id,
         version="0.159.3",
-        models=[{"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"}],
-        reason=None,
-        reported_version="0.159.3",
+        slugs=[] if reason else ["gpt-6.1-sol"],
+        reason=reason,
     )
 
 
-async def _listed_sign_ins(session: AsyncSession, *, user_id: str) -> set[str]:
-    """The sign-ins with a Codex 0.159.3 list on the user's row."""
+async def _codex_group(
+    session: AsyncSession, *, user_id: str
+) -> tuple[dict | None, list[tuple[str, list[str]]]]:
+    """The user's Codex subscription list at 0.159.3, and each waiting request's kind
+    with the sign-ins it was asked through."""
     from ge_api.services.user_cli_models import read_listing
 
     row = await read_listing(session, user_id=user_id, harness="codex")
-    return set(row.versions.get("0.159.3", {})) if row else set()
+    if row is None:
+        return None, []
+    entry = row.versions.get("0.159.3", {}).get("oauth_subscription")
+    return entry, [(pending["kind"], pending["asked"]) for pending in row.requested]
 
 
-async def test_revoking_a_sign_in_drops_its_model_lists_only(
+async def test_revoking_a_sign_in_keeps_its_groups_list_for_the_others(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
-    """Plan U4: a revoked sign-in's lists must not keep admitting its models."""
+    """2026-11-17: a list is the group's, so revoking one sign-in takes only it out of
+    the group; revoking the last one drops the list (plan U4)."""
     now = int(datetime.now(UTC).timestamp())
     user_id = users["contributor"]
     gone = await _codex_credential(
@@ -6412,20 +6419,27 @@ async def test_revoking_a_sign_in_drops_its_model_lists_only(
         salt="codex-refresh-test-other",
         label="second_sub",
     )
-    await _listed(session, user_id=user_id, credential_id=gone.credential_id)
-    await _listed(session, user_id=user_id, credential_id=kept.credential_id)
+    await _listed(session, kept.credential_id)
+    await _listed(session, gone.credential_id, reason="credential_unusable")
 
     await revoke_credential(
         session, secret_store, credential_id=gone.credential_id, user_id=user_id
     )
+    shared, _ = await _codex_group(session, user_id=user_id)
+    await revoke_credential(
+        session, secret_store, credential_id=kept.credential_id, user_id=user_id
+    )
 
-    assert await _listed_sign_ins(session, user_id=user_id) == {str(kept.credential_id)}
+    assert shared["models"] and shared["listed_with"] == str(kept.credential_id)
+    assert shared["unusable"] == []
+    assert await _codex_group(session, user_id=user_id) == (None, [])
 
 
-async def test_replacing_a_sign_ins_secret_drops_its_model_lists(
+async def test_replacing_a_secret_lists_its_group_again_through_it_first(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
-    """A different login may see different models, so the old list is stale."""
+    """2026-11-17: a different login may be refused or see other models, so its group
+    is listed again through it first; the shared list serves until that lands."""
     from ge_api.services.credentials import replace_credential_secret
 
     now = int(datetime.now(UTC).timestamp())
@@ -6433,7 +6447,8 @@ async def test_replacing_a_sign_ins_secret_drops_its_model_lists(
     credential = await _codex_credential(
         session, secret_store, user_id=user_id, exp=now + 86_400
     )
-    await _listed(session, user_id=user_id, credential_id=credential.credential_id)
+    await _listed(session, credential.credential_id)
+    await _listed(session, credential.credential_id, reason="credential_unusable")
 
     await replace_credential_secret(
         session,
@@ -6444,13 +6459,43 @@ async def test_replacing_a_sign_ins_secret_drops_its_model_lists(
         salt="codex-refresh-test",
     )
 
-    assert await _listed_sign_ins(session, user_id=user_id) == set()
+    entry, asks = await _codex_group(session, user_id=user_id)
+    assert entry["models"] and entry["unusable"] == []
+    assert asks == [("oauth_subscription", [str(credential.credential_id)])]
 
 
-async def test_a_platform_refresh_keeps_the_sign_ins_model_lists(
+async def test_registering_a_sign_in_lists_its_group_through_it(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
-    """A refresh rotates the same login's tokens; its models do not change."""
+    """2026-11-17: a sign-in added queues each group it joins, asked through it, so
+    it is tried first even though another sign-in listed the group."""
+    now = int(datetime.now(UTC).timestamp())
+    user_id = users["contributor"]
+    first = await _codex_credential(
+        session, secret_store, user_id=user_id, exp=now + 86_400
+    )
+    await _listed(session, first.credential_id)
+
+    added = await register_credential(
+        session,
+        secret_store,
+        user_id=user_id,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=now + 86_400, refresh_token="rt-added"),
+        salt="codex-refresh-test-added",
+        label="added_sub",
+    )
+
+    _, asks = await _codex_group(session, user_id=user_id)
+    assert asks == [("oauth_subscription", [str(added.credential_id)])]
+
+
+async def test_a_platform_refresh_keeps_the_list_and_queues_no_listing(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """2026-11-17 (orchestrator): only a user's replacement relists; a platform refresh
+    rotates the same login's tokens, and relisting on it would relist every hour."""
     from ge_api.services.credentials import refresh_subscription_credential
 
     now = int(datetime.now(UTC).timestamp())
@@ -6458,7 +6503,7 @@ async def test_a_platform_refresh_keeps_the_sign_ins_model_lists(
     credential = await _codex_credential(
         session, secret_store, user_id=user_id, exp=now + 600
     )
-    await _listed(session, user_id=user_id, credential_id=credential.credential_id)
+    await _listed(session, credential.credential_id)
 
     async with _token_endpoint(exp=now + 10 * 86_400) as http:
         await refresh_subscription_credential(
@@ -6469,9 +6514,9 @@ async def test_a_platform_refresh_keeps_the_sign_ins_model_lists(
             http=http,
         )
 
-    assert await _listed_sign_ins(session, user_id=user_id) == {
-        str(credential.credential_id)
-    }
+    entry, asks = await _codex_group(session, user_id=user_id)
+    assert entry["models"] and entry["listed_with"] == str(credential.credential_id)
+    assert asks == []
 
 
 async def test_a_refresh_if_due_leaves_a_fresh_token_alone(

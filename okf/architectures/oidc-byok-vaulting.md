@@ -160,9 +160,12 @@ the stored secret (same fingerprint) skips them as a no-op. A changed one then g
 through `replace_credential_secret`, which swaps `secret_ref`, `fingerprint`,
 `hint` and `expires_at` under the admission lock (as revoke takes it), then the
 refresh lock, then the registry lock. The
-id, default flag and history stay. Replacing the secret, or revoking the row, also drops that
-credential's stored CLI model lists (`drop_credential_listings` on `user_cli_models`),
-since a different login may see different models. The PATCH handler commits and then deletes
+id, default flag and history stay. Replacing the secret, or revoking the row, also takes that
+credential out of its model-list groups (`forget_sign_in` on `user_cli_models`,
+[ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)), and revoking a kind's last live
+sign-in drops that group's lists. A replaced secret, like a new credential, then queues a
+listing of each group it joins, tried with it first, since a different login may be refused
+or see other models (2026-11-17). The PATCH handler commits and then deletes
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
 `resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's
@@ -170,7 +173,12 @@ for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete 
 A stamp whose committed time is recent asks for no row lock of its own, and one whose committed time is due can wait behind a launch holding the row; a gateway launch (`resolve_gateway_api_key`) still holds the row `FOR UPDATE` for its whole transaction. The plugin-run and conversation launches, which read the vault after their stamp, first take the credential's admission scope shared, refuse a credential that is no longer usable and read back its current `secret_ref` (`claim_credential_use`), so a revoke or edit in flight commits before they read and they read the replaced blob, not the one they captured earlier. If that replacement is a refreshable sign-in due inside the launch's `preflight_lead`, the claim refuses it (`CredentialUnusable`, "start it again") and the next attempt's first transaction refreshes it; the claim takes no lock beyond the shared admission scope and calls no provider. Provider and kind cannot be
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,
 as the rename endpoint always allowed it. The settings Edit button is behind the
-vault module's `allowEdit` flag, which the settings layout turns on. Both vault
+vault module's `allowEdit` flag, which the settings layout turns on. Since 2026-11-17 a
+live row whose provider and kind a CLI lists models with (`lists_models` on the
+`GET /settings/credentials` row) carries **Refresh models**, which calls
+`POST /settings/credentials/{id}/models/refresh` and shows the CLIs it queued, "No release
+of its CLI to list with yet" when it queued none, or the refusal, and nothing when the
+module's host no-ops the write (2026-11-18). Both vault
 forms cap the label at the server's 120 characters, and the PATCH contract
 publishes `label` and `secret` as optional strings, not nullable ones.
 

@@ -1284,6 +1284,25 @@ describe("useVault", () => {
     expect(stored).toHaveBeenCalledTimes(2);
   });
 
+  it("asks for the named key's model lists and re-reads nothing, since a good list keeps serving", async () => {
+    const loads = vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const refresh = vi
+      .spyOn(api, "refreshCredentialModels")
+      .mockResolvedValue([{ harness: "codex", version: "0.159.3" }]);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await mounted.result.current.actions["credentials.refreshModels"]?.(
+        "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      );
+    });
+
+    expect(refresh).toHaveBeenCalledExactlyOnceWith("d13b3791-bba3-4ba8-a328-ad21f0696510");
+    expect(loads).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a failed stored-usage read apart from the credential list", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(api, "fetchStoredCredentialUsage").mockRejectedValue(new Error("503"));
@@ -4781,7 +4800,7 @@ describe("usePickerRoster", () => {
       },
     };
     const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValue(pinned as never);
-    // `request_relisting` lists the sign-in's newest release again, not the pick's.
+    // `request_sign_in_listings` lists the group's newest listed release again, not the pick's.
     vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
       { harness: "antigravity-cli", version: "1.3.6" },
     ]);

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import User, UserCredential
+from ge_api.db.tables import HarnessReleaseRow, User, UserCredential
 from ge_api.services.credentials import register_credential, revoke_credential
 from ge_api.services.user_cli_models import (
     claim_listings,
@@ -24,10 +25,14 @@ from ge_api.services.user_cli_models import (
     request_listing,
 )
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.cli_listing import ListingResult
 from ge_core.credentials.oauth_refresh import jwt_expiry
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
-from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
+from ge_worker.cli_model_listing import (
+    ListingDeps,
+    run_listing_sweep,
+)
 
 FIXTURES = (
     Path(__file__).resolve().parents[3]
@@ -148,6 +153,17 @@ async def http():
         yield client
 
 
+def _failure_lines(caplog, credential_id: UUID) -> list[str]:
+    """The sweep's WARNING lines that name this credential."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ge_worker.cli_model_listing"
+        and record.levelno == logging.WARNING
+        and str(credential_id) in record.getMessage()
+    ]
+
+
 def _deps(isolated_engine, store, tmp_path, install, http) -> ListingDeps:
     """The sweep's dependencies over the test database, with `install` as the CLI."""
     return ListingDeps(
@@ -170,6 +186,7 @@ async def _seed(
     user_id: str = "lister",
     request: bool = True,
     kind: CredentialKind = CredentialKind.OAUTH_SUBSCRIPTION,
+    label: str | None = None,
 ) -> UUID:
     """Register a sign-in and, with `request`, queue its listing."""
     async with sessions() as session, session.begin():
@@ -184,7 +201,7 @@ async def _seed(
             kind=kind,
             secret=secret,
             salt=SALT,
-            label=f"{harness} sign-in",
+            label=label or f"{harness} sign-in",
             # As registration records it: the access token's own expiry.
             expires_at=_access_expiry(secret),
         )
@@ -193,13 +210,19 @@ async def _seed(
                 session,
                 user_id=user_id,
                 harness=harness,
-                credential_id=credential.credential_id,
+                kind=kind,
                 version=version,
+                asked=credential.credential_id,
             )
         return credential.credential_id
 
 
-async def _agy(sessions, store, **kwargs) -> UUID:
+def _agy_token(word: str) -> str:
+    """Another agy sign-in, whose tokens start with `word` (`<word>-a-real-...`)."""
+    return AGY_TOKEN.replace("placeholder-not", word)
+
+
+async def _agy(sessions, store, *, secret: str = AGY_TOKEN, **kwargs) -> UUID:
     """Seed an agy sign-in at 1.2.14 with its listing queued."""
     return await _seed(
         sessions,
@@ -207,15 +230,16 @@ async def _agy(sessions, store, **kwargs) -> UUID:
         harness="antigravity-cli",
         version="1.2.14",
         provider=CredentialProvider.ANTIGRAVITY,
-        secret=AGY_TOKEN,
+        secret=secret,
         **kwargs,
     )
 
 
 async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
-    isolated_engine, sessions, store, tmp_path, http
+    isolated_engine, sessions, store, tmp_path, http, caplog
 ) -> None:
-    """One sweep lists a requested agy pair and clears it."""
+    """One sweep lists a requested agy pair, clears it and logs no failure."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _agy(sessions, store)
     cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
 
@@ -227,13 +251,15 @@ async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
     assert cli.calls == ["antigravity-cli"]
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    entry = row.versions["1.2.14"][str(credential_id)]
-    assert entry["reason"] is None
+    entry = row.versions["1.2.14"]["oauth_subscription"]
+    assert entry["reason"] is None and entry["cause"] is None
     assert entry["reported_version"] == "1.2.14"
+    assert (entry["listed_with"], entry["unusable"]) == (str(credential_id), [])
     # The listing folds agy's tiers into one base (2026-10-02).
     assert entry["models"][0]["id"] == "gemini-3.8-flash"
     assert entry["models"][0]["efforts"] == ["high", "medium", "low"]
     assert row.requested == []
+    assert _failure_lines(caplog, credential_id) == []
 
 
 async def test_a_cursor_list_is_stored_under_the_unversioned_key(
@@ -265,8 +291,8 @@ async def test_a_cursor_list_is_stored_under_the_unversioned_key(
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="cursor-cli")
     assert list(row.versions) == ["*"]
-    entry = row.versions["*"][str(credential_id)]
-    assert entry["reason"] is None
+    entry = row.versions["*"]["api_key"]
+    assert entry["reason"] is None and entry["listed_with"] == str(credential_id)
     assert entry["reported_version"] == "2026.11.13-eacade1"
     assert entry["models"][0]["id"] == "grok-4.7-high-fast"
 
@@ -316,7 +342,7 @@ async def test_a_lease_that_expired_twice_is_recorded_failed(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
     """A lease that expired twice is recorded failed."""
-    credential_id = await _agy(sessions, store)
+    await _agy(sessions, store)
     for _ in range(2):
         async with sessions() as session, session.begin():
             await claim_listings(session, lease=timedelta(seconds=-1), limit=5)
@@ -328,13 +354,14 @@ async def test_a_lease_that_expired_twice_is_recorded_failed(
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     assert row.requested == []
-    assert row.versions["1.2.14"][str(credential_id)]["reason"] == "listing_timed_out"
+    assert row.versions["1.2.14"]["oauth_subscription"]["reason"] == "listing_timed_out"
 
 
 async def test_a_cli_failure_writes_its_reason_and_no_request_remains(
-    isolated_engine, sessions, store, tmp_path, http
+    isolated_engine, sessions, store, tmp_path, http, caplog
 ) -> None:
-    """A cli failure writes its reason and no request remains."""
+    """A cli failure writes its reason and cause, logs once, and no request remains."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _agy(sessions, store)
     stderr = FIXTURES / "agy-1.2.14-models-signed-out.stderr"
     cli = FakeCli(tmp_path, f"cat {shlex.quote(str(stderr))} >&2; exit 1", "1.2.14")
@@ -343,28 +370,36 @@ async def test_a_cli_failure_writes_its_reason_and_no_request_remains(
 
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    entry = row.versions["1.2.14"][str(credential_id)]
-    assert entry["reason"] == "credential_unusable"
+    entry = row.versions["1.2.14"]["oauth_subscription"]
+    assert (entry["reason"], entry["cause"]) == (
+        "credential_unusable",
+        "signin_refused",
+    )
     assert entry["models"] == []
     assert row.requested == []
+    [line] = _failure_lines(caplog, credential_id)
+    assert "harness=antigravity-cli version=1.2.14" in line
+    assert "reason=credential_unusable cause=signin_refused exit=1" in line
+    assert "Please sign in" not in line, "stderr is never logged"
 
 
 async def test_a_request_for_a_revoked_sign_in_is_dropped_unrun(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
-    """A request for a revoked sign in is dropped unrun."""
+    """A request for a group whose only sign-in is revoked is dropped unrun."""
     credential_id = await _agy(sessions, store, request=False)
     async with sessions() as session, session.begin():
         await revoke_credential(
             session, store, credential_id=credential_id, user_id="lister"
         )
-        # A reader that enqueued just before the revoke committed.
+        # A refresh that enqueued just before the revoke committed.
         await request_listing(
             session,
             user_id="lister",
             harness="antigravity-cli",
-            credential_id=credential_id,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
             version="1.2.14",
+            asked=credential_id,
         )
     cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
 
@@ -379,7 +414,7 @@ async def test_a_request_for_a_revoked_sign_in_is_dropped_unrun(
 async def test_a_request_naming_another_users_sign_in_is_dropped_unrun(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
-    """A request naming another users sign in is dropped unrun."""
+    """A request asked through another user's sign-in is dropped unrun."""
     theirs = await _agy(sessions, store, user_id="owner", request=False)
     async with sessions() as session, session.begin():
         session.add(User(user_id="intruder", role=Role.CONTRIBUTOR))
@@ -388,8 +423,9 @@ async def test_a_request_naming_another_users_sign_in_is_dropped_unrun(
             session,
             user_id="intruder",
             harness="antigravity-cli",
-            credential_id=theirs,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
             version="1.2.14",
+            asked=theirs,
         )
     cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
 
@@ -401,24 +437,40 @@ async def test_a_request_naming_another_users_sign_in_is_dropped_unrun(
     assert row.requested == [] and row.versions == {}
 
 
+def _revoke_after_listing(
+    monkeypatch, sessions, store, credential_id: UUID
+) -> list[ListingResult]:
+    """Revoke `credential_id` once its listing returns and before the sweep writes;
+    the list collects what each listing returned."""
+    from ge_worker import cli_model_listing
+
+    listed = cli_model_listing._list
+    results: list[ListingResult] = []
+
+    async def revoking(*args) -> ListingResult:
+        """Run the listing, then revoke its sign-in before the sweep writes it."""
+        results.append(await listed(*args))
+        async with sessions() as session, session.begin():
+            await revoke_credential(
+                session, store, credential_id=credential_id, user_id="lister"
+            )
+        return results[-1]
+
+    monkeypatch.setattr(cli_model_listing, "_list", revoking)
+    return results
+
+
 async def test_a_sign_in_revoked_while_its_listing_runs_gets_no_entry(
-    isolated_engine, sessions, store, tmp_path, http
+    isolated_engine, sessions, store, tmp_path, http, monkeypatch
 ) -> None:
     """A sign in revoked while its listing runs gets no entry."""
     credential_id = await _agy(sessions, store)
-    cli = FakeCli(tmp_path, _agy_listing(delay=1.5), "1.2.14")
+    cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
+    listed = _revoke_after_listing(monkeypatch, sessions, store, credential_id)
 
-    sweep = asyncio.create_task(
-        run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
-    )
-    await asyncio.sleep(0.6)
-    async with sessions() as session, session.begin():
-        await revoke_credential(
-            session, store, credential_id=credential_id, user_id="lister"
-        )
-    await sweep
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
 
-    assert cli.calls, "the listing had started"
+    assert [result.reason for result in listed] == [None], "the listing ran and listed"
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     assert row.versions == {}
@@ -436,8 +488,10 @@ async def test_a_codex_listing_that_rotated_its_sign_in_publishes_it(
         provider=CredentialProvider.OPENAI,
         secret=_codex_auth(),
     )
-    async with sessions() as session:
+    async with sessions() as session, session.begin():
         started = (await session.get(UserCredential, credential_id)).secret_ref
+        # Cataloged, so a rotation that asked for a listing would leave one queued.
+        await _catalog(session, "codex", "0.159.3")
     body = FIXTURES / "codex-0.159.3-debug-models-account.json"
     rotated = _codex_auth("rt-rotated-by-cli")
     cli = FakeCli(
@@ -456,78 +510,63 @@ async def test_a_codex_listing_that_rotated_its_sign_in_publishes_it(
     assert credential.secret_ref != started
     stored = json.loads(await store.get(credential.secret_ref))
     assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
-    entry = row.versions["0.159.3"][str(credential_id)]
+    entry = row.versions["0.159.3"]["oauth_subscription"]
     assert entry["reason"] is None and entry["models"]
+    # 2026-11-17 (orchestrator): a rotation is the same login, so it relists nothing.
+    assert row.requested == []
+
+
+async def _catalog(session, harness: str, version: str) -> None:
+    """Catalog `harness` `version` as published a day ago, so reads resolve it."""
+    published = datetime.now(UTC) - timedelta(days=1)
+    session.add(
+        HarnessReleaseRow(
+            harness=harness,
+            version=version,
+            published_at=published,
+            source="npm",
+            first_seen_at=published,
+            last_seen_at=published,
+        )
+    )
+    await session.flush()
 
 
 async def test_a_sweep_leaves_no_cli_home_behind_whether_a_listing_ran_or_failed(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
     """Each listing's home holds a sign-in and is removed before the sweep returns, so
-    the scratch folder is empty between sweeps even when one CLI call fails."""
-    listed = await _agy(sessions, store)
-    async with sessions() as session, session.begin():
-        refused = await register_credential(
-            session,
-            store,
-            user_id="lister",
-            provider=CredentialProvider.ANTIGRAVITY,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            secret=AGY_TOKEN.replace("placeholder-not", "another-placeholder"),
-            salt=SALT,
-            label="second agy",
-        )
-        await request_listing(
-            session,
-            user_id="lister",
-            harness="antigravity-cli",
-            credential_id=refused.credential_id,
-            version="1.2.14",
-        )
+    the scratch folder is empty after a sweep in which one sign-in's CLI call fails."""
+    listed = await _agy(sessions, store, request=False)
+    # Asked through the refused sign-in, so it runs first and hands the listing on.
+    refused = await _agy(
+        sessions, store, secret=_agy_token("another"), label="second agy"
+    )
     token = '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"'
+    stderr = shlex.quote(str(FIXTURES / "agy-1.2.14-models-signed-out.stderr"))
     cli = FakeCli(
         tmp_path,
-        f"grep -q another-placeholder {token} && exit 1\n{_agy_listing()}",
+        f"grep -q another-a-real {token} && {{ cat {stderr} >&2; exit 1; }}\n"
+        f"{_agy_listing()}",
         "1.2.14",
     )
 
     deps = _deps(isolated_engine, store, tmp_path, cli, http)
     assert await run_listing_sweep(deps, limit=2) == 1
     assert list((tmp_path / "homes").iterdir()) == []
-    assert await run_listing_sweep(deps, limit=2) == 1
 
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    entries = row.versions["1.2.14"]
-    assert entries[str(listed)]["reason"] is None
-    assert entries[str(refused.credential_id)]["reason"] is not None
-    assert len(cli.calls) == 2
-    assert list((tmp_path / "homes").iterdir()) == []
+    entry = row.versions["1.2.14"]["oauth_subscription"]
+    assert (entry["listed_with"], entry["unusable"]) == (str(listed), [str(refused)])
 
 
 async def test_overlapping_sweeps_never_run_one_request_twice(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
-    """Overlapping sweeps never run one request twice."""
+    """Two sign-ins' asks make one group request, and overlapping sweeps run it once."""
     first = await _agy(sessions, store)
-    async with sessions() as session, session.begin():
-        second = await register_credential(
-            session,
-            store,
-            user_id="lister",
-            provider=CredentialProvider.ANTIGRAVITY,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            secret=AGY_TOKEN.replace("placeholder-not", "another-placeholder"),
-            salt=SALT,
-            label="second agy",
-        )
-        await request_listing(
-            session,
-            user_id="lister",
-            harness="antigravity-cli",
-            credential_id=second.credential_id,
-            version="1.2.14",
-        )
+    await _agy(sessions, store, secret=_agy_token("another"), label="second agy")
     cli = FakeCli(tmp_path, _agy_listing(delay=0.3), "1.2.14")
     deps = _deps(isolated_engine, store, tmp_path, cli, http)
 
@@ -537,11 +576,26 @@ async def test_overlapping_sweeps_never_run_one_request_twice(
     )
     counts.append(await run_listing_sweep(deps, limit=2))
 
-    assert sum(counts) == 2
-    assert len(cli.calls) == 2
+    assert sum(counts) == 1
+    assert cli.calls == ["antigravity-cli"]
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    assert set(row.versions["1.2.14"]) == {str(first), str(second.credential_id)}
+    assert list(row.versions["1.2.14"]) == ["oauth_subscription"]
+    assert row.versions["1.2.14"]["oauth_subscription"]["listed_with"] == str(first)
+
+
+def _failing_agy(tmp_path: Path, *, listing: str) -> FakeCli:
+    """agy that refuses the `dead` sign-in as signed out, fails the `other` one with an
+    error that is not a refusal, and runs `listing` for every remaining sign-in."""
+    token = '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"'
+    stderr = shlex.quote(str(FIXTURES / "agy-1.2.14-models-signed-out.stderr"))
+    return FakeCli(
+        tmp_path,
+        f"grep -q dead-a-real {token} && {{ cat {stderr} >&2; exit 1; }}\n"
+        f"grep -q other-a-real {token} && {{ echo 'agy: failed' >&2; exit 1; }}\n"
+        f"{listing}",
+        "1.2.14",
+    )
 
 
 async def test_claude_lists_over_anthropics_models_api(
@@ -569,8 +623,9 @@ async def test_claude_lists_over_anthropics_models_api(
     assert cli.calls == []
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="claude-code")
-    entry = row.versions["*"][str(credential_id)]
+    entry = row.versions["*"]["oauth_subscription"]
     assert entry["reason"] is None
+    assert entry["listed_with"] == str(credential_id)
     assert "claude-sonnet-5-5" in {m["id"] for m in entry["models"]}
     assert row.requested == []
 
@@ -595,7 +650,10 @@ async def test_the_baked_clis_version_names_the_list_whatever_was_asked(
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     assert set(row.versions) == {"1.2.14"}
-    assert row.versions["1.2.14"][str(credential_id)]["models"]
+    assert row.versions["1.2.14"]["oauth_subscription"]["models"]
+    assert row.versions["1.2.14"]["oauth_subscription"]["listed_with"] == str(
+        credential_id
+    )
     assert row.requested == []
 
 
@@ -603,7 +661,7 @@ async def test_a_host_whose_image_bakes_no_cli_records_it_unrun(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:
     """A laptop never lists; a worker without the CLI says so instead of hanging."""
-    credential_id = await _agy(sessions, store)
+    await _agy(sessions, store)
 
     await run_listing_sweep(
         _deps(isolated_engine, store, tmp_path, lambda row: None, http),
@@ -612,7 +670,9 @@ async def test_a_host_whose_image_bakes_no_cli_records_it_unrun(
 
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    assert row.versions["1.2.14"][str(credential_id)]["reason"] == "listing_unsupported"
+    assert (
+        row.versions["1.2.14"]["oauth_subscription"]["reason"] == "listing_unsupported"
+    )
     assert row.requested == []
 
 
@@ -697,14 +757,18 @@ def _codex_expiring(refresh_token: str = "rt-seeded", *, seconds: int = 600) -> 
 
 
 @pytest.mark.parametrize(
-    ("status", "reason"),
-    [(400, "credential_unusable"), (503, "provider_unavailable")],
+    ("status", "reason", "cause"),
+    [
+        (400, "credential_unusable", "refresh_refused"),
+        (503, "provider_unavailable", None),
+    ],
 )
 async def test_a_refresh_the_provider_refuses_is_recorded_and_the_cli_never_runs(
-    isolated_engine, sessions, store, tmp_path, status, reason
+    isolated_engine, sessions, store, tmp_path, status, reason, cause, caplog
 ) -> None:
     """Review finding (2026-10-02): the pre-listing refresh and its reasons had no
     test; a token due within the hour is refreshed before the CLI may use it."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _seed(
         sessions,
         store,
@@ -727,34 +791,13 @@ async def test_a_refresh_the_provider_refuses_is_recorded_and_the_cli_never_runs
     assert not ran.exists()
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="codex")
-    assert row.versions["0.159.3"][str(credential_id)]["reason"] == reason
+    entry = row.versions["0.159.3"]["oauth_subscription"]
+    assert (entry["reason"], entry["cause"]) == (reason, cause)
     assert row.requested == []
-
-
-@pytest.mark.parametrize(
-    ("harness", "reason"),
-    [("goose", "listing_unsupported"), ("codex", "credential_unusable")],
-)
-async def test_a_request_no_row_or_provider_can_serve_is_recorded_unrun(
-    isolated_engine, sessions, store, tmp_path, http, harness, reason
-) -> None:
-    """A CLI with no listing row, or an agy sign-in asked to list codex, never runs."""
-    credential_id = await _seed(
-        sessions,
-        store,
-        harness=harness,
-        version="1.0.0",
-        provider=CredentialProvider.ANTIGRAVITY,
-        secret=AGY_TOKEN,
-    )
-    cli = FakeCli(tmp_path, "exit 99", "never")
-
-    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
-
-    assert cli.calls == []
-    async with sessions() as session:
-        row = await read_listing(session, user_id="lister", harness=harness)
-    assert row.versions["1.0.0"][str(credential_id)]["reason"] == reason
+    [line] = _failure_lines(caplog, credential_id)
+    assert f"reason={reason} cause={cause} exit=None" in line
+    # The refresh error's message gives the endpoint's HTTP status, never a token.
+    assert f"HTTP {status}" in line and "rt-seeded" not in line
 
 
 async def test_a_sign_in_missing_from_the_vault_is_recorded_unusable(
@@ -774,7 +817,7 @@ async def test_a_sign_in_missing_from_the_vault_is_recorded_unusable(
     assert not ran.exists()
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
-    entry = row.versions["1.2.14"][str(credential_id)]
+    entry = row.versions["1.2.14"]["oauth_subscription"]
     assert entry["reason"] == "credential_unusable"
 
 
@@ -872,6 +915,8 @@ async def test_the_worker_lists_only_where_its_switch_is_on(
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     if enabled:
         assert listed == 1 and row.requested == []
-        assert row.versions["1.2.14"][str(credential_id)]["models"]
+        assert row.versions["1.2.14"]["oauth_subscription"]["models"]
+        group = row.versions["1.2.14"]["oauth_subscription"]
+        assert group["listed_with"] == str(credential_id)
     else:
         assert listed == 0 and len(row.requested) == 1

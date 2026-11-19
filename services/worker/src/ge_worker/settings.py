@@ -127,7 +127,7 @@ class WorkerSettings(BaseSettings):
     cost_jump_floor_usd: Decimal = Field(default=Decimal(1), gt=0)
     #: ...and this multiple of the line's own prior seven-day average (`cost_jumps`).
     cost_jump_multiple: Decimal = Field(default=Decimal(3), gt=0)
-    #: CLI model listings one sweep runs at once on the main VM (KTD3).
+    #: CLI model listings run at once on the main VM, one per consumer lane (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
     #: Rotate a stored subscription token this long before it expires (166).
     credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)

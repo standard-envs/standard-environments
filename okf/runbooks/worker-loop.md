@@ -423,11 +423,21 @@ lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
 The control worker runs the CLI listing consumer only where
-`GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM. It subscribes to the private
-`ge_worker_queues` channel before reading durable requests, drains at startup and
-listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
-(2) claims per pass through the existing writer. Committed inserts, deletions and
-`requested` changes wake it, including credential replacement, claims and results.
+`GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM. It runs
+`GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) independent lanes, each subscribing to
+the private `ge_worker_queues` channel before reading durable requests, draining at
+startup and listener reconnect, and claiming one request at a time through the
+existing writer, so one user's long group holds only its own lane (2026-11-18).
+Beside its drains it runs one
+start pass (`request_stale_listings`, 2026-11-17). The pass reads the version each baked
+CLI reports and queues every model-list group with a live sign-in and no try at that
+version (an entry there, or a kept list whose `checked_version` names it, 2026-11-18),
+including a group never listed, so each group is tried once with a newly baked CLI. A
+start pass that fails retries from one second, doubling with no ceiling,
+and no drain waits on it; a baked CLI that reports no version fails the pass once the
+other CLIs' groups are queued (2026-11-18). Committed inserts, deletions
+and `requested` changes wake it, including credential registration and replacement,
+Refresh models, claims and results.
 An empty queue holds no database session or timer. Pending leases wake at their
 earliest actual expiry; database failures and row contention back off from one second,
 doubling with no ceiling, until a notice ends the wait; no registry row wakes it (the

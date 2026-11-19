@@ -34612,6 +34612,11 @@
             ],
             "title": "Last Used At"
           },
+          "lists_models": {
+            "default": false,
+            "title": "Lists Models",
+            "type": "boolean"
+          },
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
           },
@@ -54232,7 +54237,7 @@
     },
     "/settings/credentials/{credential_id}/models/refresh": {
       "post": {
-        "description": "Ask the main VM to list this sign-in again; a good list serves until it lands.",
+        "description": "Ask the main VM to list each group this sign-in belongs to, with it first; a\ngood list serves until the new one lands, and a revoked sign-in asks nothing.",
         "operationId": "refreshCredentialModels",
         "parameters": [
           {
@@ -54268,7 +54273,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Re-list one of your own sign-ins' models at every listed CLI version",
+        "summary": "List again each model list one of your own sign-ins belongs to",
         "tags": [
           "settings"
         ]

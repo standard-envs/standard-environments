@@ -2690,7 +2690,6 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
 ) -> None:
     """A unique codex credential launches with its stored list; a listing the
     main VM recorded as failed shows unavailable-with-reason, never a pretend-list."""
-    from ge_api.services.user_cli_models import record_listing
     from ge_api.testing import seed_cli_listing
     from ge_core.ports.model_gateway import CatalogFreshness
 
@@ -2724,16 +2723,15 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
     assert codex["model_catalog"]["state"] == "credential_derived"
     assert codex["model_catalog"]["choices"] == ["openai/gpt-5.6-sol"]
 
-    await record_listing(
+    # A refused sign-in reads `credential_unusable`, while its group keeps the list
+    # for its other sign-ins.
+    await seed_cli_listing(
         session,
-        user_id=users["contributor"],
+        credential_id,
         harness="codex",
-        credential_id=UUID(credential_id),
         version="0.159.3",
-        models=[],
-        # A dead sign-in replaces the list; a transient failure would keep it.
+        slugs=[],
         reason="credential_unusable",
-        reported_version=None,
     )
     down = await client.get("/agents", headers=as_user(users["contributor"]))
     codex = next(item for item in down.json()["items"] if item["name"] == "codex")
@@ -4496,9 +4494,8 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
     session: AsyncSession,
     users: dict[str, str],
 ) -> None:
-    """Codex (PR 391 r3), now per sign-in: the API key's listing failed, and the
-    OAuth choice still shows its own list while the key's choice shows why."""
-    from ge_api.services.user_cli_models import record_listing
+    """Codex (PR 391 r3), now per group: the API key group's listing failed, and the
+    OAuth choice still shows its group's list while the key's choice shows why."""
     from ge_api.testing import seed_cli_listing
 
     key_id = await _register(
@@ -4527,15 +4524,13 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
     await seed_cli_listing(
         session, oauth_id, harness="codex", version="0.159.3", slugs=["gpt-5.5"]
     )
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id=users["contributor"],
+        key_id,
         harness="codex",
-        credential_id=UUID(key_id),
         version="0.159.3",
-        models=[],
+        slugs=[],
         reason="credential_unusable",
-        reported_version=None,
     )
 
     # Neither is the default, so the page names both to read their lists (#1784).

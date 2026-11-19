@@ -18,6 +18,7 @@ sources:
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/db/tables/user_cli_models.py"
   - "services/api/migrations/versions/20261001_user_cli_models.py"
+  - "services/api/migrations/versions/20261117_user_cli_model_groups.py"
   - "packages/ge-core/src/ge_core/baked_clis.py"
   - "scripts/build_hosted_image.py"
   - "images/control-plane/Dockerfile"
@@ -41,6 +42,7 @@ covers:
   - "services/api/src/ge_api/services/user_cli_models.py"
   - "services/api/src/ge_api/db/tables/user_cli_models.py"
   - "services/api/migrations/versions/20261001_user_cli_models.py"
+  - "services/api/migrations/versions/20261117_user_cli_model_groups.py"
   - "services/worker/src/ge_worker/cli_model_listing.py"
   - "packages/ge-core/src/ge_core/baked_clis.py"
 ---
@@ -61,11 +63,34 @@ keeps no state on its host and Harbor already installs the picked release per tr
 
 ## Decision
 
-1. **A list is a stored fact.** Cloud SQL `user_cli_models` holds one row per
-   `(user_id, harness)`. Its `versions` JSONB maps a release (`*` for an
-   unversioned list) to each sign-in's entry: models, failure reason, `listed_at`
-   and the version the CLI reported. A write replaces the entry in place. Every
-   reader (picker, judges, admission, a laptop in Shared mode) reads these rows.
+1. **A list is a stored fact, one per group.** Cloud SQL `user_cli_models` holds one
+   row per `(user_id, harness)`. Its `versions` JSONB maps a release (`*` for an
+   unversioned list) to one entry per credential kind, so a group is a user, a CLI
+   listing row and a kind (2026-11-17, the principal: "I can have four OpenAI keys.
+   I don't need to query it four times"). Every sign-in of that kind reads the
+   group's list, and no plan or organization splits a group. An entry holds the
+   models, failure reason, `cause`, `listed_at`, the version the CLI reported,
+   `listed_with` (the sign-in that listed it) and `unusable` (the group's sign-ins
+   whose own listing was refused). `cause` is the `ListingCause` check that failed
+   the listing, for reasons that several checks can write; no reader reads it yet.
+   A failed listing that keeps the group's good list leaves its models as they are
+   and adds `checked_at`. Since 2026-11-18 it also adds `checked_version`, the
+   version the failure was recorded at: the release the CLI reported, else the one
+   the listing was asked under, and `*` for an unversioned list. It also sets
+   `unusable` to the group's refusals in force, because that list is now the
+   group's newest try.
+   A write replaces the entry in place. Every reader (picker, judges, admission, a
+   laptop in Shared mode) reads these rows. Migration `5d3a9e1c7b42` folded the
+   per-sign-in entries into groups: per release and kind it keeps the newest good
+   entry, a failure only for a kind with no good list (its newest failure that is
+   not a refusal, as the sweep stores, else a refusal), and puts each live sign-in
+   whose own newest entry was `credential_unusable` in `unusable`. It keeps no
+   refusal for a kind whose other releases hold a failure that is not a refusal,
+   since a read falls back to the group's newest entry, which would give that
+   refusal to sign-ins never refused (2026-11-18). Its downgrade
+   puts each good list back under its `listed_with` and drops failures. The upgrade
+   keeps the queued requests, which the claim folds into their groups (2026-11-18);
+   the downgrade drops them, since main reads only per-sign-in requests.
 2. **Only the main VM lists.** The worker's CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
@@ -78,21 +103,74 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `API key is invalid`, is `credential_unusable`. One invocation may run 90
    seconds: a fresh-home `agent models` took 31.33s on 2026-11-17, and the
    shared 30s cap stored `provider_timeout` before the list was printed.
-   A stored `invalid_response` that left no good list, older than 30 seconds,
-   is asked again and reads as `listing`. A dead sign-in stays `credential_unusable`.
-   (2026-11-17: the launcher showed the failure and refused the harness before
-   a card, and its refresh, existed).
-3. **A reader asks; the consumer answers.** A read with no entry enqueues a request in
-   its own transaction and returns `listing`. A read of a good list older than six
-   hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a
-   provider ships appears without Settings' refresh (2026-10-07: a Claude list from
-   Oct 3 never showed Haiku 5.5). Age is the sign-in's newest attempt across releases,
-   since the sweep lists only its baked CLI. A failed or timed-out relisting keeps the
-   sign-in's newest good list from any release, so one asked under a new release hides
-   nothing, and stamps it `checked_at`, so the next request waits another six hours. The sweep leases requests (`FOR UPDATE
-   SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). The
-   enabled control worker subscribes before its first read and drains durable
-   requests at startup and reconnect. A SQL trigger on inserts, deletions and
+3. **Four events ask for a listing; a read never does.** Since 2026-11-17 no read
+   queues a listing (the principal: "Allow them to refresh it when they want from
+   their settings so it doesn't do it every time"). A group with no entry, or with a
+   failed entry while it is queued, reads `listing`. A request names a group, the
+   sign-ins it was asked through (`asked`) and a release, and a second ask joins the
+   group's waiting request. Four things queue one. Registering a sign-in, or
+   replacing its secret, queues each group it joins; the platform's token refresh
+   and a CLI's own rotation do not. Settings' Refresh models
+   (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live
+   sign-in at the group's newest listed release, else the newest cataloged one. The
+   consumer's start pass queues each group with a live sign-in and no entry at the
+   version this host's baked CLI reports, a group never listed included. It runs
+   beside the drains, so none waits on it, and retries from one second, doubling with
+   no ceiling, until it passes once; a baked CLI that reports no version fails it
+   after the other CLIs' groups are queued (2026-11-18). It queues every group in
+   one transaction, so an API write to a row it holds waits for that commit: 3,000
+   users with a live key took 3.6 to 5.6 s on local Postgres (2026-11-18). A failed
+   entry counts as an entry, as does a kept list whose `checked_version` is that
+   baked release (2026-11-18), so a failed group is listed again only on one of the
+   four events. The sweep
+   tries the asked sign-ins first, then `listed_with`, then the group's other live
+   sign-ins, newest first, and those in `unusable` last, and stops at the first good
+   list. A refused sign-in joins `unusable` and reads `credential_unusable` on its
+   own card, or `listing` while its group is queued, and the group's other sign-ins
+   read its list. A failed or timed-out listing keeps the group's good list at the
+   version it failed at, else the group's newest good list at another release, so
+   one asked under a new release hides nothing. It stamps that list with
+   `checked_at`, `checked_version` and the refusals in force, so an older release's
+   list brings back no refusal a newer listing cleared. With no good list, the sweep stores the group's first failure that
+   is not a refusal, which its other sign-ins read. A failed listing is stored only
+   while one of the sign-ins it tried is live, and a host without the CLI stores
+   `listing_unsupported` only while one of the sign-ins its sweep found is live (all
+   2026-11-18). The six-hour `RELIST_AFTER` read (2026-10-07) and #2184's retry of
+   an `invalid_response` older than 30 seconds are gone: Refresh models now gives
+   Settings a way to list a key the launcher refuses before any card exists. During
+   the deploy, an API from before groups can still write a request that names a
+   sign-in, not a group. The claim lists that sign-in's group, joining the group's
+   waiting request, and drops a request whose sign-in row is gone. Until Deploy that
+   API also finds no list under a sign-in, so its cards read `listing` and its
+   launches are told to retry until its own worker lists each sign-in again, under the
+   sign-in's id, which no group read uses. The migration keeps `requested`, so a
+   request queued before it is claimed the same way. Only this release writes a
+   group's request, so the outgoing release reads one only while both releases run
+   during the deploy; its read or claim then fails and rolls back, and nothing is
+   lost (2026-11-18). The sweep leases requests (`FOR UPDATE
+   SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`). A
+   group's tries run one after another, so the sweep renews the lease before each
+   try after the first (`renew_listing_lease`, 2026-11-18). A run that stores
+   nothing, because a sign-in it used was replaced or revoked meanwhile, ends its
+   lease at once. Its attempt still counts, as on main, so after a request's last
+   attempt the next claim records `listing_timed_out` or keeps the group's good
+   list instead of retrying. A replace queues its own request, so only a revoke
+   during a request's last attempt leaves the group untried (2026-11-18).
+   Renewing, ending and recording act only on the request the claim took, named by
+   its `requested_at` and the claim's attempt count. A run past its lease whose
+   request was claimed again or dropped therefore changes no request and stores
+   nothing, so it cannot end or renew a newer claim's lease, drop an ask made
+   meanwhile, or overwrite a newer claim's list (2026-11-18). Storing nothing loses
+   the good list such a run took when the re-claim fails too. In both cases nothing
+   lists the group again
+   until the user presses Refresh models, adds or replaces a key of that kind, or
+   a deploy bakes a newer CLI release. The
+   enabled control worker drains durable requests at startup and reconnect in
+   `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) independent lanes, each subscribing
+   before its first read and claiming one request at a time, so one user's long group
+   holds only its own lane. `claim_listings` leases one request per user, so one user
+   cannot hold both lanes; two users' long groups can, and no cap is added (Code rule
+   12; 2026-11-18). A SQL trigger on inserts, deletions and
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
    actual earliest expiry, and failed queue operations back off from one second,
@@ -109,9 +187,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    version-checked; it is reused until a CLI releases, and that release is baked at
    the next image build (nothing triggers one). The sweep runs that
    CLI and stores the list under the version it reports. A card on a past release
-   with no list of its own reads the sign-in's newest list, named by its release;
+   with no list of its own reads the group's newest list, named by its release;
    Harbor installs the picked release in the trial container. A `models_api` row
-   lists per sign-in through its provider's HTTP catalog instead of a CLI: claude-code
+   lists each group through its provider's HTTP catalog instead of a CLI: claude-code
    through Anthropic's models API and, since 2026-10-19, grok-build through the Grok
    chat proxy's `/v1/models`. cursor-cli's channel names a version and no linux
    digest, so its listing binary stays the digest-pinned package in
@@ -120,8 +198,25 @@ keeps no state on its host and Harbor already installs the picked release per tr
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to
-   the vault. A refused refresh stores `credential_unusable` and, since 2026-10-23,
-   logs the refusal's message (never token text) on the worker. A sign-in's entries are dropped when it is revoked or replaced.
+   the vault. A refused refresh fails that sign-in's attempt with
+   `credential_unusable` and cause `refresh_refused`, or `signin_missing` when the
+   vault holds no secret for it. Since 2026-11-17 the worker logs one WARNING for
+   each sign-in whose attempt failed, including one whose group kept its good list. The
+   line names the harness, version, credential, reason, cause and exit status, and
+   for a refresh, the error's own message (logged since 2026-10-23). It never holds
+   token, vault or stderr text. A request whose two claims stored nothing, which
+   `claim_listings` then records as `listing_timed_out`, logs no line. Revoking or
+   replacing a sign-in takes it out of its groups' `unusable` and `asked`; revoking
+   a group's last live sign-in drops the group's lists and requests. The sweep drops
+   a group it found with no live sign-in only after checking that again under the
+   group row's lock, so a sign-in added after its first check keeps its request. A refusal
+   is stored only while its sign-in still holds the login (`fingerprint`) its try
+   began with, so a key replaced during a sweep joins no `unusable` (2026-11-18). A replacement
+   keeps the group's lists, so the sign-in reads and is admitted against them until
+   the listing it queued is stored (2026-11-18, the orchestrator: the list belongs to
+   the kind, and the queued relisting corrects it). When an ask already waits, the
+   replaced sign-in joins it after the sign-ins asked before it, so its new secret
+   goes untried, and a refusal of it unrecorded, if one of those lists (2026-11-18).
 6. **The next CLI is a row.** `LISTING_ROWS` in `ge_core/cli_listing.py` names each
    harness's command, parser, sign-in file and whether it lists per release; a
    provider row's `effort_suffix_pattern` folds a CLI that lists one slug per tier
@@ -132,6 +227,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
 - A launcher card, or a first-time sign-in's pick, waits on `listing` (re-read when the
   main VM stores the listing, a `listings:` live event since 2026-11-03; a stall note after
   120 s); a dev stack without the consumer shows that state rather than running a CLI.
+- A model a provider ships appears only after a listing one of these asks for: Refresh
+  models, a new or replaced sign-in, or the start pass after a deploy bakes a newer
+  CLI. Two sign-ins of one kind whose accounts see different models read one list,
+  the one `listed_with` took.
 - The shared judge picker uses the same live wait and deadline for each
   selected credential, with a retry after the deadline; a pending catalog is not
   reported as a removed model or a rejected credential.
@@ -139,7 +238,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
   release, older than the catalog's newest; the vendor CLIs are exempt from the
   14-day dependency age (principal, 2026-09-30).
 - A codex subscription whose run leaves no `models_cache.json` reads
-  `credential_unusable`. A codex API key lists the CLI's bundled catalog, since
+  `credential_unusable` with cause `account_list_failed`. Codex 0.169.1 prints its
+  built-in list whenever its fetch of the account's list fails, so that cause does
+  not prove the sign-in is dead (2026-11-17). A codex API key lists the CLI's
+  bundled catalog, since
   only a subscription fetches a live one.
 - agy has a release row since Harbor `b881e89d` (PR #609), whose installer reads
   the picked version and checks its recorded digests.

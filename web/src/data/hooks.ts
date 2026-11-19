@@ -2453,6 +2453,9 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
+      // A good list keeps serving until the new one lands, so nothing here re-reads.
+      "credentials.refreshModels": (credentialId: string) =>
+        api.refreshCredentialModels(credentialId),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
       "endpoints.create": async (draft: EndpointDraft) => {

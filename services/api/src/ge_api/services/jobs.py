@@ -3030,8 +3030,8 @@ async def _listed_for_admission(
     *,
     version: str | None,
 ) -> ModelCatalog:
-    """The launching credential's stored list at `version`; a missing or failed list
-    is refused naming the CLI, version and credential (a missing one is requested)."""
+    """The launching credential's group's stored list at `version`; a missing or failed
+    list is refused naming the CLI, version and credential, and no listing is queued."""
     try:
         catalog = await user_listed_catalog(session, row, credential, version=version)
     except ListingVersionRefused as exc:
