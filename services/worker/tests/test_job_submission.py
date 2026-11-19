@@ -8889,10 +8889,11 @@ async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
     assert "no longer available" in (job.last_error or "")
 
 
-async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_lapses(
-    session, users, bundle_storage, tmp_path
+@pytest.mark.parametrize("stale", ["replaced", "revoked"])
+async def test_an_unreleased_plugin_route_holds_a_stale_logins_entry_till_it_lapses(
+    session, users, bundle_storage, tmp_path, stale
 ) -> None:
-    """A plugin run still holding the login's entry keeps it on the gateway; a route
+    """A plugin run still holding a stale login's entry keeps it on the gateway; a route
     whose revoke failed stops holding it once its current key's lifetime has passed."""
     from datetime import timedelta
     from uuid import uuid4
@@ -8902,7 +8903,7 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
     from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 
     lifecycle, service, credential = await _own_key_service(
-        session, bundle_storage, tmp_path, "ci-plugin-hold"
+        session, bundle_storage, tmp_path, f"ci-plugin-hold-{stale}"
     )
     job = _own_key_job(lifecycle, credential)
     session.add(job)
@@ -8931,14 +8932,22 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
     )
     session.add(route)
     await session.flush()
-    await replace_credential_secret(
-        session,
-        service._services.secrets,
-        credential_id=credential.credential_id,
-        user_id="dev-contributor",
-        secret="ci-plugin-hold-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
-        salt="ci-plugin-hold-2",
-    )
+    if stale == "replaced":
+        await replace_credential_secret(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id="dev-contributor",
+            secret="ci-plugin-hold-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+            salt="ci-plugin-hold-2",
+        )
+    else:
+        await revoke_credential(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id="dev-contributor",
+        )
 
     assert await sweep_stale_login_models(session, lifecycle) == 0
     # A conversation's row outlives its keys: a fresh key on an old row still holds.

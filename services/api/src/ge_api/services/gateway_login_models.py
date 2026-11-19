@@ -241,6 +241,9 @@ async def sweep_stale_login_models(
         try:
             await lifecycle.forget_login_model(row.deployment_alias)
         except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the loop
+            # Review: a refused entry delete warns and waits for the next pass, as it
+            # always did. The ERROR for a key the gateway keeps refusing comes from that
+            # key's release step (the job route's counter or `escalate_stuck_release`).
             logger.warning(
                 "gateway entry %s still pending removal: %s",
                 row.deployment_alias,
