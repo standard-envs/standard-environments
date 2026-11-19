@@ -540,6 +540,9 @@ async def test_a_key_its_groups_refusal_never_named_reads_listing(
     assert await _asks(session, users["contributor"], "codex") == []
 
 
+# Review finding declined (PR 2342): this module's length is no defect. No repo rule
+# limits a test module's lines, and this case uses the module's own helpers beside the
+# cases it extends; a split is its own refactor, not part of a behaviour fix.
 async def test_a_pending_legacy_refresh_marks_only_its_owning_group_as_listing(
     session, secret_store, users
 ) -> None:

@@ -1410,6 +1410,9 @@ async def test_a_claim_past_its_lease_stores_nothing_over_the_next_claims_list(
     assert row.versions == stored
 
 
+# Review finding declined (PR 2342): this module's length is no defect. No repo rule
+# limits a test module's lines, and this case uses the module's own helpers beside the
+# cases it extends; a split is its own refactor, not part of a behaviour fix.
 async def test_an_older_releases_spent_request_joins_the_groups_waiting_one(
     session,
 ) -> None:
