@@ -11,15 +11,20 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
 from test_cli_model_listing import SALT, _access_expiry, _codex_auth
+
+if TYPE_CHECKING:
+    from ge_core.models.saved_key_routes import SavedKeyRoute
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
@@ -64,6 +69,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
+    GatewayUsage,
     LoginModelRegistration,
 )
 from ge_core.ports.runner import RunStatus
@@ -2446,14 +2452,22 @@ async def test_a_lost_notice_never_fails_a_launch(
 class FakeGateway:
     """The gateway lifecycle as a plugin run uses it: entries, minted keys, revokes."""
 
-    gateway_id = "gateway-test"
-
     def __init__(self) -> None:
         """No entries and no keys yet."""
         self.registered: list[LoginModelRegistration] = []
         self.forgotten: list[str] = []
         self.prepared: list[GatewayRouteRequest] = []
         self.released: list[GatewayRoute] = []
+
+    @property
+    def gateway_id(self) -> str:
+        """This fake gateway's identifier."""
+        return "gateway-test"
+
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Reachable gateway identifiers for this fake."""
+        return frozenset({self.gateway_id})
 
     def secret_ref(self, job_id: UUID) -> str:
         """Where a run's key is kept, as the real lifecycle names it."""
@@ -2466,6 +2480,25 @@ class FakeGateway:
     async def forget_login_model(self, alias: str) -> None:
         """Record the entry removed."""
         self.forgotten.append(alias)
+
+    async def hold_saved_key(
+        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+    ) -> None:
+        """Unused saved-key registration stub on `GatewayRouteLifecycle`."""
+
+    async def retire_saved_key(self, name: str) -> None:
+        """Unused saved-key retirement stub on `GatewayRouteLifecycle`."""
+
+    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+        """Unused call-record switch stub on `GatewayRouteLifecycle`."""
+
+    async def mint_se_key(
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
+    ) -> None:
+        """Unused SE-key mint stub on `GatewayRouteLifecycle`."""
+
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Unused SE-key revoke stub on `GatewayRouteLifecycle`."""
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         """Mint the run's key."""
@@ -2486,7 +2519,7 @@ class FakeGateway:
         """Record the revoke."""
         self.released.append(route)
 
-    async def usage(self, route: GatewayRoute) -> None:
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
         """No usage in these tests."""
         return None
 

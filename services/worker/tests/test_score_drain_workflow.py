@@ -39,10 +39,7 @@ from ge_worker import score_drain
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows import score_drain as drain_workflow
 from ge_worker.workflows.retry import FIRST_FAILURE_WAIT, THREE_ATTEMPTS
-from ge_worker.workflows.score_drain import (
-    PASSES_PER_EXECUTION,
-    ScoreDrainWorkflow,
-)
+from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 
 SETTINGS = TemporalSettings(score_task_queue="score-drain-test")
 DATA = Path(__file__).parent / "data"
@@ -287,12 +284,20 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
 ) -> None:
     """A run that hands over mid-failure keeps its count, so the next wait doubles on
     from where the last run stopped."""
-    monkeypatch.setattr(drain_workflow, "PASSES_PER_EXECUTION", 2)
+    monkeypatch.setattr(
+        workflow.Info,
+        "is_continue_as_new_suggested",
+        lambda info: (
+            info.continued_run_id is None and info.get_current_history_length() >= 20
+        ),
+    )
     passes = Passes([FAILED, FAILED, FAILED, False])
-    async with _running(passes) as client:
+    async with _running(passes, workflow_runner=UnsandboxedWorkflowRunner()) as client:
         drain = await _ask(client)
         await _result(drain)
+    assert not hasattr(drain_workflow, "PASSES_PER_EXECUTION")
     assert passes.waits() == [30, 60, 120]
+    assert len(set(passes.runs)) == 2
 
 
 @pytest.mark.parametrize(
@@ -317,7 +322,7 @@ class ScoreDrainBeforeAsks:
     @workflow.run
     async def run(self, request: drain_workflow.ScoreDrainInput) -> None:
         """Project queued changes until a pass leaves none waiting."""
-        for _ in range(PASSES_PER_EXECUTION):
+        for _ in range(100):
             again = await workflow.execute_activity(
                 "score_drain_pass",
                 start_to_close_timeout=timedelta(minutes=30),
@@ -382,12 +387,22 @@ async def test_a_change_arriving_during_a_pass_runs_one_more() -> None:
 
 
 async def test_a_long_drain_continues_as_new() -> None:
-    """After the pass budget the run continues as new instead of growing its history."""
-    passes = Passes([True] * (PASSES_PER_EXECUTION + 1))
-    async with _running(passes) as client:
-        drain = await _ask(client)
+    """A drain whose passes keep finding queued rows continues as new when Temporal
+    suggests it, without a fixed pass cap."""
+    passes = Passes([True] * 9)
+    async with (
+        rebuild_tests._suggesting_server(rebuild_tests.SUGGEST_AT) as env,
+        Worker(
+            env.client,
+            task_queue=SETTINGS.score_task_queue,
+            workflows=[ScoreDrainWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        drain = await _ask(env.client)
         await _result(drain)
-    assert passes.calls == PASSES_PER_EXECUTION + 2
+    assert passes.calls == 10
+    assert len(set(passes.runs)) >= 2
 
 
 async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() -> None:

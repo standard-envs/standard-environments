@@ -1,0 +1,56 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup, login-entry sweep and own-key judge sections of platform-gateway.md, the CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and GatewayCleanupWorkflow sections of temporal-orchestration.md, the rebuild workflow section of analyze-board.md, the build/serving sections of catalog-search-index.md, and the ScoreDrainWorkflow and row-lock sections of worker-loop.md against service.py (claim_and_launch, _judge_gateway_runtime, _capture_log_redaction_context, release_gateway, run_gateway_cleanup) and workflows/{gateway_cleanup,score_drain,analyze_rebuild,catalog_search}.py."
+  details: "Recorded the shared admission lock before credential row locks and job-before-registry lock order on own-key judge launches, and removed undated PASSES_PER_EXECUTION (100) across GatewayCleanupWorkflow, ScoreDrainWorkflow, AnalyzeBoardRebuildWorkflow and CatalogSearchIndexWorkflow (gating catalog search's server-suggested hand-over per pass)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup, login-entry sweep and own-key judge sections of platform-gateway.md, the CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and GatewayCleanupWorkflow sections of temporal-orchestration.md, the rebuild workflow section of analyze-board.md, the build/serving sections of catalog-search-index.md, and the ScoreDrainWorkflow and row-lock sections of worker-loop.md against service.py (claim_and_launch, _judge_gateway_runtime, _capture_log_redaction_context, release_gateway, run_gateway_cleanup) and workflows/{gateway_cleanup,score_drain,analyze_rebuild,catalog_search}.py."
+  details: "Recorded the shared admission lock before credential row locks and job-before-registry lock order on own-key judge launches, and removed undated PASSES_PER_EXECUTION (100) across GatewayCleanupWorkflow, ScoreDrainWorkflow, AnalyzeBoardRebuildWorkflow and CatalogSearchIndexWorkflow (gating catalog search's server-suggested hand-over per pass)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup, login-entry sweep and own-key judge sections of platform-gateway.md, the CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and GatewayCleanupWorkflow sections of temporal-orchestration.md, the rebuild workflow section of analyze-board.md, the build/serving sections of catalog-search-index.md, and the ScoreDrainWorkflow and row-lock sections of worker-loop.md against service.py (claim_and_launch, _judge_gateway_runtime, _capture_log_redaction_context, release_gateway, run_gateway_cleanup) and workflows/{gateway_cleanup,score_drain,analyze_rebuild,catalog_search}.py."
+  details: "Recorded the shared admission lock before credential row locks and job-before-registry lock order on own-key judge launches, and removed undated PASSES_PER_EXECUTION (100) across GatewayCleanupWorkflow, ScoreDrainWorkflow, AnalyzeBoardRebuildWorkflow and CatalogSearchIndexWorkflow (gating catalog search's server-suggested hand-over per pass)."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup, login-entry sweep and own-key judge sections of platform-gateway.md, the CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and GatewayCleanupWorkflow sections of temporal-orchestration.md, the rebuild workflow section of analyze-board.md, the build/serving sections of catalog-search-index.md, and the ScoreDrainWorkflow and row-lock sections of worker-loop.md against service.py (claim_and_launch, _judge_gateway_runtime, _capture_log_redaction_context, release_gateway, run_gateway_cleanup) and workflows/{gateway_cleanup,score_drain,analyze_rebuild,catalog_search}.py."
+  details: "Recorded the shared admission lock before credential row locks and job-before-registry lock order on own-key judge launches, and removed undated PASSES_PER_EXECUTION (100) across GatewayCleanupWorkflow, ScoreDrainWorkflow, AnalyzeBoardRebuildWorkflow and CatalogSearchIndexWorkflow (gating catalog search's server-suggested hand-over per pass)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup, login-entry sweep and own-key judge sections of platform-gateway.md, the CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and GatewayCleanupWorkflow sections of temporal-orchestration.md, the rebuild workflow section of analyze-board.md, the build/serving sections of catalog-search-index.md, and the ScoreDrainWorkflow and row-lock sections of worker-loop.md against service.py (claim_and_launch, _judge_gateway_runtime, _capture_log_redaction_context, release_gateway, run_gateway_cleanup) and workflows/{gateway_cleanup,score_drain,analyze_rebuild,catalog_search}.py."
+  details: "Recorded the shared admission lock before credential row locks and job-before-registry lock order on own-key judge launches, and removed undated PASSES_PER_EXECUTION (100) across GatewayCleanupWorkflow, ScoreDrainWorkflow, AnalyzeBoardRebuildWorkflow and CatalogSearchIndexWorkflow (gating catalog search's server-suggested hand-over per pass)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact through analyze-board.md, catalog-search-index.md and temporal-orchestration.md. Searched all three for PASSES_PER_EXECUTION, is_continue_as_new_suggested, continue-as-new, _judge_gateway_runtime, lock_credential_admission_scope, GatewayCleanupWorkflow, CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and ScoreDrainWorkflow: zero matches. Not otherwise re-read."
+  details: "No change to campaign, benchmark-builder or capacity-model rules."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact through analyze-board.md, catalog-search-index.md and temporal-orchestration.md. Searched all three for PASSES_PER_EXECUTION, is_continue_as_new_suggested, continue-as-new, _judge_gateway_runtime, lock_credential_admission_scope, GatewayCleanupWorkflow, CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and ScoreDrainWorkflow: zero matches. Not otherwise re-read."
+  details: "No change to campaign, benchmark-builder or capacity-model rules."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T12:09:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact through analyze-board.md, catalog-search-index.md and temporal-orchestration.md. Searched all three for PASSES_PER_EXECUTION, is_continue_as_new_suggested, continue-as-new, _judge_gateway_runtime, lock_credential_admission_scope, GatewayCleanupWorkflow, CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and ScoreDrainWorkflow: zero matches. Not otherwise re-read."
+  details: "No change to campaign, benchmark-builder or capacity-model rules."

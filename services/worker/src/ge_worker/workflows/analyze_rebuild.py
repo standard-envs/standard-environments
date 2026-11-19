@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from itertools import count
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, is_cancelled_exception
@@ -12,8 +13,6 @@ from temporalio.exceptions import ActivityError, is_cancelled_exception
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
 
-#: Passes one execution runs before it continues as new, so its history stays short.
-PASSES_PER_EXECUTION = 100
 #: The wait after each pass, so a run's job ends share the next one. 207 production
 #: passes on RandomBench, the largest owner, took a median 36 s and at most 272 s.
 # Review (PR 04a, this and `FIRST_FAILURE_WAIT` state one 30 s fact) does not hold: this
@@ -84,13 +83,15 @@ class AnalyzeBoardRebuildWorkflow:
         gapped = workflow.patched(GAPPED_PASSES)
         retried = workflow.patched(FAILED_PASS_WAIT)
         failed = request.failed_passes
-        for passes in range(PASSES_PER_EXECUTION):
+        for passes in count():
             # The next execution opens with a pass, which answers any ask pending here.
             # A suggestion on a fresh run's first task cannot loop with no pass:
             # that task holds four events. Asks inside one pass or gap grow the run
             # unread, since no workflow code can refuse a signal mid-pass.
             if self._handed_over(passes):
-                break
+                workflow.continue_as_new(
+                    replace(request, failed_passes=failed) if retried else request
+                )
             # Review finding (PR 1525, a starting run-finished ask is lost here) does
             # not hold: that ask's pass runs next, with no gap before it, and reads
             # the job.
@@ -127,9 +128,6 @@ class AnalyzeBoardRebuildWorkflow:
                 await self._wait_out_the_gap()
             if not (again or self.asked):
                 return
-        workflow.continue_as_new(
-            replace(request, failed_passes=failed) if retried else request
-        )
 
 
 __all__ = [

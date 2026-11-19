@@ -92,6 +92,48 @@ async def test_a_released_savepoint_waits_for_the_outer_commit(isolated_engine, 
     assert asks == [1]
 
 
+@pytest.mark.parametrize("kind", ["gateway_cleanup", "score_drain", "analyze_rebuild"])
+async def test_a_rolled_back_savepoint_keeps_the_outer_ask_standing(
+    isolated_engine, kind: str
+) -> None:
+    """Rolling back a savepoint keeps an outer ask standing for the outer commit."""
+    from ge_api.services.analyze_rebuild import request_rebuilds, set_rebuild_starter
+    from ge_api.services.score_drain import request_score_drain, set_score_drain_starter
+
+    started: list[object] = []
+
+    async def start(*args: object) -> None:
+        """Record one post-commit start."""
+        started.append(args or 1)
+
+    owner = uuid4()
+    set_gateway_cleanup_starter(start if kind == "gateway_cleanup" else None)
+    set_score_drain_starter(start if kind == "score_drain" else None)
+    set_rebuild_starter(start if kind == "analyze_rebuild" else None)
+    try:
+        factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+        async with factory() as session:
+            await session.execute(sa.text("SELECT 1"))
+            if kind == "gateway_cleanup":
+                request_gateway_cleanup(session)
+            elif kind == "score_drain":
+                request_score_drain(session)
+            else:
+                request_rebuilds(session, [("benchmark", owner)])
+            savepoint = await session.begin_nested()
+            await session.execute(sa.text("SELECT 1"))
+            await savepoint.rollback()
+            await background.drain_beside()
+            assert started == []
+            await session.commit()
+        await background.drain_beside()
+    finally:
+        set_gateway_cleanup_starter(None)
+        set_score_drain_starter(None)
+        set_rebuild_starter(None)
+    assert len(started) == 1
+
+
 async def test_a_process_without_a_starter_asks_for_nothing(isolated_engine):
     """The API's tests and the CLI name no starter; their commits ask for nothing."""
     set_gateway_cleanup_starter(None)

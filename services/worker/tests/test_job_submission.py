@@ -32,15 +32,19 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
+
+if TYPE_CHECKING:
+    from ge_core.models.saved_key_routes import SavedKeyRoute
 
 from ge_api.db.tables import (
     CostAttribution,
@@ -90,8 +94,10 @@ from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
+    GatewayRouteRequest,
     GatewayRuntime,
     GatewayUsage,
+    LoginModelRegistration,
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
@@ -275,21 +281,33 @@ def make_service(
 
 
 class RecordingGatewayRoutes:
+    """In-memory `GatewayRouteLifecycle` recording prepares, entries and revokes."""
+
     def __init__(self, *, failed_releases: int = 0) -> None:
-        self.prepared = []
-        self.registered = []
+        """Start with empty call logs and *failed_releases* scripted release errors."""
+        self.prepared: list[GatewayRouteRequest] = []
+        self.registered: list[LoginModelRegistration] = []
         self.forgotten: list[str] = []
         self.released: list[GatewayRoute] = []
         self.failed_releases = failed_releases
+        self.usage_value: GatewayUsage | None = None
 
     @property
     def gateway_id(self) -> str:
+        """This fake gateway's identifier."""
         return "https://gateway.test"
 
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Reachable gateway identifiers for this fake."""
+        return frozenset({self.gateway_id})
+
     def secret_ref(self, job_id: UUID) -> str:
+        """Vault reference naming *job_id*'s minted virtual key."""
         return f"vault:gateway:{job_id}"
 
-    async def prepare(self, request):
+    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+        """Record *request* and return a minted virtual-key route."""
         self.prepared.append(request)
         return GatewayRoute(
             job_id=request.job_id,
@@ -299,7 +317,7 @@ class RecordingGatewayRoutes:
             secret_ref=self.secret_ref(request.job_id),
         )
 
-    async def register_login_model(self, registration) -> None:
+    async def register_login_model(self, registration: LoginModelRegistration) -> None:
         """Record one login entry the worker asked the gateway to hold."""
         self.registered.append(registration)
 
@@ -307,18 +325,40 @@ class RecordingGatewayRoutes:
         """Record one entry the worker asked the gateway to remove."""
         self.forgotten.append(alias)
 
+    async def hold_saved_key(
+        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+    ) -> None:
+        """Unused saved-key registration stub on `GatewayRouteLifecycle`."""
+
+    async def retire_saved_key(self, name: str) -> None:
+        """Unused saved-key retirement stub on `GatewayRouteLifecycle`."""
+
+    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
+        """Unused call-record switch stub on `GatewayRouteLifecycle`."""
+
+    async def mint_se_key(
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
+    ) -> None:
+        """Unused SE-key mint stub on `GatewayRouteLifecycle`."""
+
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Unused SE-key revoke stub on `GatewayRouteLifecycle`."""
+
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        """Return the runtime address and key for *route*."""
         assert route.secret_ref == self.secret_ref(route.job_id)
         return GatewayRuntime(key="sk-runtime-only", base_url="https://gateway.test")
 
     async def release(self, route: GatewayRoute) -> None:
+        """Record *route*'s release; raise while *failed_releases* is positive."""
         self.released.append(route)
         if self.failed_releases:
             self.failed_releases -= 1
             raise OSError("proxy unavailable")
 
-    async def usage(self, route):
-        return getattr(self, "usage_value", None)
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
+        """Return the scripted `usage_value`, if any."""
+        return self.usage_value
 
 
 @pytest.fixture
@@ -2649,6 +2689,139 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     await session.refresh(route)
     assert route.released_at is not None
     assert any(r.job_id == route.route_id for r in lifecycle.released)
+
+
+@pytest.mark.parametrize("share_agent_credential", [False, True])
+async def test_revoking_a_judge_login_during_launch_cancels_the_job_without_deadlocking(
+    isolated_engine, bundle_storage, tmp_path, monkeypatch, share_agent_credential: bool
+) -> None:
+    """Revoking an own-key judge login mid-launch waits on the shared admission lock so
+    its snapshot sees the route, without deadlocking when the agent shares the login."""
+    from ge_api.db.tables import Contributor
+    from ge_core.adapters.factory import build_services
+    from ge_core.models.user import ContributorStatus
+    from ge_core.ports.model_gateway import ModelTarget
+    from ge_core.run_plugins import role_route_id
+
+    _own_key_price(monkeypatch)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    launch_paused = asyncio.Event()
+    resume_launch = asyncio.Event()
+    revoke_at_admission = asyncio.Event()
+    judge_route_id: UUID | None = None
+
+    class PausingRoutes(RecordingGatewayRoutes):
+        """Pause judge-key minting while the route is flushed and uncommitted."""
+
+        async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+            """Hold on the judge route until revoke reaches its admission lock."""
+            if not share_agent_credential and request.job_id == judge_route_id:
+                launch_paused.set()
+                await resume_launch.wait()
+            return await super().prepare(request)
+
+    lifecycle = PausingRoutes()
+    agent_name = "claude-code" if share_agent_credential else "goose"
+    async with factory() as setup:
+        setup.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await setup.flush()
+        setup.add(
+            Contributor(
+                user_id="dev-contributor",
+                handle="dev-contributor",
+                status=ContributorStatus.ACTIVE,
+            )
+        )
+        await setup.flush()
+        ingested = await ingest_bundle(
+            setup,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / f"judge-race-bundle-{share_agent_credential}"),
+            layered=True,
+        )
+        runner = FakeRunner(
+            job_result(
+                [rung_trial(agent_name, 0.0, task_name=ingested.task.qualified_name)]
+            )
+        )
+        runner.status_value = RunStatus.RUNNING
+        settings = Settings(
+            data_dir=tmp_path / f"judge-race-data-{share_agent_credential}",
+            cheaperinference_byok_enabled=True,
+        )
+        services = replace(
+            build_services(settings),
+            storage=bundle_storage,
+            runner=runner,
+            gateway_route_lifecycle=lifecycle,
+        )
+        service = JobService(factory, services, WorkerSettings(max_attempts=2))
+        judge = await _saved_key(setup, service, CredentialProvider.ANTHROPIC)
+        job = await submit_task_job(
+            setup,
+            ingested.task,
+            meter=service._services.meter,
+            model_catalogs=[],
+            agents=["claude-code"] if share_agent_credential else [],
+            targets=(
+                None
+                if share_agent_credential
+                else [ModelTarget("goose", "openai/gpt-4.1")]
+            ),
+            submitted_by="dev-contributor",
+            platform_gateway=None if share_agent_credential else lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+            credential_id=judge.credential_id if share_agent_credential else None,
+            judge_credential_id=judge.credential_id,
+            env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+            cheaperinference_byok_enabled=True,
+        )
+        await setup.commit()
+    judge_route_id = role_route_id(job.job_id, JUDGE_ROLE)
+    if share_agent_credential:
+        real_secret_names = service._task_secret_names
+
+        async def pause_after_agent_lock(target: JobSubmission) -> tuple[str, ...]:
+            """Hold after `resolve_job_credentials` locked the shared credential row."""
+            launch_paused.set()
+            await resume_launch.wait()
+            return await real_secret_names(target)
+
+        monkeypatch.setattr(service, "_task_secret_names", pause_after_agent_lock)
+
+    async def revoke() -> None:
+        """Revoke the judge login on a second session once launch holds its row lock."""
+        await launch_paused.wait()
+        async with factory() as revoker, revoker.begin():
+
+            def on_sql(state: Any) -> None:
+                """Signal when revoke reaches `lock_credential_admission_scope`."""
+                if "pg_advisory_xact_lock" in str(state.statement):
+                    revoke_at_admission.set()
+
+            sa.event.listen(revoker.sync_session, "do_orm_execute", on_sql)
+            await revoke_credential(
+                revoker,
+                service._services.secrets,
+                credential_id=judge.credential_id,
+                user_id="dev-contributor",
+            )
+
+    async def release_when_blocked() -> None:
+        """Let revoke advance to its first blocking lock before resuming launch."""
+        await revoke_at_admission.wait()
+        for _ in range(8):
+            await asyncio.sleep(0)
+        resume_launch.set()
+
+    await asyncio.wait_for(
+        asyncio.gather(drive(service), revoke(), release_when_blocked()),
+        timeout=15,
+    )
+    async with factory() as check:
+        persisted = await check.get_one(JobSubmission, job.job_id)
+    assert persisted.cancel_requested_at is not None
 
 
 async def test_a_deepseek_entry_saved_before_the_field_drop_is_rewritten(
@@ -8261,10 +8434,10 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert row.credential_secret_ref == credential.secret_ref
 
 
-# Review (move the cleanup tests to their own module) does not hold: main held 64
-# gateway release and sweep tests here, on `_own_key_service` and
-# `RecordingGatewayRoutes`; this PR rewrites them in place, and a split moves all 64,
-# which is a refactor PR of its own (one purpose per PR).
+# Review (move rewritten or added cleanup tests out of this module) stands: main held
+# 64 gateway-release tests here sharing `_own_key_service` and `RecordingGatewayRoutes`;
+# keeping new cases beside their family avoids splitting one suite across two files, and
+# CLAUDE.md sets no file-size cap (moving all of them is a standalone refactor PR).
 async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
