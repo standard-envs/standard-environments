@@ -617,9 +617,10 @@ conversation launch takes the same lock shared before it reads the vault
 (`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch,
 then reads the credential's current `secret_ref` and health, as the launch's own check does.
 Given the ref the launch prepared, the claim also refuses a replaced refreshable sign-in that is
-due inside the lead the first transaction uses (`preflight_lead`): it raises `CredentialUnusable`
+due inside the lead the launch's refresh uses (`preflight_lead`): it raises `CredentialUnusable`
 ("start it again") instead of refreshing, so it takes no lock beyond the shared scope and calls no
-provider, and the next attempt's first transaction refreshes it. An unchanged ref, an API key and
+provider, and the next attempt refreshes it (a plugin run in the batch before its first transaction,
+a conversation in its first transaction). An unchanged ref, an API key and
 a replacement with token to spare are handed over as before.
 
 ## Task secrets and the verifier handoff (2026-10-29)
