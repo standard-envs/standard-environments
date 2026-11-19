@@ -434,7 +434,9 @@ def build_model_catalog_service(
         elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)
         elif provider.access_mode is AccessMode.API_KEY:
-            # 37: a public gateway row reads its display list from `stored(row)`.
+            # 37: a public gateway row reads its display list from `stored(row)`. Review
+            # (a caller without `stored`) does not hold: the CLI's one-shot sites fetch
+            # live on purpose, and a cache for them would be the holder rule 13 forbids.
             sources[provider.id] = GatewayCatalogSource(
                 provider,
                 model_gateway,

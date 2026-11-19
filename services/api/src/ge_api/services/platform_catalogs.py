@@ -70,6 +70,9 @@ class StoredPlatformCatalog:
 
     async def read(self) -> ModelCatalog | None:
         """The stored list as a fresh catalog stamped with the row's time, or None."""
+        # Review (an old row shown fresh; a read's cost) does not hold: admission reads
+        # live (ADMISSION_FRESH), so an old row shows an old list and admits nothing,
+        # and Code rule 13 forbids holding the list; no incident asks otherwise.
         async with self._sessions() as session:
             row = await session.get(PlatformCatalog, self._provider_id)
         if row is None:
@@ -99,6 +102,8 @@ async def store_platform_catalog(
     session: AsyncSession, provider_id: str, catalog: ModelCatalog
 ) -> bool:
     """Replace *provider_id*'s row with *catalog*; whether its models changed."""
+    # Review (an assert under -O) does not hold: the OpenRouter gateway, the one stored
+    # provider, stamps `observed_at` on every fresh list; this only narrows the type.
     assert catalog.observed_at is not None
     models = _dump(catalog.models)
     before = (
@@ -137,7 +142,7 @@ async def refresh_platform_catalogs(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
         if live.freshness is not CatalogFreshness.FRESH or not live.models:
-            failures.append(f"{pid}: {live.reason}")
+            failures.append(f"{pid}: {live.reason or 'no models listed'}")
             continue
         async with sessions() as session:
             if await store_platform_catalog(session, pid, live):

@@ -196,6 +196,23 @@ async def test_a_refresh_stores_the_live_list_and_wakes_once_per_change(
     assert set(gateway.asked) == {FreshnessRequirement.ADMISSION_FRESH}
 
 
+async def test_a_live_list_with_no_model_fails_the_pass_and_says_why(
+    session, wakes
+) -> None:
+    """A fresh answer that lists nothing stores nothing; the error names that, not
+    the `None` an absent reason would print."""
+    sessions = worker_sessions(session)
+    empty = replace(_catalog(_T0, "acme/alpha"), models=(), provider_total=0)
+
+    with pytest.raises(
+        PlatformCatalogUnavailable, match="openrouter: no models listed"
+    ):
+        await refresh_platform_catalogs(sessions, _service(sessions, _Gateway(empty)))
+
+    assert await session.get(PlatformCatalog, "openrouter") is None
+    assert wakes == []
+
+
 async def test_a_failed_fetch_leaves_the_row_and_sends_nothing(session, wakes) -> None:
     """The row stands; the reconcile's next pass retries, never a read."""
     sessions = worker_sessions(session)
