@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:01:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for test_credentials, gateway sync asks, saved keys and retry; other sections were not re-read."
+  details: "The test-only cleanup removes committed synthetic saved-key asks by credential ID; runtime behavior is unchanged."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:01:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for test_credentials, gateway sync asks, saved keys and retry; other sections were not re-read."
+  details: "The test-only cleanup removes committed synthetic saved-key asks by credential ID; runtime behavior is unchanged."
