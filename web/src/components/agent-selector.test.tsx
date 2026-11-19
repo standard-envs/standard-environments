@@ -4714,15 +4714,6 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.queryByText(/has not listed this credential/)).toBeNull();
   });
 
-  it("shows no refresh failure on a stored list", () => {
-    renderCard(
-      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
-    );
-
-    expect(screen.queryByRole("button", { name: /refresh .*models/i })).toBeNull();
-    expect(screen.queryByText(/has not listed this credential's codex models/)).toBeNull();
-  });
-
   it("offers no refresh on a gateway-routed card", () => {
     renderCard(
       codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),

@@ -1991,6 +1991,7 @@ describe("refresh models and catalog", () => {
       refreshConfig,
       { "credentials.refreshModels": refreshModels },
     );
+    /** Queries scoped to one credential row, found by that row's label. */
     const row = (label: string) => {
       const node = screen.getByText(label).closest(".border-b");
       if (!(node instanceof HTMLElement)) throw new Error(`no row for ${label}`);
@@ -2074,6 +2075,21 @@ describe("refresh models and catalog", () => {
     expect(refreshCatalog).toHaveBeenCalledWith();
     const cleared = screen.getByText("Cleared openai.");
     expect(cleared.className).toContain("text-ok");
+  });
+
+  it("says when an admin refresh cleared no catalog", async () => {
+    const user = userEvent.setup();
+    const refreshCatalog = vi.fn(async () => []);
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshCatalog": refreshCatalog,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(refreshCatalog).toHaveBeenCalledWith();
+    const status = screen.getByText("No catalog was cleared.");
+    expect(status).toHaveAttribute("role", "status");
+    expect(status.className).toContain("text-ok");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows a refused refresh as an alert", async () => {
