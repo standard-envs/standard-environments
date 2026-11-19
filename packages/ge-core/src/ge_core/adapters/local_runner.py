@@ -34,8 +34,6 @@ import json
 import logging
 import os
 import pwd
-import select
-import selectors
 import shutil
 import signal
 import stat
@@ -45,7 +43,7 @@ import threading
 import time
 from collections.abc import Callable
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import partial
 from itertools import islice
 from pathlib import Path
@@ -57,6 +55,12 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
+from ge_core.adapters.local_runner_waiters import (
+    LocalSupervisorWaiters,
+)
+from ge_core.adapters.local_runner_waiters import (
+    arm_pid_exit_wait as _arm_pid_exit_wait,
+)
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.filesystem_events import _NativeTreeChanges
@@ -97,9 +101,6 @@ from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
     abandon_owned_launch_intent,
-    launch_intent_remaining,
-    non_zombie_group_members,
-    process_start_identity,
     read_runtime_record,
     signal_runtime,
     write_launch_intent,
@@ -419,8 +420,6 @@ class LocalHarborRunner:
         self._work_dir = Path(work_dir).resolve()
         #: Called with the job's id, on a waiter thread, when its supervisor exits.
         self.on_supervisor_exit: Callable[[UUID], None] | None = None
-        #: Called when a surviving runtime group holds only unwatchable zombie members.
-        self.on_unwatchable_runtime: Callable[[UUID], None] | None = None
         # No mkdir here: the first job makes it. Hosted processes build this runner,
         # never run a local job, and keep no folder of their own.
 
@@ -451,9 +450,8 @@ class LocalHarborRunner:
         # either published a handle or can no longer start a process.
         self._submission_gate = threading.Lock()
         self._rolled_back_submissions: set[UUID] = set()
-        self._waiter_lock = threading.Lock()
-        self._watched_supervisors: dict[UUID, int] = {}
-        self._waited_runtime_pids: dict[UUID, set[int]] = {}
+        self._waiters = LocalSupervisorWaiters(arm_wait=lambda: _arm_pid_exit_wait)
+        self._watched_supervisors = self._waiters.watched_supervisors
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
@@ -583,8 +581,7 @@ class LocalHarborRunner:
 
     def _retire_completed_runtime_record(self, job_id: UUID) -> None:
         """Remove a valid stale record after the durable exit boundary."""
-        with self._waiter_lock:
-            self._waited_runtime_pids.pop(job_id, None)
+        self._waiters.clear_job(job_id)
         runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
         if not runtime_path.exists() and not runtime_path.is_symlink():
             return
@@ -1616,20 +1613,7 @@ class LocalHarborRunner:
                     started_at=datetime.now(UTC),
                 )
                 self._write_handle(handle)
-                with self._waiter_lock:
-                    self._watched_supervisors[spec.job_id] = process.pid
-                try:
-                    threading.Thread(
-                        target=self._await_supervisor,
-                        args=(process, spec.job_id),
-                        name=f"supervisor-{spec.job_id}",
-                        daemon=True,
-                    ).start()
-                except BaseException:
-                    with self._waiter_lock:
-                        if self._watched_supervisors.get(spec.job_id) == process.pid:
-                            del self._watched_supervisors[spec.job_id]
-                    raise
+                self._waiters.watch_launched_supervisor(self, process, spec.job_id)
             return handle
         except BaseException:
             # No durable handle means the worker will retry. Do not leave a
@@ -1661,37 +1645,7 @@ class LocalHarborRunner:
 
     def _await_supervisor(self, process: subprocess.Popen[bytes], job_id: UUID) -> None:
         """Reap the supervisor when it exits, then tell the worker its job ended."""
-        try:
-            process.wait()
-        finally:
-            with self._waiter_lock:
-                if self._watched_supervisors.get(job_id) == process.pid:
-                    del self._watched_supervisors[job_id]
-        callback = self.on_supervisor_exit
-        if callback is not None:
-            callback(job_id)
-
-    def _await_adopted_supervisor(
-        self,
-        wait_exit: Callable[[], None],
-        close_wait: Callable[[], None],
-        pid: int,
-        job_id: UUID,
-    ) -> None:
-        """Block on an adopted process's kernel exit event, then wake its job."""
-        try:
-            wait_exit()
-            if pid > 0:
-                with contextlib.suppress(ChildProcessError, PermissionError):
-                    os.waitpid(pid, os.WNOHANG)
-        finally:
-            close_wait()
-            with self._waiter_lock:
-                if self._watched_supervisors.get(job_id) == pid:
-                    del self._watched_supervisors[job_id]
-        callback = self.on_supervisor_exit
-        if callback is not None:
-            callback(job_id)
+        self._waiters.await_launched(self, process, job_id)
 
     def exited(self, job_id: UUID) -> bool:
         """The job's supervisor published its exit code, or died without one: a kill
@@ -1706,210 +1660,22 @@ class LocalHarborRunner:
             handle and handle.external_ref and not _pid_alive(int(handle.external_ref))
         )
 
-    def _runtime_group_holding(self, job_id: UUID) -> bool:
-        """True when a valid `RuntimeRecord` group still exists in the kernel (`0` on
-        Linux, `EPERM` on macOS zombies) and its leader PID was not reused."""
-        try:
-            record = read_runtime_record(self.job_dir(job_id) / _RUNTIME_STATE_FILE)
-        except (OSError, UnicodeError, ValueError):
-            return False
-        try:
-            os.killpg(record.pgid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            pass
-        except OSError:
-            return False
-        identity = process_start_identity(record.pid)
-        return identity is None or identity == record.start_identity
-
-    def _arm_runtime_member_waiter(self, job_id: UUID) -> bool:
-        """Arm a kernel exit waiter on one non-zombie PID in *job_id*'s runtime group,
-        checking start identity after arming without re-arming a PID already waited."""
-        try:
-            record = read_runtime_record(self.job_dir(job_id) / _RUNTIME_STATE_FILE)
-        except (OSError, UnicodeError, ValueError):
-            return False
-        with self._waiter_lock:
-            live_members = non_zombie_group_members(record.pgid)
-            watched = self._watched_supervisors.get(job_id)
-            if watched is not None and watched in live_members:
-                return True
-            waited = self._waited_runtime_pids.setdefault(job_id, set())
-            candidates = [
-                pid
-                for pid in (
-                    ([record.pid] if record.pid in live_members else [])
-                    + [pid for pid in live_members if pid != record.pid]
-                )
-                if pid not in waited
-            ]
-            for candidate in candidates:
-                expected = (
-                    record.start_identity
-                    if candidate == record.pid
-                    else process_start_identity(candidate)
-                )
-                if expected is None:
-                    waited.add(candidate)
-                    continue
-                try:
-                    armed = _arm_pid_exit_wait(candidate)
-                except OSError:
-                    logger.warning(
-                        "arming runtime exit waiter for job %s pid %d failed",
-                        job_id,
-                        candidate,
-                        exc_info=True,
-                    )
-                    continue
-                if armed is None:
-                    waited.add(candidate)
-                    continue
-                wait_exit, close_wait = armed
-                if process_start_identity(
-                    candidate
-                ) != expected or candidate not in non_zombie_group_members(record.pgid):
-                    close_wait()
-                    waited.add(candidate)
-                    continue
-                waited.add(candidate)
-                self._watched_supervisors[job_id] = candidate
-                try:
-                    threading.Thread(
-                        target=self._await_adopted_supervisor,
-                        args=(wait_exit, close_wait, candidate, job_id),
-                        name=f"runtime-adopted-{job_id}",
-                        daemon=True,
-                    ).start()
-                except BaseException:
-                    if self._watched_supervisors.get(job_id) == candidate:
-                        del self._watched_supervisors[job_id]
-                    close_wait()
-                    raise
-                return True
-            if not waited:
-                self._waited_runtime_pids.pop(job_id, None)
-            return False
-
-    def recheck_unwatchable_runtime(self, job_id: UUID) -> bool | None:
-        """Probe an unwatchable runtime group: None if armed now, False while still
-        held by zombies, or True once the group is gone."""
-        if not self._runtime_group_holding(job_id):
-            return True
-        if self.on_supervisor_exit is not None and self._arm_runtime_member_waiter(
-            job_id
-        ):
-            return None
-        return not self._runtime_group_holding(job_id)
-
     def _watch_surviving_runtime(
         self, job_id: UUID, *, supervisor_exited: bool = False
     ) -> tuple[RuntimeState, datetime | None]:
         """Arm a runtime exit waiter or launch-intent deadline once the supervisor is
         gone; idempotent and safe to call twice for the same job."""
-        state = self._runtime_state_sync(job_id, supervisor_exited=supervisor_exited)
-        if state is RuntimeState.INACTIVE:
-            return state, None
-        supervisor_alive = False
-        if not supervisor_exited:
-            handle = self.read_handle(job_id)
-            if handle is not None and handle.external_ref:
-                with contextlib.suppress(ValueError):
-                    supervisor_alive = _pid_alive(int(handle.external_ref))
-        if supervisor_alive:
-            return state, None
-        job_dir = self.job_dir(job_id)
-        if state is RuntimeState.UNKNOWN and not self._runtime_group_holding(job_id):
-            if not any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
-                remaining = launch_intent_remaining(
-                    job_dir / _RUNTIME_STATE_FILE,
-                    timeout_seconds=self._launch_intent_timeout_seconds,
-                )
-                if remaining is not None:
-                    if remaining <= 0:
-                        return (
-                            self._runtime_state_sync(
-                                job_id, supervisor_exited=supervisor_exited
-                            ),
-                            None,
-                        )
-                    return state, datetime.now(UTC) + timedelta(seconds=remaining)
-            return state, None
-        if self.on_supervisor_exit is None:
-            return state, None
-        if self._arm_runtime_member_waiter(job_id):
-            return state, None
-        rechecked = self._runtime_state_sync(
-            job_id, supervisor_exited=supervisor_exited
-        )
-        if rechecked is not RuntimeState.ACTIVE and not self._runtime_group_holding(
-            job_id
-        ):
-            return rechecked, None
-        logger.warning(
-            "runtime group for job %s is active with no watchable non-zombie member; "
-            "handing to retry_beside",
+        return self._waiters.watch_surviving_runtime(
+            self,
             job_id,
+            supervisor_exited=supervisor_exited,
+            pid_alive=_pid_alive,
         )
-        if (unwatchable := self.on_unwatchable_runtime) is not None:
-            unwatchable(job_id)
-        return rechecked, None
 
     def adopt_or_exited(self, job_id: UUID) -> bool:
         """True if *job_id*'s supervisor and runtime ended; else arm a kernel exit
         waiter (`pidfd_open` or `kqueue`) before the dead-pid check."""
-        if (self.job_dir(job_id) / _EXIT_CODE_FILE).exists():
-            return True
-        if self.on_supervisor_exit is None:
-            return (
-                self.exited(job_id)
-                and self._runtime_state_sync(job_id, supervisor_exited=True)
-                is not RuntimeState.ACTIVE
-                and not self._runtime_group_holding(job_id)
-            )
-        handle = self.read_handle(job_id)
-        if handle is None or not handle.external_ref:
-            runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
-            if not runtime_path.exists() and not runtime_path.is_symlink():
-                return False
-            state, _ = self._watch_surviving_runtime(job_id, supervisor_exited=True)
-            return state is not RuntimeState.ACTIVE and not self._runtime_group_holding(
-                job_id
-            )
-        try:
-            pid = int(handle.external_ref)
-        except ValueError:
-            return False
-        with self._waiter_lock:
-            watched = self._watched_supervisors.get(job_id)
-            if watched == pid and not self.exited(job_id):
-                return False
-            if watched is None:
-                armed = _arm_pid_exit_wait(pid)
-                if armed is not None:
-                    wait_exit, close_wait = armed
-                    if not self.exited(job_id):
-                        self._watched_supervisors[job_id] = pid
-                        try:
-                            threading.Thread(
-                                target=self._await_adopted_supervisor,
-                                args=(wait_exit, close_wait, pid, job_id),
-                                name=f"supervisor-adopted-{job_id}",
-                                daemon=True,
-                            ).start()
-                        except BaseException:
-                            if self._watched_supervisors.get(job_id) == pid:
-                                del self._watched_supervisors[job_id]
-                            close_wait()
-                            raise
-                        return False
-                    close_wait()
-        state, _ = self._watch_surviving_runtime(job_id, supervisor_exited=True)
-        return state is not RuntimeState.ACTIVE and not self._runtime_group_holding(
-            job_id
-        )
+        return self._waiters.adopt_or_exited(self, job_id, pid_alive=_pid_alive)
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
@@ -2102,6 +1868,39 @@ class LocalHarborRunner:
             if fd >= 0:
                 os.close(fd)
 
+    def _consume_exit_code(
+        self, job_id: UUID, persisted: RunHandle, exit_code_path: Path
+    ) -> RunHandle:
+        """Apply the supervisor's authoritative `exit_code` receipt to *persisted*."""
+        # The trusted supervisor writes this only after its Harbor group has been
+        # reaped; it outranks a supervisor PID that may still be an unreaped zombie.
+        if persisted.status in (
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        ):
+            self._retire_completed_runtime_record(job_id)
+            return persisted
+        code = _read_exit_code(exit_code_path)
+        cancellation_requested = (
+            self.job_dir(job_id) / _CANCEL_REQUESTED_FILE
+        ).exists()
+        if cancellation_requested and code == 128 + signal.SIGTERM:
+            persisted.status = RunStatus.CANCELLED
+        elif code == 0:
+            persisted.status = RunStatus.SUCCEEDED
+        else:
+            persisted.status = RunStatus.FAILED
+        persisted.finished_at = datetime.now(UTC)
+        if persisted.status is RunStatus.FAILED:
+            persisted.error = _failed_run_error(self.job_dir(job_id), code)
+        else:
+            persisted.error = None
+        self._write_handle(persisted)
+        (self.job_dir(job_id) / _FAILURE_LOG_START_FILE).unlink(missing_ok=True)
+        self._retire_completed_runtime_record(job_id)
+        return persisted
+
     def _status_sync(
         self, handle: RunHandle, *, supervisor_exited: bool = False
     ) -> RunHandle:
@@ -2109,37 +1908,7 @@ class LocalHarborRunner:
         persisted = self.read_handle(handle.job_id) or handle
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
-            # The trusted supervisor writes this only after its Harbor group
-            # has been reaped. It is stronger evidence than a supervisor PID,
-            # which may still be a zombie until its parent reaps it.
-            if persisted.status in (
-                RunStatus.SUCCEEDED,
-                RunStatus.FAILED,
-                RunStatus.CANCELLED,
-            ):
-                self._retire_completed_runtime_record(handle.job_id)
-                return persisted
-            code = _read_exit_code(exit_code_path)
-            cancellation_requested = (
-                self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE
-            ).exists()
-            if cancellation_requested and code == 128 + signal.SIGTERM:
-                persisted.status = RunStatus.CANCELLED
-            elif code == 0:
-                persisted.status = RunStatus.SUCCEEDED
-            else:
-                persisted.status = RunStatus.FAILED
-            persisted.finished_at = datetime.now(UTC)
-            if persisted.status is RunStatus.FAILED:
-                persisted.error = _failed_run_error(self.job_dir(handle.job_id), code)
-            else:
-                persisted.error = None
-            self._write_handle(persisted)
-            (self.job_dir(handle.job_id) / _FAILURE_LOG_START_FILE).unlink(
-                missing_ok=True
-            )
-            self._retire_completed_runtime_record(handle.job_id)
-            return persisted
+            return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
 
         runtime_state, next_look_at = self._watch_surviving_runtime(
             handle.job_id, supervisor_exited=supervisor_exited
@@ -2168,6 +1937,8 @@ class LocalHarborRunner:
         ):
             persisted.status = RunStatus.RUNNING
             return persisted
+        if exit_code_path.exists():
+            return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
 
         # No exit code and no process: the child was killed before its wrapper
         # could record anything. Report it rather than leaving the job RUNNING
@@ -2315,61 +2086,6 @@ class LocalHarborRunner:
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         """Harbor's `JobResult`, as a dict, verbatim (SPEC 7.1 category A)."""
         return await asyncio.to_thread(self._collect_sync, handle)
-
-
-def _arm_pid_exit_wait(
-    pid: int,
-) -> tuple[Callable[[], None], Callable[[], None]] | None:
-    """Open a kernel exit subscription for *pid* (`pidfd_open` or `kqueue`); None if
-    *pid* is already gone."""
-    if pid <= 0:
-        return None
-    if sys.platform == "linux":
-        try:
-            fd = os.pidfd_open(pid, 0)
-        except ProcessLookupError:
-            return None
-        selector = selectors.DefaultSelector()
-        try:
-            selector.register(fd, selectors.EVENT_READ)
-        except BaseException:
-            selector.close()
-            os.close(fd)
-            raise
-
-        def wait_linux() -> None:
-            """Block until the kernel marks *pid*'s pidfd readable on exit."""
-            selector.select(None)
-
-        def close_linux() -> None:
-            """Release the selector and pidfd."""
-            selector.close()
-            os.close(fd)
-
-        return wait_linux, close_linux
-    if sys.platform == "darwin":
-        kq = select.kqueue()
-        event = select.kevent(
-            pid,
-            filter=select.KQ_FILTER_PROC,
-            flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_ONESHOT,
-            fflags=select.KQ_NOTE_EXIT,
-        )
-        try:
-            kq.control([event], 0, 0)
-        except ProcessLookupError:
-            kq.close()
-            return None
-        except BaseException:
-            kq.close()
-            raise
-
-        def wait_darwin() -> None:
-            """Block until `kqueue` delivers `KQ_NOTE_EXIT` for *pid*."""
-            kq.control(None, 1, None)
-
-        return wait_darwin, kq.close
-    raise RuntimeError(f"process exit events unsupported on {sys.platform}")
 
 
 def _pid_alive(pid: int) -> bool:

@@ -692,10 +692,11 @@ read session before adopting each row off the event loop (`asyncio.to_thread`) a
 `look_at` in a short follow-up session only on exited rows that carry neither `look_at` nor
 `due_at` (committing and waking healthy exited siblings even if another row's adoption fails).
 When a supervisor disappears without an exit code while its separately-sessioned Harbor runtime
-lives, `_watch_surviving_runtime` (shared by `_status_sync` and `adopt_or_exited`) arms a kernel
-exit waiter on a non-zombie runtime group member (verifying start identity after arming and
-handing zombie-only groups to `retry_beside`) or sets a one-shot `due_at` for an expiring
-dead-owner launch intent.
+lives, `LocalSupervisorWaiters.watch_surviving_runtime` (in `local_runner_waiters.py`, shared by
+`_status_sync` and `adopt_or_exited`) arms a kernel exit waiter on a non-zombie runtime group
+member (verifying start identity after arming, while `harbor_runtime.group_is_zombie_only` reports
+owned zombie-only groups `INACTIVE` immediately with zero polling) or sets a one-shot `due_at` for
+an expiring dead-owner launch intent.
 
 ## Errors and history
 

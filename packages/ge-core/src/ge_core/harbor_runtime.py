@@ -93,24 +93,25 @@ def process_start_identity(pid: int) -> str | None:
     return None
 
 
-def non_zombie_group_members(pgid: int) -> list[int]:
-    """Return live non-zombie PIDs belonging to process group *pgid*."""
+def _group_member_states(pgid: int) -> list[tuple[int, int, bool]] | None:
+    """Return `(pid, uid, is_zombie)` for each process in *pgid*, or None if unread."""
     if pgid <= 0:
         return []
     if sys.platform.startswith("linux"):
-        members: list[int] = []
+        members: list[tuple[int, int, bool]] = []
         try:
             entries = list(Path("/proc").iterdir())
         except OSError:
-            return []
+            return None
         for entry in entries:
             if not entry.name.isdigit():
                 continue
             try:
+                uid = entry.stat().st_uid
                 stat_text = (entry / "stat").read_text()
                 fields = stat_text[stat_text.rfind(")") + 2 :].split()
-                if int(fields[2]) == pgid and fields[0] not in {"Z", "X", "x"}:
-                    members.append(int(entry.name))
+                if int(fields[2]) == pgid:
+                    members.append((int(entry.name), uid, fields[0] in {"Z", "X", "x"}))
             except (OSError, UnicodeError, IndexError, ValueError):
                 continue
         return members
@@ -120,7 +121,7 @@ def non_zombie_group_members(pgid: int) -> list[int]:
             ps = Path("/usr/bin/ps")
         try:
             process = _SYSTEM_POPEN(
-                [str(ps), "-axo", "pid=,pgid=,state="],
+                [str(ps), "-axo", "pid=,pgid=,uid=,state="],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -128,26 +129,56 @@ def non_zombie_group_members(pgid: int) -> list[int]:
             )
             stdout, _ = process.communicate(timeout=5)
         except (OSError, UnicodeError, ValueError):
-            return []
+            return None
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            return []
+            return None
         if process.returncode != 0:
-            return []
+            return None
         members = []
         for line in stdout.splitlines():
             parts = line.split()
-            if len(parts) < 3:
+            if len(parts) < 4:
                 continue
             try:
-                pid, group = int(parts[0]), int(parts[1])
+                pid, group, uid = int(parts[0]), int(parts[1]), int(parts[2])
             except ValueError:
                 continue
-            if group == pgid and not parts[2].upper().startswith("Z"):
-                members.append(pid)
+            if group == pgid:
+                members.append((pid, uid, parts[3].upper().startswith("Z")))
         return members
-    return []
+    return None
+
+
+def non_zombie_group_members(pgid: int) -> list[int]:
+    """Return live non-zombie PIDs owned by this user in process group *pgid*."""
+    states = _group_member_states(pgid)
+    if not states:
+        return []
+    my_uid = os.getuid()
+    return [pid for pid, uid, is_zombie in states if uid == my_uid and not is_zombie]
+
+
+def group_is_zombie_only(pgid: int, leader_pid: int, leader_identity: str) -> bool:
+    """True when *pgid* holds only exited (`Z`) members of ours and zero live ones."""
+    if sys.platform.startswith("linux") and leader_pid > 0:
+        with contextlib.suppress(OSError, UnicodeError, IndexError, ValueError):
+            stat_text = Path(f"/proc/{leader_pid}/stat").read_text()
+            fields = stat_text[stat_text.rfind(")") + 2 :].split()
+            if int(fields[2]) == pgid and fields[0] not in {"Z", "X", "x"}:
+                return False
+    states = _group_member_states(pgid)
+    if not states:
+        return False
+    my_uid = os.getuid()
+    if any(uid != my_uid or not is_zombie for _, uid, is_zombie in states):
+        return False
+    if any(pid == leader_pid for pid, _, _ in states):
+        ident = process_start_identity(leader_pid)
+        if ident is not None and ident != leader_identity:
+            return False
+    return True
 
 
 def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
@@ -450,8 +481,17 @@ def runtime_state(
         os.killpg(record.pgid, 0)
     except ProcessLookupError:
         return RuntimeState.INACTIVE
-    except (PermissionError, OSError):
+    except PermissionError:
+        if group_is_zombie_only(record.pgid, record.pid, record.start_identity):
+            return RuntimeState.INACTIVE
         return RuntimeState.UNKNOWN
+    except OSError:
+        return RuntimeState.UNKNOWN
+
+    if sys.platform.startswith("linux") and group_is_zombie_only(
+        record.pgid, record.pid, record.start_identity
+    ):
+        return RuntimeState.INACTIVE
 
     current_identity = process_start_identity(record.pid)
     if current_identity is None:

@@ -7104,13 +7104,10 @@ class JobService:
         loop: asyncio.AbstractEventLoop,
         wake: Callable[[list[UUID]], Awaitable[int]],
     ) -> None:
-        """Wire each local runner's exit and unwatchable-runtime callbacks to *wake*."""
+        """Wire each local runner's supervisor exit callback to *wake*."""
         for runner in self._local_runners().values():
             runner.on_supervisor_exit = functools.partial(
                 self._supervisor_exited, loop, wake
-            )
-            runner.on_unwatchable_runtime = functools.partial(
-                self._unwatchable_runtime, loop, runner, wake
             )
 
     def _supervisor_exited(
@@ -7121,39 +7118,6 @@ class JobService:
     ) -> None:
         """From a waiter thread: hand the exit to the worker's event loop."""
         asyncio.run_coroutine_threadsafe(self._wake_exited(wake, job_id), loop)
-
-    def _unwatchable_runtime(
-        self,
-        loop: asyncio.AbstractEventLoop,
-        runner: LocalHarborRunner,
-        wake: Callable[[list[UUID]], Awaitable[int]],
-        job_id: UUID,
-    ) -> None:
-        """Schedule failure-only backoff on *loop* for a zombie-only runtime group."""
-        loop.call_soon_threadsafe(
-            retry_beside,
-            functools.partial(self._retry_unwatchable_runtime, runner, wake, job_id),
-            f"unwatchable runtime {job_id}",
-            ("unwatchable_runtime", job_id),
-        )
-
-    async def _retry_unwatchable_runtime(
-        self,
-        runner: LocalHarborRunner,
-        wake: Callable[[list[UUID]], Awaitable[int]],
-        job_id: UUID,
-    ) -> None:
-        """Retry an unwatchable runtime group until armed or gone, then wake."""
-        if not await self._job_is_live(job_id):
-            return
-        settled = await asyncio.to_thread(runner.recheck_unwatchable_runtime, job_id)
-        if settled is None:
-            return
-        if not settled:
-            raise RuntimeError(f"runtime group for {job_id} remains unwatchable")
-        if not await self.mark_looks([job_id]):
-            raise RuntimeError(f"marking {job_id} due failed")
-        await self._signal_exited(wake, job_id)
 
     async def _wake_exited(
         self, wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
@@ -7666,7 +7630,7 @@ async def _wake_exited_once(
 ) -> None:
     """Adopt live local supervisors and mark and signal those already ended."""
     if any(
-        runner.on_supervisor_exit is None or runner.on_unwatchable_runtime is None
+        runner.on_supervisor_exit is None
         for runner in service._local_runners().values()
     ):
         service.watch_supervisors(asyncio.get_running_loop(), wake)

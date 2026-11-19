@@ -173,3 +173,31 @@
   status: pass
   method: "Read the updated off-session asyncio.to_thread adoption in mark_exited_supervisors and the surviving-runtime / zombie-group / launch-intent passages against service.py, local_runner.py and harbor_runtime.py; the rest of both notes was not re-read."
   details: "Close mark_exited_supervisors read session before running adopt_or_exited via asyncio.to_thread and commit look_at in a short follow-up session."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:17:08Z"
+  kind: reread
+  status: pass
+  method: "Read the local_runner_waiters.py, harbor_runtime.py, local_runner.py and service.py changes against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; the rest of both notes was not re-read."
+  details: "Extract LocalSupervisorWaiters into local_runner_waiters.py, close pidfd on selector failure, and report owned zombie-only runtime groups INACTIVE in harbor_runtime without retry_beside polling."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:17:08Z"
+  kind: reread
+  status: pass
+  method: "Read the local_runner_waiters.py, harbor_runtime.py, local_runner.py and service.py changes against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; the rest of both notes was not re-read."
+  details: "Extract LocalSupervisorWaiters into local_runner_waiters.py, close pidfd on selector failure, and report owned zombie-only runtime groups INACTIVE in harbor_runtime without retry_beside polling."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:26:12Z"
+  kind: reread
+  status: pass
+  method: "Re-verified item 9 of live-events.md after closing kqueue on kevent failure and waking/re-arming on adopted waiter errors in local_runner_waiters.py; rest of note not re-read."
+  details: "Close kqueue descriptor on kevent error and wake/unmark live runtime PID if wait_exit raises."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:51:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified item 9 of live-events.md after re-checking exit_code_path.exists() post-_pid_alive in local_runner.py and gating post-killpg group_is_zombie_only to Linux in harbor_runtime.py; rest of note not re-read."
+  details: "Re-check exit_code after _pid_alive in _status_sync and gate post-killpg zombie check to Linux."
