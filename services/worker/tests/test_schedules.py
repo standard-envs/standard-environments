@@ -675,6 +675,18 @@ def test_the_public_provider_lists_are_synced_hourly_by_an_outside_clock() -> No
     assert "platform-catalog-sync" not in {row.schedule_id for row in disabled}
 
 
+def test_the_public_provider_sync_runs_as_often_as_it_is_told() -> None:
+    """No floor sits under the interval: a set value is the row's period."""
+    rows = {
+        row.schedule_id: row
+        for row in housekeeping(
+            WorkerSettings(platform_catalog_sync_interval_seconds=30)
+        )
+    }
+
+    assert rows["platform-catalog-sync"].every == timedelta(seconds=30)
+
+
 async def test_the_harness_release_sweep_catalogs_the_newest_codex(
     session, isolated_engine, monkeypatch
 ) -> None:

@@ -445,11 +445,16 @@ The public OpenRouter list is one stored row, not a list each API process holds
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
 `StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's
 `observed_at`; before the first sync it answers `provider_unavailable`. Admission
-(`ADMISSION_FRESH`) and a credential's own list still fetch live, and the gateway
-holds nothing for a keyless list. The worker's `platform-catalog-sync` row (hourly,
-`platform_catalog_sync_interval_seconds`, plus a start pass) and the admin refresh
+(`ADMISSION_FRESH`, which includes the model check of a launch on a native key,
+`validate_models_for_selected_credential`) and a credential's own list still fetch
+live, and the gateway holds nothing for a keyless list. The worker's
+`platform-catalog-sync` row (hourly, `platform_catalog_sync_interval_seconds`, with no
+floor under it, plus a start pass that interval 0 turns off) and the admin refresh
 (`POST /settings/credentials/catalogs/refresh`) fetch live and store through
-`refresh_platform_catalogs`; the `platform_models` event goes out only when the
+`refresh_platform_catalogs`. `store_platform_catalog` holds a per-provider advisory
+lock from its read to the commit and leaves a row whose `observed_at` is newer than
+the snapshot, so two writers cannot both report a change and a slow fetch cannot
+replace a newer list. The `platform_models` event goes out only when the
 stored models differ, and a failed fetch leaves the row (the admin route answers 502
 with the provider's reason). The start pass asks again after a failure-only backoff
 (`_backoff_delay`, 5 to 30 seconds) until it stores, so a rate limit at deploy leaves a

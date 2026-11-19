@@ -586,7 +586,7 @@ dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
 harness-version freeze pins the newest npm release, the public provider list sync
 (`platform-catalog-sync`, every `platform_catalog_sync_interval_seconds`, an hour by
-default; not scheduled at 0, and the control worker also runs it at start, asking again
+default; not scheduled and not run at start at 0, otherwise the control worker runs it at start, asking again
 after a failure at 5, 10, 20 and then 30 seconds until it stores, because the first hourly
 firing waits for the hour), which runs `sync_platform_catalogs` to store each
 public provider list in `platform_catalogs` (platform-gateway.md), the trigger renewal

@@ -2912,7 +2912,16 @@ async def validate_models_for_selected_credential(
                 # One rule with the roster: `enumeration_credential` (192).
                 chosen = enumeration_credential(row, held, selected=credential)
                 ref = credential_ref(chosen) if chosen is not None else None
-                served_cache[row.id] = await service.catalog(row.id, credential=ref)
+                # 37: a stored public list is for display; a launch asks live.
+                served_cache[row.id] = await service.catalog(
+                    row.id,
+                    credential=ref,
+                    freshness=(
+                        FreshnessRequirement.ADMISSION_FRESH
+                        if row.id in service.stored_provider_ids()
+                        else FreshnessRequirement.DISPLAY_ALLOW_STALE
+                    ),
+                )
                 if rejected_elsewhere(
                     served_cache[row.id], credential
                 ) or borrowed_catalog(row, served_cache[row.id], credential):

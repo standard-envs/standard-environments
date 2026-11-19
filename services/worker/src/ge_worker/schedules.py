@@ -216,9 +216,7 @@ def housekeeping(
         rows.append(
             Sweep(
                 "platform-catalog-sync",
-                timedelta(
-                    seconds=max(settings.platform_catalog_sync_interval_seconds, 60)
-                ),
+                timedelta(seconds=settings.platform_catalog_sync_interval_seconds),
                 "sync_platform_catalogs",
                 Kind.OUTSIDE_SYSTEM,
                 "A provider announces no new model.",

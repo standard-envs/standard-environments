@@ -161,10 +161,13 @@ async def _ask_unsourced_listings(
 
 async def _sync_platform_catalogs_at_start(
     service: JobService,
+    settings: WorkerSettings,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
-    """Store each public provider list at start; a failure is logged and tried again
-    after `_backoff_delay` while the worker serves on, until it succeeds or stops."""
+    """Store each public provider list at start unless the sync is off (interval 0); a
+    failure is logged and tried after `_backoff_delay` until it succeeds or stops."""
+    if settings.platform_catalog_sync_interval_seconds == 0:
+        return
     attempt = 0
     while True:
         try:
@@ -635,7 +638,7 @@ async def serve(settings: WorkerSettings) -> None:
             # One pass per start: a deploy that adds a stored provider list fills its
             # row now, before the first hourly row is due (37).
             catalog_sync = (
-                asyncio.create_task(_sync_platform_catalogs_at_start(service))
+                asyncio.create_task(_sync_platform_catalogs_at_start(service, settings))
                 if "control" in queues
                 else None
             )

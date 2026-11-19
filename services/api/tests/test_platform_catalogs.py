@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import PlatformCatalog
+from ge_api.db.tables import PlatformCatalog, UserCredential
 from ge_api.services import platform_catalogs
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    validate_models_for_selected_credential,
+)
 from ge_api.services.platform_catalogs import (
     PlatformCatalogUnavailable,
     StoredPlatformCatalog,
@@ -20,7 +27,11 @@ from ge_api.services.platform_catalogs import (
 )
 from ge_api.testing import worker_sessions
 from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.models.credential import CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -161,6 +172,76 @@ async def test_a_store_reports_a_change_only_when_the_models_differ(session) -> 
         await session.scalar(sa.select(sa.func.count()).select_from(PlatformCatalog))
         == 1
     )
+
+
+async def test_an_older_snapshot_never_replaces_a_newer_one(session) -> None:
+    """A slow fetch that finishes second carries an older time and leaves the row."""
+    newer = _T0 + timedelta(hours=1)
+    await store_platform_catalog(
+        session, "openrouter", _catalog(newer, "acme/alpha", "acme/beta")
+    )
+
+    assert (
+        await store_platform_catalog(session, "openrouter", _catalog(_T0, "acme/alpha"))
+        is False
+    )
+
+    row = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert row is not None and row.observed_at == newer and len(row.models) == 2
+
+
+async def test_two_first_writers_send_one_change_between_them(isolated_engine) -> None:
+    """A second writer waits for the first's commit, then finds its models stored, so
+    only the first reports a change and sends the event."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    live = _catalog(_T0, "acme/alpha")
+    async with factory() as first, factory() as second:
+        assert await store_platform_catalog(first, "openrouter", live) is True
+        waiting = asyncio.ensure_future(
+            store_platform_catalog(second, "openrouter", live)
+        )
+        done, _ = await asyncio.wait({waiting}, timeout=0.5)
+        assert not done
+        await first.commit()
+        assert await asyncio.wait_for(waiting, 5) is False
+        await second.commit()
+
+
+async def test_a_native_launch_admits_only_what_openrouter_lists_now(session) -> None:
+    """A stored row of any age shows pickers a list; a launch asks OpenRouter live, so a
+    model it retired since the last sync is refused."""
+    sessions = worker_sessions(session)
+    await store_platform_catalog(
+        session, "openrouter", _catalog(_T0, "acme/alpha", "acme/retired")
+    )
+    gateway = _Gateway(_catalog(_T0 + timedelta(hours=1), "acme/alpha"))
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="user-openrouter",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="file:openrouter",
+    )
+    selected = {CredentialRole.AGENT: credential}
+
+    served = await validate_models_for_selected_credential(
+        session,
+        models=["openrouter/acme/alpha"],
+        selected=selected,
+        catalogs=[],
+        service=_service(sessions, gateway),
+    )
+    with pytest.raises(JobSubmissionRefused, match="acme/retired"):
+        await validate_models_for_selected_credential(
+            session,
+            models=["openrouter/acme/retired"],
+            selected=selected,
+            catalogs=[],
+            service=_service(sessions, gateway),
+        )
+
+    assert served["openrouter"].models[0].provider_model_id == "acme/alpha"
+    assert set(gateway.asked) == {FreshnessRequirement.ADMISSION_FRESH}
 
 
 async def test_a_roster_read_answers_from_the_row_while_openrouter_raises(

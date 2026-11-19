@@ -101,18 +101,28 @@ def stored_platform_catalogs(
 async def store_platform_catalog(
     session: AsyncSession, provider_id: str, catalog: ModelCatalog
 ) -> bool:
-    """Replace *provider_id*'s row with *catalog*; whether its models changed."""
+    """Replace *provider_id*'s row with *catalog* unless the row is newer; whether its
+    models changed."""
     # Review (an assert under -O) does not hold: the OpenRouter gateway, the one stored
     # provider, stamps `observed_at` on every fresh list; this only narrows the type.
     assert catalog.observed_at is not None
     models = _dump(catalog.models)
+    # One writer per provider until commit, so the read below is the row it replaces.
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"platform-catalog:{provider_id}"},
+    )
     before = (
         await session.execute(
-            sa.select(PlatformCatalog.endpoint, PlatformCatalog.models).where(
-                PlatformCatalog.provider_id == provider_id
-            )
+            sa.select(
+                PlatformCatalog.endpoint,
+                PlatformCatalog.models,
+                PlatformCatalog.observed_at,
+            ).where(PlatformCatalog.provider_id == provider_id)
         )
     ).one_or_none()
+    if before is not None and before.observed_at > catalog.observed_at:
+        return False
     values = {
         "endpoint": catalog.endpoint,
         "models": models,
@@ -123,7 +133,10 @@ async def store_platform_catalog(
         .values(provider_id=provider_id, **values)
         .on_conflict_do_update(index_elements=["provider_id"], set_=values)
     )
-    return before is None or tuple(before) != (catalog.endpoint, models)
+    return before is None or (before.endpoint, before.models) != (
+        catalog.endpoint,
+        models,
+    )
 
 
 async def refresh_platform_catalogs(
