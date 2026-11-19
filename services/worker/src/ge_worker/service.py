@@ -1834,6 +1834,62 @@ class JobService:
         )
         self._last_capacity_exhausted_warning_at = now
 
+    async def _refresh_bound_sign_ins(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        bindings: Mapping[CredentialRole, UUID],
+        user_id: str,
+    ) -> None:
+        """Refresh bound sign-ins unless another native creator owns their rotation."""
+        rows = list(
+            await session.scalars(
+                sa.select(UserCredential).where(
+                    UserCredential.credential_id.in_(bindings.values()),
+                    UserCredential.user_id == user_id,
+                )
+            )
+        )
+        owners = {
+            row.credential_id: row.user_id
+            for row in rows
+            if (row.provider, row.kind) in REFRESHABLE
+        }
+        if owners:
+            # Review (2026-11-19), shown invalid: main also refused expired
+            # sign-ins held by a creator; waiting needs a new finish event.
+            active_native = await session.scalars(
+                sa.select(JobCredential.credential_id)
+                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
+                .where(
+                    JobSubmission.kind.in_(
+                        plugin.job_kind
+                        for plugin in task_creation_plugins()
+                        if plugin.owns_native_auth
+                    ),
+                    JobSubmission.status == RunStatus.RUNNING,
+                    JobSubmission.job_id != job.job_id,
+                    JobCredential.role == CredentialRole.AGENT,
+                )
+            )
+            for credential_id in active_native:
+                owners.pop(credential_id, None)
+        if owners:
+            # Review finding declined: preparation writes stay in this launch
+            # transaction; main.database_settings sizes the worker pool for
+            # the job connection and the refresh connection per running VM.
+            await refresh_due_sign_ins(
+                session,
+                self._services.secrets,
+                owners,
+                run_seconds=job.harbor_job_config.get(
+                    CREDENTIAL_RUN_SECONDS_CONFIG_KEY, 0.0
+                ),
+            )
+            for row in rows:
+                if row.credential_id in owners:
+                    await session.refresh(row)
+
     async def claim_and_launch(
         self,
         session: AsyncSession,
@@ -2039,55 +2095,9 @@ class JobService:
         credentials: dict[CredentialRole, CredentialMaterial] = {}
         if bindings and job.submitted_by is not None:
             try:
-                rows = list(
-                    await session.scalars(
-                        sa.select(UserCredential).where(
-                            UserCredential.credential_id.in_(bindings.values()),
-                            UserCredential.user_id == job.submitted_by,
-                        )
-                    )
+                await self._refresh_bound_sign_ins(
+                    session, job, bindings, job.submitted_by
                 )
-                owners = {
-                    row.credential_id: row.user_id
-                    for row in rows
-                    if (row.provider, row.kind) in REFRESHABLE
-                }
-                if owners:
-                    # Review (2026-11-19), shown invalid: main also refused expired
-                    # sign-ins held by a creator; waiting needs a new finish event.
-                    active_native = await session.scalars(
-                        sa.select(JobCredential.credential_id)
-                        .join(
-                            JobSubmission, JobSubmission.job_id == JobCredential.job_id
-                        )
-                        .where(
-                            JobSubmission.kind.in_(
-                                plugin.job_kind
-                                for plugin in task_creation_plugins()
-                                if plugin.owns_native_auth
-                            ),
-                            JobSubmission.status == RunStatus.RUNNING,
-                            JobSubmission.job_id != job.job_id,
-                            JobCredential.role == CredentialRole.AGENT,
-                        )
-                    )
-                    for credential_id in active_native:
-                        owners.pop(credential_id, None)
-                if owners:
-                    # Review finding declined: preparation writes stay in this launch
-                    # transaction; main.database_settings sizes the worker pool for
-                    # the job connection and the refresh connection per running VM.
-                    await refresh_due_sign_ins(
-                        session,
-                        self._services.secrets,
-                        owners,
-                        run_seconds=job.harbor_job_config.get(
-                            CREDENTIAL_RUN_SECONDS_CONFIG_KEY, 0.0
-                        ),
-                    )
-                    for row in rows:
-                        if row.credential_id in owners:
-                            await session.refresh(row)
                 # Resolve each role separately: the agent drives the harness
                 # and the verifier's judge authenticates independently (R24).
                 # Resolved *here*, one step before the subprocess -- not at
