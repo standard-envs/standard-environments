@@ -607,7 +607,8 @@ render key. Its Contributors column and the incomplete-round section credit peop
 by `contributor_label` (display name, else "Contributor"), never by email or id; its Cost cell prints
 recorded and estimated round costs without an `estimated` label (`leaderboardRetainedCostLabel` in
 `benchmarks-index.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
-`pricing_basis` in the hover title, while completed-runs and Run scores tables keep `estimated`.
+`pricing_basis` when present (else `<covered>/<total> tasks reported cost`) in the hover title,
+while completed-runs and Run scores tables keep `estimated`.
 The "Closest incomplete round" section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor

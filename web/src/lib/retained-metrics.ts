@@ -48,14 +48,13 @@ function formatRetainedCost(
   return metrics?.pricing_basis?.startsWith("No matching") ? `${missing} · pricing unavailable` : missing;
 }
 
-/** Label retained costs on run and trial views; includeCoverage=false omits "· partial" (#916) while keeping "estimated". */
+/** Label retained costs on run, trial and Run scores views, keeping "estimated";
+ *  includeCoverage=false drops "· partial" on estimates only (#916). */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
   return formatRetainedCost(cost, metrics, missing, { includeCoverage, includeEstimated: true });
 }
 
-// Review (#2115), shown invalid: Run scores (custom-benchmark-rounds.tsx) and completed-runs-table.tsx are per-run/group
-// inspection tables, not leaderboards, and keep "estimated" per custom-benchmarks.md and run-submission.md.
-/** Label retained round costs on leaderboards without an "estimated" word; pricing_basis stays in the hover title. */
+/** Label retained round costs on leaderboards without an "estimated" word; pricing_basis stays in the hover title when present. */
 export function leaderboardRetainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "—"): string {
   return formatRetainedCost(cost, metrics, missing, { includeCoverage: true, includeEstimated: false });
 }
