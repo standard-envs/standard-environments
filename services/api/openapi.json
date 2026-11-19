@@ -9802,6 +9802,11 @@
             "title": "Groupid",
             "type": "string"
           },
+          "includeBoard": {
+            "default": false,
+            "title": "Includeboard",
+            "type": "boolean"
+          },
           "partitionId": {
             "anyOf": [
               {
@@ -17938,6 +17943,11 @@
         "additionalProperties": false,
         "description": "A model setup's stored page a viewer asks to read, with the owner kind whose\ntable stores it.",
         "properties": {
+          "includeBoard": {
+            "default": false,
+            "title": "Includeboard",
+            "type": "boolean"
+          },
           "owner": {
             "enum": [
               "benchmark",
@@ -19143,6 +19153,11 @@
               }
             ],
             "title": "Groupid"
+          },
+          "includeBoard": {
+            "default": false,
+            "title": "Includeboard",
+            "type": "boolean"
           },
           "partitionId": {
             "anyOf": [

@@ -26,3 +26,45 @@
   status: pass
   method: "Re-read the stored page and Stored as parts sections against analyze_stats._keep_page, analyze_parts, leaderboard_evidence_parts and stored_leaderboard; the remainder of this note was not re-read."
   details: "Page evidence now lives in coverage-versioned shared parts and authorized REST reads restore it; document part assembly excludes that namespace."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
+  details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
+  details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
+  details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
+  details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
+  details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
+  details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
