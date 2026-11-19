@@ -54,7 +54,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     request_job_cancellation,
 )
-from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
+from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes, worker_wakes
 from ge_api.testing import SuiteSession, local_trial_dir, ship_local_run
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
@@ -6169,3 +6169,49 @@ async def test_a_notice_on_a_row_still_not_live_keeps_the_retirement_backoff(
     assert wait.done()
     assert watcher.attempts == 4
     assert retries == [0.01, 0.02, 0.02]
+
+
+async def test_a_reconnect_rereads_a_row_that_stopped_being_live_while_disconnected(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A row that turned terminal while the listener was down sends no notice, so the
+    reconnect's resync is what wakes the wait to read it again and retire."""
+    wakes = WorkerWakes()
+    monkeypatch.setattr("ge_worker.service.worker_wakes", wakes)
+    wakes.resync()
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    reads: list[bool] = []
+    read_done = [asyncio.Event(), asyncio.Event(), asyncio.Event()]
+    read_row = service._job_is_live
+
+    async def spy(job_id):
+        """Read the row as the worker does, signalling each read."""
+        live = await read_row(job_id)
+        reads.append(live)
+        read_done[min(len(reads), 3) - 1].set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", spy)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    try:
+        await asyncio.wait_for(read_done[0].wait(), timeout=10)
+        wakes.disconnect()
+        await asyncio.wait_for(read_done[1].wait(), timeout=10)
+        job.status = RunStatus.FAILED
+        await session.flush()
+        await asyncio.wait({wait}, timeout=0.2)
+        assert not wait.done()
+        wakes.resync()
+        await asyncio.wait({wait}, timeout=5)
+        assert wait.done()
+        assert reads == [True, True, False]
+        assert watcher.retired == [Path(job.output_dir)]
+    finally:
+        wait.cancel()
+        await asyncio.gather(wait, return_exceptions=True)
