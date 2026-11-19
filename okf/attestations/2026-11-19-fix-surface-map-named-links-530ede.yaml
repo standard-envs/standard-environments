@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "gemini-4-argon-high"
+  at: "2026-11-19T19:19:25Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/pre-push-reviews.md lines 1-550 against scripts/surface_map.py (SurfaceMap.aimed, AIM=3, SCAFFOLD=100) and cli/tests/test_surface_map.py (test_a_named_source_stays_in_aim_beside_three_rarer_links), and updated item 2 of the map selection list (lines 190-193)."
