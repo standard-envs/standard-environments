@@ -3,9 +3,12 @@ blocking, and never touching the run it grades (multi-judge plan, PR 1)."""
 
 from __future__ import annotations
 
+import asyncio
 import re
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -15,6 +18,7 @@ from run_groups_api_support import _benchmark as _dataset_benchmark
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_attempt_outcome_ingest import _trial_result
+from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 from test_jobs_api import (
     CONTRIBUTOR,
@@ -26,6 +30,7 @@ from test_jobs_api import (
 )
 from test_score_projection import _family, _outcome
 
+import ge_api.services.additional_gradings as additional_gradings
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
@@ -36,6 +41,7 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobOutcome,
     JobSubmission,
+    RunGroup,
     RunGroupAdditionalGradingRequest,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -52,7 +58,7 @@ from ge_api.db.tables import (
     TrialReward,
     User,
 )
-from ge_api.services.additional_gradings import _group_trials
+from ge_api.services.additional_gradings import _group_trials, add_judge_to_run_group
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.jobs import (
     OTHERS_RUN_OWN_VERSION,
@@ -60,14 +66,21 @@ from ge_api.services.jobs import (
     shipped_output_digest,
 )
 from ge_api.services.results import ingest_trial_result
+from ge_api.services.run_group_retries import (
+    AttemptRetryPolicy,
+    GradingRegrade,
+    create_run_group_attempt_replacement,
+)
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, write_bundle
+from ge_core.adapters.factory import build_services
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+from ge_core.config import Settings
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
@@ -527,6 +540,224 @@ async def test_a_press_holds_its_slots_current_until_it_commits(isolated_engine)
         await pressing.rollback()
 
     assert ids == [trial.trial_id]
+
+
+async def _seed_failed_slot_group(factory):
+    """Commit one owner, one failed retryable slot, and its group for lock tests."""
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, (task, *_) = await _benchmark(seed, 1)
+        scratch = await _group(seed, benchmark, [task])
+        job, _ = await _trial(
+            seed, scratch, task, reward=None, failed=True, member=False
+        )
+        job.terminal_status = RunStatus.FAILED
+        job.failure_stage = "agent"
+        job.failure_reason = "runner_transport"
+        job.failure_retryable = True
+        job.harbor_job_config = {"agents": [{"name": "nop"}]}
+        group_id = await _group_of(seed, task, [job])
+        group = await seed.get(RunGroup, group_id)
+        assert group is not None
+        group.retry_max_retries = 1
+        group.retry_spend_ceiling_usd = Decimal("1.00")
+        slot = await seed.scalar(
+            sa.select(RunGroupAttemptSlot).where(
+                RunGroupAttemptSlot.group_id == group_id
+            )
+        )
+        assert slot is not None
+        slot_id = slot.slot_id
+        await seed.commit()
+    return group_id, slot_id, job.job_id
+
+
+def _test_regrade(tmp_path) -> GradingRegrade:
+    """Real meter and local storage regrade dependencies for service-level tests."""
+    services = build_services(Settings(data_dir=tmp_path / "data"))
+    return GradingRegrade(
+        meter=services.meter,
+        storage=services.storage,
+        estimated_tokens_per_trial=1000,
+        blended_usd_per_million_tokens=5.0,
+        may_spend_owner_keys=True,
+        lane_refusal=lambda _lane: None,
+    )
+
+
+@pytest.mark.parametrize("press_first", [True, False])
+async def test_a_press_and_slot_replacement_lock_group_first_without_deadlock(
+    isolated_engine, tmp_path, monkeypatch, press_first
+):
+    """Add a judge locks the group FOR KEY SHARE before its slots, so crossing a
+    group-first locker completes on both sides without a 40P01 deadlock."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    group_id, slot_id, source_job_id = await _seed_failed_slot_group(factory)
+    regrade = _test_regrade(tmp_path)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+
+    async def run_press(session, key: str):
+        """Run add_judge_to_run_group and commit the session."""
+        result = await add_judge_to_run_group(
+            session,
+            group_id,
+            principal,
+            idempotency_key=key,
+            env=JUDGE_A,
+            judge_credential_id=None,
+            dry_run=False,
+            regrade=regrade,
+        )
+        await session.commit()
+        return result
+
+    async def run_replace(session, key: str):
+        """Run create_run_group_attempt_replacement and commit the session."""
+        result = await create_run_group_attempt_replacement(
+            session,
+            slot_id,
+            principal,
+            idempotency_key=key,
+            policy=AttemptRetryPolicy(1, Decimal("1.00")),
+            now=datetime.now(UTC),
+        )
+        await session.commit()
+        return result
+
+    pressing_task: asyncio.Task[Any] | None = None
+    retrying_task: asyncio.Task[Any] | None = None
+    async with factory() as pressing, factory() as retrying, factory() as observer:
+        try:
+            if press_first:
+                press_locked_slots = asyncio.Event()
+                allow_press_insert = asyncio.Event()
+                real_group_trials = additional_gradings._group_trials
+
+                async def pause_after_slots(session, target_group_id):
+                    """Hold the press open right after slot locks."""
+                    trials = await real_group_trials(session, target_group_id)
+                    press_locked_slots.set()
+                    await asyncio.wait_for(allow_press_insert.wait(), timeout=5)
+                    return trials
+
+                monkeypatch.setattr(
+                    additional_gradings, "_group_trials", pause_after_slots
+                )
+                pressing_task = asyncio.create_task(run_press(pressing, "press-first"))
+                await asyncio.wait_for(press_locked_slots.wait(), timeout=5)
+                retry_pid = await retrying.scalar(sa.text("SELECT pg_backend_pid()"))
+                retrying_task = asyncio.create_task(
+                    run_replace(retrying, "retry-second")
+                )
+                # Review (Devin, #2312) invalid: Postgres emits no lock-wait event,
+                # so _wait_locked's bounded 2s pg_stat_activity read is test-only
+                # sequencing (Code rule 11), not runtime polling banned by rule 10.
+                await _wait_locked(observer, retry_pid, retrying_task)
+                allow_press_insert.set()
+                press_result = await asyncio.wait_for(pressing_task, timeout=5)
+                retry_result = await asyncio.wait_for(retrying_task, timeout=5)
+            else:
+                retry_result = await create_run_group_attempt_replacement(
+                    retrying,
+                    slot_id,
+                    principal,
+                    idempotency_key="retry-first",
+                    policy=AttemptRetryPolicy(1, Decimal("1.00")),
+                    now=datetime.now(UTC),
+                )
+                press_pid = await pressing.scalar(sa.text("SELECT pg_backend_pid()"))
+                pressing_task = asyncio.create_task(run_press(pressing, "press-second"))
+                # Same bounded 2s test-only lock sequencing (Code rule 11).
+                await _wait_locked(observer, press_pid, pressing_task)
+                await retrying.commit()
+                press_result = await asyncio.wait_for(pressing_task, timeout=5)
+        finally:
+            for pending in (pressing_task, retrying_task):
+                if pending is not None and not pending.done():
+                    pending.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await pending
+            await retrying.rollback()
+            await pressing.rollback()
+
+    assert press_result.skipped_count == (1 if press_first else 0)
+    assert retry_result.execution.predecessor_job_id == source_job_id
+
+
+async def test_concurrent_presses_on_one_group_share_without_waiting(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """Two Add a judge presses on the same group share FOR KEY SHARE and complete
+    while the first still holds its transaction open."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    group_id, _, _ = await _seed_failed_slot_group(factory)
+    regrade = _test_regrade(tmp_path)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    first_paused = asyncio.Event()
+    allow_first = asyncio.Event()
+    real_group_trials = additional_gradings._group_trials
+    calls = 0
+
+    async def pause_first_only(session, target_group_id):
+        """Pause only the first concurrent press right after slot locks."""
+        nonlocal calls
+        calls += 1
+        trials = await real_group_trials(session, target_group_id)
+        if calls == 1:
+            first_paused.set()
+            await asyncio.wait_for(allow_first.wait(), timeout=5)
+        return trials
+
+    monkeypatch.setattr(additional_gradings, "_group_trials", pause_first_only)
+
+    first_task: asyncio.Task[Any] | None = None
+    async with factory() as first, factory() as second:
+        try:
+
+            async def run_first():
+                """Execute and commit the first concurrent press."""
+                result = await add_judge_to_run_group(
+                    first,
+                    group_id,
+                    principal,
+                    idempotency_key="share-1",
+                    env=JUDGE_A,
+                    judge_credential_id=None,
+                    dry_run=False,
+                    regrade=regrade,
+                )
+                await first.commit()
+                return result
+
+            first_task = asyncio.create_task(run_first())
+            await asyncio.wait_for(first_paused.wait(), timeout=5)
+            second_result = await asyncio.wait_for(
+                add_judge_to_run_group(
+                    second,
+                    group_id,
+                    principal,
+                    idempotency_key="share-2",
+                    env=JUDGE_A,
+                    judge_credential_id=None,
+                    dry_run=False,
+                    regrade=regrade,
+                ),
+                timeout=5,
+            )
+            await second.commit()
+            allow_first.set()
+            first_result = await asyncio.wait_for(first_task, timeout=5)
+        finally:
+            if first_task is not None and not first_task.done():
+                first_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await first_task
+            await second.rollback()
+            await first.rollback()
+
+    assert first_result.skipped_count == 1
+    assert second_result.skipped_count == 1
 
 
 async def test_an_adders_own_grading_offers_no_regrade_of_the_owners_run(

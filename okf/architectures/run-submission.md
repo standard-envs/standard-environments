@@ -1448,8 +1448,10 @@ one run at once, and neither blocks a regrade or a launch.
 
 `POST /run-groups/{group_id}/additional-gradings` (`services/additional_gradings.py`) is the
 Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
-`judge_credential_id` and `dry_run`, it walks the group's current slot trials (FOR SHARE on
-their current-execution rows, so a retry replacing a slot waits until the press commits), refuses a
+`judge_credential_id` and `dry_run`, it locks the group row `FOR KEY SHARE` before walking
+its current slot trials (`FOR SHARE` on their current-execution rows, so presses share while
+a group-first `FOR UPDATE` locker waits at the group lock until the press commits without a
+slot-then-group deadlock), refuses a
 run the caller may not grade (`may_grade`, the queue's own check, so a preview never scores or
 prices a hidden run), skips a run `not scored`, counts every other refusal by its text, and
 on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`

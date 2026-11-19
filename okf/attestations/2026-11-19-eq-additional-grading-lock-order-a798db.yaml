@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agy/eq/additional-grading-lock-order"
+  at: "2026-11-19T07:39:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Add a judge paragraph against additional_gradings.add_judge_to_run_group (FOR KEY SHARE on RunGroup before _group_trials FOR SHARE on RunGroupAttemptCurrentExecution) and test_additional_gradings.py (47 passed); the rest of the note was not re-read."
+  details: "Updated Add a judge lock order description to state group FOR KEY SHARE before slot FOR SHARE."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/eq/additional-grading-lock-order"
+  at: "2026-11-19T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for additional_gradings, add_judge, Add a judge, RunGroupAdditionalGrading, FOR KEY SHARE, and FOR SHARE; only worker-loop.md:1479 (key check) and campaigns.md:57 (custom benchmark launch) matched unrelated locks, none cover add_judge_to_run_group. Notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agy/eq/additional-grading-lock-order"
+  at: "2026-11-19T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for additional_gradings, add_judge, Add a judge, RunGroupAdditionalGrading, FOR KEY SHARE, and FOR SHARE; only worker-loop.md:1479 (key check) and campaigns.md:57 (custom benchmark launch) matched unrelated locks, none cover add_judge_to_run_group. Notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/eq/additional-grading-lock-order"
+  at: "2026-11-19T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for additional_gradings, add_judge, Add a judge, RunGroupAdditionalGrading, FOR KEY SHARE, and FOR SHARE; only worker-loop.md:1479 (key check) and campaigns.md:57 (custom benchmark launch) matched unrelated locks, none cover add_judge_to_run_group. Notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/eq/additional-grading-lock-order"
+  at: "2026-11-19T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for additional_gradings, add_judge, Add a judge, RunGroupAdditionalGrading, FOR KEY SHARE, and FOR SHARE; only worker-loop.md:1479 (key check) and campaigns.md:57 (custom benchmark launch) matched unrelated locks, none cover add_judge_to_run_group. Notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/eq/additional-grading-lock-order"
+  at: "2026-11-19T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched all five notes for additional_gradings, add_judge, Add a judge, RunGroupAdditionalGrading, FOR KEY SHARE, and FOR SHARE; only worker-loop.md:1479 (key check) and campaigns.md:57 (custom benchmark launch) matched unrelated locks, none cover add_judge_to_run_group. Notes were not re-read."
