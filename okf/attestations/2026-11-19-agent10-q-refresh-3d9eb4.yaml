@@ -103,3 +103,10 @@
   status: pass
   method: "Read the stored-list paragraph against the vault and self-hosted Refresh models buttons. Each button's accessible name now includes credential.label or endpoint.label and changes while pending (Refreshing models for / Probing models for). Visible text stays Refresh models. The rest of the note was not re-read."
   details: "Each Refresh models control's accessible name includes the sign-in or server label."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T10:26:34Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models button in web/src/modules/self-hosted-servers/module.tsx (idle accessible name Refresh models for the server label, probing name Probing models for that label, visible text Refresh models or Probing\u2026) against step 5 of this runbook. The rest of the runbook was not re-read."
+  details: "The self-hosted Refresh models button's accessible name now includes the server label."
