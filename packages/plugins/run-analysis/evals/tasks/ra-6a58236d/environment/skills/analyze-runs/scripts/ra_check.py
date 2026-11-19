@@ -20,6 +20,9 @@ FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | 
 SUGGESTION_PROBLEM_RE = re.compile(r"^suggestion (\d+): (.*)$", re.DOTALL)
 #: Facts a script owns; an analysis that states one could disagree with the index.
 SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
+# The sections an attempt file must carry (TASK-BRIEF), and the ones 0.20.0 retired.
+ATTEMPT_SECTIONS = ("Failure analysis", "Grader analysis", "Setup and infrastructure")
+RETIRED_SECTIONS = ("Strengths", "Weaknesses")
 LEDGER_COLUMNS = ("task_id", "task", "configuration", "capability", "state", "problems", "analysis_path")
 
 
@@ -288,13 +291,26 @@ def check_summary(
     return problems
 
 
+def check_sections(text: str) -> list[str]:
+    """The attempt sections *text* lacks, and the retired ones it still has, matched on `## ` headings."""
+    headings = {line[3:].strip().lower() for line in text.splitlines() if line.startswith("## ")}
+    problems = [f"needs a `## {name}` section" for name in ATTEMPT_SECTIONS if name.lower() not in headings]
+    return problems + [
+        f"has a `## {name}` section, which the brief no longer asks for: put each failure that meets the bar "
+        "under `## Failure analysis` and leave the rest out"
+        for name in RETIRED_SECTIONS
+        if name.lower() in headings
+    ]
+
+
 def check_attempt(text: str, execution: dict[str, Any], registry: dict[str, Any], *, out: Path) -> list[str]:
     """Every problem in one attempt's analysis; an empty list means it is valid."""
     try:
         entry = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
-    problems = [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry]
+    problems = check_sections(text)
+    problems += [f"states `{name}`, which is a script fact: remove it" for name in SCRIPT_FACTS if name in entry]
     if entry.get("execution_id") != execution["execution_id"]:
         problems.append(f"execution_id must be {execution['execution_id']}")
     problems += check_observations(entry, out)

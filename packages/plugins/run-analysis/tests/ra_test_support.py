@@ -165,12 +165,61 @@ def summary_of(index, task_id):
     return ra_common.summary_path(index, task_units(index, task_id)[0])
 
 
-def write_file(path, body):
-    """One analysis file: prose, then *body*, whose JSON block is the last fenced block."""
+SUMMARY_PROSE = '# Analysis\n\nThe agent read the brief.\n\n```json\n{"an": "earlier example block"}\n```\n\n'
+
+# An attempt file as run-analysis@0.20.0 writes it, before its JSON block.
+ATTEMPT_PROSE = """# org/task · claude-code · sonnet · attempt 1
+
+## What the agent did
+The agent read the brief, ran the tests and wrote its answer.
+
+## Failure analysis
+### What the agent got wrong
+It filtered the rows after summing them, so the total counts cancelled orders the task excludes.
+### Why the failure matters
+A reviewer would send the report back: the headline figure is wrong.
+### Output score
+35%: one core figure is wrong and the rest depends on it.
+
+## Grader analysis
+### Suggested score
+35%, for the wrong total above.
+### Score comparison
+The grader scored 0.4 and its output says "total mismatch", the same miss; it scored slightly high.
+### Grader rating
+Good: within ten points, and it found the miss that decides the task.
+
+## Setup and infrastructure
+None found: the image started, the tests ran and the files the task names were present.
+
+## Error and failure mode
+`agent_wrong_output`: the answer ran and was wrong.
+
+"""
+
+# The same attempt as run-analysis@0.19.0 wrote it (analysis 554b6f34's attempt files).
+ATTEMPT_PROSE_0_19 = """# org/task · claude-code · sonnet · attempt 1
+
+## What the agent did
+The agent read the brief, ran the tests and wrote its answer.
+
+## Strengths
+- Ran the tests before answering.
+
+## Weaknesses
+- Filtered the rows after summing them.
+- Re-read three files at the end.
+
+## Error and failure mode
+`agent_wrong_output`: the answer ran and was wrong.
+
+"""
+
+
+def write_file(path, body, prose=SUMMARY_PROSE):
+    """One analysis file: *prose*, then *body*, whose JSON block is the last fenced block."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        '# Analysis\n\nThe agent read the brief.\n\n```json\n{"an": "earlier example block"}\n```\n\n' + body
-    )
+    path.write_text(prose + body)
     return path
 
 
@@ -191,7 +240,9 @@ def write_analysis(out, index, task_id, block=None, text=None):
     for unit in task_units(index, task_id):
         for e in unit["executions"]:
             if e["execution_id"] in by_id:
-                write_file(out / ra_common.attempt_path(index, unit, e), fenced(by_id[e["execution_id"]]))
+                write_file(
+                    out / ra_common.attempt_path(index, unit, e), fenced(by_id[e["execution_id"]]), ATTEMPT_PROSE
+                )
         held = [e["execution_id"] for e in unit["executions"]]
         summary = {"configuration": unit["configuration"], "attempts": held, **rest}
         body = text if text is not None else fenced(summary)

@@ -352,8 +352,9 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     text = Path(plan(out, capsys)["briefs"][0]).read_text()
     for heading in (
         "What the agent did",
-        "Strengths",
-        "Weaknesses",
+        "Failure analysis",
+        "Grader analysis",
+        "Setup and infrastructure",
         "Error and failure mode",
         "What the task asks",
         "The attempts",

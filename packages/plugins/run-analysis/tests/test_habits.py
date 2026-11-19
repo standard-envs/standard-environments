@@ -502,11 +502,21 @@ def _production(name: str, out: Path) -> Path:
     an empty file at every evidence path they cite, which the check only needs to exist."""
     shutil.copytree(ANALYSES / name, out)
     for attempt in out.glob("sections/**/attempt-*.md"):
+        attempt.write_text(_in_sections(attempt.read_text()))
         for observation in ra_check.parse_block(attempt.read_text()).get("observations", []):
             for ref in observation["evidence"]:
                 (out / ref["path"]).parent.mkdir(parents=True, exist_ok=True)
                 (out / ref["path"]).touch()
     return _on_problem_pages(out)
+
+
+def _in_sections(text: str) -> str:
+    """0.20.0 replaced Strengths and Weaknesses with the failure, grader and setup sections: a 0.9.0
+    attempt keeps its real text, and its weaknesses become its failure analysis."""
+    text = text.replace("\n## Strengths\n", "\n### What it got right\n")
+    text = text.replace("\n## Weaknesses\n", "\n## Failure analysis\n")
+    added = "## Grader analysis\nNot written by 0.9.0.\n\n## Setup and infrastructure\nNot written by 0.9.0.\n\n"
+    return text.replace("\n## Error and failure mode", "\n" + added + "## Error and failure mode", 1)
 
 
 def _on_problem_pages(out: Path) -> Path:

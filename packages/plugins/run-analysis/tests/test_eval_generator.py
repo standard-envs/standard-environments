@@ -1377,12 +1377,13 @@ def test_a_plan_from_other_inputs_stops_generation(tmp_path: Path, capsys: pytes
 
 
 def upgrade_recorded_analyses(out: Path) -> None:
-    """Split each recorded one-file-per-task analysis (before 0.9.0) into the attempt files and the
-    summary its task and configuration now has, keeping each attempt's own block and evidence."""
+    """Split each recorded one-file-per-task analysis (before 0.9.0) into the attempt files, with the
+    sections 0.20.0 requires, and the summary its task and configuration now has, keeping each block."""
     sys.path.insert(0, str(GENERATOR.parents[1] / "src" / "scripts"))
     import ra_check
     import ra_common
 
+    sections = "".join(f"## {name}\nNot written before 0.20.0.\n\n" for name in ra_check.ATTEMPT_SECTIONS)
     index = ra_common.load_index(out)
     for unit in ra_common.units(index).values():
         task = index["tasks"][unit["task_id"]]
@@ -1392,7 +1393,7 @@ def upgrade_recorded_analyses(out: Path) -> None:
         for e in unit["executions"]:
             path = out / ra_common.attempt_path(index, unit, e)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("```json\n" + json.dumps(entries[e["execution_id"]]) + "\n```\n")
+            path.write_text(sections + "```json\n" + json.dumps(entries[e["execution_id"]]) + "\n```\n")
         held = [e["execution_id"] for e in unit["executions"]]
         summary = {**block, "configuration": unit["configuration"], "attempts": held}
         (out / ra_common.summary_path(index, unit)).write_text("```json\n" + json.dumps(summary) + "\n```\n")

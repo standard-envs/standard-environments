@@ -4,8 +4,10 @@ Explains a finished benchmark run from its files. Given one or more run groups o
 benchmark, one job, or one completed leaderboard round, it downloads each run's files (never a compressed archive), lines the
 attempts of every task up as rounds across the run groups, and produces:
 
-- one analysis per attempt: what the agent did, strengths, weaknesses, its error and failure
-  mode;
+- one analysis per attempt: what the agent did; a failure analysis (only the errors a reviewer
+  in the task's field would send back, each tagged by tier, and the analyst's own output score);
+  a grader analysis (that score beside the grader's, quoting the grader, with a Great-to-Poor
+  rating); what the task's own setup got wrong; and its error and failure mode;
 - one summary per problem and configuration (harness, model and reasoning setting), comparing its
   attempts: what the task asks, what differed, common failure modes, how it could improve. A problem
   is one task, or the tasks that give the agent the same files and are graded differently (a task and

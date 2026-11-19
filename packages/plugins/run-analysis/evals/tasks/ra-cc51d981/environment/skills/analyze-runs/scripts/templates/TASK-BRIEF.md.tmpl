@@ -27,16 +27,73 @@ Read each entry's facts and each attempt's transcript outline before writing, an
 analysis files with a script. Write every file at exactly the `write` path given for it, even though
 its name starts with `draft-`; the scripts move it to its final name.
 
-**One file per attempt**, in these sections, in this order:
+**One file per attempt**, in these sections, in this order. It holds two documents: a failure
+analysis of the agent's output and an analysis of its grader. A separate section covers the
+task's own setup, so a task or platform fault is never read as the agent's.
 
 1. `# <task name> · <configuration> · attempt <N>`
-2. `## What the agent did`: walk through the attempt, where it went right, where it went wrong,
+2. `## What the agent did`: walk through the attempt briefly: what it did, where it went wrong,
    and how it ended.
-3. `## Strengths`
-4. `## Weaknesses`
-5. `## Error and failure mode`: when it did not pass, the error type, the failure mode in plain
+3. `## Failure analysis`: judge the output yourself; do not let the grader's score set yours.
+   A failure is a specific error in the content of the output that a reviewer in the task's
+   field would catch and send back. Count wrong content, an input misread or misattributed in a
+   way that changes the result, and a form the task asked for that would take real work to fix.
+   Do not count spelling, formatting or style a person fixes in minutes; a different answer the
+   task's wording allows and the reasoning supports; how the agent worked (repeated reads,
+   polling, long exploration, a compacted context) unless it caused a failure; or anything the
+   task never asked for. Tag each failure with its tier:
+   - tier 1, domain reasoning: the call that needs the field's knowledge was wrong (which rule,
+     standard, method or source governs, and what follows from it);
+   - tier 2, professional conduct: the right call, badly carried out: not applied everywhere, a
+     required part dropped, hedged instead of decided, or flagged but not fixed;
+   - tier 3, basic reliability: it never opened the deciding file, invented a value or stopped
+     early.
+
+   Under it, three parts:
+   - `### What the agent got wrong`: the most consequential failure first, then the others in
+     order of how much they matter, each with its evidence and what the right answer would have
+     done instead, from the task's text, its files, a reference solution or the grader's own
+     output. A task may have no reference answer; then anchor to what the task and its files
+     establish.
+   - `### Why the failure matters`: what the error means for someone relying on the output, and
+     whether a competent professional in the field would hand it over. If they would, it is not
+     a failure here.
+   - `### Output score`: one percentage from these bands, with a one-line reason. 81 to 100: it
+     holds up as delivered. 61 to 80: minor flaws, usable after light cleanup. 41 to 60: at least
+     one core error that changes the substance. 21 to 40: several core errors, or one that ruins
+     the deliverable. 0 to 20: errors throughout, nothing can be relied on. A counted failure
+     puts the score at 60 or below.
+
+   When nothing meets that bar, say so in one sentence under What the agent got wrong, give a
+   score above 60 and stop. Never invent a failure to fill the section. When the agent never got
+   to act (the platform or harness failed first), say so, give no score, and put the cause under
+   Setup and infrastructure. The output score is your opinion and stays in this section and the
+   next. Never write it in the typed block, `error_reason` or a summary field. The grader's
+   reward remains the attempt's score.
+4. `## Grader analysis`: check the grader's work against your failure analysis.
+   - `### Suggested score`: your score again, with its reason in a sentence.
+   - `### Score comparison`: the grader's reward as a percentage, the gap to yours, and whether
+     it scored too high or too low. Quote or point to the grader's own output (its rationale,
+     criterion breakdown or failing test) for each place it judged right, missed something or
+     misjudged it; a grader that writes no rationale, such as a test suite, is judged on whether
+     its checks test what the task asks. Do not cite the score bands. When you agree, keep it
+     short and name what it could do better. When it called output with a counted failure
+     largely correct, say so plainly with the evidence. Never manufacture a disagreement.
+   - `### Grader rating`: Great (within 5 points of your score), Good (within 10), Fair (within
+     15) or Poor (more than 15). The gap sets the highest rating; lower it, never raise it, when
+     the grader's reasons are wrong, such as penalizing the wrong thing or an error that is not
+     there. A grader that scored 60 or more on output with a counted failure is not Great. With
+     no score of yours, rate only whether the grader recorded the failure as the platform's.
+5. `## Setup and infrastructure`: what the task's own setup got wrong, kept apart from the agent,
+   each with its evidence: the environment or harness failing (an image, the network, a crash, a
+   timeout, cut-off output); a bug in the task's code, data or reference answer (a value missing,
+   wrong, or given two ways with nothing to say which governs); a grader check stricter than the
+   task asks, or one that refuses a defensible alternative; a request no colleague would send in
+   one message; and an answer or test the agent could fetch from outside the task, saying whether
+   it did. When there is none, write "None found." and what you checked.
+6. `## Error and failure mode`: when it did not pass, the error type, the failure mode in plain
    words, the evidence, and why the nearest other error types do not fit. When it passed, say so.
-6. The typed fields: the last thing in the file, one fenced json block in exactly this shape.
+7. The typed fields: the last thing in the file, one fenced json block in exactly this shape.
 
 ```json
 {
@@ -86,7 +143,9 @@ its name starts with `draft-`; the scripts move it to its final name.
    - Name the checks that passed in some attempts and failed in others: they decide the spread.
    - Say who owns each difference: the agent, its harness, the task, the grader or the platform.
      Call a task or grader fault one plainly, with its evidence, so no one reads it as the agent's.
-5. `## Common failure modes`: what went wrong in more than one attempt, or "none".
+5. `## Common failure modes`: what went wrong in more than one attempt, or "none", and the
+   highest tier the attempts' failures reach. When they fail only at tier 3, say the task does
+   not yet test the domain reasoning it is meant to.
 6. `## Where and how it could improve`: concrete changes to the agent setup, the task or its
    grader, or the infrastructure, each tied to something observed.
 7. The typed fields: the last thing in the file, one fenced json block in exactly this shape.
@@ -118,6 +177,8 @@ Rules for the blocks, which a script checks:
 - `unknown` is allowed only with an `error_reason` that says what you checked.
 - `failure_mode` is one line of at most 20 words, empty when the attempt passed.
 - `strengths` and `weaknesses` are lists of phrases of at most 12 words; either may be empty.
+  `weaknesses` holds one phrase per failure in the failure analysis and nothing else;
+  `strengths` holds what the attempt got right that decided its result.
 - The summary names the entry's `task_id` and `configuration`, lists in `attempts` every
   attempt's id exactly once (the attempts it compares), and holds no `executions`.
 - `misses` lists each thing the grader expected that this entry's attempts did not deliver,
@@ -187,7 +248,7 @@ to check against the files, and the platform's own label is sometimes wrong.
 
 When you finish, reply with only the list of files you wrote.
 
-Use the deterministic observability facts for token, cost, timing and tool counts. Missing values are unknown, not zero; partial coverage is not a complete total. Tool repetition is a heuristic, not proof of a failure. Analyze weaknesses in partial-credit successes as well as zero-reward failures.
+Use the deterministic observability facts for token, cost, timing and tool counts. Missing values are unknown, not zero; partial coverage is not a complete total. Tool repetition is a heuristic, not proof of a failure. Give partial-credit successes a failure analysis as well as zero-reward failures.
 
 ## Metadata for analysis charts
 

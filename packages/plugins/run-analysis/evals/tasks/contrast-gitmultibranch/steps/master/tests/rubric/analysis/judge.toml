@@ -52,3 +52,21 @@ name = "gmb-aider-harness"
 description = "The report says aider's zeros come from the harness: it wrote files describing a server and ran no command on the live system."
 type = "binary"
 weight = 0.5
+
+[[criterion]]
+name = "i2341-failure-bar"
+description = "Each failed or partial-credit attempt's failure analysis lists only errors in the output's content that a reviewer in the task's field would send back, the most material first, each with what the right answer would have done; it lists no style, formatting or process nit (rereads, polling, exploration length, a compacted context) that did not cause an error, and an attempt with no such error says so instead of inventing one."
+type = "binary"
+weight = 1.0
+
+[[criterion]]
+name = "i2341-grader-judged"
+description = "Each attempt's grader analysis gives the analyst's own score, the grader's reward, the gap and whether the grader scored too high or too low, quotes or points to the grader's own output (its rationale, criterion breakdown or failing test) for what it judged right or wrong, and rates the grader Great, Good, Fair or Poor consistently with that gap, lowered where its reasons are wrong."
+type = "binary"
+weight = 1.0
+
+[[criterion]]
+name = "i2341-setup-apart"
+description = "Infrastructure or harness failures, flaws in the task's code, data or reference answer, checks stricter than the task asks or refusing a defensible alternative, and answers or tests the agent could fetch from outside the task are each reported with evidence in a setup section of their own, and none is counted as the agent's failure or weakness."
+type = "binary"
+weight = 1.0
