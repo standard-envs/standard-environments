@@ -3,6 +3,7 @@ the benchmark grant that lets it run that version, as forking does."""
 
 import asyncio
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -20,11 +21,20 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import fork_updates
+from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.authoring import create_or_resume_draft, write_draft_file
 from ge_api.services.benchmark_sharing import grant_benchmark
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.fork_updates import ForkUpdateRefused, apply_update
+from ge_api.services.fork_updates import (
+    ForkUpdateRefused,
+    PreparedUpdateStale,
+    apply_prepared_update,
+    apply_update,
+    prepare_update,
+)
 from ge_api.services.forks import fork_for_user
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, write_bundle
+from ge_core.bundle import bundle_entries, derive_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -91,6 +101,245 @@ async def _seed(
         )
         await db.commit()
         return owner, editor, benchmark.benchmark_id, fork.task_id
+
+
+async def test_an_update_does_not_lock_the_benchmark_while_reading_its_files(
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """Another writer can lock the grant benchmark while the merge reads storage."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, editor, benchmark_id, fork_id = await _seed(factory, bundle_storage, tmp_path)
+    entered, release = asyncio.Event(), asyncio.Event()
+    merge = fork_updates._merge
+
+    async def paused_merge(*args):
+        """Hold the real merge at its first storage operation."""
+        entered.set()
+        await release.wait()
+        return await merge(*args)
+
+    monkeypatch.setattr(fork_updates, "_merge", paused_merge)
+    async with factory() as updater, factory() as other:
+        pending = asyncio.create_task(
+            apply_update(updater, bundle_storage, editor, fork_id, to_version=2)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            locked = await asyncio.wait_for(
+                other.scalar(
+                    sa.select(CustomBenchmark.benchmark_id)
+                    .where(CustomBenchmark.benchmark_id == benchmark_id)
+                    .with_for_update()
+                ),
+                1,
+            )
+            assert locked == benchmark_id
+            await other.rollback()
+            release.set()
+            updated = await asyncio.wait_for(pending, 5)
+            assert updated.version == 2
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await updater.rollback()
+
+
+async def test_a_new_origin_during_preparation_refuses_the_old_choice(
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """An accepted v3 committed during preparation makes the requested v2 stale."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner, editor, benchmark_id, fork_id = await _seed(
+        factory, bundle_storage, tmp_path
+    )
+    async with factory() as db:
+        fork = await db.get_one(Task, fork_id)
+        base = await db.scalar(
+            sa.select(Task).where(Task.digest == fork.forked_from_digest)
+        )
+        assert base is not None
+        origin_name = base.qualified_name
+    entered, release = asyncio.Event(), asyncio.Event()
+    merge = fork_updates._merge
+
+    async def paused_merge(*args):
+        """Let the origin author publish while preparation is in progress."""
+        entered.set()
+        await release.wait()
+        return await merge(*args)
+
+    monkeypatch.setattr(fork_updates, "_merge", paused_merge)
+    async with factory() as updater, factory() as author:
+        pending = asyncio.create_task(
+            apply_update(updater, bundle_storage, editor, fork_id, to_version=2)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            root = write_bundle(tmp_path / "v3", name=origin_name)
+            (root / "instruction.md").write_text("A newer origin version.\n")
+            v3 = (
+                await asyncio.wait_for(
+                    ingest_bundle(author, bundle_storage, owner, root, layered=True),
+                    5,
+                )
+            ).task
+            v3.state = ReviewState.ACCEPTED
+            await author.execute(
+                sa.update(CustomBenchmarkTask)
+                .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+                .values(task_id=v3.task_id, task_digest=v3.digest)
+            )
+            await author.commit()
+            release.set()
+            with pytest.raises(ForkUpdateRefused, match="now 3, not 2"):
+                await asyncio.wait_for(pending, 5)
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await updater.rollback()
+            await author.rollback()
+
+
+async def test_prepared_update_returns_benchmarks_for_deferred_marking(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """A later transaction can apply the prepared content and record moved owners."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, editor, _, fork_id = await _seed(factory, bundle_storage, tmp_path)
+    async with factory() as db, db.begin():
+        fork = await db.get_one(Task, fork_id)
+        benchmark = CustomBenchmark(
+            owner_id=editor.user_id,
+            name="Deferred marking",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        db.add(benchmark)
+        await db.flush()
+        benchmark_id = benchmark.benchmark_id
+        db.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark_id,
+                task_id=fork_id,
+                task_digest=fork.digest,
+                ordinal=0,
+            )
+        )
+    async with factory() as prepare_session:
+        prepared = await prepare_update(
+            prepare_session, bundle_storage, editor, fork_id, to_version=2
+        )
+        await prepare_session.commit()
+    async with factory() as update_session:
+        updated, moved = await apply_prepared_update(
+            update_session, editor, prepared=prepared, defer_marks=True
+        )
+        assert moved == [benchmark_id]
+        assert updated.version == 2
+        assert not update_session.sync_session.info.get(REBUILD_KEY)
+        pinned = await update_session.scalar(
+            sa.select(CustomBenchmarkTask.task_id).where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id
+            )
+        )
+        assert pinned == updated.task_id
+        await update_session.rollback()
+
+
+async def test_stale_preparation_releases_its_locks_without_losing_caller_writes(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """A changed manifest rejects stale preparation but keeps the outer transaction."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, editor, benchmark_id, fork_id = await _seed(factory, bundle_storage, tmp_path)
+    async with factory() as prepare_session:
+        prepared = await prepare_update(
+            prepare_session, bundle_storage, editor, fork_id, to_version=2
+        )
+        await prepare_session.commit()
+    async with factory() as changer, changer.begin():
+        fork = await changer.get_one(Task, fork_id)
+        assert fork.archive_digest is not None
+        entries = await bundle_entries(bundle_storage, fork.archive_digest)
+        changed = [
+            replace(entry, mode=0o755) if entry.path == "tests/test.sh" else entry
+            for entry in entries
+        ]
+        stored, _ = await derive_bundle(bundle_storage, changed, {})
+        assert stored.digest != fork.archive_digest
+        fork.archive_digest = stored.digest
+    async with factory() as updater, factory() as other:
+        user = await updater.get_one(User, editor.user_id)
+        user.display_name = "Pending edit"
+        await updater.flush()
+        with pytest.raises(PreparedUpdateStale):
+            await apply_prepared_update(updater, editor, prepared=prepared)
+        assert user.display_name == "Pending edit"
+        assert (
+            await asyncio.wait_for(
+                other.scalar(
+                    sa.select(CustomBenchmark.benchmark_id)
+                    .where(CustomBenchmark.benchmark_id == benchmark_id)
+                    .with_for_update()
+                ),
+                1,
+            )
+            == benchmark_id
+        )
+        await other.rollback()
+        refreshed = await prepare_update(
+            updater, bundle_storage, editor, fork_id, to_version=2
+        )
+        updated, _ = await apply_prepared_update(updater, editor, prepared=refreshed)
+        assert updated.version == 2
+        assert user.display_name == "Pending edit"
+        await updater.rollback()
+
+
+async def test_a_draft_edited_during_preparation_is_not_overwritten(
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """An unsaved draft committed during preparation refuses the update."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, editor, _, fork_id = await _seed(factory, bundle_storage, tmp_path)
+    entered, release = asyncio.Event(), asyncio.Event()
+    prepare = fork_updates._prepare
+
+    async def paused_prepare(*args):
+        """Allow the owner to edit after the first draft check."""
+        entered.set()
+        await release.wait()
+        return await prepare(*args)
+
+    monkeypatch.setattr(fork_updates, "_prepare", paused_prepare)
+    async with factory() as updater, factory() as author:
+        pending = asyncio.create_task(
+            apply_update(updater, bundle_storage, editor, fork_id, to_version=2)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            draft = await asyncio.wait_for(
+                create_or_resume_draft(author, bundle_storage, editor, fork_id), 5
+            )
+            await write_draft_file(
+                author,
+                bundle_storage,
+                editor,
+                draft.draft_id,
+                "instruction.md",
+                "An unsaved edit.\n",
+                expected_revision=draft.current_revision_id,
+            )
+            await author.commit()
+            release.set()
+            with pytest.raises(ForkUpdateRefused, match="unsaved edits"):
+                await asyncio.wait_for(pending, 5)
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await updater.rollback()
+            await author.rollback()
 
 
 @pytest.mark.parametrize("update_first", [False, True])
@@ -253,7 +502,9 @@ async def test_two_owners_updating_forks_of_each_others_origins_both_commit(
     assert versions == [2, 2]
 
 
-async def _seed_catch_up(factory, storage, path: Path) -> tuple[Principal, UUID]:
+async def _seed_catch_up(
+    factory, storage, path: Path, *, origin_mode: int | None = None
+) -> tuple[Principal, UUID]:
     """A fork of an owner's v1 saved with v2's test.sh change plus its own wording, so
     an Update records a catch-up; returns the editor and the fork's head."""
     owner = Principal(user_id=f"owner-{uuid4().hex}", role=Role.CONTRIBUTOR)
@@ -282,10 +533,75 @@ async def _seed_catch_up(factory, storage, path: Path) -> tuple[Principal, UUID]
         head = (await ingest_bundle(db, storage, editor, root, layered=True)).task
         root = write_bundle(path / "v2", name=name)
         (root / "tests/test.sh").write_text(fixed)
+        if origin_mode is not None:
+            (root / "tests/test.sh").chmod(origin_mode)
         v2 = (await ingest_bundle(db, storage, owner, root, layered=True)).task
         v2.state = ReviewState.ACCEPTED
         await db.commit()
         return editor, head.task_id
+
+
+async def test_catch_up_compares_manifests_before_locking_its_benchmark(
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """A mode-only catch-up leaves the benchmark available during manifest reads."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    editor, head_id = await _seed_catch_up(
+        factory, bundle_storage, tmp_path, origin_mode=0o755
+    )
+    async with factory() as db, db.begin():
+        head = await db.get_one(Task, head_id)
+        benchmark = CustomBenchmark(
+            owner_id=editor.user_id,
+            name="Catch-up lock",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        db.add(benchmark)
+        await db.flush()
+        benchmark_id = benchmark.benchmark_id
+        db.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark_id,
+                task_id=head_id,
+                task_digest=head.digest,
+                ordinal=0,
+            )
+        )
+    entered, release = asyncio.Event(), asyncio.Event()
+    compare = fork_updates._differs_from_fork
+
+    async def paused_compare(*args):
+        """Pause before the real prepared-manifest read."""
+        entered.set()
+        await release.wait()
+        return await compare(*args)
+
+    monkeypatch.setattr(fork_updates, "_differs_from_fork", paused_compare)
+    async with factory() as updater, factory() as other:
+        pending = asyncio.create_task(
+            apply_update(updater, bundle_storage, editor, head_id, to_version=2)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            locked = await asyncio.wait_for(
+                other.scalar(
+                    sa.select(CustomBenchmark.benchmark_id)
+                    .where(CustomBenchmark.benchmark_id == benchmark_id)
+                    .with_for_update()
+                ),
+                1,
+            )
+            assert locked == benchmark_id
+            await other.rollback()
+            release.set()
+            caught = await asyncio.wait_for(pending, 5)
+            assert caught.task_id == head_id
+        finally:
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await updater.rollback()
 
 
 async def test_an_update_waiting_on_a_catch_up_reads_the_origin_it_now_follows(

@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/32a-lockfree-prepare"
+  at: "2026-11-19T23:43:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed fork-update, board-marking and guide sections against their current code and tests; other sections were not reverified."
+  details: "Preparation and catch-up comparison precede write locks; member-board marking is batched and the Evaluations guide describes the access and draft recheck."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/32a-lockfree-prepare"
+  at: "2026-11-19T23:43:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed fork-update, board-marking and guide sections against their current code and tests; other sections were not reverified."
+  details: "Preparation and catch-up comparison precede write locks; member-board marking is batched and the Evaluations guide describes the access and draft recheck."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/32a-lockfree-prepare"
+  at: "2026-11-19T23:43:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed fork-update, board-marking and guide sections against their current code and tests; other sections were not reverified."
+  details: "Preparation and catch-up comparison precede write locks; member-board marking is batched and the Evaluations guide describes the access and draft recheck."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/32a-lockfree-prepare"
+  at: "2026-11-19T23:43:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for repoint_members and campaign tile updates; did not reread the remainder of the campaign note."
+  details: "The dependency note changed; campaign tile movement remains in the same per-benchmark transaction."

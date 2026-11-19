@@ -119,16 +119,15 @@ async def mark_setups(
     # branch writes; this and `mark_boards` act on that one reason.
     # The run's end marks `data`, which makes the setup owe its pass then.
     if why != SCORE:
-        await session.execute(
+        refreshed = await session.scalars(
             sa.update(LeaderboardModelSettings)
             .where(LeaderboardModelSettings.id.in_(ids))
             .values(dirty=True, updated_at=sa.func.clock_timestamp())
+            .returning(LeaderboardModelSettings)
+            .execution_options(populate_existing=True, synchronize_session=False)
         )
-        # The database's stamp expires a held row's `updated_at`: reload it, as async
-        # access cannot lazy-load.
-        for held in list(session.identity_map.values()):
-            if isinstance(held, LeaderboardModelSettings) and held.id in ids:
-                await session.refresh(held, ["dirty", "updated_at"])
+        # Populate held ORM rows from the same write, including the database stamp.
+        refreshed.all()
     await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 

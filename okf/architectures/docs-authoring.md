@@ -55,6 +55,8 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
+The Evaluations guide's fork-update section says other benchmark edits can proceed while files
+are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Run setup's Run on row names both

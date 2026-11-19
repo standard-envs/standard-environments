@@ -1133,7 +1133,12 @@ This keeps deeply nested manifests from repeatedly rebuilding the same ancestors
 or parent completion (2026-11-15). Each
 `keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
 bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
-applies (Code rule 12). There is no text merge. The save locks both identities (sorted), reads the
+applies (Code rule 12). There is no text merge. The save reads and prepares the merged manifest,
+including the catch-up entry comparison, before taking its write locks. It then rereads the sources,
+access and draft under those locks; a changed source is prepared again after its savepoint releases
+the attempt's locks, while a newer accepted target is refused for a fresh preview. `prepare_update`
+and `apply_prepared_update` expose those steps; a caller deferring board marks must mark the returned
+benchmark ids. The ordinary Update marks them in its own transaction. The save locks both identities (sorted), reads the
 origin the fork follows again once they are held (an Update that held them first may have recorded a
 catch-up, below), then locks the fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
 benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications

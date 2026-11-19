@@ -724,10 +724,17 @@ async def _mark_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
     """Mark the stored boards that compare the member list, after it changed."""
+    await _mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
+
+
+async def _mark_member_boards_batch(
+    session: AsyncSession, benchmark_ids: Collection[UUID], changed: Iterable[UUID] = ()
+) -> None:
+    """Mark the affected benchmarks' boards after their member lists change."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
     # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
     # in this commit. Local: the leaderboard imports this.
-    from ge_api.services.analyze_stats import mark_member_boards
+    from ge_api.services.analyze_stats import mark_member_boards_batch
 
     ids = list(changed)
     families = (
@@ -742,7 +749,7 @@ async def _mark_member_boards(
         if ids
         else {}
     )
-    await mark_member_boards(session, benchmark, families)
+    await mark_member_boards_batch(session, benchmark_ids, families)
 
 
 def moves_on_save(principal: Principal, owner_id: str) -> sa.ColumnElement[bool]:
@@ -765,9 +772,10 @@ async def repoint_members(
     new: Task,
     *,
     keep: Collection[UUID] = (),
-) -> None:
-    """Move the owner's editable live benchmarks except *keep*, with their campaigns'
-    open tiles; archived, deleting and (unless an admin saves) published ones stay."""
+    defer_marks: bool = False,
+) -> list[UUID]:
+    """Move editable live benchmarks and open tiles; return ids for deferred marking.
+    Archived, deleting and non-admin published benchmarks stay on the old version."""
     # Local: the campaign modules import this one.
     from ge_api.services.campaign_cells import PINNED_STATUSES, follow_new_versions
 
@@ -789,7 +797,7 @@ async def repoint_members(
         )
     ).all()
     if not moved:
-        return
+        return []
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
@@ -818,14 +826,9 @@ async def repoint_members(
         .with_for_update()
     )
     await follow_new_versions(session, [(c, old.task_id) for c in campaigns])
-    # Review (PR 1529, batch the per-benchmark marking) does not hold: the loop covers
-    # only the saver's own benchmarks pinning the old version, a few reads each, and a
-    # speed-up needs a measured slow save first (Evidence rule 4).
-    # Membership changed, as in `set_member_order`: one version left, the next joined.
-    for benchmark_id in moved:
-        benchmark = await session.get(CustomBenchmark, benchmark_id)
-        assert benchmark is not None
-        await _mark_member_boards(session, benchmark, [old.task_id, new.task_id])
+    if not defer_marks:
+        await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
+    return list(moved)
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

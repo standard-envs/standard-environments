@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from math import fsum
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import undefer
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardConfig,
     AnalyzeBoardPart,
@@ -2022,26 +2022,174 @@ async def mark_member_boards(
 ) -> None:
     """Mark the legacy group, each saved group naming a `changed` (added or dropped)
     member version or comparing its family, and every model setup, by definition."""
-    if await mark_model_group_settings(
-        session, "benchmark", benchmark.benchmark_id, DEFINITION
-    ):
-        request_rebuilds(session, [("benchmark", benchmark.benchmark_id)])
+    await mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
+
+
+async def _member_group_definitions(
+    session: AsyncSession, benchmark_ids: Collection[UUID]
+) -> dict[UUID, list[dict[str, Any]]]:
+    """Read each benchmark's saved group definitions in their editor order."""
+    result: dict[UUID, list[dict[str, Any]]] = {key: [] for key in benchmark_ids}
+    rows = await session.execute(
+        sa.select(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.definition)
+        .where(LeaderboardGroup.custom_benchmark_id.in_(benchmark_ids))
+        .order_by(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.position)
+    )
+    for owner, definition in rows:
+        if owner is not None:
+            result[owner].append(definition)
+    return result
+
+
+async def mark_member_boards_batch(
+    session: AsyncSession,
+    benchmark_ids: Collection[UUID],
+    changed: Mapping[UUID, Family] | None = None,
+) -> None:
+    """Mark member-dependent groups and model setups across these benchmarks."""
+    owners = sorted(set(benchmark_ids))
+    if not owners:
+        return
+    settings = (
+        await session.execute(
+            sa.select(
+                LeaderboardModelSettings.id,
+                LeaderboardModelSettings.custom_benchmark_id,
+            ).where(LeaderboardModelSettings.custom_benchmark_id.in_(owners))
+        )
+    ).all()
+    if settings:
+        await mark_setups(
+            session, "benchmark", [row.id for row in settings], DEFINITION
+        )
+        request_rebuilds(
+            session,
+            [("benchmark", row.custom_benchmark_id) for row in settings],
+        )
     changed = changed or {}
     families = set(changed.values())
-    groups: set[UUID] = set()
-    stored = await benchmark_owner(benchmark).definitions(session)
-    for group in saved_groups(stored):
-        if (
-            group.legacy
-            or changed.keys() & set(group.task_ids)
-            or (
-                families
-                and families & (await _group_families(session, stored, group) or set())
+    definitions = await _member_group_definitions(session, owners)
+    groups = {owner: saved_groups(definitions[owner]) for owner in owners}
+    task_ids = {
+        task_id for saved in groups.values() for g in saved for task_id in g.task_ids
+    }
+    tasks = (
+        list(await session.execute(sa.select(Task).where(Task.task_id.in_(task_ids))))
+        if families and task_ids
+        else []
+    )
+    affected: dict[UUID, set[UUID]] = {}
+    for owner, saved in groups.items():
+        for group in saved:
+            if (
+                group.legacy
+                or changed.keys() & set(group.task_ids)
+                or families
+                & set(selected_families(definitions[owner], group, tasks).values())
+            ):
+                affected.setdefault(owner, set()).add(group.group_id)
+    if not affected:
+        return
+
+    # The subquery's order fixes the advisory-lock order before the volatile call.
+    ordered = (
+        sa.select(sa.func.unnest(uuid_array(sorted(affected))).label("owner"))
+        .order_by(sa.text("owner"))
+        .offset(0)
+        .subquery()
+    )
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtext("analyze-judge:" + sa.cast(ordered.c.owner, sa.Text))
             )
-        ):
-            groups.add(group.group_id)
-    if groups:
-        await mark_saved_groups(session, benchmark, groups)
+        ).select_from(ordered)
+    )
+    current = await _member_group_definitions(session, list(affected))
+    positions = {
+        (owner, group.group_id): position
+        for owner, stored in current.items()
+        for position, group in enumerate(saved_groups(stored))
+    }
+    pairs = sorted(positions)
+    owner_group = (AnalyzeGroupStats.benchmark_id, AnalyzeGroupStats.group_id)
+    position_rows = sa.select(
+        sa.func.unnest(uuid_array(owner for owner, _ in pairs)).label("owner"),
+        sa.func.unnest(uuid_array(group for _, group in pairs)).label("group_id"),
+        sa.func.unnest(
+            sa.literal([positions[pair] for pair in pairs], sa.ARRAY(sa.Integer))
+        ).label("position"),
+    ).subquery()
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(
+            AnalyzeGroupStats.benchmark_id == sa.any_(uuid_array(affected)),
+            ~in_arrays(
+                owner_group,
+                uuid_array(owner for owner, _ in pairs),
+                uuid_array(group for _, group in pairs),
+            ),
+        )
+    )
+    await session.execute(
+        sa.update(AnalyzeGroupStats)
+        .where(
+            AnalyzeGroupStats.benchmark_id == position_rows.c.owner,
+            AnalyzeGroupStats.group_id == position_rows.c.group_id,
+            AnalyzeGroupStats.group_position.is_distinct_from(position_rows.c.position),
+        )
+        .values(group_position=position_rows.c.position)
+    )
+    selected = sorted(
+        (owner, group_id)
+        for owner, ids in affected.items()
+        for group_id in ids
+        if (owner, group_id) in positions
+    )
+    selected_groups = in_arrays(
+        owner_group,
+        uuid_array(owner for owner, _ in selected),
+        uuid_array(group for _, group in selected),
+    )
+    existing = set(
+        (
+            await session.execute(
+                sa.select(
+                    AnalyzeGroupStats.benchmark_id, AnalyzeGroupStats.group_id
+                ).where(selected_groups)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    missing = [
+        {
+            "benchmark_id": owner,
+            "group_id": group_id,
+            "partition_id": "",
+            "trial_ids": [],
+            "run_group_ids": [],
+        }
+        for owner, group_id in selected
+        if (owner, group_id) not in existing
+    ]
+    if missing:
+        await session.execute(
+            insert(
+                cast(sa.Table, AnalyzeGroupStats.__table__)
+            ).on_conflict_do_nothing(),
+            missing,
+        )
+    boards = await session.scalars(
+        sa.select(AnalyzeGroupStats.board_id).where(selected_groups)
+    )
+    await mark_boards(session, boards, DEFINITION)
+    judge = await session.scalars(
+        sa.select(AnalyzeJudgeStats.board_id).where(
+            AnalyzeJudgeStats.benchmark_id.in_(affected)
+        )
+    )
+    await mark_boards(session, judge, DATA)
+    request_rebuilds(session, [("benchmark", owner) for owner in affected])
 
 
 async def _owner_marks(
