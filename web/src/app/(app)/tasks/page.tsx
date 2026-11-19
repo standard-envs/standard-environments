@@ -631,6 +631,8 @@ function IdentityTasksPage({
             onToggle={() => setCollapsedDrafts((value) => !value)}
           />
           <div id={draftsBodyId} hidden={collapsedDrafts}>
+            {/* Review (Code rule 12), shown invalid: FourRowScroll sets only CSS scroll height to match
+                Forks/Evaluations (#2167, 2026-11-17); all drafts stay rendered and scrollable with no cap. */}
             <FourRowScroll label="Draft cards" rowSelector="li[data-draft-row]" grid>
               <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
                 {drafts.data.map((draft) => (

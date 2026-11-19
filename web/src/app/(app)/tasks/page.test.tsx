@@ -1452,6 +1452,7 @@ describe("TasksPage", () => {
       const style = originalComputedStyle(element, pseudo);
       if (element.tagName === "UL" && element.closest('section[aria-label="Drafts"]')) {
         return new Proxy(style, {
+          /** Supply measured Drafts grid gap and vertical padding values in jsdom. */
           get(target, prop) {
             if (prop === "rowGap") return "8px";
             if (prop === "paddingTop" || prop === "paddingBottom") return "12px";
