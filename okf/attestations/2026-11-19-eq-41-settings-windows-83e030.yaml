@@ -43,3 +43,10 @@
   status: pass
   method: "Re-read the row at line 449 after review round 0 against routers/settings.py: _validate_registration_material takes the per-user and process semaphores and calls validate_credential_material on every request with no stored verdict; test_a_rejected_key_sent_twice_asks_the_provider_twice passes (two provider calls). The rest of the note was not re-read."
   details: "Added that every submission of a key, even a rejected one sent again, asks the provider again, and that the in-flight slots are the only bound on that traffic (pre-push review finding)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/agent1-eq-41-round2"
+  at: "2026-11-19T18:36:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the in-flight-slots row (line 449) against routers/settings.py (create_user_credential and update_user_credential commit after reject_duplicate_credential, before _validate_registration_material) and services/user_cli_models.py (_locked_row, request_listing, request_sign_in_listings); the two new no_transaction_open tests were red first ([True] == [False]) and pass, and test_credentials.py passes. The rest of the note was not re-read."
+  details: "PR 2363 round 2: saving or replacing a key commits its duplicate check before it waits for a validation slot, so a waiting submission holds no database connection; parallel refreshes of one group wait on its row lock, which covers only the queue write."

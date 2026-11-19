@@ -562,6 +562,9 @@ async def create_user_credential(
             secret=body.secret,
             salt=salt,
         )
+        # The provider call must not hold a pool connection; nothing is written yet,
+        # so ending the read transaction here gives up nothing.
+        await session.commit()
         await _validate_registration_material(
             user_id=principal.user_id,
             provider=body.provider,
@@ -708,6 +711,10 @@ async def refresh_credential_models(
                 "does not imply access to it"
             ),
         ) from exc
+    # Review (2026-11-19), shown invalid: refreshes queue on the row lock, held for one
+    # read, a database_now and a flush with no provider or VM call, until this request
+    # commits. Bounding waiters is a cap with no incident (Code rule 12); skip_locked
+    # would answer with nothing queued while another refresh is mid-write.
     queued = (
         []
         if credential.revoked_at is not None
@@ -784,6 +791,8 @@ async def update_user_credential(
                     salt=salt,
                     excluding=credential_id,
                 )
+                # As in POST: no pool connection waits on the provider call.
+                await session.commit()
                 await _validate_registration_material(
                     user_id=principal.user_id,
                     provider=credential.provider,

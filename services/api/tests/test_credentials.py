@@ -59,6 +59,7 @@ from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
 from ge_core.run_plugins import JUDGE_ROLE
+from ge_core.scrubber import fingerprint
 
 
 def test_live_secrets_is_part_of_the_explicit_service_api() -> None:
@@ -636,6 +637,81 @@ async def test_a_huggingface_token_registers_replaces_and_revokes(
     assert revoked.status_code in (200, 204), revoked.text
     listed = await client.get("/settings/credentials", headers=headers)
     assert all(item["provider"] != "huggingface" for item in listed.json())
+
+
+async def test_registration_calls_the_provider_with_no_transaction_open(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """Review (PR 2363): POST commits its duplicate check before the provider call, so
+    a registration waiting on the user's validation slot holds no pool connection."""
+    open_during: list[bool] = []
+
+    async def validate(provider, kind, secret, store):
+        """Record whether the request's session had a transaction open."""
+        open_during.append(session.in_transaction())
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="huggingface", kind="api_key", label=None, secret=FAKE_HF_TOKEN
+        ),
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    assert open_during == [False]
+
+
+async def test_a_secret_replacement_calls_the_provider_with_no_transaction_open(
+    client: httpx.AsyncClient,
+    api_app,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """Review (PR 2363): PATCH with a new secret commits its reads before the provider
+    call, as POST does, and the replacement still lands."""
+    salt = api_app.state.services.settings.secrets.fingerprint_salt
+    credential = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=users["contributor"],
+        provider=CredentialProvider.HUGGINGFACE,
+        kind=CredentialKind.API_KEY,
+        label="hf",
+        secret=FAKE_HF_TOKEN,
+        salt=salt,
+    )
+    open_during: list[bool] = []
+
+    async def validate(provider, kind, secret, store):
+        """Record whether the request's session had a transaction open."""
+        open_during.append(session.in_transaction())
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    rotated = FAKE_HF_TOKEN + "Rotated"
+    replaced = await client.patch(
+        f"/settings/credentials/{credential.credential_id}",
+        json={"secret": rotated},
+        headers=as_user(users["contributor"]),
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert open_during == [False]
+    stored = await session.scalar(
+        sa.select(UserCredential.fingerprint).where(
+            UserCredential.credential_id == credential.credential_id
+        )
+    )
+    assert stored == fingerprint(rotated, salt=salt)
 
 
 async def test_a_huggingface_token_the_provider_rejects_is_refused_at_save(
