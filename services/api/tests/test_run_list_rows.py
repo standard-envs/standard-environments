@@ -774,12 +774,14 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
         assert stored_read == live, name
         assert stored_read["retained_metrics"] is None, name
         assert stored_read["best_reward"] is None, name
+        assert stored_read["cost_usd"] is None, name
         assert stored_read["evaluation_configuration_unresolved_count"] == 0, name
         assert stored_read["evaluation_configuration_unrecorded"] == [], name
     owner_priv_live, owner_priv_stored = await _both_reads(
         session, VIEWERS["benchmark owner"], all_private_job.job_id
     )
     assert owner_priv_stored == owner_priv_live
+    assert owner_priv_stored["cost_usd"] == pytest.approx(0.4)
     assert owner_priv_stored["evaluation_configuration_unresolved_count"] == 1
     assert (
         owner_priv_stored["evaluation_configuration_unrecorded"][0]["reason"]
