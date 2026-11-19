@@ -585,8 +585,9 @@ type. A GPU sibling that names no shape counts on the host `phase_shapes` sizes 
 CPU group's vCPUs, and is left out when no host has that many, as `submit` refuses it
 there. A named shape (kept as the need's `floor`) and a launch already on a GPU shape
 stay as they are. A CPU sibling that launched in a CPU group keeps that group's family
-(`submitted_on`). A need kept before the column has no `own_type`, and neither has a
-regrade child, which launches no agent; both count at the candidate's type as before.
+(`submitted_on`, or the resized handle's type recorded as `floor`). A need kept before
+the column has no `own_type`, and neither has a regrade child, which launches no agent;
+both count at the candidate's type as before.
 The project-wide check that runs before the per-region one now fits every sibling, so a
 spent `CPUS_ALL_REGIONS` or `GPUS_ALL_REGIONS` refuses a group only when no sibling fits.
 Left out: a GPU sibling against a GPU candidate of another shape counts at the

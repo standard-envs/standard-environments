@@ -61,3 +61,10 @@
   status: pass
   method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch, launched_on and launches, placement.eligible_candidates' project-quota fit, gcp_batch_runner._submit_shape (own_type, floor) and ge_worker/launch_needs.py; the rest of the note was not re-read."
   details: "A sibling of the other kind of shape counts on its own type: an unnamed GPU sibling on the host sized to the CPU group's vCPUs, a named shape and a GPU launch as they are, a launched CPU sibling in its own family; the project-wide quota fit now covers every sibling."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:48:22Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (the floor and submitted_on cases) and service.py's lost-note branch that records a resized handle's type as floor; the rest of the note was not re-read."
+  details: "A CPU sibling in a GPU group keeps the family it launched in, from submitted_on or from the resized handle's type recorded as floor."

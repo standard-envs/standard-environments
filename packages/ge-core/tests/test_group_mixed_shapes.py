@@ -237,6 +237,12 @@ def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():
     assert launched_on(eight, "g2-standard-8") == "n2-standard-8"
 
 
+def test_a_cpu_sibling_whose_launch_note_was_lost_keeps_its_handles_family():
+    """A resized handle's type is recorded as the floor, and a g2 group counts on it."""
+    resized = replace(CPU, cpus=8, memory_mib=16384, floor="n2-standard-8")
+    assert launched_on(resized, "g2-standard-8") == "n2-standard-8"
+
+
 def test_a_sibling_of_the_same_kind_follows_the_candidate_as_before():
     """A GPU sibling on another g2 shape counts at it; own_type changes nothing."""
     assert launched_on(GPU, "g2-standard-12") == "g2-standard-12"

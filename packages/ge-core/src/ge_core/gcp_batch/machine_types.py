@@ -165,10 +165,12 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
     launched = need.submitted_on
     gpu = gpu_of(own)
     if gpu is None:
-        # Launched in a CPU group it keeps that family; any other starts on its base.
+        # It keeps the family it launched in (`submitted_on`, else a resized `floor`).
         if launched is not None and gpu_of(launched) is None:
             return launched_on(replace(need, own_type=None), launched)
-        return launched_on(replace(need, own_type=None, submitted_on=None), own)
+        return launched_on(
+            replace(need, own_type=None, submitted_on=None), need.floor or own
+        )
     if need.floor is not None or (launched is not None and gpu_of(launched)):
         return own  # a named shape, or one it launched on, stays as it is
     # An unnamed GPU job takes the host `phase_shapes` sizes to its CPU group's vCPUs.
