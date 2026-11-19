@@ -594,7 +594,11 @@ def _switched_off(plugin: str) -> HTTPException:
 
 
 async def runtime_allowed(
-    db: AsyncSession, row: TaskQaSession, principal: Principal
+    db: AsyncSession,
+    row: TaskQaSession,
+    principal: Principal,
+    *,
+    now: datetime | None = None,
 ) -> None:
     """Revocation stops queued and resumed work without changing its frozen model."""
     settings = await session_switch(db, row.plugin, principal)
@@ -610,7 +614,7 @@ async def runtime_allowed(
     if (
         credential is None
         or cleared
-        or credential_health(credential) not in RUNNABLE_HEALTH
+        or credential_health(credential, now=now) not in RUNNABLE_HEALTH
     ):
         title = conversational_plugin(row.plugin).manifest.title
         raise HTTPException(409, f"The {title} credential is no longer available")

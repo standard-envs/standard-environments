@@ -1,0 +1,35 @@
+- note: "okf/architectures/task-qa.md"
+  by: "agy/eq-35b-expiry-deadline"
+  at: "2026-11-19T20:32:11Z"
+  kind: reread
+  status: pass
+  method: "Read the TaskQaWorkflow, task_qa_poll, runtime_allowed, Seen.expires_at, and control-worker startup passages in task-qa.md, temporal-orchestration.md, and live-events.md against workflows/task_qa.py, ge_worker/task_qa.py, ge_worker/plugin_runs.py, ge_worker/main.py, and ge_api/services/task_qa.py; unrelated sections of those notes were not re-read."
+  details: "TaskQaWorkflow arms a one-shot credential expiry deadline at Seen.expires_at under task-qa-credential-expiry-v1/<waits>, evaluates credential_health at max(datetime.now(UTC), workflow_now), and wakes live pre-deploy expiring sessions once at control-worker startup via wake_expiring_sessions_beside."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/eq-35b-expiry-deadline"
+  at: "2026-11-19T20:32:11Z"
+  kind: reread
+  status: pass
+  method: "Read the TaskQaWorkflow, task_qa_poll, runtime_allowed, Seen.expires_at, and control-worker startup passages in task-qa.md, temporal-orchestration.md, and live-events.md against workflows/task_qa.py, ge_worker/task_qa.py, ge_worker/plugin_runs.py, ge_worker/main.py, and ge_api/services/task_qa.py; unrelated sections of those notes were not re-read."
+  details: "TaskQaWorkflow arms a one-shot credential expiry deadline at Seen.expires_at under task-qa-credential-expiry-v1/<waits>, evaluates credential_health at max(datetime.now(UTC), workflow_now), and wakes live pre-deploy expiring sessions once at control-worker startup via wake_expiring_sessions_beside."
+- note: "okf/architectures/live-events.md"
+  by: "agy/eq-35b-expiry-deadline"
+  at: "2026-11-19T20:32:11Z"
+  kind: reread
+  status: pass
+  method: "Read the TaskQaWorkflow, task_qa_poll, runtime_allowed, Seen.expires_at, and control-worker startup passages in task-qa.md, temporal-orchestration.md, and live-events.md against workflows/task_qa.py, ge_worker/task_qa.py, ge_worker/plugin_runs.py, ge_worker/main.py, and ge_api/services/task_qa.py; unrelated sections of those notes were not re-read."
+  details: "TaskQaWorkflow arms a one-shot credential expiry deadline at Seen.expires_at under task-qa-credential-expiry-v1/<waits>, evaluates credential_health at max(datetime.now(UTC), workflow_now), and wakes live pre-deploy expiring sessions once at control-worker startup via wake_expiring_sessions_beside."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/eq-35b-expiry-deadline"
+  at: "2026-11-19T20:32:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder.md and task-qa-comparisons.md for expires_at, TaskQaWorkflow, task_qa_poll, wake_expiring_sessions_beside, CREDENTIAL_EXPIRY, session_revoked, and runtime_allowed (zero hits); neither note was otherwise re-read."
+  details: "Dependency-only: task-qa.md updated its TaskQaWorkflow credential expiry deadline paragraph."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agy/eq-35b-expiry-deadline"
+  at: "2026-11-19T20:32:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder.md and task-qa-comparisons.md for expires_at, TaskQaWorkflow, task_qa_poll, wake_expiring_sessions_beside, CREDENTIAL_EXPIRY, session_revoked, and runtime_allowed (zero hits); neither note was otherwise re-read."
+  details: "Dependency-only: task-qa.md updated its TaskQaWorkflow credential expiry deadline paragraph."

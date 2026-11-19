@@ -206,10 +206,11 @@ class Launched(BaseModel):
 
 
 class Seen(BaseModel):
-    """One look at a run: where its execution stands, and why it failed."""
+    """One look at a run: where its execution stands, why it failed, and expiry."""
 
     state: ExecutionState
     message: str | None = None
+    expires_at: datetime | None = None
 
 
 STAGE_WAIT = "wait:analyses"
