@@ -24,7 +24,7 @@ from test_dataset_reads_api import _digest as _dataset_digest
 from test_dataset_reads_api import _publication
 from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
-from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state, _origin
+from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -64,6 +64,7 @@ from ge_api.services.runs import (
 )
 from ge_api.services.score_projection import drain_queued, project_family
 from ge_api.testing import worker_sessions
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -861,23 +862,37 @@ async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> 
     assert await _asked(session) == {group_job_id}
 
 
-async def test_unapproved_task_noop_write_hits_approval_guard(session, users) -> None:
-    """A public no-op write still trips the guard for an unapproved origin."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=False
+async def test_unapproved_task_publication_transition_hits_approval_guard(
+    session, users, bundle_dir, bundle_storage
+) -> None:
+    """A minted private draft cannot be published before security approval."""
+    from test_skill2env_portfolio import conversion_fixture
+
+    from ge_api.services.skill2env import complete_generation
+
+    job, _generation, _request, result, _evidence = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
     )
-    task = await session.get(Task, jobs["generated"].task_id)
+    imported = await complete_generation(session, bundle_storage, job, result)
+    task = await session.get(Task, imported.candidates[0].task_id)
     assert task is not None
-    await _origin(session, task, approved=False)
-    await session.flush()
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert task.state is ReviewState.DRAFT
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    assert origin is not None and origin.security_approved_at is None
+    # Production import mints private/draft before adding the unapproved origin.
     with pytest.raises(sa.exc.DBAPIError) as refused:
         async with session.begin_nested():
             await session.execute(
                 sa.update(Task)
                 .where(Task.task_id == task.task_id)
-                .values(visibility=task.visibility)
+                .values(
+                    visibility=TaskVisibility.BENCHMARK,
+                    state=ReviewState.ACCEPTED,
+                )
             )
     assert getattr(refused.value.orig, "sqlstate", None) == "P0001"
+    assert "Skill2Env publication requires security approval" in str(refused.value.orig)
 
 
 async def test_every_asked_table_asks_from_a_real_write(
