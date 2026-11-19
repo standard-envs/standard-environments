@@ -33,15 +33,22 @@ async function startQueryServer(): Promise<{port: number; child: ChildProcess}> 
   }
 }
 
-/** Stop a started query server and wait for it to exit.
+/** Stop a started query server and wait for it to exit; a child that already exited returns at once.
  *  Review note: this short docstring stays because Code rule 2 gives every function one. */
 async function stopQueryServer(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, 'exit');
   child.kill('SIGTERM');
   await exited;
 }
 
-for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitrary'}], ['a signed-out', {}]] as const) test(`Node ingress rejects ${caller} unfinished chunked upload before reading the entire body`, async () => {
+test('stopping a query server that already exited returns instead of waiting for an exit event', {timeout: 3000}, /** Stop a child that exited before the call, as a failed startup leaves it. */ async () => {
+  const child = spawn(process.execPath, ['-e', '']);
+  await once(child, 'exit');
+  await stopQueryServer(child);
+});
+
+for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitrary'}], ['a signed-out', {}]] as const) test(`Node ingress rejects ${caller} unfinished chunked upload before reading the entire body`, /** Write 320 KiB into a request that never ends, then read the status the server answers with. */ async () => {
   const {port, child} = await startQueryServer();
   let upload: ReturnType<typeof request> | undefined;
   try {
