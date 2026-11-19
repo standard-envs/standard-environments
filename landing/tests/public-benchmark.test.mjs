@@ -821,6 +821,15 @@ test("an old Zero, whose page query returns the bytask parts, feeds By task from
   assert.equal(asked().length, 0);
 });
 
+test("when a page holds a measure's unchunked row and its chunks, the chunks win and no task is read twice", /** Fails if both forms merge into duplicate tasks. */ async () => {
+  const unchunked = { ...byTaskRow("input_tokens", 0, [task("acme", "stale")]), part: "bytask:input_tokens" };
+  const { held, asked } = await byTaskPage([MEASURES, unchunked, byTaskRow("input_tokens", 0, [task("acme", "a")]), byTaskRow("input_tokens", 1, [task("acme", "b")])]);
+  held.ask("input_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] } },
+    "the chunks, not the stale unchunked row");
+  assert.equal(asked().length, 0);
+});
+
 test("a new Zero, whose complete page holds measures and no bytask part, is sent the bytask query once per picked measure", /** Fails if the query is not sent, or sent twice for one measure. */ async () => {
   const { held, asked } = await byTaskPage([MEASURES]);
   held.ask("input_tokens");

@@ -12,15 +12,16 @@ declare module "@rocicorp/zero" {
 /** How long a visitor waits before the page says results are unavailable; Zero's own default is a minute. */
 const DISCONNECT_MS = 10_000;
 
-/** *measure*'s stored per-task part among *rows*: its `bytask:<measure>:<n>` chunks, or one unchunked
- *  `bytask:<measure>` row an older writer stores, joined in the writer's org-then-name order; null when none. */
+/** *measure*'s stored per-task part among *rows*: its `bytask:<measure>:<n>` chunks joined, or the single
+ *  unchunked `bytask:<measure>` row when no chunk exists (chunks win when both, so no task is read twice); null when none. */
 function joinByTask(rows: readonly StoredPart[], measure: string): PublicByTaskPart | null {
-  const parts = rows.filter(row => row.part === `bytask:${measure}` || row.part.startsWith(`bytask:${measure}:`))
-    .map(row => row.content as PublicByTaskPart);
-  if (!parts.length) return null;
-  /** Code-point order, as the writer's Python sort compares. */
-  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  return { groups: parts[0].groups, tasks: parts.flatMap(part => part.tasks).sort((a, b) => order(a.org, b.org) || order(a.name, b.name)) };
+  const chunks = rows.filter(row => row.part.startsWith(`bytask:${measure}:`)).map(row => row.content as PublicByTaskPart);
+  if (chunks.length) {
+    /** Code-point order, as the writer's Python sort compares. */
+    const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    return { groups: chunks[0].groups, tasks: chunks.flatMap(part => part.tasks).sort((a, b) => order(a.org, b.org) || order(a.name, b.name)) };
+  }
+  return (rows.find(row => row.part === `bytask:${measure}`)?.content as PublicByTaskPart | undefined) ?? null;
 }
 
 /** A materialized query, as far as this page uses one. */
