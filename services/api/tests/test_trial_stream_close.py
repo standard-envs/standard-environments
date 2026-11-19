@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import threading
 from collections.abc import AsyncIterator
 
 import httpx
@@ -53,8 +54,26 @@ async def client(api_app, isolated_engine) -> AsyncIterator[httpx.AsyncClient]:
         yield http_client
 
 
+def _signal_first_read(monkeypatch) -> threading.Event:
+    """Set once the stream's first meta read returns; it starts its watch before that
+    read, so a change made after the signal can only reach it through the watch."""
+    import ge_api.routers.trials as trials_router
+
+    read = threading.Event()
+    real_read_meta = trials_router.read_meta
+
+    def read_and_signal(trial_dir):
+        """The stream's own read, then the signal."""
+        meta = real_read_meta(trial_dir)
+        read.set()
+        return meta
+
+    monkeypatch.setattr(trials_router, "read_meta", read_and_signal)
+    return read
+
+
 async def test_an_open_local_stream_closes_from_the_database_once_the_folder_ships(
-    client, session, users, stream_task, tmp_path
+    client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:
     """457, 2304: once the docker lane removes its run folder after the ship, an open
     connection closes `complete` from the database, never `failed` or at a timeout."""
@@ -62,6 +81,7 @@ async def test_an_open_local_stream_closes_from_the_database_once_the_folder_shi
     stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
     session.add(Job(job_id=job.job_id, n_total_trials=1))
     await session.commit()
+    first_read = _signal_first_read(monkeypatch)
 
     open_stream = asyncio.create_task(
         client.get(
@@ -69,7 +89,7 @@ async def test_an_open_local_stream_closes_from_the_database_once_the_folder_shi
             headers={**as_user("dev-contributor"), "Last-Event-ID": "2"},
         )
     )
-    await asyncio.sleep(0.2)
+    assert await asyncio.to_thread(first_read.wait, 10)
     assert not open_stream.done()
 
     # The worker's terminal pass: ingested and acked, then the folder shipped and gone.
@@ -100,7 +120,7 @@ async def test_an_open_local_stream_closes_from_the_database_once_the_folder_shi
 
 
 async def test_an_open_local_stream_sends_the_step_the_lane_appends(
-    client, session, users, stream_task, tmp_path
+    client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:
     """2304: a step and state the lane writes into the trial's live folder wake an open
     stream through the folder watch alone, with no `job:<id>` notice."""
@@ -108,6 +128,7 @@ async def test_an_open_local_stream_sends_the_step_the_lane_appends(
     stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
     session.add(Job(job_id=job.job_id, n_total_trials=1))
     await session.commit()
+    first_read = _signal_first_read(monkeypatch)
 
     open_stream = asyncio.create_task(
         client.get(
@@ -115,7 +136,7 @@ async def test_an_open_local_stream_sends_the_step_the_lane_appends(
             headers={**as_user("dev-contributor"), "Last-Event-ID": "2"},
         )
     )
-    await asyncio.sleep(0.2)
+    assert await asyncio.to_thread(first_read.wait, 10)
     assert not open_stream.done()
 
     append_step(
