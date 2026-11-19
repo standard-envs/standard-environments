@@ -175,3 +175,54 @@ async def test_task_share_and_visibility_writers_update_live_keys(
     assert not await viewer_run_extras(session, grantee)
     assert not any(key.startswith("live:") for key in await _rows(session, STRANGER))
     assert await _rows(session, STRANGER) == await _rule(session, STRANGER)
+
+
+def test_the_migration_backfills_keys_for_existing_accounts(database_url: str) -> None:
+    """Accounts that predate `viewer_keys` keep the runs their audience keys open."""
+    from alembic import command
+    from test_migrations import _alembic_config
+
+    from ge_api.testing import temporary_migrated_database
+
+    with temporary_migrated_database(database_url, purpose="viewer-keys") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "3a2668370544")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES "
+                        "('existing-contributor', 'contributor'), "
+                        "('existing-admin', 'admin')"
+                    )
+                )
+            command.upgrade(config, "head")
+            with engine.connect() as connection:
+                rows = {
+                    viewer: set(keys)
+                    for viewer, keys in connection.execute(
+                        sa.text(
+                            "SELECT viewer, array_agg(key) FROM viewer_keys "
+                            "WHERE viewer IN ('existing-contributor', "
+                            "'existing-admin') "
+                            "GROUP BY viewer"
+                        )
+                    )
+                }
+        finally:
+            engine.dispose()
+
+    assert rows == {
+        "existing-contributor": {
+            "audience:public",
+            "audience:signed_in",
+            "user:existing-contributor",
+        },
+        "existing-admin": {
+            "audience:public",
+            "audience:signed_in",
+            "audience:evidence",
+            "user:existing-admin",
+        },
+    }

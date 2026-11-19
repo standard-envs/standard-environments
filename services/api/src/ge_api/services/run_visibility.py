@@ -268,6 +268,27 @@ async def viewer_run_keys(
 ) -> list[str]:
     """The keys *principal* holds: its audience and each narrower one, its own runs,
     live shares, and benchmarks it may read or owns."""
+    keys, readable_query, owned_query, live_query = _viewer_run_key_plan(
+        principal, include_filter_keys=include_filter_keys
+    )
+    readable = (
+        set(await session.scalars(readable_query))
+        if readable_query is not None
+        else set()
+    )
+    owned = (
+        set(await session.scalars(owned_query)) if owned_query is not None else set()
+    )
+    live = list(await session.scalars(live_query)) if live_query is not None else []
+    return _assemble_viewer_run_keys(
+        principal, keys, readable, owned, live, include_filter_keys
+    )
+
+
+def _viewer_run_key_plan(
+    principal: Principal | None, *, include_filter_keys: bool
+) -> tuple[list[str], sa.Select | None, sa.Select | None, sa.Select | None]:
+    """The viewer-key inputs shared by async writers and the migration backfill."""
     # Review finding (pre-push, the list grows with published benchmarks) shown invalid:
     # a publication or archive rebuilds no run (runs plan §5.2), so it is a viewer key.
     # The test corpus publishes at most 1 of 4; the plan's M8 found 1 in production on
@@ -276,27 +297,44 @@ async def viewer_run_keys(
     reach = names[: names.index(viewer_audience(principal)) + 1]
     keys = [f"audience:{name}" for name in reach]
     if principal is None:
-        return keys
+        return keys, None, None, None
     keys.append(f"user:{principal.user_id}")
     if principal.is_admin and not include_filter_keys:
-        return keys
-    readable = await session.scalars(
-        sa.select(CustomBenchmark.benchmark_id).where(benchmark_access(principal))
+        return keys, None, None, None
+    readable = sa.select(CustomBenchmark.benchmark_id).where(
+        benchmark_access(principal)
     )
+    if principal.is_admin:
+        return keys, readable, None, None
+    owned = sa.select(CustomBenchmark.benchmark_id).where(
+        CustomBenchmark.owner_id == principal.user_id
+    )
+    live = sa.select(JobSubmission.job_id).where(
+        live_shared_runs(principal, stored=True)
+    )
+    return keys, readable, owned, live
+
+
+def _assemble_viewer_run_keys(
+    principal: Principal | None,
+    keys: list[str],
+    readable: Iterable[UUID],
+    owned: Iterable[UUID],
+    live: Iterable[UUID],
+    include_filter_keys: bool,
+) -> list[str]:
+    """Assemble one viewer's rows from the shared queries' results."""
+    if principal is None:
+        return keys
     readable_ids = set(readable)
     if include_filter_keys:
         keys += [f"cb:{benchmark}" for benchmark in sorted(readable_ids)]
     if principal.is_admin:
         return keys
-    owned = await session.scalars(
-        sa.select(CustomBenchmark.benchmark_id).where(
-            CustomBenchmark.owner_id == principal.user_id
-        )
-    )
     owned_ids = set(owned)
     keys += [f"bench_owner:{benchmark}" for benchmark in sorted(owned_ids)]
     keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | readable_ids)]
-    keys += [f"live:{job_id}" for job_id in await viewer_run_extras(session, principal)]
+    keys += [f"live:{job_id}" for job_id in sorted(live)]
     return keys
 
 

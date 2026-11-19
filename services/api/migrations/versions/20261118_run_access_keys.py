@@ -18,7 +18,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Create the two tables and install each narrowing table's hold triggers."""
+    """Create the tables, install hold triggers, and backfill active viewers."""
     from ge_api.services.run_list_rows import ASK_TABLES, NARROWING, hold_sql
 
     op.create_table(
@@ -43,6 +43,50 @@ def upgrade() -> None:
     for table in NARROWING:
         for statement in hold_sql(table, seeds[table]):
             op.execute(statement)
+    _backfill_viewer_keys()
+
+
+def _backfill_viewer_keys() -> None:
+    """Seed the replica keys for active accounts that predate this migration."""
+    from ge_api.db.tables import User
+    from ge_api.services.run_visibility import (
+        _assemble_viewer_run_keys,
+        _viewer_run_key_plan,
+    )
+    from ge_core.ports.identity import Principal
+
+    connection = op.get_bind()
+    users = connection.execute(
+        sa.select(User.user_id, User.role).where(User.is_active.is_(True))
+    ).all()
+    viewer_keys = sa.table(
+        "viewer_keys",
+        sa.column("viewer", sa.Text),
+        sa.column("key", sa.Text),
+    )
+    rows = []
+    for viewer, role in users:
+        principal = Principal(user_id=viewer, role=role)
+        keys, readable_query, owned_query, live_query = _viewer_run_key_plan(
+            principal, include_filter_keys=True
+        )
+        readable = (
+            set(connection.scalars(readable_query))
+            if readable_query is not None
+            else set()
+        )
+        owned = (
+            set(connection.scalars(owned_query)) if owned_query is not None else set()
+        )
+        live = connection.scalars(live_query) if live_query is not None else []
+        rows.extend(
+            {"viewer": viewer, "key": key}
+            for key in _assemble_viewer_run_keys(
+                principal, keys, readable, owned, live, include_filter_keys=True
+            )
+        )
+    if rows:
+        connection.execute(viewer_keys.insert(), rows)
 
 
 def downgrade() -> None:
