@@ -102,7 +102,13 @@ async def test_superseded_runs_are_matched_once_however_large_the_estimate(
         and node.get("CTE Name") == "superseded_agent_jobs"
     ]
 
-    assert [node["Actual Loops"] for node in scans] == [1], [
+    found = [
         (node["Plan Rows"], node["Actual Rows"], node["Actual Loops"]) for node in scans
     ]
+    # Postgres hashes the IN test only if rows x (width + 24 bytes) fit hash memory, so
+    # an estimate that fits would let the unfixed rule pass here too.
+    assert all(n["Plan Rows"] * (n["Plan Width"] + 24) > 64 * 1024 for n in scans), (
+        found
+    )
+    assert [node["Actual Loops"] for node in scans] == [1], found
     assert await session.scalar(kept) == CHAINS

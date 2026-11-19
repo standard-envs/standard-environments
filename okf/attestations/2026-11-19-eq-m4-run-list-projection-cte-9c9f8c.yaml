@@ -1,21 +1,21 @@
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "claude/eq/m4-run-list-projection-cte"
-  at: "2026-11-19T12:11:31Z"
+  at: "2026-11-19T12:32:23Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because notes they depend on changed. Searched each for replaced_by_retry, superseded_agent_jobs, agent_receipts, superseded run and replaced run: no hit in the survey or the builder note; analyze-board names only agent_receipts.split_receipts, which this change leaves alone. The rest of each note was not read."
+  method: "Dependency-only: Named only because run-outcome-classification changed. Searched it for replaced_by_retry, superseded_agent_jobs, agent_receipts, superseded run and replaced run: no hit. The rest of the note was not read."
   details: "replaced_by_retry reads the superseded ids through SELECT DISTINCT so Postgres hashes them once; which runs it leaves out is unchanged."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/eq/m4-run-list-projection-cte"
-  at: "2026-11-19T12:11:31Z"
+  at: "2026-11-19T12:32:24Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because notes they depend on changed. Searched each for replaced_by_retry, superseded_agent_jobs, agent_receipts, superseded run and replaced run: no hit in the survey or the builder note; analyze-board names only agent_receipts.split_receipts, which this change leaves alone. The rest of each note was not read."
+  method: "Dependency-only: Named only because custom-benchmarks changed. Searched it for replaced_by_retry, superseded_agent_jobs, agent_receipts, superseded run and replaced run: one hit, agent_receipts.split_receipts, which this change leaves alone. The rest of the note was not read."
   details: "replaced_by_retry reads the superseded ids through SELECT DISTINCT so Postgres hashes them once; which runs it leaves out is unchanged."
 - note: "okf/architectures/benchmark-builder.md"
   by: "claude/eq/m4-run-list-projection-cte"
-  at: "2026-11-19T12:11:31Z"
+  at: "2026-11-19T12:32:26Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because notes they depend on changed. Searched each for replaced_by_retry, superseded_agent_jobs, agent_receipts, superseded run and replaced run: no hit in the survey or the builder note; analyze-board names only agent_receipts.split_receipts, which this change leaves alone. The rest of each note was not read."
+  method: "Dependency-only: Named only because custom-benchmarks changed. Searched it for replaced_by_retry, superseded_agent_jobs, agent_receipts, superseded run and replaced run: no hit. The rest of the note was not read."
   details: "replaced_by_retry reads the superseded ids through SELECT DISTINCT so Postgres hashes them once; which runs it leaves out is unchanged."
