@@ -687,9 +687,10 @@ and on a `host` worker the waiter thread `LocalHarborRunner` starts at launch se
 signals the workflow at once (`watch_supervisors`, which reads the default lane's runner as well
 as `Services.runners`), retrying a failed `mark_looks` commit with `retry_beside`. At startup, a
 `host` worker runs `wake_exited_beside` (`mark_exited_supervisors`, retried on a failed read)
-once to mark and wake supervisors that ended while no worker ran, leaving a row with a `due_at`
-to its own retry; a supervisor still alive across a local restart is caught at the next worker
-start or operator cancel.
+once: `LocalHarborRunner.adopt_or_exited` arms a kernel process-exit waiter (`pidfd_open` on
+Linux, `kqueue` `NOTE_EXIT` on macOS, handing off to `on_supervisor_exit`) before the dead-pid
+check on each live supervisor and marks and wakes any supervisor that ended while no worker ran,
+leaving a row with a `due_at` to its own retry.
 
 ## Errors and history
 

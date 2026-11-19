@@ -131,3 +131,17 @@
   status: unknown
   method: "Dependency-only: Searched okf/architectures/in-app-docs.md for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status and wake_exited: zero hits. Rest of note not read."
   details: "Dependency-only impact from okf/architectures/live-events.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T17:46:37Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks, wake_exited_beside and adopt_or_exited passages against pass_timing.py, activities.py, service.py, main.py and local_runner.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, arm kernel exit waiters (pidfd_open / kqueue NOTE_EXIT) before the dead-pid check on live adopted supervisors, and retry failed mark_looks."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T17:46:37Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks, wake_exited_beside and adopt_or_exited passages against pass_timing.py, activities.py, service.py, main.py and local_runner.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, arm kernel exit waiters (pidfd_open / kqueue NOTE_EXIT) before the dead-pid check on live adopted supervisors, and retry failed mark_looks."

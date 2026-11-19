@@ -34,6 +34,8 @@ import json
 import logging
 import os
 import pwd
+import select
+import selectors
 import shutil
 import signal
 import stat
@@ -444,6 +446,8 @@ class LocalHarborRunner:
         # either published a handle or can no longer start a process.
         self._submission_gate = threading.Lock()
         self._rolled_back_submissions: set[UUID] = set()
+        self._waiter_lock = threading.Lock()
+        self._watched_supervisors: set[UUID] = set()
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
@@ -1604,12 +1608,19 @@ class LocalHarborRunner:
                     started_at=datetime.now(UTC),
                 )
                 self._write_handle(handle)
-                threading.Thread(
-                    target=self._await_supervisor,
-                    args=(process, spec.job_id),
-                    name=f"supervisor-{spec.job_id}",
-                    daemon=True,
-                ).start()
+                with self._waiter_lock:
+                    self._watched_supervisors.add(spec.job_id)
+                try:
+                    threading.Thread(
+                        target=self._await_supervisor,
+                        args=(process, spec.job_id),
+                        name=f"supervisor-{spec.job_id}",
+                        daemon=True,
+                    ).start()
+                except BaseException:
+                    with self._waiter_lock:
+                        self._watched_supervisors.discard(spec.job_id)
+                    raise
             return handle
         except BaseException:
             # No durable handle means the worker will retry. Do not leave a
@@ -1641,7 +1652,32 @@ class LocalHarborRunner:
 
     def _await_supervisor(self, process: subprocess.Popen[bytes], job_id: UUID) -> None:
         """Reap the supervisor when it exits, then tell the worker its job ended."""
-        process.wait()
+        try:
+            process.wait()
+        finally:
+            with self._waiter_lock:
+                self._watched_supervisors.discard(job_id)
+        callback = self.on_supervisor_exit
+        if callback is not None:
+            callback(job_id)
+
+    def _await_adopted_supervisor(
+        self,
+        wait_exit: Callable[[], None],
+        close_wait: Callable[[], None],
+        pid: int,
+        job_id: UUID,
+    ) -> None:
+        """Block on an adopted supervisor's kernel exit event, then wake its job."""
+        try:
+            wait_exit()
+            if pid > 0:
+                with contextlib.suppress(ChildProcessError, PermissionError):
+                    os.waitpid(pid, os.WNOHANG)
+        finally:
+            close_wait()
+            with self._waiter_lock:
+                self._watched_supervisors.discard(job_id)
         callback = self.on_supervisor_exit
         if callback is not None:
             callback(job_id)
@@ -1658,6 +1694,44 @@ class LocalHarborRunner:
         return bool(
             handle and handle.external_ref and not _pid_alive(int(handle.external_ref))
         )
+
+    def adopt_or_exited(self, job_id: UUID) -> bool:
+        """True if *job_id*'s supervisor ended; else arm a kernel exit waiter
+        (`pidfd_open` or `kqueue`) before the dead-pid check so no exit is lost."""
+        if (self.job_dir(job_id) / _EXIT_CODE_FILE).exists():
+            return True
+        if self.on_supervisor_exit is None:
+            return self.exited(job_id)
+        handle = self.read_handle(job_id)
+        if handle is None or not handle.external_ref:
+            return False
+        try:
+            pid = int(handle.external_ref)
+        except ValueError:
+            return False
+        with self._waiter_lock:
+            if job_id in self._watched_supervisors:
+                return self.exited(job_id)
+            armed = _arm_pid_exit_wait(pid)
+            if armed is None:
+                return True
+            wait_exit, close_wait = armed
+            if self.exited(job_id):
+                close_wait()
+                return True
+            self._watched_supervisors.add(job_id)
+            try:
+                threading.Thread(
+                    target=self._await_adopted_supervisor,
+                    args=(wait_exit, close_wait, pid, job_id),
+                    name=f"supervisor-adopted-{job_id}",
+                    daemon=True,
+                ).start()
+            except BaseException:
+                self._watched_supervisors.discard(job_id)
+                close_wait()
+                raise
+        return False
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
@@ -2060,6 +2134,61 @@ class LocalHarborRunner:
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         """Harbor's `JobResult`, as a dict, verbatim (SPEC 7.1 category A)."""
         return await asyncio.to_thread(self._collect_sync, handle)
+
+
+def _arm_pid_exit_wait(
+    pid: int,
+) -> tuple[Callable[[], None], Callable[[], None]] | None:
+    """Open a kernel exit subscription for *pid* (`pidfd_open` or `kqueue`); None if
+    *pid* is already gone."""
+    if pid <= 0:
+        return None
+    if sys.platform == "linux":
+        try:
+            fd = os.pidfd_open(pid, 0)
+        except ProcessLookupError:
+            return None
+        selector = selectors.DefaultSelector()
+        try:
+            selector.register(fd, selectors.EVENT_READ)
+        except BaseException:
+            selector.close()
+            os.close(fd)
+            raise
+
+        def wait_linux() -> None:
+            """Block until the kernel marks *pid*'s pidfd readable on exit."""
+            selector.select(None)
+
+        def close_linux() -> None:
+            """Release the selector and pidfd."""
+            selector.close()
+            os.close(fd)
+
+        return wait_linux, close_linux
+    if sys.platform == "darwin":
+        kq = select.kqueue()
+        event = select.kevent(
+            pid,
+            filter=select.KQ_FILTER_PROC,
+            flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_ONESHOT,
+            fflags=select.KQ_NOTE_EXIT,
+        )
+        try:
+            kq.control([event], 0, 0)
+        except ProcessLookupError:
+            kq.close()
+            return None
+        except BaseException:
+            kq.close()
+            raise
+
+        def wait_darwin() -> None:
+            """Block until `kqueue` delivers `KQ_NOTE_EXIT` for *pid*."""
+            kq.control(None, 1, None)
+
+        return wait_darwin, kq.close
+    raise RuntimeError(f"process exit events unsupported on {sys.platform}")
 
 
 def _pid_alive(pid: int) -> bool:

@@ -7172,8 +7172,8 @@ class JobService:
         return True
 
     async def mark_exited_supervisors(self) -> list[UUID]:
-        """Running local rows whose supervisor ended while no worker waited on it, by
-        exit-code file or dead pid: set `look_at`, keeping any retry `due_at`."""
+        """Running local rows without a look or retry: arm exit waiters on live
+        supervisors and set `look_at` on those whose supervisor already ended."""
         local = self._local_runners()
         if not local:
             return []
@@ -7188,7 +7188,7 @@ class JobService:
                     JobSubmission.due_at.is_(None),
                 )
             )
-            due = [job_id for job_id, env in rows if local[env].exited(job_id)]
+            due = [job_id for job_id, env in rows if local[env].adopt_or_exited(job_id)]
             if due:
                 await session.execute(
                     sa.update(JobSubmission)
@@ -7589,7 +7589,12 @@ EXITED_SUPERVISORS_PASS = "exited supervisors start pass"
 async def _wake_exited_once(
     service: JobService, wake: Callable[[list[UUID]], Awaitable[int]]
 ) -> None:
-    """Mark local rows whose supervisor ended while no worker ran, then signal them."""
+    """Adopt live local supervisors and mark and signal those already ended."""
+    if any(
+        runner.on_supervisor_exit is None
+        for runner in service._local_runners().values()
+    ):
+        service.watch_supervisors(asyncio.get_running_loop(), wake)
     exited = await service.mark_exited_supervisors()
     if not exited:
         return

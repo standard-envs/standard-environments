@@ -595,9 +595,8 @@ async def serve(settings: WorkerSettings) -> None:
             ask_cleanup_beside()
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
-            # Review: no watcher is added for a supervisor still alive across a restart;
-            # production serves no `host` queue (`compose.yaml`), and on a local `host`
-            # worker the next worker start or operator cancel wakes it.
+            # On a host worker, adopt live supervisors across a restart and wake any
+            # that already ended while no worker ran.
             if "host" in queues:
                 wake_exited_beside(service, activities.wake)
             # Drain undecided failed sources once at start, retrying failed batches.

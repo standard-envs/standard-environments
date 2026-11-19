@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -185,7 +186,10 @@ async def test_a_failed_wake_leaves_the_look_for_the_dispatcher(
 
 
 async def test_a_worker_without_host_scope_issues_no_supervisor_queries_in_sweep(
-    session: AsyncSession, engine: AsyncEngine, tmp_path: Path
+    session: AsyncSession,
+    engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Production constructs a default `LocalHarborRunner` while serving no `host`
     queue: neither `mark_exited_supervisors` nor the sweep queries local rows."""
@@ -214,7 +218,7 @@ async def test_a_worker_without_host_scope_issues_no_supervisor_queries_in_sweep
         activities = JobActivities(
             service, AsyncMock(), TemporalSettings(), host_queue=None
         )
-        activities.wake_deleted_rows = AsyncMock(return_value=0)
+        monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
         assert await activities.sweep_batch_status() == 0
         assert statements == []
     finally:
@@ -225,7 +229,7 @@ async def test_a_worker_without_host_scope_issues_no_supervisor_queries_in_sweep
 
 
 async def test_sweep_batch_status_never_checks_local_supervisors_even_on_host_worker(
-    session: AsyncSession, tmp_path: Path
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Local supervisor recovery runs at worker start, never on the 10-second row."""
     runner = LocalHarborRunner(tmp_path / "runs")
@@ -241,7 +245,7 @@ async def test_sweep_batch_status_never_checks_local_supervisors_even_on_host_wo
     activities = JobActivities(
         service, AsyncMock(), TemporalSettings(), host_queue="ge-runs-local-test"
     )
-    activities.wake_deleted_rows = AsyncMock(return_value=0)
+    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
 
     assert await activities.sweep_batch_status() == 0
     assert await _look_at(session, ended.job_id) is None
@@ -337,4 +341,131 @@ async def test_a_failed_mark_looks_retries_until_committed_and_woken(
     finally:
         await background.stop_beside()
     assert writes >= 2
+    assert woken == [row.job_id]
+
+
+async def test_a_supervisor_alive_at_worker_start_wakes_its_job_when_it_later_exits(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """A detached supervisor alive across a host-worker restart gets an OS exit waiter
+    in the start pass and wakes its job on exit, with no second start or sweep."""
+    from ge_worker.service import wake_exited_beside
+
+    runner = LocalHarborRunner(tmp_path / "runs")
+    row = _running()
+    session.add(row)
+    await session.flush()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    runner.job_dir(row.job_id).mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(
+            job_id=row.job_id, status=RunStatus.RUNNING, external_ref=str(proc.pid)
+        )
+    )
+
+    service = _service(session, runner, serves=["host", "control"])
+    real_mark = service.mark_exited_supervisors
+    start_finished = asyncio.Event()
+
+    async def observe_start() -> list[UUID]:
+        """Signal once the startup pass has inspected the live supervisor."""
+        result = await real_mark()
+        start_finished.set()
+        return result
+
+    service.mark_exited_supervisors = observe_start
+    woken: list[UUID] = []
+    done = asyncio.Event()
+
+    async def wake(ids: list[UUID]) -> int:
+        """Verify `look_at` committed before waking, then record the job id."""
+        assert await _look_at(session, ids[0]) is not None
+        woken.extend(ids)
+        done.set()
+        return len(ids)
+
+    try:
+        service.watch_supervisors(asyncio.get_running_loop(), wake)
+        wake_exited_beside(service, wake)
+        await asyncio.wait_for(start_finished.wait(), timeout=2)
+        assert woken == []
+        assert await _look_at(session, row.job_id) is None
+
+        assert proc.stdin is not None
+        proc.stdin.close()
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        if proc.stdin is not None and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        await background.stop_beside()
+    assert woken == [row.job_id]
+    assert await _look_at(session, row.job_id) is not None
+
+
+async def test_an_exit_right_after_the_dead_pid_check_wakes_from_the_prearmed_waiter(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Because `adopt_or_exited` arms the kernel exit subscription before `exited`, a
+    supervisor that dies right after `exited` returns False still wakes its job."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    row = _running()
+    session.add(row)
+    await session.flush()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    runner.job_dir(row.job_id).mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(
+            job_id=row.job_id, status=RunStatus.RUNNING, external_ref=str(proc.pid)
+        )
+    )
+
+    real_exited = runner.exited
+
+    def exit_after_check(job_id: UUID) -> bool:
+        """Observe the pid alive, then terminate it before the waiter thread runs."""
+        already_dead = real_exited(job_id)
+        assert not already_dead
+        assert proc.stdin is not None
+        proc.stdin.close()
+        proc.wait(timeout=5)
+        return False
+
+    monkeypatch.setattr(runner, "exited", exit_after_check)
+    service = _service(session, runner, serves=["host", "control"])
+    woken: list[UUID] = []
+    done = asyncio.Event()
+
+    async def wake(ids: list[UUID]) -> int:
+        """Record the wake triggered by the pre-armed kernel exit event."""
+        assert await _look_at(session, ids[0]) is not None
+        woken.extend(ids)
+        done.set()
+        return len(ids)
+
+    try:
+        service.watch_supervisors(asyncio.get_running_loop(), wake)
+        assert await service.mark_exited_supervisors() == []
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        if proc.stdin is not None and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        await background.stop_beside()
     assert woken == [row.job_id]
