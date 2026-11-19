@@ -7,7 +7,7 @@ import {schema} from '../src/schema.ts';
 
 /** A log context that drops every call, so the SQLite source runs without a logger. */
 const silent: any = new Proxy(function () {}, {get: (_target, name) => (name === 'withContext' ? () => silent : () => undefined), apply: () => undefined});
-const ctx = {userId: 'u', runKeys: ['audience:public'], runExtras: []};
+const ctx = {userId: 'u'};
 /** Runs by number: 1 and 4 and 2 hold a reward, 3 and 5 hold none, and 4 and 2 tie on it. */
 const RUNS: [number, number | null][] = [[1, 0.9], [2, 0.5], [3, null], [4, 0.5], [5, null]];
 
@@ -21,13 +21,14 @@ function replica(running: number[] = [], computed: Record<number, number> = {}, 
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
-  // PR 15: the viewer's keys are replica rows, as `store_viewer_keys` writes them; `u` holds what `ctx` gave it.
+  // PR 15: viewers hold the same key rows `store_viewer_keys` writes.
   db.exec('CREATE TABLE "viewerKeys" ("viewer" TEXT, "key" TEXT, PRIMARY KEY ("viewer", "key"))');
   db.prepare('INSERT INTO "viewerKeys" VALUES (?, ?)').run('u', 'audience:public');
+  db.prepare('INSERT INTO "viewerKeys" VALUES (?, ?)').run('u', `cb:${BENCHMARK}`);
   for (const [n, reward] of RUNS) {
     db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, ?)`)
       .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null, computed[n] ?? 0);
-    for (const key of ['audience:public', ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
+    for (const key of ['audience:public', ...(n === 1 || n === 5 ? [`live:${job(n)}`] : []), ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`bench:${BENCHMARK}`, `cb:${BENCHMARK}`] : [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     }
   }
@@ -53,14 +54,16 @@ async function active(delegate: QueryDelegate, context: object = ctx) {
   return rows.map(row => row.jobId as string);
 }
 
-/** Account `w` holds the dataset and benchmark keys, opening runs 3 and 4; runs 1 and 5 are its live shares. */
-const opened = {userId: 'w', runKeys: [], runExtras: [job(1), job(5)]};
+/** Account `w` holds dataset, benchmark and live-share keys as rows. */
+const opened = {userId: 'w'};
 
 /** A replica where `w` holds its two keys as rows, *running* in flight, and the database to hold or give back runs on. */
 function heldReplica(running: number[] = []): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   const delegate = replica(running, {}, db);
-  for (const key of [`dataset:${DATASET}`, `cb:${BENCHMARK}`]) db.prepare('INSERT INTO "viewerKeys" VALUES (?, ?)').run('w', key);
+  for (const key of [`dataset:${DATASET}`, `bench:${BENCHMARK}`, `cb:${BENCHMARK}`, `live:${job(1)}`, `live:${job(5)}`]) {
+    db.prepare('INSERT INTO "viewerKeys" VALUES (?, ?)').run('w', key);
+  }
   return {db, delegate};
 }
 
@@ -80,9 +83,10 @@ test('a held run leaves every runs query while its row is still in the replica, 
   assert.deepEqual((await listed(delegate, {}, opened)).map(r => r.id), [5, 4, 3, 1].map(job));
 });
 
-/** Spec 15 item 4: `ctx.runExtras` opens a run by id, so a hold cannot reach it until live shares are `live:` key rows. */
-test('a held run leaves every runs query when only a live share opened it', {todo: 'spec 15 item 4: live shares become live: keys'}, async () => {
+/** Spec 15 item 4: deleting a `live:` key removes its run from every runs query. */
+test('a held run leaves every runs query when only a live share opened it', async () => {
   const {db, delegate} = heldReplica([1, 3, 4, 5]);
+  assert.deepEqual((await listed(delegate, {}, opened)).map(r => r.id), [5, 4, 3, 1].map(job));
   hold(db, 5);
   assert.deepEqual((await listed(delegate, {}, opened)).map(r => r.id), [4, 3, 1].map(job));
   assert.deepEqual(await active(delegate, opened), [4, 3, 1].map(job));
@@ -92,10 +96,27 @@ test('a held run leaves every runs query when only a live share opened it', {tod
 /** PR 15: an account holding no `viewerKeys` row, whatever the context carries, is served no run. */
 test('an account with no viewer key rows gets no run from any runs query', async () => {
   const delegate = replica([1, 2, 3, 4, 5]);
-  const stranger = {...ctx, userId: 'v'};
+  const stranger = {userId: 'v', runKeys: ['audience:public'], runExtras: [job(1)]};
   assert.deepEqual(await listed(delegate, {}, stranger), []);
   assert.deepEqual(await active(delegate, stranger), []);
   assert.deepEqual(await byIds(delegate, [1, 2, 3, 4, 5].map(job), stranger), []);
+});
+
+/** A custom benchmark scope needs the viewer's matching `cb:` row, even for public runs. */
+test('a custom benchmark scope requires its viewer key row', async () => {
+  const {db, delegate} = heldReplica();
+  const scope = {scope: {customBenchmarkId: BENCHMARK}};
+  assert.deepEqual((await listed(delegate, scope)).map(r => r.id), [4].map(job));
+  db.prepare('DELETE FROM "viewerKeys" WHERE "viewer" = ? AND "key" = ?').run('u', `cb:${BENCHMARK}`);
+  assert.deepEqual(await listed(delegate, scope), []);
+});
+
+/** A `cb:` filter grant alone never opens runs outside a viewer's audience keys. */
+test('a custom benchmark key does not itself open a run', async () => {
+  const {db, delegate} = heldReplica();
+  db.prepare('DELETE FROM "viewerKeys" WHERE "viewer" = ? AND "key" = ?').run('u', 'audience:public');
+  assert.deepEqual(await listed(delegate, {}), []);
+  assert.deepEqual(await listed(delegate, {scope: {customBenchmarkId: BENCHMARK}}), []);
 });
 
 /** PR 15: a revoke is the deleted row; the same context then reads no run. */

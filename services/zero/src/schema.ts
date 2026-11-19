@@ -110,9 +110,7 @@ export const schema = createSchema({enableLegacyQueries: false, enableLegacyMuta
   relationships: [trialDisplayRelations, runListRelations, runListKeyRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
-  runKeys?: string[]; runExtras?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]; runFloors?: RunFloor[]};
-/** A run its replica row may serve only once computed at or after `at` (epoch ms), the pass that narrowed it. */
-export type RunFloor = {id: string; at: number};
+};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

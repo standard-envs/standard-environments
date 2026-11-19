@@ -2,7 +2,7 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {PAGE_QUERIES, SELECTION_QUERIES, pageKey, pageSelection, queries} from './queries.ts';
+import {PAGE_QUERIES, RUN_QUERY_ARGUMENTS, SELECTION_QUERIES, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -37,11 +37,7 @@ const allowedPage = z.union([
 ]);
 const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([]),
-  // The viewer's run keys: strings, so they cannot ride in `allowed`; empty when no runs query asked.
-  run_keys: z.array(z.string()).default([]),
-  // Each narrowed run's floor (`run_floors` in sync_reads.authorize); a number, so it cannot ride in `allowed` either.
-  run_floors: z.array(z.object({id: z.uuid(), at: z.number()})).default([])});
+  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([])});
 
 /** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
 function namedIds(fields: string[], args: unknown): string[] | undefined {
@@ -92,7 +88,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
   const pages = new Map<string, z.output<typeof pageSelection>>();
   const resources = new Map<string, {kind: string; id: string}>();
-  const selections: Record<string, Map<string, object>> = {group_lists: new Map(), run_lists: new Map()};
+  const selections: Record<string, Map<string, object>> = {group_lists: new Map()};
   for (const query of body.data[1]) {
     // Review finding (`in` reads the prototype chain, so `toString` is a 500) does not hold: `wireRequest` admits only
     // registered `namespace.query` names, which no object inherits; held by 'client ASTs and unknown query names'.
@@ -111,6 +107,12 @@ export async function handleRequest(request: Request, authorizationURL: string, 
       pages.set(pageKey(page as z.output<typeof pageSelection>), page as z.output<typeof pageSelection>);
       continue;
     }
+    if (query.name in RUN_QUERY_ARGUMENTS) {
+      if (!RUN_QUERY_ARGUMENTS[query.name as keyof typeof RUN_QUERY_ARGUMENTS].safeParse(query.args[0]).success) {
+        return Response.json({error: 'Invalid query arguments'}, {status: 400});
+      }
+      continue;
+    }
     const row = served.kinds.find(candidate => candidate.prefix && query.name.startsWith(`${candidate.prefix}.`))!;
     const ids = namedIds(row.ids ?? [], query.args[0]);
     if (ids === undefined) return Response.json({error: 'Invalid query arguments'}, {status: 400});
@@ -126,7 +128,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
   const result = authorization.parse(await auth.json());
   const asked = new Set(pages.keys());
-  const context: Record<string, unknown> = {userId: result.user_id, runKeys: result.run_keys, runFloors: result.run_floors,
+  const context: Record<string, unknown> = {userId: result.user_id,
     allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id)};
   // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
   // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.

@@ -66,12 +66,13 @@ export const runListArgs = z.object({scope: runScope.default({}), statuses: z.ar
 export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy: z.string().min(1).optional()}).strict();
 /** The listed runs a search result names, so their rows stay live. */
 export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
-/** What a runs query asks the permission endpoint: the custom benchmark it filters to, when it names one. */
-export const runListSelection = z.object({customBenchmarkId: z.uuid().optional()}).strict();
-/** The selection a runs query scoped like `GET /runs` asks for: its custom benchmark, when it names one. */
-const runSelection = ({scope}: {scope: z.output<typeof runScope>}): object =>
-  scope.customBenchmarkId ? {customBenchmarkId: scope.customBenchmarkId} : {};
-type SelectionField = 'group_lists' | 'run_lists';
+/** The run query argument schemas the handler validates before asking for authorization. */
+export const RUN_QUERY_ARGUMENTS = {
+  'runs.list': runListArgs,
+  'runs.active': runActiveArgs,
+  'runs.byIds': runByIdsArgs,
+};
+type SelectionField = 'group_lists';
 /** A selection query's row, its schema and extractor typed together: `select` parses the raw arguments, undefined when invalid. */
 export const selectionQuery = <S extends z.ZodType>(args: S, field: SelectionField, pick: (parsed: z.output<S>) => object) => ({
   field, select: (raw: unknown): object | undefined => {
@@ -82,10 +83,6 @@ export const selectionQuery = <S extends z.ZodType>(args: S, field: SelectionFie
 export const SELECTION_QUERIES: Record<string, {field: SelectionField; select: (raw: unknown) => object | undefined}> = {
   'runGroups.forSource': selectionQuery(groupListArgs, 'group_lists', args => args),
   'runGroups.ownForSource': selectionQuery(groupListArgs, 'group_lists', args => ({...args, own: true})),
-  'runs.list': selectionQuery(runListArgs, 'run_lists', runSelection),
-  'runs.active': selectionQuery(runActiveArgs, 'run_lists', runSelection),
-  // A by-id ask names its runs, so it selects no custom benchmark.
-  'runs.byIds': selectionQuery(runByIdsArgs, 'run_lists', () => ({})),
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
@@ -95,20 +92,19 @@ export const RUN_WINDOW = 51;
 type RunRows = Query<'runList', Schema>;
 /** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
 const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
-/** The rows holding a key this viewer's `viewerKeys` rows hold, or whose id is a live share; a client keeps what the server synced. */
+/** The rows whose keys join through this viewer's `viewerKeys` row; a client keeps what the server synced. */
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
   // PR 15 proof: a hold deletes a run's keys, since the 1.11.5 client refuses not(exists()) (rocicorp 3438), so no withheld list or floor.
-  return ctx.runKeys ? rows.where(({or, exists, cmp}) => or(
-    exists('keys', held => held.whereExists('viewers', viewer => viewer.where('viewer', ctx.userId))),
-    cmp('jobId', 'IN', ctx.runExtras ?? []))) : rows;
+  return rows.whereExists('keys', held => held.where('key', 'NOT LIKE', 'cb:%')
+    .whereExists('viewers', viewer => viewer.where('viewer', ctx.userId)));
 }
 /** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
   let scoped = rows;
   if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
   if (scope.customBenchmarkId) {
-    const id = scope.customBenchmarkId;
-    scoped = ctx.runBenchmarkFilters && !ctx.runBenchmarkFilters.includes(id) ? scoped.where('jobId', 'IN', []) : keyed(scoped, `cb:${id}`);
+    scoped = scoped.whereExists('keys', held => held.where('key', `cb:${scope.customBenchmarkId}`)
+      .whereExists('viewers', viewer => viewer.where('viewer', ctx.userId)));
   }
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);

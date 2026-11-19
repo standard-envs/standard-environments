@@ -44,6 +44,7 @@ from ge_api.services.run_visibility import (
     run_family,
     run_lineage,
     run_live_checks,
+    store_viewer_keys,
 )
 from ge_api.services.runs import (
     DERIVED_RUN_FIELDS,
@@ -70,7 +71,7 @@ logger = logging.getLogger(__name__)
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 2
+CALCULATION_VERSION = 3
 # Review finding (pre-push, the bump sends every run-list read live until the rebuild)
 # shown invalid: the bump fills the new columns on existing rows, and live is what
 # those reads did before; "Member counts" (okf) gives the rebuild cost.
@@ -774,6 +775,9 @@ async def calculate_runs(
     keys: dict[UUID, set[str]] = {job_id: set() for job_id in [*listed, *graded]}
     for job_id, key in await session.execute(_keys([*listed, *graded])):
         keys[job_id].add(key)
+    for job_id, fact in facts.items():
+        if fact.live_check:
+            keys[job_id].add(f"live:{job_id}")
     trials = (await session.execute(_trial_facts(Trial.job_id == _bound(listed)))).all()
     source_facts = {
         fact.trial_id: fact
@@ -981,15 +985,22 @@ async def calculate_runs(
 async def store_runs(
     session: AsyncSession, job_ids: Collection[UUID], at: datetime | None = None
 ) -> int:
-    """Write each asked run's row and keys when its digest moved, stamped *at* (else the
-    transaction's `now()`), and drop an unlisted run's row; returns the rows written."""
+    """Write asked rows and keys when their digest or live membership moved, and refresh
+    viewer keys when live candidates changed; return the rows written."""
     calculated = await calculate_runs(session, job_ids)
     stored = await session.execute(
-        sa.select(RunListRow.job_id, RunListRow.digest).where(
+        sa.select(RunListRow.job_id, RunListRow.digest, RunListRow.live_check).where(
             RunListRow.job_id == _bound(job_ids)
         )
     )
-    current: dict[UUID, str] = {job_id: digest for job_id, digest in stored}
+    current = {job_id: (digest, live) for job_id, digest, live in stored}
+    old_live = {job_id for job_id, (_digest, live) in current.items() if live}
+    new_live = {
+        job_id
+        for job_id, (values, _held, _bodies) in calculated.items()
+        if values["live_check"]
+    }
+    live_changed = old_live != new_live
     gone = set(current) - set(calculated)
     if gone:
         await session.execute(
@@ -1002,7 +1013,7 @@ async def store_runs(
         digest = canonical_run_group_digest(
             [SHAPE, to_jsonable_python(values), held, bodies]
         )
-        if current.get(job_id) == digest:
+        if current.get(job_id, (None, None))[0] == digest:
             continue
         written.append({"job_id": job_id, **values, "digest": digest, "shape": SHAPE})
         if at is not None:
@@ -1013,6 +1024,8 @@ async def store_runs(
             for part, key, body in bodies
         )
     if not written:
+        if live_changed:
+            await store_viewer_keys(session)
         return 0
     statement = insert(RunListRow)
     await session.execute(
@@ -1034,6 +1047,8 @@ async def store_runs(
         await session.execute(sa.delete(table).where(table.job_id == rewritten))
         if added:
             await session.execute(sa.insert(table), added)
+    if live_changed:
+        await store_viewer_keys(session)
     return len(written)
 
 

@@ -463,11 +463,15 @@ async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
             offset=0,
         )
         listed = {row.job.job_id for row in rest}
-        keys = set(await viewer_run_keys(session, principal))
+        keys = {
+            key
+            for key in await viewer_run_keys(session, principal)
+            if not key.startswith("cb:")
+        }
         keyed = {job_id for job_id, have in held.items() if have & keys}
         lent: set[UUID] = set()
         if principal is not None:
-            # A live-checked run holds no audience key; the reader asks `shared_job`.
+            # A live-checked run's per-viewer key must equal the `shared_job` rule.
             lent = set(
                 await session.scalars(
                     sa.select(JobSubmission.job_id)

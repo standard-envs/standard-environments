@@ -107,10 +107,29 @@ async def _held(session: Any) -> bool:
     return bool(await session.scalar(sa.text("SELECT to_regclass('run_list_holds')")))
 
 
+async def seed_unprojected(session: Any, models: int) -> None:
+    """`seed_board_evidence` on 330 tasks, its queued scores cleared, not projected:
+    projecting 14,850 in one statement ran 5 h 06 min on 2026-11-18 (main's helper)."""
+    import leaderboard_groups_support
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.score_projection import ScoreRefreshQueue
+
+    async def clear(session: Any, *, rebuild: bool = True) -> None:
+        """Drop the seed's queued scores; each timed write projects its own."""
+        await session.execute(sa.delete(ScoreRefreshQueue))
+
+    drain = leaderboard_groups_support.drain_score_queue
+    leaderboard_groups_support.drain_score_queue = clear
+    try:
+        await leaderboard_groups_support.seed_board_evidence(session, models, 330)
+    finally:
+        leaderboard_groups_support.drain_score_queue = drain
+
+
 async def _seed(url: str) -> dict[str, int]:
     """Seed `MODELS` models on 330 tasks of one benchmark; returns the row counts."""
     import sqlalchemy as sa
-    from leaderboard_groups_support import seed_board_evidence
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
@@ -121,7 +140,10 @@ async def _seed(url: str) -> dict[str, int]:
     try:
         async with sessions() as session:
             await cast(Any, testing.users).__wrapped__(session)
-            await seed_board_evidence(session, MODELS, 330)
+            await seed_unprojected(session, MODELS)
+            # Both sides on fresh statistics: an analyze mid-run moved main's projection
+            # from about 570 ms to 163 ms in pair 3 at 14,850 runs (2026-11-18).
+            await session.execute(sa.text("ANALYZE"))
             await session.commit()
             counts = {}
             for table in ("job_submissions", "trials", "run_groups", "run_list_asks"):

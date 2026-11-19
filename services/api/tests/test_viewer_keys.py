@@ -7,14 +7,20 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmarks_api import OWNER, STRANGER, _benchmark_with_forks
 from test_identity_lifecycle import PROVIDER, event
+from test_run_audience_keys import _corpus
 
-from ge_api.db.tables import User, ViewerKey
+from ge_api.db.tables import JobSubmission, User, ViewerKey
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark
+from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
-from ge_api.services.run_visibility import viewer_run_keys
+from ge_api.services.run_list_rows import store_runs
+from ge_api.services.run_visibility import viewer_run_extras, viewer_run_keys
 from ge_api.services.user_roles import set_role
+from ge_api.services.visibility import grant_share, revoke_share, set_visibility
 from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 
@@ -31,6 +37,31 @@ async def _rule(session, viewer: str) -> set[str]:
     """The keys `viewer_run_keys` gives *viewer* now; none for a disabled account."""
     principal = await DatabasePrincipalRepository.read_principal(session, viewer)
     return set(await viewer_run_keys(session, principal)) if principal else set()
+
+
+async def _benchmark_reads(session, viewer: str) -> set[str]:
+    """The benchmark ids `benchmark_access(edit=False)` gives *viewer*."""
+    principal = await DatabasePrincipalRepository.read_principal(session, viewer)
+    if principal is None:
+        return set()
+    return {
+        str(benchmark_id)
+        for benchmark_id in await session.scalars(
+            sa.select(CustomBenchmark.benchmark_id).where(
+                benchmark_access(principal, edit=False)
+            )
+        )
+    }
+
+
+async def _assert_cb_keys_match(session, viewer: str) -> None:
+    """The stored `cb:` rows match `benchmark_access(edit=False)` for *viewer*."""
+    actual = {
+        key.removeprefix("cb:")
+        for key in await _rows(session, viewer)
+        if key.startswith("cb:")
+    }
+    assert actual == await _benchmark_reads(session, viewer)
 
 
 async def test_a_share_and_its_revoke_add_and_remove_the_grantees_bench_row(
@@ -50,6 +81,8 @@ async def test_a_share_and_its_revoke_add_and_remove_the_grantees_bench_row(
     assert grant.status_code == 204, grant.text
     assert f"bench:{benchmark_id}" in await _rows(session, STRANGER)
     assert await _rows(session, STRANGER) == await _rule(session, STRANGER)
+    await _assert_cb_keys_match(session, OWNER)
+    await _assert_cb_keys_match(session, STRANGER)
 
     revoke = await client.delete(f"{path}/{STRANGER}", headers=as_user(OWNER))
     assert revoke.status_code == 204, revoke.text
@@ -69,11 +102,13 @@ async def test_publishing_gives_every_account_the_benchmark_and_unpublishing_tak
     assert f"bench:{benchmark_id}" in await _rows(session, STRANGER)
     for viewer in viewers:
         assert await _rows(session, viewer) == await _rule(session, viewer), viewer
+        await _assert_cb_keys_match(session, viewer)
 
     await set_published(session, admin, benchmark_id, published=False)
     assert f"bench:{benchmark_id}" not in await _rows(session, STRANGER)
     for viewer in viewers:
         assert await _rows(session, viewer) == await _rule(session, viewer), viewer
+        await _assert_cb_keys_match(session, viewer)
 
 
 async def test_a_role_change_rewrites_the_operator_audience_row(session, users) -> None:
@@ -103,3 +138,40 @@ async def test_a_new_account_gets_its_rows_and_a_tombstone_takes_them_all(
 
     async with sessions() as session:
         assert await _rows(session, alice.user_id) == set()
+
+
+async def test_task_share_and_visibility_writers_update_live_keys(
+    session, users
+) -> None:
+    """TaskShare, Task visibility, and the next run pass keep live keys current."""
+    _jobs, _benchmark, successor = await _corpus(session)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    grantee = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    assert not await viewer_run_extras(session, grantee)
+
+    await grant_share(session, successor, owner, STRANGER)
+    assert not await viewer_run_extras(session, grantee)
+    assert await _rows(session, STRANGER) == await _rule(session, STRANGER)
+
+    await set_visibility(session, successor, owner, TaskVisibility.SHARED)
+    assert not await viewer_run_extras(session, grantee)
+    await store_runs(
+        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
+    )
+    live = set(await viewer_run_extras(session, grantee))
+    assert live
+    assert {
+        key for key in await _rows(session, STRANGER) if key.startswith("live:")
+    } == {f"live:{job_id}" for job_id in live}
+    assert await _rows(session, STRANGER) == await _rule(session, STRANGER)
+
+    await set_visibility(session, successor, owner, TaskVisibility.PRIVATE)
+    assert not await viewer_run_extras(session, grantee)
+    assert not any(key.startswith("live:") for key in await _rows(session, STRANGER))
+
+    await set_visibility(session, successor, owner, TaskVisibility.SHARED)
+    assert await viewer_run_extras(session, grantee)
+    assert await revoke_share(session, successor, owner, STRANGER)
+    assert not await viewer_run_extras(session, grantee)
+    assert not any(key.startswith("live:") for key in await _rows(session, STRANGER))
+    assert await _rows(session, STRANGER) == await _rule(session, STRANGER)

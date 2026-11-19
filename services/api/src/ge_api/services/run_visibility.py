@@ -34,17 +34,17 @@ from ge_api.db.tables import (
     User,
     ViewerKey,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
+    benchmark_access,
     lineage_parent,
     private_group,
     same_task_step,
     shared_job,
     unapproved_group,
 )
-from ge_api.services.task_access import public_benchmark
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
@@ -261,10 +261,13 @@ def run_live_checks(lineage: sa.CTE | None = None) -> sa.Select:
 
 
 async def viewer_run_keys(
-    session: AsyncSession, principal: Principal | None
+    session: AsyncSession,
+    principal: Principal | None,
+    *,
+    include_filter_keys: bool = True,
 ) -> list[str]:
     """The keys *principal* holds: its audience and each narrower one, its own runs,
-    and the benchmarks it owns, is granted or finds published (`shared_group`)."""
+    live shares, and benchmarks it may read or owns."""
     # Review finding (pre-push, the list grows with published benchmarks) shown invalid:
     # a publication or archive rebuilds no run (runs plan §5.2), so it is a viewer key.
     # The test corpus publishes at most 1 of 4; the plan's M8 found 1 in production on
@@ -275,6 +278,14 @@ async def viewer_run_keys(
     if principal is None:
         return keys
     keys.append(f"user:{principal.user_id}")
+    if principal.is_admin and not include_filter_keys:
+        return keys
+    readable = await session.scalars(
+        sa.select(CustomBenchmark.benchmark_id).where(benchmark_access(principal))
+    )
+    readable_ids = set(readable)
+    if include_filter_keys:
+        keys += [f"cb:{benchmark}" for benchmark in sorted(readable_ids)]
     if principal.is_admin:
         return keys
     owned = await session.scalars(
@@ -282,17 +293,10 @@ async def viewer_run_keys(
             CustomBenchmark.owner_id == principal.user_id
         )
     )
-    read = await session.scalars(
-        sa.union(
-            sa.select(CustomBenchmarkShare.benchmark_id).where(
-                CustomBenchmarkShare.user_id == principal.user_id
-            ),
-            sa.select(CustomBenchmark.benchmark_id).where(public_benchmark()),
-        )
-    )
     owned_ids = set(owned)
     keys += [f"bench_owner:{benchmark}" for benchmark in sorted(owned_ids)]
-    keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | set(read))]
+    keys += [f"bench:{benchmark}" for benchmark in sorted(owned_ids | readable_ids)]
+    keys += [f"live:{job_id}" for job_id in await viewer_run_extras(session, principal)]
     return keys
 
 
