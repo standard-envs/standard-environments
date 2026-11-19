@@ -396,6 +396,35 @@ async def test_a_zero_reconcile_interval_never_sweeps_the_estate(
     assert remote.sweeps == 0
 
 
+async def test_a_lane_reconcile_calls_its_provider_with_no_transaction_open(
+    session, users
+) -> None:
+    """A lane's `reconcile` (about 20 s of provider calls a pass) runs after its reads
+    commit, so no pool connection idles in a transaction during those calls."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_worker.settings import WorkerSettings
+
+    open_during_reconcile: list[bool] = []
+
+    class SweepingRunner(FakeRunner):
+        async def reconcile(self, active, known):
+            open_during_reconcile.append(session.in_transaction())
+            return SimpleNamespace(deleted_jobs=[], deleted_secrets=[])
+
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    service._services = replace(
+        service._services, runners={"gcpbatch": SweepingRunner()}
+    )
+
+    await service._maybe_reconcile_remote_lanes(session)
+
+    assert open_during_reconcile == [False]
+
+
 async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> None:
     """Devin, PR 503: `max_concurrent_vms` is deployment-wide, so a VM another
     kind holds counts against it even for a dispatcher serving other kinds."""

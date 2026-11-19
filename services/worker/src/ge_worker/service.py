@@ -1316,6 +1316,8 @@ class JobService:
                         )
                     )
                 )
+            # Commit the reads so no pool connection idles through the provider calls.
+            await session.commit()
             pass_count("lanes")
             pass_count("active", len(active))
             pass_count("known", len(known))
