@@ -77,8 +77,8 @@ function cnSelfConflictFaults(source: string): number[] {
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn" && !inlined.has(node)) {
       const args: ts.Expression[] = [];
-      // Review (Devin, PR 2338), shown invalid: no cn() call in web/src uses spread syntax,
-      // and clsx flattens plain array arguments directly, which add() already inspects.
+      // No cn() call in web/src uses spread syntax, and clsx flattens plain array arguments
+      // directly, which add() already inspects, so spread elements are intentionally skipped.
       for (const arg of node.arguments) if (!ts.isSpreadElement(arg)) args.push(arg);
       checkScope(args);
     }
@@ -159,11 +159,18 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className="workspace-header flex min-h-[64px] flex-wrap items-center" />')).toEqual([]);
   });
 
-  it("rejects cn() class strings that unconditionally overwrite each other under tailwind-merge", /** Verify single-literal and cross-argument unconditional conflicts. */ () => {
+  it("rejects cn() class strings that unconditionally overwrite each other under tailwind-merge", /** Verify single-literal, cross-argument, array, object and nested cn() conflicts. */ () => {
     expect(tsxFrameFaults('<div className={cn("min-w-0 basis-[230px] flex-1", compact && "flex")} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn("min-w-0", "basis-[230px]", compact && "flex", "flex-1")} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn(["basis-[230px]", "flex-1"])} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn({ "basis-[230px]": true, "flex-1": true })} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn({ "px-4 p-2": compact })} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("basis-[230px]", cn("flex-1"))} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn(compact ? "px-4 p-2" : "px-2")} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex")} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn(["min-w-0", "flex-[1_1_230px]"])} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn("py-3", { "py-1.5": compact, "px-4": true })} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0", cn("flex-[1_1_230px]"))} />')).toEqual([]);
     expect(tsxFrameFaults('<header className={cn("py-3", compact && "py-1.5", kind === "px-4 p-2" && "px-2")} />')).toEqual([]);
     expect(tsxFrameFaults('// cn("min-w-0 basis-[230px] flex-1")\n<div className="flex" />')).toEqual([]);
   });
