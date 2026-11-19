@@ -19,3 +19,45 @@
   status: pass
   method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
   details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
