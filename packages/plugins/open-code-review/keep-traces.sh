@@ -27,7 +27,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from review_core.ci.github import CredentialInOutput, _encodings, _forms, credentials
+from review_core.ci.github import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, credentials
 
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
@@ -46,6 +46,9 @@ out, home, order, table = (Path(arg) for arg in sys.argv[1:5])
 sources = {name: row["traces"] for name, row in tomllib.loads(table.read_text(encoding="utf-8")).items()}
 sources["open-code-review"] = [".opencodereview/sessions/**/*"]
 try:
+    # Review (PR 2287), shown not to apply: the session can rewrite what this step reads, this
+    # script included; the principal ruled on 2026-11-19 that sessions run with no sandbox, so
+    # this blanking covers a credential an honest session prints by accident.
     facts = json.loads((order / "order.json").read_text(encoding="utf-8"))
     ordered = (order / "env-names").read_text(encoding="utf-8").split()
     # A sign-in's variables are all secret, as order.py masks them; of an API-key pick's, which
@@ -73,6 +76,10 @@ def written_as(text):
 # line holds each; longest first, so a credential that contains another is blanked whole.
 encoded = {e for s in secrets for e in _encodings(s, floor=1)}
 needles = sorted((f.encode() for e in encoded for f in written_as(e)), key=len, reverse=True)
+checked = [e for e in encoded if len(e) >= MIN_CREDENTIAL]
+# Review (PR 2287), shown not to apply: forms beyond the poster's and the JSON ones (percent
+# encoding, upper-case hex) need a session that re-encodes a credential on purpose, and it has
+# the network anyway (the principal's 2026-11-19 ruling: sessions run with no sandbox).
 real = home.resolve()
 kept = {}
 for label, patterns in sources.items():
@@ -86,16 +93,19 @@ for label, patterns in sources.items():
             continue
         try:
             data = path.read_bytes()
+            # A NUL stands for each blanked run until the end, so a short needle cannot match
+            # inside the replacement text.
             for needle in needles:
-                data = data.replace(needle, BLANK)
-            # The poster also checks a text with backslashes and whitespace removed; so does this.
-            text = data.decode("utf-8", errors="replace")
-            if any(e in form for form in _forms(text) for e in encoded):
+                data = data.replace(needle, b"\0")
+            # The poster also checks a text with backslashes and whitespace removed, but only for
+            # credentials of its 16-character floor, as shorter runs match by chance once joined.
+            text = data.replace(b"\0", b"").decode("utf-8", errors="replace")
+            if any(e in form for form in _forms(text) for e in checked):
                 warn(f"{label} file {rel} not kept: it holds a credential")
                 continue
             target = out / label / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            target.write_bytes(data.replace(b"\0", BLANK))
         except OSError as exc:
             warn(f"{label} file {rel} not kept: {type(exc).__name__}")
             continue

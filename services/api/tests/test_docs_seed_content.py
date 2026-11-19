@@ -426,3 +426,10 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
     assert upload["name"].split("${{")[0] + "<run id>-<attempt>" in text
     assert f"{upload['retention-days']} days" in text
     assert all(word in text for word in words)
+    floor = re.search(
+        r"MIN_CREDENTIAL = (\d+)",
+        (
+            ROOT / "packages/plugins/code-review/src/review_core/ci/github.py"
+        ).read_text(),
+    )
+    assert f"{floor.group(1)} characters or more" in text

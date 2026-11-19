@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Not re-read: the workflow and action upload steps gained retention-days; no eval file changed."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-keep-traces-followup"
+  at: "2026-11-19T21:16:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's new sentences against keep-traces.sh after the pre-push review's fixes (NUL placeholder, checked floor MIN_CREDENTIAL, tamper note) and the two new tests, which fail on the previous script; rest of the note not re-read."
+  details: "Pre-push review: a short value no longer nests its replacement or withholds the file; the separator check starts at 16 characters; tampering and extra encodings answered."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/ocr-keep-traces-followup"
+  at: "2026-11-19T21:16:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Plugins-guide sentence added earlier; the guide now also states the 16-character floor and the test holds it to MIN_CREDENTIAL; rest of the note not re-read."
+  details: "Test also holds the guide's 16 characters to MIN_CREDENTIAL."

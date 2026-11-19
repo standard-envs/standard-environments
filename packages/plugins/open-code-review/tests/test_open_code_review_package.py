@@ -467,8 +467,7 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
 
 def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=None, tool=True, during=None):  # noqa: ANN001, ANN202
     """keep-traces.sh as the job runs it: `--logins` in read-card.sh, which wrote `order` and `env`'s
-    names, then `during()` as the session, then the copy: (completed process, the folder it fills).
-    The `--logins` run's own process is `done.logins`."""
+    names, then `during()` as the session, then the copy: (completed process, the folder it fills)."""
     import json
     import os
     import subprocess
@@ -489,7 +488,7 @@ def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=Non
     if during:
         during()
     done = subprocess.run(["bash", script, str(out)], env=job_env, capture_output=True, text=True)
-    done.logins = saved
+    done.logins = saved  # the `--logins` run's own process
     return done, out
 
 
@@ -732,6 +731,33 @@ def test_the_step_warns_when_the_logins_could_not_be_saved_and_keeps_no_trace(tm
     assert done.logins.returncode == 0
     assert "::warning title=Open Code Review traces::the logins were not saved (exit 1)" in done.logins.stdout
     assert not out.exists()
+
+
+def test_a_one_letter_value_blanks_its_matches_without_nesting_or_withholding_the_file(tmp_path):
+    """A credential-named variable of one letter, `e`, blanks each `e` of the trace once: the
+    replacement text is not blanked again, and the file is not withheld for holding an `e`."""
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("hello\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"FEATURE_KEY": "e"})
+
+    assert done.returncode == 0, done.stderr
+    assert (out / "claude-code/.claude/projects/-ws/s1.jsonl").read_text() == "h[credential removed]llo\n"
+
+
+def test_a_short_credential_spaced_out_is_not_a_reason_to_withhold_the_file(tmp_path):
+    """The separator check is the poster's, for credentials from its 16-character floor; a 3-letter
+    value, which matches by chance once spaces go, blanks as written and does not withhold the file."""
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("ab c and xyz\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"DEPLOY_PIN_KEY": "abc"})
+
+    assert done.returncode == 0, done.stderr
+    assert (out / "claude-code/.claude/projects/-ws/s1.jsonl").read_text() == "ab c and xyz\n"
+    assert "not kept" not in done.stdout
 
 
 def test_a_script_that_stops_short_still_leaves_the_job_green(tmp_path):
