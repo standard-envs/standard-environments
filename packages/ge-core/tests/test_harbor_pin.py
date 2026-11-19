@@ -953,16 +953,12 @@ async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
 
 
 def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> None:
-    """`antigravity_cli` seals `thinking_tokens` where GE's `sealed_total` reads it."""
+    """`antigravity_cli` seals `thinking_tokens` into `final_metrics.extra`."""
     from harbor.agents.installed.antigravity_cli import AntigravityCli
     from harbor.models.agent.context import AgentContext
 
-    from ge_api.services.trace_metrics import FINAL_TOKEN_EXTRAS, sealed_total
-
-    def convert(
-        name: str, *stream_events: dict[str, Any]
-    ) -> tuple[dict[str, Any], int | float | None]:
-        """Run `populate_context_post_run` on one stream and read `sealed_total`."""
+    def convert(name: str, *stream_events: dict[str, Any]) -> dict[str, Any]:
+        """Run `populate_context_post_run` on one stream and return `final_metrics`."""
         logs_dir = tmp_path / name
         logs_dir.mkdir()
         (logs_dir / "antigravity-cli.trajectory.jsonl").write_text(
@@ -983,15 +979,15 @@ def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> Non
         AntigravityCli(
             logs_dir=logs_dir, model_name="gemini/gemini-3.5-flash"
         ).populate_context_post_run(AgentContext())
-        final = json.loads((logs_dir / "trajectory.json").read_text(encoding="utf-8"))[
+        return json.loads((logs_dir / "trajectory.json").read_text(encoding="utf-8"))[
             "final_metrics"
         ]
-        reasoning = sealed_total(
-            [final.get("extra")], FINAL_TOKEN_EXTRAS["reasoning_tokens"]
-        )
-        return final, reasoning
 
-    final_result, reasoning_result = convert(
+    def reasoning_total(final: dict[str, Any]) -> int | None:
+        extra = final.get("extra") or {}
+        return extra.get("total_reasoning_tokens")
+
+    final_result = convert(
         "with_result",
         {
             "event": "result",
@@ -1007,9 +1003,9 @@ def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> Non
         },
     )
     assert final_result["total_completion_tokens"] == 100
-    assert reasoning_result == 63
+    assert reasoning_total(final_result) == 63
 
-    _, reasoning_repeated = convert(
+    final_repeated = convert(
         "repeated_steps",
         {
             "event": "step_update",
@@ -1056,9 +1052,50 @@ def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> Non
             },
         },
     )
-    assert reasoning_repeated == 30
+    assert reasoning_total(final_repeated) == 30
 
-    final_absent, reasoning_absent = convert(
+    final_mixed = convert(
+        "mixed_thinking",
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 1,
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 20,
+                    "thinking_tokens": 11,
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 1,
+                "usage": {"input_tokens": 12, "output_tokens": 22},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 2,
+                "usage": {"input_tokens": 8, "output_tokens": 14, "thinking_tokens": 4},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 3,
+                "usage": {"input_tokens": 6, "output_tokens": 9},
+            },
+        },
+    )
+    assert reasoning_total(final_mixed) == 15
+
+    final_absent = convert(
         "without_thinking",
         {
             "event": "step_update",
@@ -1077,4 +1114,3 @@ def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> Non
         },
     )
     assert "total_reasoning_tokens" not in (final_absent.get("extra") or {})
-    assert reasoning_absent is None
