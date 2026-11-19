@@ -1170,6 +1170,31 @@ async def test_an_agent_phase_without_that_count_hands_off_to_a_grader(
     assert len(h.batch.requests) == 2
 
 
+async def test_a_handle_already_settled_at_agent_never_advances_to_grader(
+    tmp_path: Path,
+) -> None:
+    """Once `settled_at_agent` is persisted, repeating `status()` without `usage.json`
+    keeps the job settled at its agent phase and places no grader VM."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    settled_typed = _typed(handle).model_copy(update={"settled_at_agent": True})
+    await h.runner._write_handle(settled_typed)
+    settled = handle.model_copy(
+        update={"external_ref": settled_typed.model_dump_json()}
+    )
+
+    rerun = await h.runner.status(settled)
+
+    assert rerun.status is RunStatus.SUCCEEDED
+    assert _typed(rerun).phase is BatchPhase.AGENT
+    assert _typed(rerun).grader is None
+    assert len(h.batch.requests) == 1
+
+
 async def test_a_restarted_worker_resumes_from_the_persisted_handle(
     tmp_path: Path,
 ) -> None:

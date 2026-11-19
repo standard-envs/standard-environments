@@ -4183,7 +4183,7 @@ class GcpBatchRunner:
                 done.status,
                 done.error or f"harbor {typed.phase.value} phase {done.status.value}",
             )
-        if typed.phase is BatchPhase.AGENT and not typed.graded_in_place:
+        if typed.phase is BatchPhase.AGENT and not typed.agent_only:
             if _no_agent_output(record.usage):
                 # A regrade would refuse every trial, so no grader VM is placed and the
                 # agent's own records, with Harbor's exception, are the job's result.
