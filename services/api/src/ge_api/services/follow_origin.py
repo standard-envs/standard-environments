@@ -1,4 +1,5 @@
-"""Follow-origin setting resolution and lock-free owner-only writes."""
+"""Follow-origin SQL resolution and owner-only writes: each write is one UPDATE
+with no advisory lock, no SELECT FOR UPDATE, and no read before it."""
 
 from __future__ import annotations
 

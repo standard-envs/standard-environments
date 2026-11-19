@@ -1,4 +1,4 @@
-"""Follow-origin storage, single-chain SQL resolution, and lock-free PUT routes."""
+"""Follow-origin storage, single-chain SQL resolution, and single-UPDATE PUT routes."""
 
 from __future__ import annotations
 

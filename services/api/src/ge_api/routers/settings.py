@@ -1196,9 +1196,8 @@ async def get_own_follow_origin(
     return follow_origin_read(state)
 
 
-# Review finding shown invalid: this change is API-only with no page showing or
-# setting follow-origin, and the in-app guides describe pages; the guide section
-# lands with the slice that adds the UI control.
+# Review finding shown invalid: this route is API-only with no page showing or
+# setting follow-origin, and the in-app guides describe pages.
 @router.put(
     "/follow-origin",
     response_model=FollowOriginRead,
