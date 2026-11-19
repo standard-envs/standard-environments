@@ -132,5 +132,7 @@ async def stored_groups(session, benchmark):
 async def page_with_evidence(session, stored):
     """Read a copy of a stored page with the evidence its references name."""
     page = deepcopy(stored.page)
+    # Review (2026-11-19), shown invalid: tests never run under -O, which would strip
+    # every assertion in the suite, so the restore inside this assert always runs.
     assert await restore_evidence(session, stored.board_id, page, stored.page_id)
     return page
