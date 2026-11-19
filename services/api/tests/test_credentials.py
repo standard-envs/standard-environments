@@ -5275,6 +5275,7 @@ async def test_a_probe_rejection_asks_for_the_revoked_logins_cleanup(
         asked.clear()
 
         def respond(_request: httpx.Request) -> httpx.Response:
+            """Answer the probe as the provider does when it rejects the login."""
             return httpx.Response(401, json={"error": {"type": "authentication_error"}})
 
         async with factory() as request_session:

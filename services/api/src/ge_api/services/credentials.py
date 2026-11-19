@@ -1942,7 +1942,7 @@ async def revoke_credential(
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
-    # The pass releases the login's live keys, then drops its entries and log contexts.
+    # The pass drops the login's entries no run holds, and its log contexts.
     request_gateway_cleanup(session)
     # Flushed first, so `forget_sign_in`'s count of live sign-ins leaves it out.
     await session.flush()

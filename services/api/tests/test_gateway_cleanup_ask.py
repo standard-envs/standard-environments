@@ -2,17 +2,30 @@
 outermost transaction commits, and a lost ask is asked again by the process's start."""
 
 import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_credentials import FAKE_ANTHROPIC_KEY, _codex_auth_json, _codex_credential
 
 from ge_api.db import background
+from ge_api.db.tables import User, UserCredential
 from ge_api.services import gateway_cleanup
+from ge_api.services.credentials import (
+    publish_rotated_sign_in,
+    register_credential,
+    replace_credential_secret,
+    revoke_credential,
+)
 from ge_api.services.gateway_cleanup import (
     request_gateway_cleanup,
     set_gateway_cleanup_starter,
 )
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.user import Role
 
 
 @pytest.fixture
@@ -139,3 +152,66 @@ async def test_a_process_starting_asks_once(monkeypatch):
     finally:
         set_gateway_cleanup_starter(None)
     assert tried == [1]
+
+
+@pytest.mark.parametrize("commit", [True, False])
+@pytest.mark.parametrize("writer", ["revoke", "replace", "refresh"])
+async def test_a_credential_write_asks_for_the_cleanup_once_it_commits(
+    engine, tmp_path, asks, writer, commit
+):
+    """Revoking a login, replacing its key and rotating its sign-in each ask for one
+    cleanup pass after they commit, and the same write rolled back asks for none."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    store = LocalFileSecretStore(tmp_path / "writer-ask")
+    user_id = f"writer-ask-{uuid4()}"
+    expiry = int(datetime.now(UTC).timestamp()) + 600
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        if writer == "refresh":
+            credential = await _codex_credential(
+                setup, store, user_id=user_id, exp=expiry
+            )
+        else:
+            credential = await register_credential(
+                setup,
+                store,
+                user_id=user_id,
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.API_KEY,
+                secret=FAKE_ANTHROPIC_KEY,
+                salt="writer-ask",
+            )
+        await setup.commit()
+    await background.drain_beside()
+    asks.clear()
+    who = {"credential_id": credential.credential_id, "user_id": user_id}
+    try:
+        async with factory() as session:
+            if writer == "revoke":
+                await revoke_credential(session, store, **who)
+            elif writer == "replace":
+                await replace_credential_secret(
+                    session,
+                    store,
+                    secret="sk-ant-api03-" + "Qm4Tz8p" * 8,
+                    salt="writer-ask-2",
+                    **who,
+                )
+            else:
+                await publish_rotated_sign_in(
+                    session,
+                    store,
+                    source_ref=credential.secret_ref,
+                    blob=_codex_auth_json(exp=expiry + 3_600, refresh_token="rt-new"),
+                    **who,
+                )
+            await (session.commit() if commit else session.rollback())
+        await background.drain_beside()
+        assert asks == ([1] if commit else [])
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(UserCredential).where(UserCredential.user_id == user_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))

@@ -354,9 +354,10 @@ pass (`request_gateway_cleanup`), which deletes the entries the released keys he
 login no longer needs. An entry waits for the last run on its gateway that names it to
 release, whether its login was revoked or its key replaced; until 2026-11-19 a revoked login's
 entry went at the first release that touched it, so a run still using it fell through to the
-operator's key (below). The pass releases a revoked login's live keys before it sweeps, so that
-entry goes in the same pass unless a release was refused, which fails the pass and reruns it
-after a wait. A route counts only on the entry's own gateway: the alias omits the gateway, and
+operator's key (below). The pass leaves a running run its key at its login's revoke, since an
+entry deleted under a live key falls through; the run's own release asks for the pass, which
+then deletes the entry. A refused release fails the pass and reruns it after a wait. A route
+counts only on the entry's own gateway: the alias omits the gateway, and
 until 2026-11-19 an unreleased route on a retired gateway held a replaced key's current entry.
 The revoke already asked each run on the login to cancel, and the cancel-to-release time is not
 measured. Two releases that commit together no longer hold each other's entry: the pass runs

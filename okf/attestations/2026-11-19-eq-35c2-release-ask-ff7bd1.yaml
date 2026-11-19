@@ -145,3 +145,17 @@
   status: pass
   method: "Read the Gateway cleanup writers sentence and the new probe-rejection sentence against credentials._persist_revocation (start_gateway_cleanup after its own commit) and gateway_cleanup.start_gateway_cleanup; the rest of the section was read in the earlier stamp, not again."
   details: "Names the live-probe rejection as a cleanup writer: it revokes on its own connection and starts the workflow directly."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T07:00:26Z"
+  kind: reread
+  status: pass
+  method: "Reread the terminal-release paragraph's sentences on the pass and a running run's key against _release_job_routes (finished jobs only, JobSubmission.status in SUCCEEDED/FAILED/CANCELLED), _release_plugin_routes (ended_at set) and sweep_stale_login_models's in_use hold; test_a_revoked_logins_running_job_keeps_its_key_and_entry_until_it_finishes and test_the_cleanup_pass_leaves_a_running_plugin_route_of_a_revoked_login assert the hold and the release after the run ends. The rest of the note was not re-read."
+  details: "The pass no longer releases a revoked login's live keys; a running run keeps its key and its login's entry until its own release asks for the pass."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T07:00:28Z"
+  kind: reread
+  status: pass
+  method: "Reread the Gateway cleanup section's pass-order sentence and its writers sentence against run_gateway_cleanup, _release_job_routes, _release_plugin_routes and JobService._ask_for_job_routes (finish and release_gateway ask only for a job with a key route or a judge route). The rest of the note was not re-read."
+  details: "Job and plugin keys are released only when finished or ended; finish and release_gateway ask only when the job holds a route."

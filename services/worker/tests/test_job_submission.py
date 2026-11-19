@@ -8196,7 +8196,8 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
 
 # Review (move the cleanup tests to their own module) does not hold: main held 64
 # gateway release and sweep tests here, on `_own_key_service` and
-# `RecordingGatewayRoutes`; this PR rewrites them in place, and a split moves all 64.
+# `RecordingGatewayRoutes`; this PR rewrites them in place, and a split moves all 64,
+# which is a refactor PR of its own (one purpose per PR).
 async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
@@ -8269,6 +8270,34 @@ async def test_the_release_step_asks_for_the_cleanup_of_a_revoked_logins_entry(
     assert row is not None and row.removed_at is not None
 
 
+@pytest.mark.parametrize("step", ["finish", "release_gateway"])
+@pytest.mark.parametrize("judge_only", [False, True])
+async def test_a_job_asks_for_the_cleanup_only_when_it_holds_a_key_route(
+    session, users, bundle_storage, tmp_path, cleanup_asks, step, judge_only
+) -> None:
+    """A job with no key route leaves nothing to clean, so its finish and its release
+    step ask for no pass; a job holding only a judge route still asks."""
+    from ge_api.db.background import drain_beside
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, f"ci-routeless-{step}-{judge_only}"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.gateway_route.protocol = "openai_compatible"
+    judge = _judge_route_row(lifecycle, job, credential)
+    job.gateway_route = None
+    job.status = RunStatus.SUCCEEDED
+    session.add_all([job, judge] if judge_only else [job])
+    await session.commit()
+    await drain_beside()
+    cleanup_asks.clear()
+
+    await getattr(service, step)(job.job_id, "test-run-fixture")
+    await drain_beside()
+
+    assert cleanup_asks == ([1] if judge_only else [])
+
+
 async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
@@ -8289,6 +8318,7 @@ async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
     await session.flush()
     await service._gateway_runtime(session, job)
     alias = lifecycle.registered[0].alias
+    job.status = RunStatus.SUCCEEDED
     await session.commit()
 
     async def down() -> None:
@@ -8485,11 +8515,11 @@ async def test_the_log_context_purge_reaches_contexts_behind_a_page_all_refused(
     assert ordered[32].purged_at is not None
 
 
-async def test_a_job_finishing_after_its_logins_revoke_released_its_key_releases_once(
+async def test_a_revoked_logins_running_job_keeps_its_key_and_entry_until_it_finishes(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    """The pass a revoke asks for releases a running job's key; the job's own finish
-    then finds it released, revokes nothing a second time and still completes."""
+    """A revoke's pass leaves a running job its key and its login's entry; the job's
+    finish releases the key and the next pass deletes the entry."""
     lifecycle, service, credential = await _own_key_service(
         session, bundle_storage, tmp_path, "ci-revoke-then-finish"
     )
@@ -8497,6 +8527,7 @@ async def test_a_job_finishing_after_its_logins_revoke_released_its_key_releases
     session.add(job)
     await session.flush()
     await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
     await revoke_credential(
         session,
         service._services.secrets,
@@ -8506,43 +8537,15 @@ async def test_a_job_finishing_after_its_logins_revoke_released_its_key_releases
     await session.commit()
 
     await service.run_gateway_cleanup()
-    await session.refresh(job.gateway_route)
-    assert job.gateway_route.released_at is not None
-    assert [route.key_alias for route in lifecycle.released] == [f"ge-job-{job.job_id}"]
+    assert (lifecycle.released, lifecycle.forgotten) == ([], [])
 
     job.status = RunStatus.SUCCEEDED
     await session.commit()
     await service.finish(job.job_id, "test-run-fixture")
+    await service.run_gateway_cleanup()
 
     assert [route.key_alias for route in lifecycle.released] == [f"ge-job-{job.job_id}"]
-
-
-async def test_a_job_never_minted_cannot_mint_after_its_logins_revoke_released_it(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """A launch that follows the revoke's release mints no key: the revoked login's
-    key cannot be resolved, so nothing is left live for a released route to hide."""
-    lifecycle, service, credential = await _own_key_service(
-        session, bundle_storage, tmp_path, "ci-revoke-before-mint"
-    )
-    job = _own_key_job(lifecycle, credential)
-    session.add(job)
-    await session.flush()
-    await revoke_credential(
-        session,
-        service._services.secrets,
-        credential_id=credential.credential_id,
-        user_id="dev-contributor",
-    )
-    await session.commit()
-
-    await service.run_gateway_cleanup()
-    await session.refresh(job.gateway_route)
-    assert job.gateway_route.released_at is not None
-
-    with pytest.raises(CredentialUnusable):
-        await service._gateway_runtime(session, job)
-    assert lifecycle.prepared == []
+    assert lifecycle.forgotten == [alias]
 
 
 async def test_a_finished_job_leaves_a_valid_logins_entry_for_its_next_run(
@@ -9292,11 +9295,11 @@ async def test_the_cleanup_pass_retries_an_ended_plugin_runs_failed_revoke(
     assert [route.job_id for route in lifecycle.released] == [ended.run_id] * 2
 
 
-async def test_the_cleanup_pass_releases_a_running_plugin_route_of_a_revoked_login(
+async def test_the_cleanup_pass_leaves_a_running_plugin_route_of_a_revoked_login(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    """A plugin run or conversation still running loses its key once its login is
-    revoked, as a running job does; its route has not ended."""
+    """A plugin run or conversation still running keeps its key after its login is
+    revoked, as a running job does; the pass releases it once its route ends."""
     from uuid import uuid4
 
     from ge_api.db.tables import PluginRunGatewayRoute
@@ -9335,9 +9338,15 @@ async def test_the_cleanup_pass_releases_a_running_plugin_route_of_a_revoked_log
     await session.commit()
 
     await service.run_gateway_cleanup()
+    await session.refresh(route)
+    assert (route.released_at, lifecycle.released) == (None, [])
+
+    route.ended_at = datetime.now(UTC)
+    await session.commit()
+    await service.run_gateway_cleanup()
 
     await session.refresh(route)
-    assert route.ended_at is None and route.released_at is not None
+    assert route.released_at is not None
     assert [released.job_id for released in lifecycle.released] == [run_id]
 
 
