@@ -17,6 +17,8 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
+from ge_core.harbor.launch_options import user_facing_launch_options
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.lanes import LANES
 from ge_core.metering.payer import (
     OUTCOME_PAYERS,
@@ -433,3 +435,23 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
         ).read_text(),
     )
     assert f"{floor.group(1)} characters or more" in text
+
+
+def test_run_setup_harness_options_table_follows_the_pinned_harnesses():
+    """Each row names exactly the options its pinned harness offers beyond web search,
+    and every harness offering more has a row, so a pin move updates the guide."""
+    rows = _block("run-setup", "run-setup-harness-options-table")["content"]["rows"][1:]
+    listed = {
+        _inline(row["cells"][0]["content"]): {
+            item["text"]
+            for item in row["cells"][1]["content"]
+            if item.get("styles", {}).get("code")
+        }
+        for row in rows
+    }
+    for harness in PINNED_HARNESS_PROVIDER_SUPPORT:
+        offered = {
+            option.name.replace("_", " ")
+            for option in user_facing_launch_options(harness)
+        } - {"disable web search"}
+        assert listed.get(harness, set()) == offered, harness
