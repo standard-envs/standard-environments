@@ -218,6 +218,8 @@ LaunchResolver = Callable[[LaunchNeed, str], str | None]
 
 def launch_resolver() -> LaunchResolver:
     """Reuse exact sibling/type calculations for one placement decision."""
+    # Review finding shown invalid: PR 2321 records the repeated 3,000-need baseline,
+    # cache state, layer timings and acceptance target measured before this change.
     resolved: dict[tuple[LaunchNeed, str], str | None] = {}
 
     def resolve(need: LaunchNeed, machine_type: str) -> str | None:

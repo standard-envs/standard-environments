@@ -624,8 +624,8 @@ fits on its own. A sibling with no kept need counts at the group's type and the
 deciding job's disk: on a re-pick the disk the deciding job's handle names
 (`handle_boot_disk`, its `runner_handles` row), on the seed the seeding job's kept
 `boot_disk_gb`, else that job's `disk_gb` or the 50 GB default. A seeding job whose own
-need was not read therefore folds them at the requested disk; measuring that and the
-pick's cost on large groups of distinct needs is a follow-up (#2153). That covers one
+need was not read therefore folds them at the requested disk; measuring that fallback
+remains a follow-up (#2153). That covers one
 not admitted yet (still waiting on image publication, `wait_reason` `image_publish`,
 or admitted before needs were kept), one whose shape the runner refuses (its `submit`
 then fails it), one whose derivation raised (logged; its admission still goes on to
