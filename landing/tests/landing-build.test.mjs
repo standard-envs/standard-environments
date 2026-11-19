@@ -2,6 +2,7 @@
 // Test and hook callbacks (test, before) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { before, test } from "node:test";
 import vm from "node:vm";
 import { parseHTML } from "linkedom";
@@ -139,6 +140,7 @@ test(
     assert.doesNotMatch(index, /write tasks in the browser/i, "retired browser task authoring copy remains");
     assert.doesNotMatch(index, /whether a lead is real/i, "retired ambiguous 'lead' copy remains");
     assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
+    assert.doesNotMatch(index, /Reruns that start automatically/i, "retired 'Next: Reruns that start automatically...' copy remains");
     assert.doesNotMatch(index, /up to 20 model and harness configurations/i, "lineup selector cap misread as a product configuration cap");
     assert.doesNotMatch(index, /evaluation suites?/i, "private repo plugin evals should not be promised as visitor-runnable suites");
     assert.doesNotMatch(index, /per-role/i, "conversational plugins have a single pick rather than per-role routing");
@@ -189,8 +191,8 @@ test(
 );
 
 test(
-  "the landing feature cards render shipped copy, 2- and 4-slide decks, and the bespoke environments band",
-  /** Check present headlines, plugin eval copy, bespoke workflow link, and slideshow/video counts. */
+  "the landing feature cards render shipped copy, 2-, 3-, and 4-slide decks, and the bespoke environments band",
+  /** Check present headlines, plugin eval copy, bespoke workflow link, enlarged loop diagram, and slideshow counts. */
   () => {
     const index = readBuilt(site.out, "index.html");
     assert.match(index, /Build realistic business environments from your repo, or fork open benchmarks/);
@@ -212,40 +214,204 @@ test(
     assert.match(index, /Harbor verifier/);
     assert.match(index, /2 · Outcome &amp; intervals|2 · Outcome & intervals/);
     assert.match(index, /Outcome and quality section ranking nine model groups/);
+    assert.match(index, /reasoning effort, judge, rounds, concurrency, and retries\./);
+    assert.doesNotMatch(index, /4 · Edited vs Committed/, "redundant Edited vs Committed launch-form slide remains in Refine");
+    assert.match(index, /viewBox="32 34 356 292"/, "LoopDiagram viewBox was not tightened to enlarge the loop illustration");
     assert.match(index, /Campaigns/);
     assert.match(index, /In-app plugins/);
     assert.match(index, /Bespoke environments/);
     assert.match(index, /We build environments to address any business outcome or objective\./);
     assert.match(index, /href="\/contact\/\?type=workflow"/);
 
-    assert.match(index, /data-slideshow="2"/, "Create is not a 2-slide real-screenshot slideshow");
-    assert.equal(index.match(/data-slideshow="4"/g)?.length, 2, "Explore and Refine are not 4-slide real-screenshot slideshows");
+    assert.equal(index.match(/data-slideshow="2"/g)?.length, 1, "Create must be a 2-slide real-screenshot slideshow");
+    assert.equal(index.match(/data-slideshow="3"/g)?.length, 1, "Refine must be a 3-slide real-screenshot slideshow");
+    assert.equal(index.match(/data-slideshow="4"/g)?.length, 1, "Explore must be a 4-slide real-screenshot slideshow");
     assert.equal(index.match(/<video\b/g)?.length, 1, "only Campaigns should render a Remotion <video> loop");
   },
 );
 
+/** Parse an HTML srcset attribute into [{ path, width }] entries, rejecting missing or malformed width descriptors. */
+function parseSrcsetCandidates(srcset) {
+  return srcset.split(",").map(/** Parse one "<url> <N>w" candidate entry. */ (raw) => {
+    const match = raw.trim().match(/^\/(assets\/features\/[^\s]+\.webp)\s+(\d+)w$/);
+    assert.ok(match, `malformed srcset candidate: ${JSON.stringify(raw)}`);
+    return { path: match[1], width: Number(match[2]) };
+  });
+}
+
+/** Read VP8L chunk tag and encoded { width, height } from a shipped WebP file buffer. */
+function readVp8lSize(buf, label) {
+  const chunk = buf.subarray(12, 16).toString("ascii");
+  assert.equal(chunk, "VP8L", `${label} must use lossless/near-lossless VP8L ARGB (found ${JSON.stringify(chunk)})`);
+  assert.equal(buf[20], 0x2f, `${label} missing VP8L 0x2f signature byte`);
+  const bits = buf.readUInt32LE(21);
+  return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+}
+
+const EXPECTED_SHOT_SLUGS = [
+  "create-1-v3",
+  "create-2-v3",
+  "run-v3",
+  "explore-1-v3",
+  "explore-2-v4",
+  "explore-3-v3",
+  "explore-4-v3",
+  "refine-1-v3",
+  "refine-2-v3",
+  "refine-3-v3",
+  "plugins-v3",
+];
+
+/** Read each feature card's ordered { kicker, labels, srcs, altPrefixes } from built index.html. */
+function readCardMediaMap(document) {
+  return [...document.querySelectorAll(".deckCard")].map(/** Extract one card's media bindings. */ (card) => ({
+    kicker: card.querySelector(".deckK")?.textContent?.trim() ?? "",
+    labels: [...card.querySelectorAll("[data-slide-btn]")].map(/** Read slide button label. */ (b) => b.textContent?.trim() ?? ""),
+    srcs: [...card.querySelectorAll("img.mediaShot")].map(/** Read screenshot src. */ (img) => img.getAttribute("src") ?? ""),
+    altPrefixes: [...card.querySelectorAll("img.mediaShot")].map(/** Read leading words of alt text. */ (img) => (img.getAttribute("alt") ?? "").slice(0, 28)),
+  }));
+}
+
 test(
-  "the built site includes every 16:10 screenshot and campaign loop media asset",
-  /** Verify Astro copies all 12 WebP screenshots and the 3 campaign loop files into dist/. */
+  "each feature card binds its ordered slides and pairs every srcset descriptor with VP8L dimensions",
+  /** Verify ordered per-card slide bindings and check srcset width descriptors against VP8L binary dimensions. */
   () => {
-    for (const asset of [
+    assert.throws(
+      /** Reject a candidate whose 640w substring lives only in the filename with no width descriptor. */ () =>
+        parseSrcsetCandidates("/assets/features/shots/run-v3-640w.webp"),
+      /malformed srcset candidate/,
+    );
+    const { document } = parseHTML(readBuilt(site.out, "index.html"));
+    assert.deepEqual(readCardMediaMap(document), [
+      {
+        kicker: "1 · Create",
+        labels: ["1 · Workbench & checks", "2 · Benchmark builder"],
+        srcs: ["/assets/features/shots/create-1-v3.webp", "/assets/features/shots/create-2-v3.webp"],
+        altPrefixes: ["Task Workbench showing an is", "Build with agent workspace w"],
+      },
+      {
+        kicker: "2 · Run",
+        labels: [],
+        srcs: ["/assets/features/shots/run-v3.webp"],
+        altPrefixes: ["Launch benchmark screen conf"],
+      },
+      {
+        kicker: "3 · Explore",
+        labels: ["1 · Cost & tokens", "2 · Outcome & intervals", "3 · Significance", "4 · SE Analyze"],
+        srcs: [
+          "/assets/features/shots/explore-1-v3.webp",
+          "/assets/features/shots/explore-2-v4.webp",
+          "/assets/features/shots/explore-3-v3.webp",
+          "/assets/features/shots/explore-4-v3.webp",
+        ],
+        altPrefixes: [
+          "RandomBench Analyze board co",
+          "RandomBench Outcome and qual",
+          "RandomBench Head to head and",
+          "SE Analyze master summary ar",
+        ],
+      },
+      {
+        kicker: "4 · Refine",
+        labels: ["1 · Repo sync", "2 · Task QA & diff", "3 · Prompts editor"],
+        srcs: [
+          "/assets/features/shots/refine-1-v3.webp",
+          "/assets/features/shots/refine-2-v3.webp",
+          "/assets/features/shots/refine-3-v3.webp",
+        ],
+        altPrefixes: [
+          "Support Escalation & Refund ",
+          "Task QA conversation explain",
+          "Prompts workspace editing re",
+        ],
+      },
+      {
+        kicker: "Campaigns",
+        labels: [],
+        srcs: ["/assets/features/campaigns-v3-poster-v2.webp"],
+        altPrefixes: ["RandomBench campaign board s"],
+      },
+      {
+        kicker: "In-app plugins",
+        labels: [],
+        srcs: ["/assets/features/shots/plugins-v3.webp"],
+        altPrefixes: ["Settings Plugins screen show"],
+      },
+    ]);
+
+    for (const img of document.querySelectorAll("img.mediaShot")) {
+      const src = img.getAttribute("src") ?? "";
+      const entries = parseSrcsetCandidates(img.getAttribute("srcset") ?? "");
+      const expectedWidths = img.classList.contains("reducedOnly") ? [640, 1280] : [640, 1280, 1920];
+      assert.deepEqual(entries.map(/** Extract parsed width descriptor. */ (e) => e.width), expectedWidths, `unexpected widths on ${src}`);
+      for (const { path: candidatePath, width: descriptorWidth } of entries) {
+        assert.ok(readBuilt(site.out, candidatePath) !== null, `${candidatePath} missing from built site`);
+        const actual = readVp8lSize(readFileSync(join(site.out, candidatePath)), candidatePath);
+        assert.equal(actual.width, descriptorWidth, `${candidatePath} VP8L width ${actual.width} != ${descriptorWidth}w`);
+        assert.equal(actual.width * 10, actual.height * 16, `${candidatePath} (${actual.width}x${actual.height}) is not 16:10`);
+      }
+      assert.ok(img.getAttribute("sizes"), `missing sizes attribute on ${src}`);
+    }
+  },
+);
+
+test(
+  "the built site ships the exact feature media inventory and omits retired assets",
+  /** Verify rendered media paths match the expected VP8L/video inventory in dist/ and retired files stay absent. */
+  () => {
+    const { document } = parseHTML(readBuilt(site.out, "index.html"));
+    const renderedPaths = new Set([
+      ...[...document.querySelectorAll("img.mediaShot")].map(
+        /** Extract rendered feature screenshot src path without leading slash. */ (el) => (el.getAttribute("src") ?? "").replace(/^\//, ""),
+      ),
+      ...[...document.querySelectorAll("img.mediaShot")].flatMap(
+        /** Extract every parsed srcset candidate path. */ (el) => parseSrcsetCandidates(el.getAttribute("srcset") ?? "").map(/** Return path. */ (e) => e.path),
+      ),
+      ...[...document.querySelectorAll("video.flowVideo")].map(
+        /** Extract rendered campaign video poster path without leading slash. */ (el) => (el.getAttribute("poster") ?? "").replace(/^\//, ""),
+      ),
+      ...[...document.querySelectorAll("video.flowVideo source")].map(
+        /** Extract rendered campaign video source path without leading slash. */ (el) => (el.getAttribute("src") ?? "").replace(/^\//, ""),
+      ),
+    ]);
+    const expectedAssets = [
+      ...EXPECTED_SHOT_SLUGS.flatMap(/** Expand each shot slug into its 640w, 1280w, and 1920w WebP paths. */ (slug) => [
+        `assets/features/shots/${slug}-640w.webp`,
+        `assets/features/shots/${slug}-1280w.webp`,
+        `assets/features/shots/${slug}.webp`,
+      ]),
+      "assets/features/campaigns-v3.mp4",
+      "assets/features/campaigns-v3.webm",
+      "assets/features/campaigns-v3-poster-640w.webp",
+      "assets/features/campaigns-v3-poster-v2.webp",
+    ];
+    assert.deepEqual([...renderedPaths].sort(), [...expectedAssets].sort(), "rendered media paths in index.html drifted from expected assets");
+    for (const asset of expectedAssets) {
+      assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
+      if (asset.endsWith(".webp")) readVp8lSize(readFileSync(join(site.out, asset)), asset);
+    }
+    for (const retired of [
       "assets/features/shots/create-1.webp",
       "assets/features/shots/create-2.webp",
       "assets/features/shots/run.webp",
+      "assets/features/shots/run-v2.webp",
       "assets/features/shots/explore-1.webp",
       "assets/features/shots/explore-2.webp",
+      "assets/features/shots/explore-2-v3-640w.webp",
+      "assets/features/shots/explore-2-v3-1280w.webp",
+      "assets/features/shots/explore-2-v3.webp",
       "assets/features/shots/explore-3.webp",
+      "assets/features/shots/explore-4.webp",
       "assets/features/shots/explore-4-v2.webp",
       "assets/features/shots/refine-1.webp",
       "assets/features/shots/refine-2.webp",
       "assets/features/shots/refine-3.webp",
       "assets/features/shots/refine-4.webp",
+      "assets/features/shots/refine-4-v2.webp",
       "assets/features/shots/plugins.webp",
-      "assets/features/campaigns-v3.mp4",
-      "assets/features/campaigns-v3.webm",
       "assets/features/campaigns-v3-poster.webp",
     ]) {
-      assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
+      assert.equal(readBuilt(site.out, retired), null, `retired ${retired} still ships in dist/`);
     }
   },
 );
@@ -258,6 +424,7 @@ test(
     const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /\.(?:howGrid|pillars?)\b/, "orphaned .howGrid, .pillar, or .pillars rules remain in built CSS");
     assert.doesNotMatch(css, /\.diagram\s+figcaption\b/, "orphaned .diagram figcaption rule remains in built CSS");
+    assert.match(css, /\.problemGrid\s+\.loopDiagram\{[^}]*max-width:\s*440px/, "Problem LoopDiagram max-width was not enlarged");
     assert.match(css, /\.deckCard\{[^}]*grid-template-rows:\s*subgrid/, "paired feature cards do not align their media frames across each row");
     assert.doesNotMatch(css, /slideBtn[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
     assert.match(css, /\.slideBtn\[aria-pressed=["']?true["']?\][^{]*\{[^}]*color-mix\(in srgb,\s*var\(--lime\)/, "picked slideshow button does not use the light lime tint");
@@ -277,10 +444,12 @@ test(
       "slideshows must step discretely so hover pause never freezes two blended partial-opacity slides",
     );
 
-    const animRuleAt = css.search(/\.slideshow\[data-slideshow=["']?4["']?\]:not\(\[data-picked\]\)/);
+    const anim3At = css.search(/\.slideshow\[data-slideshow=["']?3["']?\]:not\(\[data-picked\]\)/);
+    const anim4At = css.search(/\.slideshow\[data-slideshow=["']?4["']?\]:not\(\[data-picked\]\)/);
     const hoverPauseAt = css.search(/\.slideshow:hover\s+\.slideImg[^{]*\{[^}]*animation-play-state:\s*paused\s*!important/);
     const pickedStopAt = css.search(/\.slideshow\[data-picked\]\s+\.slideImg[^{]*\{[^}]*animation:\s*none\s*!important/);
-    assert.ok(animRuleAt >= 0 && hoverPauseAt > animRuleAt, "hover pause !important rule must follow the slideshow animation rule");
+    assert.ok(anim3At >= 0 && hoverPauseAt > anim3At, "hover pause !important rule must follow the 3-slide animation rule");
+    assert.ok(anim4At >= 0 && hoverPauseAt > anim4At, "hover pause !important rule must follow the 4-slide animation rule");
     assert.ok(pickedStopAt > hoverPauseAt, "[data-picked] animation:none !important rule must follow the hover pause rule");
 
     const reduced = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{((?:[^{}]*\{[^}]*\})*)\}/g)].map(/** Extract media body. */ (m) => m[1]).join("");

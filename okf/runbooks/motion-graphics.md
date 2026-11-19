@@ -38,7 +38,7 @@ video shows the UI as it ships and a re-render picks up any UI change. `how-it-s
 in the Benchmarks guide's Start a campaign section; `landing-campaigns` (8 s, `1280×800`) renders
 the single-setup RandomBench campaign loop (`WorkspaceHeader`, `CampaignSetupFields`,
 `CampaignPledgeProgress`/`CampaignScoreboard`, `CampaignTaskGrid`) for `landing/public/assets/features/campaigns-v3.{mp4,webm}`
-and `campaigns-v3-poster.webp`. Per the principal's 2026-11-18 direction to render the real `/campaigns/[id]`
+and `campaigns-v3-poster-{640w,v2}.webp`. Per the principal's 2026-11-18 direction to render the real `/campaigns/[id]`
 top section without the height-shifting lower panels (`CampaignRunningNow`, `CampaignStandings`, `FinishBanner`)
 and with a plain header action button in place of `EndCampaignAction`, `CampaignScoreboard` retains its in-app
 `provisional` and `running now` status tokens while the 6 unrecorded converted-round fixture tasks stay `running`.

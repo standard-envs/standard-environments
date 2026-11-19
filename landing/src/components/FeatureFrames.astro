@@ -1,72 +1,74 @@
 ---
-/** Real-app 16:10 (1600x1000) feature media frames: 3 real-screenshot slideshows, 2 static screenshots, and 1 CampaignBoard Remotion loop. */
+/** Real-app 16:10 feature media frames: 3 real-screenshot slideshows, 2 static screenshots, and 1 CampaignBoard Remotion loop. */
 interface Props {
   kind: "create" | "run" | "explore" | "refine" | "campaigns" | "plugins";
 }
 
 interface Slide {
-  readonly src: string;
+  readonly slug: string;
   readonly label: string;
   readonly alt: string;
 }
 
 const { kind } = Astro.props;
 
+const CARD_SIZES = "(max-width: 1000px) calc(100vw - 96px), 620px";
+
+/** Build DPR-matched VP8L srcset candidates (640w 1x, 1280w 2x, 1920w 3x) for *slug*. */
+function shotSrcset(slug: string): string {
+  return `/assets/features/shots/${slug}-640w.webp 640w, /assets/features/shots/${slug}-1280w.webp 1280w, /assets/features/shots/${slug}.webp 1920w`;
+}
+
 const SLIDESHOWS: Record<"create" | "explore" | "refine", readonly Slide[]> = {
   create: [
     {
-      src: "/assets/features/shots/create-1.webp",
+      slug: "create-1-v3",
       label: "1 · Workbench & checks",
       alt: "Task Workbench showing an isolated multi-container task with a passing 5-line Harbor checks report card.",
     },
     {
-      src: "/assets/features/shots/create-2.webp",
+      slug: "create-2-v3",
       label: "2 · Benchmark builder",
       alt: "Build with agent workspace where Benchmark builder searched open suites and forked 25 cybersecurity tasks.",
     },
   ],
   explore: [
     {
-      src: "/assets/features/shots/explore-1.webp",
+      slug: "explore-1-v3",
       label: "1 · Cost & tokens",
       alt: "RandomBench Analyze board comparing nine model groups on per-round cost and shared-task cost ratios.",
     },
     {
-      src: "/assets/features/shots/explore-2.webp",
+      slug: "explore-2-v4",
       label: "2 · Outcome & intervals",
-      alt: "RandomBench Outcome and quality section ranking nine model groups with 95% Student t reward intervals and per-task scores.",
+      alt: "RandomBench Outcome and quality section ranking nine model groups with 95% Student t reward intervals.",
     },
     {
-      src: "/assets/features/shots/explore-3.webp",
+      slug: "explore-3-v3",
       label: "3 · Significance",
       alt: "RandomBench Head to head and significance panel showing Friedman omnibus p-value and Holm-adjusted pairwise gaps.",
     },
     {
-      src: "/assets/features/shots/explore-4-v2.webp",
+      slug: "explore-4-v3",
       label: "4 · SE Analyze",
       alt: "SE Analyze master summary article separating model misses from broken task graders with capability sections and concrete prompt or verifier fixes.",
     },
   ],
   refine: [
     {
-      src: "/assets/features/shots/refine-1.webp",
+      slug: "refine-1-v3",
       label: "1 · Repo sync",
       alt: "Support Escalation & Refund Triage benchmark synced from acme/support-agent se.toml with commit history.",
     },
     {
-      src: "/assets/features/shots/refine-2.webp",
+      slug: "refine-2-v3",
       label: "2 · Task QA & diff",
       alt: "Task QA conversation explaining split-shipment failures and displaying a unified SKILL.md refinement diff.",
     },
     {
-      src: "/assets/features/shots/refine-3.webp",
+      slug: "refine-3-v3",
       label: "3 · Prompts editor",
-      alt: "Prompts workspace editing refund-policy/SKILL.md alongside Push edits to GitHub and pull request #184.",
-    },
-    {
-      src: "/assets/features/shots/refine-4.webp",
-      label: "4 · Edited vs Committed",
-      alt: "Prompts benchmark launcher running Committed prompts and Edited prompts side by side on GCP Batch.",
+      alt: "Prompts workspace editing refund-policy/SKILL.md alongside Run edited against committed, Push edits to GitHub, and pull request #184.",
     },
   ],
 };
@@ -83,10 +85,12 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
           decoding="async"
           class="mediaShot slideImg"
           data-slide={String(idx)}
-          src={slide.src}
+          src={`/assets/features/shots/${slide.slug}.webp`}
+          srcset={shotSrcset(slide.slug)}
+          sizes={CARD_SIZES}
           alt={slide.alt}
-          width="1600"
-          height="1000"
+          width="1200"
+          height="750"
         />
       ))}
     </figure>
@@ -110,10 +114,12 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
       loading="lazy"
       decoding="async"
       class="mediaShot"
-      src="/assets/features/shots/run.webp"
-      alt="Launch benchmark screen configuring pinned harness version, saved credential, model, reasoning effort, and rounds."
-      width="1600"
-      height="1000"
+      src="/assets/features/shots/run-v3.webp"
+      srcset={shotSrcset("run-v3")}
+      sizes={CARD_SIZES}
+      alt="Launch benchmark screen configuring pinned harness version, saved credential, model, reasoning effort, judge, rounds, concurrency, and retries."
+      width="1200"
+      height="750"
     />
   </figure>
 )}
@@ -127,7 +133,7 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
         muted
         playsinline
         preload="metadata"
-        poster="/assets/features/campaigns-v3-poster.webp"
+        poster="/assets/features/campaigns-v3-poster-v2.webp"
         width="1280"
         height="800"
         aria-label="RandomBench campaign board for one locked model, harness, and reasoning setup: contributors pledge slices of 330 tasks, every pledge fires at once, and tiles score live."
@@ -139,7 +145,9 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
         loading="lazy"
         decoding="async"
         class="mediaShot reducedOnly"
-        src="/assets/features/campaigns-v3-poster.webp"
+        src="/assets/features/campaigns-v3-poster-v2.webp"
+        srcset="/assets/features/campaigns-v3-poster-640w.webp 640w, /assets/features/campaigns-v3-poster-v2.webp 1280w"
+        sizes={CARD_SIZES}
         alt="RandomBench campaign board showing contributor slices and live scored task tiles under one locked model, harness, and reasoning setup."
         width="1280"
         height="800"
@@ -159,10 +167,12 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
       loading="lazy"
       decoding="async"
       class="mediaShot"
-      src="/assets/features/shots/plugins.webp"
-      alt="Settings Plugins screen showing Benchmark builder, Run analysis, Task QA, Skill refinement, and Harbor checks in the 4-column grid."
-      width="1600"
-      height="1000"
+      src="/assets/features/shots/plugins-v3.webp"
+      srcset={shotSrcset("plugins-v3")}
+      sizes={CARD_SIZES}
+      alt="Settings Plugins screen showing Benchmark builder, Run analysis, Task QA, Skill refinement, and Harbor checks."
+      width="1200"
+      height="750"
     />
   </figure>
 )}
