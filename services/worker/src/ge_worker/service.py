@@ -1069,6 +1069,7 @@ class JobService:
             return None
 
     async def _release_gateway_route(self, job: JobSubmission) -> bool:
+        """Revoke the job's own key and mark its route released; False while live."""
         row = job.gateway_route
         if row is None or row.released_at is not None:
             return True
@@ -6631,6 +6632,12 @@ class JobService:
             await session.commit()
         if not judge_released:
             escalate_stuck_release(f"judge of job {job_id}", [JUDGE_ROLE])
+        # Review: with no manager `_release_gateway_route` returns False on its one path
+        # that counts no refusal, so this step names the key. A live judge key logs its
+        # own line, as with a manager, where the job key's ERROR comes from the counter
+        # instead.
+        if not released and self._services.gateway_route_lifecycle is None:
+            escalate_stuck_release(f"job {job_id}", ["job key"])
         if not (released and judge_released):
             raise RuntimeError(f"gateway key for job {job_id} still not revoked")
 

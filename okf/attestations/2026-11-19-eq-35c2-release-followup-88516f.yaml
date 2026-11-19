@@ -1,0 +1,98 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:44Z"
+  kind: reread
+  status: pass
+  method: "Read the release-step paragraph (lines 305-325) against release_gateway and _release_gateway_route in service.py, escalate_stuck_release and heartbeating() at this head; the rest of the note was not re-read."
+  details: "Added that a job key on a worker with no route manager logs the same sixth-try ERROR as a judge key, naming job <id>."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for operator attention, escalate_stuck_release, release_gateway, route manager, gateway_release_escalation, release_attempts, heartbeating, _owned_elsewhere and DeletedAnalysisRun, and read the matching passages in context: task-qa.md (the conversation's release step, which already escalates), run-analysis-plugin.md (the plugin run's release step), platform-gateway.md:771 (names release_gateway) and worker-loop.md:1067 (activity heartbeating during outages); none states the job key's ERROR rule or is changed by the diff. The other eight notes have no match. The rest of each note was not read."
+  details: "Named because worker code they depend on changed; the diff adds one ERROR escalation for a job key with no route manager."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35c2-release-followup"
+  at: "2026-11-19T02:51:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for temporal-orchestration, escalat, operator attention, release_gateway and route manager; read the one match (lines 224-232, the event counts a job_release_gateway step adds), which the diff does not change: no workflow step or event is added. The rest of the note was not read."
+  details: "Named because temporal-orchestration.md changed; the diff adds a log line, not a Temporal event."

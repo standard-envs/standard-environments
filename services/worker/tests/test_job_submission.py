@@ -4987,6 +4987,36 @@ async def test_a_refusal_that_outlasts_the_release_steps_wait_logs_one_error(
     assert caplog.text.count("requires operator attention") == 1
 
 
+async def test_a_job_key_a_worker_with_no_gateway_cannot_revoke_logs_one_error(
+    session, users, bundle_storage, tmp_path, caplog
+) -> None:
+    """Through the job activity's keepalive, the sixth try logs one ERROR for a job key
+    a worker with no route manager cannot revoke, as it does for a judge key."""
+    from retrying_activity import RetryingActivity
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "job-no-gateway"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.FAILED
+    job.gateway_route.token_id = "minted-token-id"
+    session.add(job)
+    await session.commit()
+    service._services = replace(service._services, gateway_route_lifecycle=None)
+    activities = JobActivities(service, None, TemporalSettings(), host_queue=None)
+    step = JobStep(str(job.job_id), "test-run-fixture")
+    retries, errors_after = RetryingActivity(), []
+    caplog.clear()
+    for attempt in range(1, 9):
+        with pytest.raises(ApplicationError, match="still not revoked"):
+            await retries.attempt(attempt, activities.release_gateway, step)
+        errors_after.append(sum(r.levelno == logging.ERROR for r in caplog.records))
+
+    assert errors_after == [0, 0, 0, 0, 0, 1, 1, 1]
+    error = next(r for r in caplog.records if r.levelno == logging.ERROR)
+    assert f"job {job.job_id}" in error.getMessage()
+
+
 async def test_permanently_failed_gateway_release_stays_escalated(
     session, users, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:

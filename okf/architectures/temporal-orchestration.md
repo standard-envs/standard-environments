@@ -315,7 +315,9 @@ history recorded before it replays the old path. A key the gateway keeps refusin
 step again on each attempt and logs `gateway key for … not revoked`. A job's own key logs a warning
 until the eighth refusal in a row, the first ERROR (`gateway_release_escalation_attempts`, the
 default derived from `STEP_RETRY`: the ack's and finish's tries, then the step's until its wait
-stops growing, about a minute). A judge, plugin-run or conversation key has no counter column, so
+stops growing, about a minute). A job key on a worker with no route manager is never refused, so
+its counter stays at 0 and the job step logs the same ERROR as a judge's does, naming `job <id>`
+(`release_gateway` in `service.py`). A judge, plugin-run or conversation key has no counter column, so
 its step logs the same ERROR once, on the first try from the sixth on that reaches it (Temporal's
 own attempt number; a heartbeat marks it sent, so a sixth try lost before logging is made up by
 the seventh; `escalate_stuck_release` in `plugin_runs.py`, which the job step's judge branch
