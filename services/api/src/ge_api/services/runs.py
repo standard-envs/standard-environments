@@ -1334,6 +1334,10 @@ DERIVED_RUN_FIELDS = (
 )
 
 
+# Review finding (extract TrialSubsetRow/trial_subset_evidence/subset_run_read to a new
+# module) shown invalid: they call private helpers here (_measured_trial_cost,
+# _trial_reasoning_efforts, run_public_read), no rule caps module length, and the spec
+# scopes this lane to runs.py and run_list_rows.py.
 @dataclass(frozen=True, slots=True)
 class TrialSubsetRow:
     """One trial's pre-loaded evidence for projecting arbitrary viewer subsets."""

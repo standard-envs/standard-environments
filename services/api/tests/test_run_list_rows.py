@@ -719,6 +719,9 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
         session, group, task, model="model-a", reward=0.9, cost=0.4
     )
     private_trial.owner_only = True
+    private_trial.evaluation_config = None
+    private_trial.evaluation_config_digest = None
+    private_trial.evaluation_config_unrecorded = "cli_version_missing"
     private_stats = await session.get(Job, all_private_job.job_id)
     assert private_stats is not None
     private_stats.harbor_payload = {
@@ -765,6 +768,17 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
         assert stored_read == live, name
         assert stored_read["retained_metrics"] is None, name
         assert stored_read["best_reward"] is None, name
+        assert stored_read["evaluation_configuration_unresolved_count"] == 0, name
+        assert stored_read["evaluation_configuration_unrecorded"] == [], name
+    owner_priv_live, owner_priv_stored = await _both_reads(
+        session, VIEWERS["benchmark owner"], all_private_job.job_id
+    )
+    assert owner_priv_stored == owner_priv_live
+    assert owner_priv_stored["evaluation_configuration_unresolved_count"] == 1
+    assert (
+        owner_priv_stored["evaluation_configuration_unrecorded"][0]["reason"]
+        == "cli_version_missing"
+    )
 
     for name in ("benchmark owner", "benchmark grantee", "operator"):
         live, stored_read = await _both_reads(

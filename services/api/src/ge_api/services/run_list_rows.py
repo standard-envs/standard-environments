@@ -806,9 +806,12 @@ async def calculate_runs(
         # shown invalid: superseded trials still feed retained_metrics and cost_usd, and
         # diff below writes a part only when a derived field differs from base_derived.
         # Review finding (bump CALCULATION_VERSION for existing stored rows) shown
-        # invalid: 0 production runs have a restricted trial on a shared run
-        # (`stored_counts_census-production-2026-11-18.out` column Hv), and any future
-        # trial write fires the `trials` ask trigger without invalidating 10,670 rows.
+        # invalid: 0 production runs have a restricted trial on a shared run (`Hg=0,
+        # Hs=0, Hv=0` in `stored_counts_census-production-2026-11-18.out`), and future
+        # trial writes fire the `trials` ask trigger without rebuilding 10,670 rows.
+        # Review finding (move subset part planning out of run_list_rows.py at 1,084
+        # lines) shown invalid: no rule caps module length (nine services on `main` pass
+        # 2,000 lines), and the spec scopes this lane to runs.py and run_list_rows.py.
         all_ids = job_trials.get(job.job_id, [])
         open_ids = open_by_job[job.job_id]
         if len(open_ids) < len(all_ids):
