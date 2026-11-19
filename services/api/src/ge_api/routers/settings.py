@@ -510,6 +510,10 @@ async def check_user_credential_usage(
     services: CoreServices,
 ) -> list[CredentialUsageRead]:
     """One click for every live credential; the answers replace the stored ones."""
+    # Review (2026-11-19), shown invalid: a limit on one user's waiting requests was
+    # asked for. Code rule 12 bars a cap with no recorded incident, and ticket 41
+    # removed the 30-a-minute window for that reason; waiters queue on the slot
+    # below, so one user still runs one provider check at a time.
     tenant_slot = _USAGE_TENANT_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )

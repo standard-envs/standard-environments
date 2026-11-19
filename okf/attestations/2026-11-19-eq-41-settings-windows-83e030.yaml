@@ -30,3 +30,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:49:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed. Searched the note for settings-credentials, model-lists, Refresh models, per 60, 30 requests, listing window, how long to wait and credential listings; it describes how guides are authored and seeded, not this guide's sentences. The rest of the note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:49:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the row at line 449 after review round 0 against routers/settings.py: _validate_registration_material takes the per-user and process semaphores and calls validate_credential_material on every request with no stored verdict; test_a_rejected_key_sent_twice_asks_the_provider_twice passes (two provider calls). The rest of the note was not re-read."
+  details: "Added that every submission of a key, even a rejected one sent again, asks the provider again, and that the in-flight slots are the only bound on that traffic (pre-push review finding)."
