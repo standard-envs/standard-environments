@@ -1133,3 +1133,12 @@ it("gives REST the read when a stored row will not parse", () => {
   expect(fromStoredSummary({ ...storedSummary(), progress: "broken" }, 0)).toBeNull();
   expect(fromStoredSummary({ group_id: GROUP_ID }, 0)).toBeNull();
 });
+
+it("reads the failed execution's trial id only as the UUID the API declares", () => {
+  const read = (id: unknown) =>
+    groupWireSchema.safeParse(groupWire({ root_error: "buildx failed", root_error_trial_id: id }));
+
+  expect(read(TASK_ID).data?.root_error_trial_id).toBe(TASK_ID);
+  expect(read(null).data?.root_error_trial_id).toBeNull();
+  expect(read("../files/archive").success).toBe(false);
+});

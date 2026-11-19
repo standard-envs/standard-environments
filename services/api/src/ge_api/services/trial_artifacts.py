@@ -59,16 +59,18 @@ import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import run_scrubber
 from ge_api.services.run_outputs import (
+    LIVE_RELAY_PHASE,
     JobOutputReference,
     LaneOutputStorage,
     LaneOutputUnavailable,
     StoredTree,
     job_output_reference,
     load_stored_tree,
+    phase_output_digests,
 )
 from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.file_scrub import (
@@ -131,6 +133,11 @@ logger = logging.getLogger(__name__)
 
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+
+#: The run-folder `phase` that reads the job's agent tree instead of the grader's.
+AGENT_PHASE = LIVE_RELAY_PHASE
+#: The log a task image build writes beside its trial (`image-build-<role>.jsonl`).
+IMAGE_BUILD_LOG = re.compile(r"image-build-[^/]+")
 
 #: The preview window one JSON read returns, so no request holds a whole file.
 #: A trace past it is read whole through the streaming `/download` route.
@@ -543,9 +550,10 @@ async def resolve_job_trial(
     lane_output_storage: LaneOutputStorage | None = None,
     phases: tuple[str, ...] | None = None,
     before_io: Callable[[], Awaitable[None]] | None = None,
+    output_dir_copy: bool = True,
 ) -> ResolvedTrialArtifacts | None:
-    """445: one trial of *job*, local tree or lane bucket; a lane tree serves
-    only that trial's slice, and nothing is fetched until a file is read."""
+    """445: one trial of *job*, local tree or lane bucket, sliced and read lazily; a
+    missing stored tree falls back to `output_dir` only with *output_dir_copy*."""
     located = await job_output_reference(
         session,
         job,
@@ -564,7 +572,7 @@ async def resolve_job_trial(
         trial_name=trial_name,
         agent_name=agent_name,
         before_io=before_io,
-        absent=Path(job.output_dir) if job.output_dir else None,
+        absent=Path(job.output_dir) if job.output_dir and output_dir_copy else None,
     )
 
 
@@ -577,9 +585,10 @@ async def resolve_trial_artifacts(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
+    phase: str | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* and locate its traces' tree, masked by the run's exact
-    credentials when *secrets* is given (TM-03); None for no such trial or not yours."""
+    """Authorize *trial_id* and locate its tree (*phase* as `locate_trial_artifacts`),
+    masked by its run's credentials given *secrets*; None if absent or not yours."""
     trial = await session.scalar(
         sa.select(Trial).where(
             Trial.trial_id == trial_id, trial_traces_visible_to(principal)
@@ -594,6 +603,7 @@ async def resolve_trial_artifacts(
         storage=storage,
         original_storage=original_storage,
         lane_output_storage=lane_output_storage,
+        phase=phase,
     )
     if resolved is None or secrets is None:
         return resolved
@@ -621,6 +631,32 @@ async def resolve_trial_artifacts(
     return replace(resolved, scrubber=scrubber)
 
 
+def regraded_source(trial: Trial) -> str | None:
+    """The folder name of the trial Harbor regraded into *trial* (its own
+    `config.source_trial.path`), or None for a trial no regrade produced."""
+    config = (trial.harbor_payload or {}).get("config")
+    source = config.get("source_trial") if isinstance(config, dict) else None
+    path = source.get("path") if isinstance(source, dict) else None
+    return PurePosixPath(path).name or None if isinstance(path, str) else None
+
+
+async def agent_phase_source(
+    session: AsyncSession, trial: Trial, job: JobSubmission | None
+) -> str | None:
+    """#2281: the agent-tree folder *trial*'s grader regraded, when *job* shipped
+    that agent tree; a failed image build leaves its log only there."""
+    name = regraded_source(trial)
+    if name is None or job is None or job.output_dir is None:
+        return None
+    rows = await session.execute(
+        sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest).where(
+            JobProviderPhase.job_id == job.job_id
+        )
+    )
+    digests = phase_output_digests(job, list(rows.tuples()))
+    return name if digests.get(AGENT_PHASE) else None
+
+
 async def locate_trial_artifacts(
     session: AsyncSession,
     trial: Trial,
@@ -628,14 +664,33 @@ async def locate_trial_artifacts(
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
+    phase: str | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Locate an already authorized trial's trace tree; the caller checks access."""
+    """Locate an already authorized trial's trace tree, or with *phase* `agent` the
+    agent-tree folder its grader regraded; the caller checks access."""
     trial_id = trial.trial_id
     if trial.job_id is None:
         return None
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
+    if phase is not None:
+        source = await agent_phase_source(session, trial, job)
+        if phase != AGENT_PHASE or source is None:
+            return None
+        return await resolve_job_trial(
+            session,
+            job,
+            trial_id=trial_id,
+            trial_name=source,
+            agent_name=trial.agent_name,
+            storage=storage,
+            lane_output_storage=lane_output_storage,
+            phases=(AGENT_PHASE,),
+            before_io=session.close,
+            # A split job's `output_dir` is the grader tree, never this agent tree.
+            output_dir_copy=False,
+        )
     trial_name = trial.trial_name
     agent_name = trial.agent_name
     # Previously imported numeric projections retain the complete original.
@@ -2453,6 +2508,28 @@ def list_run_files(
         listed.append(read[1])
     listing = TrialFileListing(files=listed, truncated=truncated, directories=children)
     return _without_masked_names(resolved, listing)
+
+
+class TrialBuildLogRead(BaseModel):
+    """#2281: one image build log of a trial's run folder, and the tree it sits in."""
+
+    #: The run-folder routes' `phase` that serves it; None for the trial's own tree.
+    phase: str | None
+    path: str
+    size_bytes: int
+
+
+def build_logs(
+    resolved: ResolvedTrialArtifacts, phase: str | None = None
+) -> list[TrialBuildLogRead]:
+    """The image build logs beside the trial in *resolved*, from one listing of its
+    folder, each tagged with *phase*, the run-folder choice that serves it. Blocking."""
+    listing = run_file_pages(resolved)(resolved.trial_dir.name)
+    return [
+        TrialBuildLogRead(phase=phase, path=row.path, size_bytes=row.size_bytes)
+        for row in listing.files
+        if row.downloadable and IMAGE_BUILD_LOG.fullmatch(PurePosixPath(row.path).name)
+    ]
 
 
 def _unmasked(resolved: ResolvedTrialArtifacts, name: str) -> bool:

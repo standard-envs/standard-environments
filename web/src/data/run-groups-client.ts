@@ -174,6 +174,7 @@ export const groupWireSchema = z.object({
   paused_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   environment: z.string(),
   root_error: z.string().nullable().default(null),
+  root_error_trial_id: z.string().uuid().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
   targets: z.array(
     z.object({
@@ -461,6 +462,8 @@ export interface RunGroup {
   readonly pausedAt?: string | null;
   readonly environment: string;
   readonly rootError?: string | null;
+  /** #2281: the failed trial *rootError* came from, whose build log the error box opens. */
+  readonly rootErrorTrialId?: string | null;
   /** A user-set cap on concurrent trials for a subscription-routed run
    *  (429); pair with `progress.runningCount` for "N of M running". */
   readonly maxConcurrency?: number | null;
@@ -733,6 +736,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     pausedAt: wire.paused_at,
     environment: wire.environment,
     rootError: wire.root_error,
+    rootErrorTrialId: wire.root_error_trial_id,
     maxConcurrency: wire.max_concurrency,
     targets: wire.targets.map((target) => ({
       harness: target.harness,

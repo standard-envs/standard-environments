@@ -75,6 +75,7 @@ import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
+import { RunGroupBuildLogs } from "./run-group-build-logs";
 
 /** The labelled columns after the select checkbox, which GroupRow's panel row spans with it. */
 const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner", "Environment", "Submitted"] as const;
@@ -657,6 +658,13 @@ function GroupRow({
                   {group.rootError}
                 </p>
               )}
+              {/* Review (2026-11-18), shown invalid: any failure with a trial gets the button, since
+                  matching "buildx" in the error text would be a special case; its logs are listed
+                  only when pressed, so an unrelated failure costs no tree read until someone asks.
+                  The dated "shown invalid" preface is the marker Git rule 8 asks for, so it stays. */}
+              {group.rootError != null && group.rootErrorTrialId != null && mayControl ? (
+                <RunGroupBuildLogs trialId={group.rootErrorTrialId} devUserId={devUserId} />
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 {group.elapsedSeconds === null ? null : (
                   <span>{formatSeconds(group.elapsedSeconds)} elapsed</span>

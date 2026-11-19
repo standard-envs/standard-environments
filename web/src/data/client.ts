@@ -250,6 +250,7 @@ export const trialWireSchema = z.object({
     .default(null),
   redacted: z.boolean().default(false),
   can_analyze: z.boolean().default(false),
+  agent_phase_folder: z.boolean().default(false),
   // Null on the public view of someone else's trial (TrialRead.submitted_by).
   submitted_by: z.string().nullable().optional().default(null),
   // The summary score both reads send; null when nothing scored (TrialRead.reward).
@@ -1545,6 +1546,7 @@ export async function fetchTranscript(
           : "running",
     attemptFailure: trial.attempt_failure ?? null,
     canAnalyze: trial.can_analyze,
+    agentPhaseFolder: trial.agent_phase_folder,
     startedAt,
     durationMs: Math.max(0, finished - started),
     retainedMetrics: trial.retained_metrics,

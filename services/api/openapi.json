@@ -26877,6 +26877,18 @@
             ],
             "title": "Root Error"
           },
+          "root_error_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Error Trial Id"
+          },
           "selected_task_count": {
             "title": "Selected Task Count",
             "type": "integer"
@@ -32289,6 +32301,37 @@
         "title": "TrialArtifactRead",
         "type": "object"
       },
+      "TrialBuildLogRead": {
+        "description": "#2281: one image build log of a trial's run folder, and the tree it sits in.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "phase",
+          "path",
+          "size_bytes"
+        ],
+        "title": "TrialBuildLogRead",
+        "type": "object"
+      },
       "TrialCriterionResultRead": {
         "description": "RewardKit's scrubbed evidence for one criterion, transcribed verbatim.",
         "properties": {
@@ -32462,6 +32505,11 @@
           "agent_name": {
             "title": "Agent Name",
             "type": "string"
+          },
+          "agent_phase_folder": {
+            "default": false,
+            "title": "Agent Phase Folder",
+            "type": "boolean"
           },
           "agent_version": {
             "anyOf": [
@@ -33434,6 +33482,11 @@
           "agent_name": {
             "title": "Agent Name",
             "type": "string"
+          },
+          "agent_phase_folder": {
+            "default": false,
+            "title": "Agent Phase Folder",
+            "type": "boolean"
           },
           "agent_version": {
             "anyOf": [
@@ -60815,6 +60868,23 @@
               ],
               "title": "Directory"
             }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^agent$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
+            }
           }
         ],
         "responses": {
@@ -60859,6 +60929,23 @@
               "title": "Trial Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^agent$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
+            }
           }
         ],
         "responses": {
@@ -60877,6 +60964,54 @@
           }
         },
         "summary": "The whole run folder as one scrubbed tar.gz (451)",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/files/build-logs": {
+      "get": {
+        "description": "#2281: each build log of the trial's run folder and its regraded agent-tree\nfolder, with the `phase` that serves it, for its submitter or an admin.",
+        "operationId": "listTrialBuildLogs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrialBuildLogRead"
+                  },
+                  "title": "Response Listtrialbuildlogs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The image build logs a trial left, in its folder or the agent tree's",
         "tags": [
           "trials"
         ]
@@ -60904,6 +61039,23 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^agent$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
             }
           }
         ],
@@ -60957,6 +61109,23 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^agent$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
             }
           }
         ],
