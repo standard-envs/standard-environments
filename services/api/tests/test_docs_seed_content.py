@@ -153,6 +153,19 @@ def test_analyze_guide_says_where_a_finished_report_opens():
     assert "View analysis" in where
 
 
+def test_analyze_and_trial_guides_explain_byok_model_labels():
+    """The guides explain BYOK prefix removal and preserve the recorded route."""
+    analyze = _inline(_block("analyze", "analyze-se-analyze-p-2")["content"]).lower()
+    assert "openai/byok/" in analyze
+    assert "saved model record keeps the full route" in analyze
+    judge = _inline(_block("analyze", "analyze-judge-p")["content"]).lower()
+    assert "openai/byok/" in judge
+    assert "recorded backend, model and effort" in judge
+    trial = _inline(_block("read-a-trial", "read-a-trial-grades-p")["content"]).lower()
+    assert "openai/byok/" in trial
+    assert "grading record keeps the full route" in trial
+
+
 # Like test_product_name.py, these tests read web sources
 # to pin the labels a guide quotes.
 ROOT = Path(__file__).resolve().parents[3]
