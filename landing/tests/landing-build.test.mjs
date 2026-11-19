@@ -139,6 +139,7 @@ test(
     assert.doesNotMatch(index, /write tasks in the browser/i, "retired browser task authoring copy remains");
     assert.doesNotMatch(index, /whether a lead is real/i, "retired ambiguous 'lead' copy remains");
     assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
+    assert.doesNotMatch(index, /Reruns that start automatically/i, "retired 'Next: Reruns that start automatically...' copy remains");
     assert.doesNotMatch(index, /up to 20 model and harness configurations/i, "lineup selector cap misread as a product configuration cap");
     assert.doesNotMatch(index, /evaluation suites?/i, "private repo plugin evals should not be promised as visitor-runnable suites");
     assert.doesNotMatch(index, /per-role/i, "conversational plugins have a single pick rather than per-role routing");
@@ -212,6 +213,8 @@ test(
     assert.match(index, /Harbor verifier/);
     assert.match(index, /2 · Outcome &amp; intervals|2 · Outcome & intervals/);
     assert.match(index, /Outcome and quality section ranking nine model groups/);
+    assert.match(index, /Claude Code judge, and GCP Batch execution/);
+    assert.match(index, /Codex GPT-6\.1 Terra judge/);
     assert.match(index, /Campaigns/);
     assert.match(index, /In-app plugins/);
     assert.match(index, /Bespoke environments/);

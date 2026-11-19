@@ -66,7 +66,7 @@ const SLIDESHOWS: Record<"create" | "explore" | "refine", readonly Slide[]> = {
     {
       src: "/assets/features/shots/refine-4.webp",
       label: "4 · Edited vs Committed",
-      alt: "Prompts benchmark launcher running Committed prompts and Edited prompts side by side on GCP Batch.",
+      alt: "Prompts benchmark launcher running Committed prompts and Edited prompts side by side on GCP Batch with Claude Sonnet 5.5 and a Codex GPT-6.1 Terra judge.",
     },
   ],
 };
@@ -111,7 +111,7 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
       decoding="async"
       class="mediaShot"
       src="/assets/features/shots/run.webp"
-      alt="Launch benchmark screen configuring pinned harness version, saved credential, model, reasoning effort, and rounds."
+      alt="Launch benchmark screen configuring pinned Codex harness version, OpenAI API key, GPT-6.1 Terra model, Claude Code judge, and GCP Batch execution."
       width="1600"
       height="1000"
     />
