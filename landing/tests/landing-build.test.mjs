@@ -228,10 +228,31 @@ test(
 );
 
 test(
-  "the built site includes every 16:10 screenshot and campaign loop media asset",
-  /** Verify Astro copies all 12 WebP screenshots and the 3 campaign loop files into dist/. */
+  "the built site renders and ships every 16:10 screenshot and campaign loop media asset",
+  /** Verify dist/index.html renders every expected screenshot/video path in its card and dist/ ships each file. */
   () => {
-    for (const asset of [
+    const { document } = parseHTML(readBuilt(site.out, "index.html"));
+    const runImg = [...document.querySelectorAll(".deckCard")]
+      .find(/** Match the 2 · Run feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "2 · Run")
+      ?.querySelector("img.mediaShot");
+    assert.equal(runImg?.getAttribute("src"), "/assets/features/shots/run-v2.webp");
+    const refineSlideFour = [...document.querySelectorAll(".deckCard")]
+      .find(/** Match the 4 · Refine feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "4 · Refine")
+      ?.querySelector('img.slideImg[data-slide="3"]');
+    assert.equal(refineSlideFour?.getAttribute("src"), "/assets/features/shots/refine-4-v2.webp");
+
+    const renderedPaths = new Set([
+      ...[...document.querySelectorAll("img.mediaShot")].map(
+        /** Extract rendered feature screenshot src path without leading slash. */ (el) => (el.getAttribute("src") ?? "").replace(/^\//, ""),
+      ),
+      ...[...document.querySelectorAll("video.flowVideo")].map(
+        /** Extract rendered campaign video poster path without leading slash. */ (el) => (el.getAttribute("poster") ?? "").replace(/^\//, ""),
+      ),
+      ...[...document.querySelectorAll("video.flowVideo source")].map(
+        /** Extract rendered campaign video source path without leading slash. */ (el) => (el.getAttribute("src") ?? "").replace(/^\//, ""),
+      ),
+    ]);
+    const expectedAssets = [
       "assets/features/shots/create-1.webp",
       "assets/features/shots/create-2.webp",
       "assets/features/shots/run-v2.webp",
@@ -247,7 +268,9 @@ test(
       "assets/features/campaigns-v3.mp4",
       "assets/features/campaigns-v3.webm",
       "assets/features/campaigns-v3-poster.webp",
-    ]) {
+    ];
+    assert.deepEqual([...renderedPaths].sort(), [...expectedAssets].sort(), "rendered media paths in index.html drifted from expected assets");
+    for (const asset of expectedAssets) {
       assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
     }
     for (const retired of ["assets/features/shots/run.webp", "assets/features/shots/refine-4.webp"]) {
