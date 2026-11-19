@@ -1,6 +1,5 @@
-"""Keep, on each run-group child's launch need, the type its agent starts on and the GPU
-types it allows, so a group of the other kind of shape counts it there. Revision ID:
-1e72a3f6db74."""
+"""Keep each child's launch type and allowed GPU types for mixed-group placement.
+Revision ID: 1e72a3f6db74."""
 
 import sqlalchemy as sa
 from alembic import op
