@@ -478,8 +478,11 @@ and sends no event. A price keeps the time the sync priced it (stored in the row
 row's `observed_at`), and a read marks any price older than 24 hours `cache_expired`, so a
 row that aged since the sync is not offered. A provider with no row yet is skipped by the
 roster and answers `provider_unavailable` in the judge picker; an empty stored list is a
-valid answer. A failed `/model/info` read leaves that provider's row, names it in
-`PlatformCatalogUnavailable`, and does not stop the other providers' rows from storing.
+valid answer: a public list that comes back empty fails the pass and keeps its row,
+because an empty provider answer is not a list, while an empty gateway listing is the
+operator's own registrations and means none are served. A failed `/model/info` read
+leaves that provider's row, names it in `PlatformCatalogUnavailable`, and does not stop
+the other providers' rows from storing.
 The 6-hour LiteLLM sync is our own Cloud Run job (`infra/litellm/gcp/main.tf`), so it
 could send the event itself; it does not, because a lag of up to one hour against the
 24-hour price cutoff changes nothing a viewer sees.

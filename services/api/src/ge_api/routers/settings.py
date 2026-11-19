@@ -918,8 +918,8 @@ async def refresh_credential_catalog(
         "`openai`, `google`; omitted clears every cached catalog.",
     ),
 ) -> CatalogRefreshRead:
-    """Drop the platform-wide cache so the next read re-fetches (191) and store each
-    public and gateway list now. Admin only: each call spends shared provider quota."""
+    """Clear the platform cache (191) and store each public list and gateway listing
+    now; admin only, since each call spends shared provider quota."""
     del principal
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)

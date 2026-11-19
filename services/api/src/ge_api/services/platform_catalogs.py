@@ -211,9 +211,8 @@ async def refresh_platform_catalogs(
     *,
     proxy: LiteLlmProxyClient | None = None,
 ) -> tuple[str, ...]:
-    """Fetch each stored provider's live list, and the gateway's when *proxy* is set,
-    into its row, one commit each, and send `platform_models` per change; a failed
-    fetch keeps its row and fails the pass."""
+    """Fetch each live list, and the gateway's with *proxy*, into its row; a change
+    sends `platform_models`, and a failed fetch keeps its row and fails the pass."""
     changed: list[str] = []
     failures: list[str] = []
     for pid in catalogs.stored_provider_ids():

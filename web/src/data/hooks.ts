@@ -2463,8 +2463,8 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
         return queued;
       },
-      // `clear_cache` drops the server cache and returns the cleared ids; the server also stores
-      // the public and gateway lists and notifies `platform_models` on a change, so lists refetch then.
+      // `clear_cache` returns the cleared ids; the server also stores the public and
+      // gateway lists, so pickers refetch on `platform_models`, not this click.
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
