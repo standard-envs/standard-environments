@@ -179,9 +179,8 @@ async def test_a_repeated_finalize_answers_with_the_archive_this_session_sent(
     assert again.json()["size_bytes"] == first.json()["size_bytes"] > 0
 
 
-# Kept at 1,001 opens on purpose: it goes red on the old cap without naming the removed
-# symbols. Its ~30 s stays: GitHub Actions runs no tests, and the pre-push hook selects
-# it only when upload files change.
+# Kept at 1,001 opens: it fails on the old cap without naming any removed symbol.
+# Its ~30 s stays: CI runs no tests; the pre-push hook runs it only on upload changes.
 async def test_1001_opens_with_a_file_to_send_all_succeed(
     client, session, users, tmp_path: Path
 ) -> None:
