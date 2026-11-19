@@ -87,7 +87,9 @@ def listing_groups(
     """The rows with a stored listing that a sign-in of `provider` and `kind` belongs
     to; each keeps one list per user and kind, shared by every such sign-in."""
     # Direct API-key rows join LISTING_ROWS while keeping LIVE_ENUMERATED so the
-    # worker populates their stored `*` lists before surface readers switch over.
+    # worker and registration populate their stored `*` lists first; the surface
+    # readers (`surface_catalogs`, `credential_models_catalog`, `own_key_catalogs`)
+    # switch from the live HTTP adapters in the reader cutover.
     return tuple(
         row
         for row in MODEL_PROVIDERS.values()
@@ -582,7 +584,11 @@ async def record_listing(
         row.requested = [
             r
             for r in row.requested
-            if not (r.get("kind") == kind and r["claimed_until"] is None)
+            if not (
+                r.get("kind") == kind
+                and r["claimed_until"] is None
+                and r["version"] == version
+            )
         ]
     row.updated_at = now
     await session.flush()

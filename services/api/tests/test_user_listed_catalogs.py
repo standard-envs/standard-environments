@@ -1102,6 +1102,7 @@ async def test_registering_or_replacing_a_gateway_key_stores_its_validated_list_
     """A gateway-only key's registration check stores its group's list at `*` and
     queues no request, so the sweep never lists the key a second time."""
     import dataclasses
+    import json
     from decimal import Decimal
     from pathlib import Path
     from uuid import UUID
@@ -1115,9 +1116,36 @@ async def test_registering_or_replacing_a_gateway_key_stores_its_validated_list_
         Path(__file__).resolve().parents[3]
         / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
     ).read_bytes()
+    ci_body = json.dumps(
+        {
+            "pricing_version": "2026-11-19",
+            "pricing_checked_at": datetime.now(UTC).isoformat(),
+            "data": [
+                {
+                    "id": "claude-sonnet-5-5",
+                    "provider": "Anthropic",
+                    "type": "text",
+                    "endpoint": "/v1/chat/completions",
+                    "context_length": 200_000,
+                    "capabilities": {"streaming": True},
+                    "pricing": {
+                        "currency": "USD",
+                        "input_per_million": "3.00",
+                        "output_per_million": "15.00",
+                    },
+                }
+            ],
+        }
+    ).encode()
     calls: list[str] = []
     transport = httpx.MockTransport(
-        lambda req: calls.append(str(req.url)) or httpx.Response(200, content=body)
+        lambda req: (
+            calls.append(str(req.url))
+            or httpx.Response(
+                200,
+                content=ci_body if "cheaperinference" in str(req.url) else body,
+            )
+        )
     )
 
     async def validate_with_mock_http(provider, kind, secret, store):
@@ -1181,3 +1209,37 @@ async def test_registering_or_replacing_a_gateway_key_stores_its_validated_list_
     assert replaced.status_code == 200, replaced.text
     assert len(calls) == 2
     assert await _asks(session, users["contributor"], "deepseek") == []
+
+    ci_secret = "sk-ci-" + "Ch3ap3rK" * 5
+    conflict = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cheaperinference",
+            "kind": "api_key",
+            "label": "deepseek_once",
+            "secret": ci_secret,
+        },
+        headers=headers,
+    )
+    assert conflict.status_code == 409, conflict.text
+    retried = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cheaperinference",
+            "kind": "api_key",
+            "label": "ci_once",
+            "secret": ci_secret,
+        },
+        headers=headers,
+    )
+    assert retried.status_code == 201, retried.text
+    assert await _asks(session, users["contributor"], "cheaperinference") == []
+    ci_cred = await session.get(UserCredential, UUID(retried.json()["credential_id"]))
+    assert ci_cred is not None
+    ci_stored = await user_listed_catalog(
+        session, MODEL_PROVIDERS["cheaperinference"], ci_cred, version=None
+    )
+    assert [m.provider_model_id for m in ci_stored.models] == ["claude-sonnet-5-5"]
+    assert ci_stored.models[0].vendor == "Anthropic"
+    assert ci_stored.models[0].price is not None
+    assert ci_stored.models[0].price.input_usd_per_token == Decimal("3.00") / 1_000_000

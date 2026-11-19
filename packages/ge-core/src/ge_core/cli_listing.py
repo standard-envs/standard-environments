@@ -28,7 +28,11 @@ from ge_core.adapters.provider_http_catalogs import (
     normalize_context_windows,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import ModelProvider
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    CatalogSource,
+    ModelProvider,
+)
 from ge_core.pinned_clis import (
     PinnedCli,
     child_env,
@@ -231,22 +235,19 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 per_version=False,
                 **pinned_signin(pinned_cli("cursor")),
             ),
-            # Direct API-key groups; openrouter uses the shared platform_catalogs row.
-            # The worker populates these `*` lists before surface readers switch over.
+            # Direct API-key groups derive from non-public LIVE_ENUMERATED rows;
+            # openrouter is catalog_public and uses the shared platform_catalogs row.
             *(
                 ListingRow(
-                    harness=provider_id,
-                    provider_id=provider_id,
+                    harness=provider.id,
+                    provider_id=provider.id,
                     kind=ListingKind.MODELS_API,
                     per_version=False,
                 )
-                for provider_id in (
-                    "openai",
-                    "anthropic",
-                    "google",
-                    "deepseek",
-                    "cheaperinference",
-                )
+                for provider in MODEL_PROVIDERS.values()
+                if provider.catalog_source is CatalogSource.LIVE_ENUMERATED
+                and provider.catalog_credential_kinds
+                and not provider.catalog_public
             ),
         )
     }

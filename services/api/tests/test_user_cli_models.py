@@ -372,6 +372,12 @@ async def test_recording_a_group_drops_only_its_leased_request(session) -> None:
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert claim.kind is SUB
     assert _asks(row) == [("api_key", [str(B)])]
+    await _record(session, user_id=user_id, kind=KEY, version="*")
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert _asks(row) == [("api_key", [str(B)])]
+    await _record(session, user_id=user_id, kind=KEY, version="0.157.1")
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert _asks(row) == []
 
 
 async def test_a_second_version_for_a_queued_group_adds_no_request(session) -> None:
