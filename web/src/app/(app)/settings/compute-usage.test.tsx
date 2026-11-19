@@ -215,6 +215,7 @@ describe("ComputeUsage", () => {
     await waitFor(() => expect(loads()).toHaveLength(1));
   });
 
+  /** Empty ?month= and ?feature= query parameters read as absent, showing the first month's books and marking page_load. */
   it("treats an empty ?month= in the URL as absent, showing the first month's books and logging page_load", async () => {
     const query = "section=compute-usage&month=&user=user_amy&feature=";
     visitFresh(`/settings?${query}`);
