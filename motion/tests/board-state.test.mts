@@ -21,6 +21,7 @@ interface MotionHarnessState {
   width: number;
   height: number;
   tilesOverride: readonly CampaignTask[] | null;
+  campaignOverride: Record<string, unknown> | null;
 }
 
 const harnessState: MotionHarnessState = {
@@ -29,6 +30,7 @@ const harnessState: MotionHarnessState = {
   width: 1280,
   height: 800,
   tilesOverride: null,
+  campaignOverride: null,
 };
 (globalThis as Record<string, unknown>).__motionHarnessState = harnessState;
 (globalThis as Record<string, unknown>).__motionBoardTilesAt = boardTilesAt;
@@ -46,6 +48,7 @@ const motionSrcDir = fileURLToPath(new URL("../src/", import.meta.url));
 const webSrcDir = fileURLToPath(new URL("../../web/src/", import.meta.url));
 const webPkgUrl = new URL("../../web/package.json", import.meta.url).href;
 const realBoardScriptUrl = new URL("../src/board-script.ts", import.meta.url).href;
+const realFixtureUrl = new URL("../src/fixture.ts", import.meta.url).href;
 
 registerHooks({
   /** Resolve motion's @/ aliases, Next stubs, Remotion frame harness, and web dependencies. */
@@ -56,6 +59,12 @@ registerHooks({
     }
     if (specifier === "../board-script" && parentPath.startsWith(`${motionSrcDir}compositions/`)) {
       return { url: "motion-test:board-script", shortCircuit: true };
+    }
+    if (
+      specifier === "../fixture" &&
+      (parentPath.startsWith(`${motionSrcDir}compositions/`) || parentPath.startsWith(`${motionSrcDir}parts/`))
+    ) {
+      return { url: "motion-test:fixture", shortCircuit: true };
     }
     if (specifier === "next/link") {
       return { url: new URL("../src/stubs/next-link.tsx", import.meta.url).href, shortCircuit: true };
@@ -137,6 +146,23 @@ registerHooks({
             if (!override) return realBoardAt(frame, times);
             return globalThis.__motionBoardTilesAt(override, override.length, frame, times);
           }
+        `,
+      };
+    }
+    if (url === "motion-test:fixture") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          import { recordedCampaign as realCampaign, recordedTaskTotal, recordedTiles } from ${JSON.stringify(realFixtureUrl)};
+          export { recordedTaskTotal, recordedTiles };
+          export const recordedCampaign = new Proxy(realCampaign, {
+            /** Read per-render campaignOverride fields when set during tests. */
+            get(target, key, receiver) {
+              const override = globalThis.__motionHarnessState.campaignOverride;
+              return override && key in override ? override[key] : Reflect.get(target, key, receiver);
+            },
+          });
         `,
       };
     }
@@ -302,11 +328,10 @@ function collectExportedNames(ast: ts.SourceFile): string[] {
   return names.sort();
 }
 
-/** Collect imports, full call signatures, JSX prop bindings, and object spreads from *relPath*. */
+/** Collect import specifiers, callee names, and object spreads from *relPath* for non-DOM contracts. */
 function inspectSourceAst(relPath: string): {
   readonly imports: string[];
   readonly calls: string[];
-  readonly jsxProps: string[];
   readonly spreads: string[];
 } {
   const ast = ts.createSourceFile(
@@ -318,38 +343,26 @@ function inspectSourceAst(relPath: string): {
   );
   const imports: string[] = [];
   const calls: string[] = [];
-  const jsxProps: string[] = [];
   const spreads: string[] = [];
   /** Visit every AST node in *node* without matching comments or string literals. */
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       imports.push(node.moduleSpecifier.text);
     } else if (ts.isCallExpression(node)) {
-      const args = node.arguments.map(/** Render call argument source text. */ (arg) => arg.getText(ast)).join(", ");
-      calls.push(`${node.expression.getText(ast)}(${args})`);
-    } else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const tag = node.tagName.getText(ast);
-      for (const prop of node.attributes.properties) {
-        if (!ts.isJsxAttribute(prop) || !prop.initializer) continue;
-        const name = prop.name.getText(ast);
-        const rawVal = ts.isJsxExpression(prop.initializer)
-          ? (prop.initializer.expression?.getText(ast) ?? "")
-          : prop.initializer.getText(ast);
-        jsxProps.push(`${tag}.${name}=${rawVal}`);
-      }
+      calls.push(node.expression.getText(ast));
     } else if (ts.isSpreadAssignment(node)) {
       spreads.push(node.expression.getText(ast));
     }
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  return { imports, calls, jsxProps, spreads };
+  return { imports, calls, spreads };
 }
 
 test(
   "compositions share web campaignStanding, seamless last-frame crossfade, single-source exports, and test typechecking",
-  /** Verify campaignStanding count/score parity, crossfade ramp, AST wiring, and standalone @types/node. */
-  async () => {
+  /** Verify campaignStanding count/score parity, crossfade ramp, AST module boundaries, and standalone @types/node. */
+  () => {
     const tiles = [
       makeTile(0, "finished", 1.0),
       makeTile(1, "finished", 0.5),
@@ -386,21 +399,10 @@ test(
     );
 
     const fixtureInfo = inspectSourceAst("../src/fixture.ts");
-    assert.ok(fixtureInfo.calls.includes("campaignFromWire(campaignWireSchema.parse(raw.campaign))"));
+    assert.ok(fixtureInfo.calls.includes("campaignFromWire") && fixtureInfo.calls.includes("campaignWireSchema.parse"));
 
     const loopsInfo = inspectSourceAst("../src/compositions/landing-loops.tsx");
     assert.equal(loopsInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
-    assert.ok(loopsInfo.calls.includes("campaignStanding(tiles, [])"));
-    assert.ok(loopsInfo.calls.includes("loopCrossfadeOpacity(frame, durationInFrames)"));
-    assert.ok(loopsInfo.jsxProps.includes("CampaignScoreboard.score=standing.score"));
-    assert.ok(loopsInfo.jsxProps.includes("CampaignScoreboard.finished=standing.finished"));
-    assert.ok(loopsInfo.jsxProps.includes("CampaignBoardStage.atFrame=0"));
-    assert.ok(loopsInfo.jsxProps.includes("CampaignBoardStage.opacity=loopCrossfade"));
-
-    const howInfo = inspectSourceAst("../src/compositions/how-it-starts.tsx");
-    assert.ok(howInfo.calls.includes("campaignStanding(tiles, [])"));
-    assert.ok(howInfo.jsxProps.includes("CampaignScoreboard.score=standing.score"));
-    assert.ok(howInfo.jsxProps.includes("CampaignScoreboard.finished=standing.finished"));
 
     const setupBandInfo = inspectSourceAst("../src/parts/setup-band.tsx");
     assert.equal(setupBandInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
@@ -430,8 +432,8 @@ test(
 );
 
 test(
-  "LandingCampaignsLoop and HowItStarts render reward-backed finished counts and crossfade opacity",
-  /** Render both compositions with a null-reward finished tile and verify scoreboard and crossfade HTML. */
+  "LandingCampaignsLoop and HowItStarts render reward-backed finished counts, setup beats, and crossfade opacity",
+  /** Render both compositions across setup, run, and crossfade beats and verify observable DOM output. */
   async () => {
     const tiles = [
       makeTile(0, "finished", 1.0),
@@ -449,6 +451,7 @@ test(
 
       harnessState.frame = 222;
       const loopNoFadeHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
+      assert.match(loopNoFadeHtml, /href="[^"]*5253b9ff-890b-4784-934c-c3a4437184ce"[^>]*><span[^>]*>RandomBench<\/span><\/a>/);
       assert.match(loopNoFadeHtml, />0\.75<\/span>[\s\S]*?benchmark score/);
       assert.match(loopNoFadeHtml, /aria-label="Tasks finished"[^>]*aria-valuenow="2"/);
       assert.match(loopNoFadeHtml, />2<\/span> of 330 finished/);
@@ -460,6 +463,13 @@ test(
       assert.ok(loopMidFadeHtml.includes(`opacity:${8 / 17}`), "wrap stage carries loopCrossfadeOpacity(230, 240)");
       assert.match(loopMidFadeHtml, /class="visible" aria-hidden="false"><section aria-label="Pledges"[\s\S]*?>0<\/span>/);
 
+      harnessState.durationInFrames = 100;
+      harnessState.frame = 90;
+      const loopShortDurationHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
+      assert.equal(loopShortDurationHtml.match(/aria-label="Setup"/g)?.length, 2, "crossfade reads durationInFrames from video config");
+      assert.ok(loopShortDurationHtml.includes(`opacity:${8 / 17}`), "wrap stage carries loopCrossfadeOpacity(90, 100)");
+
+      harnessState.durationInFrames = 240;
       harnessState.frame = 239;
       const loopLastHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
       assert.equal(loopLastHtml.match(/aria-label="Setup"/g)?.length, 2, "last frame 239 mounts frame-0 wrap stage");
@@ -468,6 +478,29 @@ test(
       harnessState.durationInFrames = 900;
       harnessState.width = 1920;
       harnessState.height = 1080;
+
+      harnessState.frame = 375;
+      const howSetupZeroHtml = renderToStaticMarkup(React.createElement(HowItStarts));
+      assert.match(howSetupZeroHtml, /href="[^"]*5253b9ff-890b-4784-934c-c3a4437184ce"[^>]*><span[^>]*>RandomBench<\/span><\/a>/);
+      assert.match(howSetupZeroHtml, /antigravity\/gemini-3\.8-flash/);
+      assert.match(howSetupZeroHtml, /antigravity-cli 1\.4\.12/);
+
+      harnessState.frame = 397;
+      const howSetupOneHtml = renderToStaticMarkup(React.createElement(HowItStarts));
+      assert.match(howSetupOneHtml, /href="[^"]*5253b9ff-890b-4784-934c-c3a4437184ce"[^>]*><span[^>]*>RandomBench<\/span><\/a>/);
+      assert.match(howSetupOneHtml, /openai\/gpt-6\.1-terra/);
+      assert.match(howSetupOneHtml, /codex 0\.165\.0/);
+
+      harnessState.campaignOverride = {
+        benchmark: "swe-bench-verified",
+        benchmarkOrg: "princeton-nlp",
+        datasetId: "ds-42",
+        customBenchmarkId: null,
+      };
+      const howDatasetSetupHtml = renderToStaticMarkup(React.createElement(HowItStarts));
+      assert.match(howDatasetSetupHtml, /href="\/benchmarks\/ds-42"[^>]*><span[^>]*>Swe Bench Verified<\/span><\/a>/);
+      harnessState.campaignOverride = null;
+
       harnessState.frame = 734;
       const howRunHtml = renderToStaticMarkup(React.createElement(HowItStarts));
       assert.match(howRunHtml, />0\.75<\/span>[\s\S]*?benchmark score/);
@@ -475,6 +508,7 @@ test(
       assert.match(howRunHtml, />2<\/span> of 330 finished/);
     } finally {
       harnessState.tilesOverride = null;
+      harnessState.campaignOverride = null;
     }
   },
 );

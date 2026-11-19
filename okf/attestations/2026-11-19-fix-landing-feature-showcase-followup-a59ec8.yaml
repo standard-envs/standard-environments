@@ -47,3 +47,10 @@
   status: pass
   method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/tests/landing-build.test.mjs, landing/src/pages/index.astro and landing/src/pages/about.astro. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
   details: "Guarded against reintroducing network-isolated grader wording on / and /about/ in landing/tests/landing-build.test.mjs."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T13:37:01Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md (lines 1-74) against motion/tests/board-state.test.mts, motion/src/parts/setup-band.tsx, motion/src/compositions/how-it-starts.tsx and motion/src/compositions/landing-loops.tsx; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Checked SetupBand's rendered custom-benchmark and dataset/org links across HowItStarts setup frames and replaced raw call/JSX source-text assertions with rendered HTML assertions."
