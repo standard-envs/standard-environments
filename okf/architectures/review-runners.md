@@ -140,5 +140,7 @@ Still unproven:
 
 - that a just-in-time runner carries only the labels it was given: the runner's own label list was not read before it was removed;
 - that GitHub answers 422 when asked to delete a runner that is running a job: no run exercised it;
+- that `generate-jitconfig`'s 409 means the runner name is already taken: the reference lists the code but not its cause, and not observed on a real run;
+- that `GET /repos/{owner}/{repo}/actions/runners?name=` returns only the named runner, which `remove_unused` relies on instead of paging: not read on a real run;
 - whether Codex's sandbox ran inside the container or fell back: the review completed either way, and the session's sandbox mode was not read;
 - Open Code Review's review steps on these machines: its card was Off.

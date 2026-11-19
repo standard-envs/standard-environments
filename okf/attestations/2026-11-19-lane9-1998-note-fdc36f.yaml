@@ -1,0 +1,7 @@
+- note: "okf/architectures/review-runners.md"
+  by: "lane9/1998-note"
+  at: "2026-11-19T16:56:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Still unproven list and the two added bullets against review_runners.py register (409) and remove_unused (the name-filtered runners list); did not re-read other sections."
+  details: "The two bullets state what no real run has observed: the cause of generate-jitconfig's 409, and that the name-filtered runners list returns only that runner."
