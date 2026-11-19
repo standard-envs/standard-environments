@@ -1,0 +1,35 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/2167-drafts-scroll-collapse"
+  at: "2026-11-19T16:29:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section in docs-authoring.md against updated tasks-p and tasks-new-task-p blocks in services/api/src/ge_api/docs_seed/tasks.json; existing block IDs and targets preserved; services/api/tests/test_docs_seed.py passed (27 passed). Did not re-read the rest of the note."
+  details: "Updated tasks guide intro and + New task text to document Drafts four-row scroll and page-local Collapse/Expand toggles on Drafts, Forks, and Tasks."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/2167-drafts-scroll-collapse"
+  at: "2026-11-19T16:29:00Z"
+  kind: reread
+  status: pass
+  method: "Read the FourRowScroll paragraph in task-qa.md against web/src/components/four-row-scroll.tsx (gridHeight, FourRowScroll) and web/src/components/four-row-scroll.test.tsx (7 passed). Did not re-read the rest of the note."
+  details: "Documented FourRowScroll grid visual-row measurement and vertical padding handling."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/2167-drafts-scroll-collapse"
+  at: "2026-11-19T16:29:00Z"
+  kind: reread
+  status: pass
+  method: "Read Section 6 (My tasks and Forks) in ui-lab-consoles.md against web/src/app/(app)/tasks/page.tsx, web/src/components/draft-delete.tsx, and web/src/app/(app)/tasks/page.test.tsx (59 passed), plus headless Chrome walk on 3090/8020. Did not re-read the rest of the note."
+  details: "Documented Drafts 4-row grid scroll and page-local Collapse/Expand toggles for Drafts, Forks, and Tasks."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "gemini/2167-drafts-scroll-collapse"
+  at: "2026-11-19T16:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md was updated for FourRowScroll grid mode. Searched benchmark-builder.md for FourRowScroll, tasks/page, rowSelector, and gridHeight (0 hits). Not re-read otherwise."
+  details: "No benchmark-builder behavior changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "gemini/2167-drafts-scroll-collapse"
+  at: "2026-11-19T16:30:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md was updated for FourRowScroll grid mode. Searched task-qa-comparisons.md for FourRowScroll, tasks/page, rowSelector, and gridHeight (0 hits). Not re-read otherwise."
+  details: "No task-qa-comparisons behavior changed."

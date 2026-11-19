@@ -194,7 +194,8 @@ The same capability check rejects unsupported settings and session creation.
 The recent-runs list fits four collapsed summaries; older rows and expanded report files scroll
 inside that viewport, which adjusts when summaries wrap and counts the list's own row gap
 between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a visible caption
-counts with the header (2026-10-19). Settings navigation scrolls
+counts with the header (2026-10-19), and `grid` mode groups multi-column cards into visual rows
+with the list's vertical padding (`paddingTop`, plus `paddingBottom` when all rows fit). Settings navigation scrolls
 horizontally on narrow screens, and the plugin content stays within its column.
 Settings → Activity (owner only, 2026-11-05) counts conversational sessions by `plugin` and status,
 next to run plugins and skill2env. It reads the session rows as they are and writes nothing

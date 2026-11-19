@@ -130,3 +130,43 @@ it("fits the header and the given number of rows", () => {
   </table></FourRowScroll>);
   expect(screen.getByRole("region", { name: "Files" })).toHaveStyle({ maxHeight: "390px" });
 });
+
+/** A multi-column card grid groups cards sharing a visual row by coordinates and keeps its padding. */
+it("measures four visual rows in a multi-column grid with container padding", () => {
+  vi.stubGlobal("ResizeObserver", class {
+    /** Layout never changes in this test. */
+    observe = vi.fn();
+    disconnect = vi.fn();
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const raw = this.getAttribute("data-card-index");
+    if (raw === null) return { height: 0, top: 0, left: 0 } as DOMRect;
+    const index = Number(raw);
+    const row = Math.floor(index / 3);
+    const col = index % 3;
+    return { height: 44, top: 12 + row * 52, left: 12 + col * 200 } as DOMRect;
+  });
+  const { rerender } = render(
+    <FourRowScroll label="Draft cards" rowSelector="li[data-card-index]" grid>
+      <ul style={{ rowGap: "8px", paddingTop: "12px", paddingBottom: "12px" }}>
+        {Array.from({ length: 16 }, (_, index) => (
+          <li data-card-index={index} key={index}>draft {index + 1}</li>
+        ))}
+      </ul>
+    </FourRowScroll>,
+  );
+  // 12 paddingTop + 4 * 44 rows + 3 * 8 gaps = 212 (omits paddingBottom while overflowing so row 5 does not peek).
+  expect(screen.getByRole("region", { name: "Draft cards" })).toHaveStyle({ maxHeight: "212px" });
+
+  rerender(
+    <FourRowScroll label="Draft cards" rowSelector="li[data-card-index]" grid>
+      <ul style={{ rowGap: "8px", paddingTop: "12px", paddingBottom: "12px" }}>
+        {Array.from({ length: 6 }, (_, index) => (
+          <li data-card-index={index} key={index}>draft {index + 1}</li>
+        ))}
+      </ul>
+    </FourRowScroll>,
+  );
+  // 2 visual rows <= 4 keeps paddingBottom too: 12 + 2 * 44 + 8 + 12 = 120.
+  expect(screen.getByRole("region", { name: "Draft cards" })).toHaveStyle({ maxHeight: "120px" });
+});

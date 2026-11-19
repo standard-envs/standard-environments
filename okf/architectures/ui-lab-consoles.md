@@ -373,6 +373,10 @@ show Domain, Capability, Updated and, on My tasks with write access, Author, wit
 state chip in the Task cell; the old Category, Criteria and Last score columns are
 gone (Capability shows the category, and the list API never filled the other two).
 My tasks and Forks use the same measured four-row viewport with a sticky header.
+Drafts uses `FourRowScroll` in `grid` mode so multi-column draft cards cap at four visual rows
+and scroll the rest. Drafts, Forks, and Tasks each carry a header `Collapse`/`Expand` button
+whose state stays in the page only (not persisted across reloads); collapsing hides the body
+(and `Fork pages` pagination) while pausing Tasks' `IntersectionObserver` until expanded again.
 Forks keeps its page controls outside the viewport and starts each offset at the top.
 Scrolling near the end of My tasks requests the next 50 task versions and appends
 them without replacing loaded rows or selection; My tasks has no paging controls.
