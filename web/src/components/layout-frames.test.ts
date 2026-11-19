@@ -34,7 +34,7 @@ function cnSelfConflictFaults(source: string): number[] {
   const inlined = new Set<ts.Node>();
   /** Check one unconditional sequence of `clsx` expressions and recurse into conditional branches. */
   const checkScope = (exprs: readonly ts.Expression[]): void => {
-    const unconditional: ts.StringLiteralLike[] = [];
+    const unconditional: (ts.StringLiteralLike | ts.Identifier)[] = [];
     /** Collect unconditional class literals from `node` and check conditional branches separately. */
     const add = (node: ts.Expression): void => {
       if (ts.isParenthesizedExpression(node)) add(node.expression);
@@ -46,9 +46,13 @@ function cnSelfConflictFaults(source: string): number[] {
         }
       } else if (ts.isObjectLiteralExpression(node)) {
         for (const prop of node.properties) {
-          if (ts.isPropertyAssignment(prop) && (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name))) {
+          if (
+            ts.isPropertyAssignment(prop)
+            && (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name) || ts.isIdentifier(prop.name))
+          ) {
             if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) unconditional.push(prop.name);
-            else checkScope([prop.name]);
+            // clsx drops a statically false entry, so its key is never emitted.
+            else if (prop.initializer.kind !== ts.SyntaxKind.FalseKeyword) checkScope([prop.name]);
           }
         }
       } else if (ts.isConditionalExpression(node)) {
@@ -69,7 +73,7 @@ function cnSelfConflictFaults(source: string): number[] {
       }
     };
     for (const expr of exprs) add(expr);
-    const parts: { node: ts.StringLiteralLike; text: string }[] = [];
+    const parts: { node: ts.StringLiteralLike | ts.Identifier; text: string }[] = [];
     for (const lit of unconditional) {
       const text = lit.text.trim().replace(/\s+/g, " ");
       if (text) parts.push({ node: lit, text });
@@ -173,6 +177,7 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className={cn("min-w-0", "basis-[230px]", compact && "flex", "flex-1")} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn(["basis-[230px]", "flex-1"])} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn({ "basis-[230px]": true, "flex-1": true })} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("block", { hidden: true })} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn({ "px-4 p-2": compact })} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn("basis-[230px]", cn("flex-1"))} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn(compact ? "px-4 p-2" : "px-2")} />')).toEqual([1]);
@@ -182,6 +187,7 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex")} />')).toEqual([]);
     expect(tsxFrameFaults('<div className={cn(["min-w-0", "flex-[1_1_230px]"])} />')).toEqual([]);
     expect(tsxFrameFaults('<div className={cn("py-3", { "py-1.5": compact, "px-4": true })} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn({ "block hidden": false })} />')).toEqual([]);
     expect(tsxFrameFaults('<div className={cn("min-w-0", cn("flex-[1_1_230px]"))} />')).toEqual([]);
     expect(tsxFrameFaults('<header className={cn("py-3", compact && "py-1.5", kind === "px-4 p-2" && "px-2")} />')).toEqual([]);
     expect(tsxFrameFaults('// cn("min-w-0 basis-[230px] flex-1")\n<div className="flex" />')).toEqual([]);
