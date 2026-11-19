@@ -24,7 +24,7 @@ from test_dataset_reads_api import _digest as _dataset_digest
 from test_dataset_reads_api import _publication
 from test_human_review_results import _save, _trial_of
 from test_human_reviews import OWNER, _cohort, _open
-from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state
+from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state, _origin
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -285,9 +285,9 @@ async def _regrade(
     return job
 
 
-async def _parity_corpus(session, *, include_unapproved_skill2env_cases: bool = False):
-    """`_corpus` plus submitter-only trials and a private shared-run regrade.
-    Unapproved Skill2Env cases are opt-in for callers testing that state."""
+async def _parity_corpus(session, *, include_unapproved_skill2env_cases: bool = True):
+    """The complete `_corpus` plus submitter-only trials and a
+    private shared-run regrade."""
     jobs, benchmark, successor = await _corpus(
         session,
         include_unapproved_skill2env_cases=include_unapproved_skill2env_cases,
@@ -335,9 +335,7 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
 ) -> None:
     """Row plus the parts a viewer's keys unlock, and the owner part where the viewer
     owns the run, is the whole `RunRead` REST sends, purged runs included."""
-    jobs, benchmark, successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _parity_corpus(session)
     await _grant_state(session, benchmark, successor, state)
     principal = VIEWERS[viewer]
     rest, _total = await list_runs(
@@ -378,9 +376,7 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
 async def test_the_parity_corpus_stores_each_kind_of_part(session, users) -> None:
     """The parity corpus reaches each part the readers lay over a row: a hidden trial,
     a purged run's evidence, a hidden regrade source and a share answered live."""
-    jobs, benchmark, successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _parity_corpus(session)
     await _grant_state(session, benchmark, successor, "successor readable")
     rows, parts = await _stored(session)
 
@@ -408,9 +404,7 @@ async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
 ) -> None:
     """Each viewer's keys find the stored runs REST lists it, shares answered live
     aside, and a run's filter keys are its datasets, benchmarks, families and agents."""
-    jobs, benchmark, successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _parity_corpus(session)
     await _grant_state(session, benchmark, successor, "successor readable")
     launched, returned = jobs["launched"], jobs["returned fork"]
     old = await session.get(Task, launched.task_id)
@@ -830,21 +824,24 @@ async def _asked(session) -> set[UUID]:
     return asked
 
 
-async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> None:
-    """Deleting an unapproved group-held origin asks its group's run."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
-    group_job_id = jobs["unapproved group run"].job_id
-    origin = await session.scalar(
+async def _group_held_unapproved_origin(session, jobs) -> Skill2EnvTaskOrigin | None:
+    """Find the unapproved origin held by the corpus's unapproved group run."""
+    return await session.scalar(
         sa.select(Skill2EnvTaskOrigin)
         .join(RunGroupTask, RunGroupTask.task_id == Skill2EnvTaskOrigin.task_id)
         .join(RunGroupJob, RunGroupJob.group_id == RunGroupTask.group_id)
         .where(
-            RunGroupJob.job_id == group_job_id,
+            RunGroupJob.job_id == jobs["unapproved group run"].job_id,
             Skill2EnvTaskOrigin.security_approved_at.is_(None),
         )
     )
+
+
+async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> None:
+    """Deleting an unapproved group-held origin asks its group's run."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    group_job_id = jobs["unapproved group run"].job_id
+    origin = await _group_held_unapproved_origin(session, jobs)
     assert origin is not None
     assert (
         await session.scalar(
@@ -864,16 +861,33 @@ async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> 
     assert await _asked(session) == {group_job_id}
 
 
+async def test_unapproved_task_noop_write_hits_approval_guard(session, users) -> None:
+    """A public no-op write still trips the guard for an unapproved origin."""
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=False
+    )
+    task = await session.get(Task, jobs["generated"].task_id)
+    assert task is not None
+    await _origin(session, task, approved=False)
+    await session.flush()
+    with pytest.raises(sa.exc.DBAPIError) as refused:
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(Task)
+                .where(Task.task_id == task.task_id)
+                .values(visibility=task.visibility)
+            )
+    assert getattr(refused.value.orig, "sqlstate", None) == "P0001"
+
+
 async def test_every_asked_table_asks_from_a_real_write(
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
-    """For each registry row: an update that moves no asked column asks nothing, and
-    deleting or re-inserting a row asks at least the runs its seeds name."""
+    """Deletes and reinserts ask each row's seed runs; permitted no-op updates
+    ask nothing."""
     await _reviewed_regrade(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
-    # This no-op tasks update hits the approval guard for opted-in origins; the
-    # focused group-seed case above covers their trigger path.
     jobs, _benchmark, _successor = await _parity_corpus(session)
     await _rarer_sources(session, jobs)
     await _asked(session)
@@ -883,15 +897,21 @@ async def test_every_asked_table_asks_from_a_real_write(
     for table, seeds, columns in stored.ASK_TABLES:
         key = [c.name for c in Base.metadata.tables[table].primary_key]
         reached = seeds.format(r="r")
-        found = (
-            await session.execute(
-                sa.text(
-                    f"SELECT {', '.join(f'r.{c}' for c in key)} FROM {table} r WHERE "
-                    f"EXISTS (SELECT 1 FROM ({reached}) seed(job_id) "
-                    "WHERE seed.job_id IS NOT NULL) LIMIT 1"
+        if table == "skill2env_task_origins":
+            origin = await _group_held_unapproved_origin(session, jobs)
+            assert origin is not None
+            found = (origin.task_id,)
+        else:
+            found = (
+                await session.execute(
+                    sa.text(
+                        f"SELECT {', '.join(f'r.{c}' for c in key)} "
+                        f"FROM {table} r WHERE "
+                        f"EXISTS (SELECT 1 FROM ({reached}) seed(job_id) "
+                        "WHERE seed.job_id IS NOT NULL) LIMIT 1"
+                    )
                 )
-            )
-        ).first()
+            ).first()
         if found is None:
             unreached.append(table)
             continue
@@ -903,7 +923,10 @@ async def test_every_asked_table_asks_from_a_real_write(
             f"({reached}) seed(job_id) WHERE {on_row}"
         )
         named = set(await session.scalars(names, values))
-        if columns:
+        if table == "skill2env_task_origins":
+            assert jobs["unapproved group run"].job_id in named
+        # The task no-op is isolated in the focused approval-guard test above.
+        if columns and table != "tasks":
             same = ", ".join(f"{c} = {c}" for c in columns)
             try:
                 async with session.begin_nested():
@@ -958,9 +981,7 @@ async def test_every_asked_table_asks_from_a_real_write(
 async def test_an_update_asks_only_when_a_read_column_moves(session, users) -> None:
     """A run's lease timer moving asks nothing; the run finishing, as the worker writes
     it later by update, asks for it and the runs its lineage reaches."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, _benchmark, _successor = await _parity_corpus(session)
     job = jobs["regrade of a hidden trial"]
     await session.flush()
     await _asked(session)
@@ -984,9 +1005,7 @@ async def test_an_update_that_changes_a_key_asks_for_the_runs_it_left_and_joined
 ) -> None:
     """Renaming a reward asks its run, moving it asks the run it left and the run it
     joined, and an update matching no row asks nothing and does not fail."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, _benchmark, _successor = await _parity_corpus(session)
     left, joined = jobs["visitor graded"], jobs["accepted, not listed"]
     mine, theirs = [
         await session.scalar(
@@ -1168,7 +1187,7 @@ async def test_each_stored_search_text_is_its_search_fields_on_separate_lines(
 ) -> None:
     """The joined text the trigram index narrows by is the stored fields, one per line,
     and the lowered text `text_search` matches live."""
-    await _parity_corpus(session, include_unapproved_skill2env_cases=True)
+    await _parity_corpus(session)
     await _stored(session)
     live = dict(
         (
@@ -1204,9 +1223,7 @@ async def test_the_stored_match_names_the_runs_text_search_names(
 ) -> None:
     """For each `q`, the stored match names the stored runs the live per-field match
     names; a `q` spanning two fields, which the joined text holds, matches neither."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, _benchmark, _successor = await _parity_corpus(session)
     rows, _parts = await _stored(session)
     task = await session.get(Task, jobs["launched"].task_id)
     assert task is not None
@@ -1232,9 +1249,7 @@ async def test_the_joined_text_never_narrows_the_per_field_match(
 ) -> None:
     """A `q` ending in one backslash escapes the closing `%`, so a field ending in `%`
     matches it; the joined text, where no field ends, must pass it too."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, _benchmark, _successor = await _parity_corpus(session)
     task = await session.get(Task, jobs["launched"].task_id)
     assert task is not None
     task.title = "Ends in %"

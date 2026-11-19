@@ -387,9 +387,7 @@ async def test_a_live_share_whose_row_shows_a_hidden_reward_is_withheld_from_its
 ) -> None:
     """The grantee reads a share across a changed task live, but the row it is served
     still shows a reward since made owner-only, so that reader is withheld it too."""
-    jobs, _benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, _benchmark, successor = await _corpus(session)
     successor.visibility = TaskVisibility.LISTED
     successor.state = ReviewState.ACCEPTED
     await session.flush()
@@ -413,9 +411,7 @@ async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_
 ) -> None:
     """An unrelated ask on runs the grantee reads through its benchmark key withholds
     none: the live rule still lets it read them, and their rows hide nothing new."""
-    jobs, benchmark, _successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, _successor = await _corpus(session)
     await _answer_asks(session)
     key = f"bench:{benchmark.benchmark_id}"
     assert key in await viewer_run_keys(session, GRANTEE)

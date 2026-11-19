@@ -47,9 +47,7 @@ async def test_keys_and_extras_name_the_stored_runs_the_live_rule_names(
 ) -> None:
     """A stored run is seen exactly when its keys meet the viewer's or it is an extra,
     for every kind of viewer and every state a share can be in."""
-    jobs, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _corpus(session)
     await _grant_state(session, benchmark, successor, state)
     principal = VIEWERS[viewer]
     await stored.store_runs(
@@ -74,9 +72,7 @@ async def test_only_a_reader_of_the_changed_task_is_lent_a_live_checked_share(
 ) -> None:
     """Extras are the runs whose share crosses a changed task, and only for a reader
     of that task; a visitor and an operator hold none, their keys decide every run."""
-    jobs, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _corpus(session)
     await stored.store_runs(
         session, list(await session.scalars(sa.select(JobSubmission.job_id)))
     )
@@ -97,9 +93,7 @@ async def test_extras_from_the_stored_flag_equal_the_lineage_walk(
 ) -> None:
     """The extras read each listed run's stored `live_check` and name the same runs the
     lineage walk (`live_shared_runs`) names, for every viewer kind and share state."""
-    jobs, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _corpus(session)
     await _grant_state(session, benchmark, successor, state)
     await stored.store_runs(
         session, list(await session.scalars(sa.select(JobSubmission.job_id)))
@@ -123,9 +117,7 @@ async def test_the_extras_statement_reads_stored_candidates_not_a_lineage_walk(
 ) -> None:
     """Who is a live-check candidate is decided by the rebuild and read from the row:
     the statement holds no lineage walk, and a cleared flag drops its run."""
-    jobs, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _corpus(session)
     await stored.store_runs(
         session, list(await session.scalars(sa.select(JobSubmission.job_id)))
     )
@@ -164,9 +156,7 @@ async def test_a_benchmark_filter_is_granted_where_rest_finds_the_benchmark(
 ) -> None:
     """A custom benchmark scope is honoured exactly where `load_owned` finds the
     benchmark, so a non-owner of a private one gets nothing, as REST answers 404."""
-    _, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    _, benchmark, successor = await _corpus(session)
     await _grant_state(session, benchmark, successor, state)
     principal = SIGNED_IN[viewer]
     try:
@@ -188,9 +178,7 @@ async def test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benc
 ) -> None:
     """Keys are two reads, extras one and withheld runs one; every custom benchmark
     named adds one read together, and an operator reads only its withheld runs."""
-    _, benchmark, _successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    _, benchmark, _successor = await _corpus(session)
     own = RunListSelection(custom_benchmark_id=benchmark.benchmark_id)
     other = RunListSelection(custom_benchmark_id=UUID(int=1))
     many = [RunListSelection(custom_benchmark_id=UUID(int=n)) for n in range(2, 30)]

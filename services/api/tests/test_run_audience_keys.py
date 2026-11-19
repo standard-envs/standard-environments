@@ -217,9 +217,9 @@ async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
     await session.flush()
 
 
-async def _corpus(session, *, include_unapproved_skill2env_cases: bool = False):
+async def _corpus(session, *, include_unapproved_skill2env_cases: bool = True):
     """Shared run corpus for every audience rule and the extra run groups.
-    It always includes an approved Skill2Env origin; unapproved origins are opt-in."""
+    It includes approved and unapproved Skill2Env origins and group-held runs."""
     jobs, benchmark, successor = await _lineage(session)
     shared = await session.scalar(
         sa.select(RunGroup)
@@ -371,9 +371,7 @@ async def test_audience_keys_name_the_runs_the_old_predicate_named(
     session, users, viewer, state
 ):
     """The rewritten predicate and the key match each equal the old predicate."""
-    jobs, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _corpus(session)
     await _grant_state(session, benchmark, successor, state)
     principal = VIEWERS[viewer]
     expected = await _visible(session, jobs, _old_job_visible_to(principal))
@@ -438,9 +436,7 @@ async def test_the_corpus_reaches_every_clause_of_the_rule(
     session, users, viewer, state
 ):
     """Each audience, share and refusal the equivalence test compares is exercised."""
-    jobs, benchmark, successor = await _corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _corpus(session)
     await _grant_state(session, benchmark, successor, state)
     seen = await _visible(session, jobs, _old_job_visible_to(VIEWERS[viewer]))
     shown, hidden = SEEN[(viewer, state)]
@@ -452,7 +448,7 @@ async def test_only_jobs_whose_lineage_leaves_their_task_are_checked_live(
     session, users
 ):
     """A share across a task change depends on the reader: only those skip keys."""
-    jobs, _, _ = await _corpus(session, include_unapproved_skill2env_cases=True)
+    jobs, _, _ = await _corpus(session)
     live = await _visible(session, jobs, JobSubmission.job_id.in_(run_live_checks()))
     assert live == {
         "changed version",
@@ -505,7 +501,7 @@ async def test_the_key_walk_starts_only_from_jobs_naming_a_parent(session, users
 async def test_each_audience_holds_the_narrower_ones(session, users):
     """`AUDIENCES` runs narrowest first: each wider audience reaches every run a
     narrower one does, so keying a run by its first audience loses no viewer."""
-    jobs, _, _ = await _corpus(session, include_unapproved_skill2env_cases=True)
+    jobs, _, _ = await _corpus(session)
     reached = [await _visible(session, jobs, build()) for build in AUDIENCES.values()]
     for narrow, wide in zip(reached, reached[1:], strict=False):
         assert narrow < wide

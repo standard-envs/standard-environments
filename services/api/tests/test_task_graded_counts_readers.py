@@ -463,9 +463,7 @@ async def test_each_viewer_counts_every_kind_of_run_as_the_live_statement_does(
 ) -> None:
     """Over the corpus of every kind of run, live-shared and hidden-trial ones included,
     each viewer's stored counts are the live statement's under every share state."""
-    jobs, benchmark, successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, benchmark, successor = await _parity_corpus(session)
     await _grant_state(session, benchmark, successor, state)
     await _stored(session)
     await _asked(session)
@@ -482,9 +480,7 @@ async def test_a_live_shared_runs_trial_is_open_only_where_its_share_reaches_no_
 ) -> None:
     """A run whose share is answered per reader counts a trial as open when every reader
     of the run reads it: a public trial, but not a private run's own."""
-    jobs, _benchmark, _successor = await _parity_corpus(
-        session, include_unapproved_skill2env_cases=True
-    )
+    jobs, _benchmark, _successor = await _parity_corpus(session)
     await _stored(session)
     held = {
         name: (row.live_check, row.counted_trials, row.counted_trials_open)
