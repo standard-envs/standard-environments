@@ -45,6 +45,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     register_credential,
     replace_credential_secret,
+    revoke_credential,
 )
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -684,6 +685,50 @@ async def test_two_launches_on_one_due_sign_in_both_start_on_its_one_rotation(
         for run in (first_id, second_id)
     }
     assert (asked, handed, len(jobs.runs)) == (["rt-acct-reader"], set(returned), 2)
+
+
+async def test_a_revoke_during_a_launchs_refresh_finishes_and_starts_nothing(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """The reader's sign-in is revoked while the launch's refresh of it waits on its
+    provider: both finish, the run stays cancelled, and nothing is handed or started."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    in_call, revoked = asyncio.Event(), asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Hold the refresh until the revoke has committed."""
+        in_call.set()
+        await revoked.wait()
+        return _tokens("rt-reader-new")
+
+    async def revoke() -> None:
+        """Revoke the reader's sign-in once its refresh is in flight."""
+        await in_call.wait()
+        async with sessions() as session, session.begin():
+            await revoke_credential(
+                session, store, credential_id=reader_id, user_id=ADMIN
+            )
+        revoked.set()
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    launch, revoking = await asyncio.wait_for(
+        asyncio.gather(
+            activities.launch(str(analysis_id), SKILL), revoke(), return_exceptions=True
+        ),
+        30,
+    )
+
+    async with sessions() as session:
+        status = (await session.get_one(Analysis, analysis_id)).status
+    assert revoking is None
+    assert repr(launch) == repr(
+        CredentialUnusable("credential changed or was revoked during refresh")
+    )
+    assert (status, jobs.runs, secrets.versions) == (AnalysisStatus.CANCELLED, [], {})
 
 
 async def test_a_due_replacement_committed_after_the_batch_refuses_the_launch(
