@@ -250,7 +250,7 @@ gap (margin at the markup on user-paid compute, less always-on, per cost basis),
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
 a missing number names its state instead of $0.00. A person reads as their saved name and role
-(`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails.
+(`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails. An empty `?month=`, `?user=` or `?feature=` query parameter in the URL reads as absent (`useDrill`), so `?month=` selects the first listed month's books (or the empty month list) and marks its `page_load`.
 
 The read routes take their numbers from two stored tables (migration `c7d2e5a19f43`,
 2026-11-14), not from the books. On 2026-11-14 from 19:10 UTC the page's four month reads took
