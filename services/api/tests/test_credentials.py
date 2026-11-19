@@ -639,6 +639,10 @@ async def test_a_huggingface_token_registers_replaces_and_revokes(
     assert all(item["provider"] != "huggingface" for item in listed.json())
 
 
+# Review (2026-11-19), shown invalid: these stay beside the route's other registration
+# and secret-replace tests and the `_body` helper they share. Moving three would split
+# one route's tests across two modules; splitting this module is its own refactor,
+# outside this PR's one purpose (Git rule 3).
 async def test_registration_calls_the_provider_with_no_transaction_open(
     client: httpx.AsyncClient,
     session: AsyncSession,
