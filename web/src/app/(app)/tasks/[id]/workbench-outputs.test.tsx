@@ -721,7 +721,6 @@ async function agentPhaseFilesFetch(input: RequestInfo | URL): Promise<Response>
   return Response.json(RETRY_STATE_UNAVAILABLE);
 }
 
-/** Verify the workbench Outputs tab gates the agent phase folder on `shouldOfferAgentPhaseFolder`. */
 it.each([
   [{ canAnalyze: true, agentPhaseFolder: true }, true],
   [{ canAnalyze: true, agentPhaseFolder: false }, false],
