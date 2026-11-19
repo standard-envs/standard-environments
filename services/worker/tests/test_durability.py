@@ -5903,7 +5903,7 @@ async def test_repeated_preview_retirement_failures_use_the_job_retry_window(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
     """Repeated failures use the existing job-step maximum retry interval."""
-    from ge_worker.workflows.job_workflow import _STEP_RETRY
+    from ge_worker.workflows.retry import STEP_RETRY
 
     class FlakyWatcher(RecordingTrialWatcher):
         """Fail eight retirements before succeeding."""
@@ -5943,8 +5943,8 @@ async def test_repeated_preview_retirement_failures_use_the_job_retry_window(
     await asyncio.wait({wait}, timeout=5)
     assert wait.done()
     assert watcher.attempts == 9
-    assert _STEP_RETRY.maximum_interval is not None
-    maximum = _STEP_RETRY.maximum_interval.total_seconds()
+    assert STEP_RETRY.maximum_interval is not None
+    maximum = STEP_RETRY.maximum_interval.total_seconds()
     assert max(delays) <= maximum
     assert delays[-2:] == [maximum, maximum]
 

@@ -1,0 +1,119 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/t34-step-retry-import"
+  at: "2026-11-19T03:25:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each named note for STEP_RETRY, _STEP_RETRY, job_workflow.py and job-step retry; task-qa.md and temporal-orchestration.md already say STEP_RETRY lives in workflows/retry.py and no note names the old _STEP_RETRY import or its job_workflow home. The rest of each note was not read."
+  details: "The worker's main.py, service.py and test_durability.py import STEP_RETRY from workflows/retry.py instead of the removed _STEP_RETRY in job_workflow.py; no behavior or documented claim changes."
