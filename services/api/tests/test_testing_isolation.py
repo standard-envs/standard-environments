@@ -450,6 +450,18 @@ def _assert_autovacuum_disabled(
     return tuples_by_table
 
 
+def _legacy_migrations_digest() -> str:
+    """Compute the pre-change migrations-only template digest."""
+    import hashlib
+
+    root = testing.API_ROOT / "migrations"
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:12]
+
+
 def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
     migrated_database: str,
 ) -> None:
@@ -463,7 +475,9 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
     worker_url = testing.worker_database_url(probe_base, "gw99")
     worker_name = sa.engine.make_url(worker_url).database
     assert worker_name is not None
-    stale_template = f"{testing._template_stem(probe_name)}_tpl_000000000000"
+    stale_template = (
+        f"{testing._template_stem(probe_name)}_tpl_{_legacy_migrations_digest()}"
+    )
     admin = sa.create_engine(
         base.set(database="postgres", drivername="postgresql+psycopg"),
         isolation_level="AUTOCOMMIT",
@@ -475,6 +489,35 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
         testing.recreate_worker_database(worker_url, "gw99")
         testing.migrate_test_database(sa.engine.make_url(worker_url))
         expected_tuples = _assert_autovacuum_disabled(worker_url)
+
+        # Simulate a reused non-xdist DB that was vacuumed/analyzed on an older run.
+        reused_engine = sa.create_engine(
+            worker_url.replace("+asyncpg", "+psycopg"),
+            isolation_level="AUTOCOMMIT",
+            poolclass=sa.pool.NullPool,
+        )
+        try:
+            with reused_engine.connect() as connection:
+                connection.execute(
+                    sa.text("ALTER TABLE run_groups RESET (autovacuum_enabled)")
+                )
+                connection.execute(sa.text("VACUUM (ANALYZE) run_groups"))
+                stale_tuples = connection.scalar(
+                    sa.text(
+                        "SELECT reltuples FROM pg_class WHERE relname = 'run_groups'"
+                    )
+                )
+                assert stale_tuples == 0.0
+        finally:
+            reused_engine.dispose()
+
+        testing.migrate_test_database(sa.engine.make_url(worker_url))
+        reused_rows = dict(
+            (name, (tuples, options))
+            for name, tuples, options, *_rest in _table_autovacuum_state(worker_url)
+        )
+        assert reused_rows["run_groups"][0] == -1.0
+        assert "autovacuum_enabled=false" in (reused_rows["run_groups"][1] or ())
 
         with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
             _assert_autovacuum_disabled(cloned, expected_tuples=expected_tuples)

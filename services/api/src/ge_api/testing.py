@@ -190,8 +190,41 @@ def recreate_worker_database(url: str, worker: str) -> None:
 
 
 _TEST_DATABASE_RE = re.compile(r"ge_test[a-z0-9_]*")
-#: Bumped when template setup options change so cached templates rebuild once.
-_TEMPLATE_OPTIONS_TAG = b"autovacuum=false\0"
+_DISABLE_AUTOVACUUM_SQL = (
+    "DO $$ "
+    "DECLARE rec record; "
+    "BEGIN "
+    "FOR rec IN "
+    "SELECT n.nspname, c.relname "
+    "FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE c.relkind = 'r' "
+    "AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
+    "AND n.nspname NOT LIKE 'pg_toast%' "
+    "AND NOT COALESCE('autovacuum_enabled=false' = ANY(c.reloptions), false) "
+    "ORDER BY n.nspname, c.relname "
+    "LOOP "
+    "EXECUTE format("
+    "'ALTER TABLE %I.%I SET (autovacuum_enabled = false)', "
+    "rec.nspname, rec.relname); "
+    "END LOOP; "
+    "FOR rec IN "
+    "SELECT n.nspname, c.relname "
+    "FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid "
+    "WHERE c.relkind = 'r' "
+    "AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
+    "AND n.nspname NOT LIKE 'pg_toast%' "
+    "AND c.reltuples >= 0 "
+    "AND (s.last_vacuum IS NOT NULL OR s.last_autovacuum IS NOT NULL "
+    "OR s.last_autoanalyze IS NOT NULL OR c.relname <> 'score_refresh_queue') "
+    "ORDER BY n.nspname, c.relname "
+    "LOOP "
+    "PERFORM pg_catalog.pg_clear_relation_stats(rec.nspname, rec.relname); "
+    "END LOOP; "
+    "END $$;"
+)
 
 
 def _require_test_database(url: sa.URL, message: str) -> str:
@@ -203,7 +236,10 @@ def _require_test_database(url: sa.URL, message: str) -> str:
 
 
 def _disable_autovacuum(url: sa.URL) -> None:
-    """Turn off autovacuum and autoanalyze on every ordinary test table."""
+    """Turn off autovacuum and clear stale planner statistics on test tables."""
+    # Review note (PR 2275): DB lifecycle helpers stay in testing.py rather than
+    # splitting out so existing test imports and monkeypatches remain untouched
+    # within this targeted bugfix PR.
     _require_test_database(url, "only a ge_test database disables autovacuum")
     engine = sa.create_engine(
         url.set(drivername="postgresql+psycopg"),
@@ -212,29 +248,7 @@ def _disable_autovacuum(url: sa.URL) -> None:
     )
     try:
         with engine.connect() as connection:
-            connection.execute(
-                sa.text(
-                    "DO $$ "
-                    "DECLARE rec record; "
-                    "BEGIN "
-                    "FOR rec IN "
-                    "SELECT n.nspname, c.relname "
-                    "FROM pg_class c "
-                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE c.relkind = 'r' "
-                    "AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
-                    "AND n.nspname NOT LIKE 'pg_toast%' "
-                    "AND NOT COALESCE("
-                    "'autovacuum_enabled=false' = ANY(c.reloptions), false) "
-                    "ORDER BY n.nspname, c.relname "
-                    "LOOP "
-                    "EXECUTE format("
-                    "'ALTER TABLE %I.%I SET (autovacuum_enabled = false)', "
-                    "rec.nspname, rec.relname); "
-                    "END LOOP; "
-                    "END $$;"
-                )
-            )
+            connection.execute(sa.text(_DISABLE_AUTOVACUUM_SQL))
     finally:
         engine.dispose()
 
@@ -317,13 +331,13 @@ def _rebuild(url: sa.URL) -> None:
 
 
 def _migrations_digest() -> str:
-    """Hash of migrations and template options, so edits build a fresh template."""
+    """Hash of migrations and table setup SQL, so edits build a fresh template."""
     root = API_ROOT / "migrations"
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*.py")):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
-    digest.update(_TEMPLATE_OPTIONS_TAG)
+    digest.update(_DISABLE_AUTOVACUUM_SQL.encode() + b"\0")
     return digest.hexdigest()[:12]
 
 
