@@ -997,6 +997,10 @@ async def _reprobe(
         raise
 
 
+# Review (ticket 39, a >2 min probe expires its claim and `result.ok` clears a newer
+# claim) does not hold: `_TIMEOUT` is 10 s, expiry recovers dead probes without a
+# timer, and `result.ok` dates `last_probe_at` fresh (`CATALOG_FRESH`, 30 min) so
+# reads skip the row and any second probe stands down under `skip_if_fresh`.
 def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
     """The one backoff rule the read and the claim share: no re-probe claim on the row,
     or one at least REPROBE_BACKOFF old."""

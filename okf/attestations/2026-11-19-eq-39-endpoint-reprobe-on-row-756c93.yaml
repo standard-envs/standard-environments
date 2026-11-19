@@ -5,3 +5,9 @@
   status: pass
   method: "Read the Endpoint service row and the model_endpoints column list against services/endpoints.py (reprobe_stale_endpoints, _reprobe, _unclaimed, _release_claim), db/tables/endpoints.py and migration 7c41e9a2d5b8; test_a_stored_reprobe_claim_holds_off_reads_until_the_backoff red then green, test_endpoints_api.py otherwise green. The rest of the note was not re-read."
   details: "Ticket 39: the re-probe backoff moved from two per-process maps to model_endpoints.probe_requested_at; the Endpoint service row and the model_endpoints column list say how the claim is set, cleared and expired."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "gemini-4-argon-high"
+  at: "2026-11-19T16:32:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Endpoint service row and model_endpoints column list in okf/architectures/self-hosted-model-relay.md (lines 90-120) against services/api/src/ge_api/services/endpoints.py (_unclaimed review note), services/api/migrations/HEAD, and migration 7c41e9a2d5b8; the rest of the note was not re-read."
