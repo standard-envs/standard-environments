@@ -964,6 +964,9 @@ function toTrialFile(wire: z.infer<typeof trialFileSchema>): TrialFile {
   };
 }
 
+// Review (2026-11-19), shown invalid: callers' `phase="agent"` props are typed
+// `RunFolderPhase`, so changing this value fails tsc at each one (TS2322 at
+// trial-review.tsx:314 when tried); exporting the constant to them adds nothing.
 /** The agent tree, the only tree besides a trial's own that the run-folder routes read. */
 const AGENT_PHASE = "agent";
 
