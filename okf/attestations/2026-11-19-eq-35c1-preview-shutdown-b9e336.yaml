@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-preview-shutdown"
+  at: "2026-11-19T02:08:40Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the preview-wait shutdown and failure-wait behavior against the worker runbook."

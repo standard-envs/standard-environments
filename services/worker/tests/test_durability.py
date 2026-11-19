@@ -3039,6 +3039,31 @@ def _spy_first_read(service, monkeypatch) -> asyncio.Event:
     return parked
 
 
+async def test_closing_service_cancels_a_parked_preview_wait(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """Service shutdown cancels the active preview wait for a live job."""
+    service = make_service(
+        session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
+    )
+    parked = _spy_first_read(service, monkeypatch)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+
+    try:
+        await service.close()
+        await asyncio.wait({wait}, timeout=2)
+        assert wait.cancelled()
+    finally:
+        wait.cancel()
+        await asyncio.gather(wait, return_exceptions=True)
+
+
 async def test_a_failed_retirement_is_tried_again_after_a_backoff(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
