@@ -548,7 +548,7 @@ def _recording(world, root):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(body["__text__"], encoding="utf-8")
         elif path != "/run-groups":
-            responses[path] = body
+            responses[key if query == "phase=agent" else path] = body
     (root / "responses.json").write_text(json.dumps(responses), encoding="utf-8")
     return root
 
@@ -826,3 +826,46 @@ def test_the_agents_own_state_files_are_downloaded(path):
     row = {"path": path, "downloadable": True}
 
     assert ra_fetch.omit_reason(row, ARCHIVE_SUFFIXES, SYSTEM_STATE) is None
+
+
+def test_a_regraded_trials_agent_phase_build_log_is_fetched_live_and_from_a_recording(api, tmp_path, capsys):
+    """#2281: a split-phase regrade leaves the agent image build log in the `phase=agent`
+    tree; `fetch_trial` downloads that log alone and leaves plain trials unchanged."""
+    regraded = "4d0bfd8c-04d1-4b74-9adf-d231307c4265"
+    source = "sha256-4a9b592c4694636990fcb5769__qptkoUT"
+    log_path = f"{source}/image-build-environment.jsonl"
+    log_body = '{"event":"buildx","status":"failed","exit":1}\n'
+    base_row = dict(WORLD[f"/trials/{regraded}/files"]["files"][0])
+    api.world[request_key(f"/trials/{regraded}/files", {"phase": "agent"})] = {
+        "files": [
+            {**base_row, "path": "harbor.log", "size_bytes": 12},
+            {**base_row, "path": f"{source}/exception.txt", "size_bytes": 48},
+            {**base_row, "path": f"{source}/result.json", "size_bytes": 120},
+            {**base_row, "path": log_path, "size_bytes": len(log_body)},
+        ],
+        "truncated": False,
+        "directories": [],
+        "omitted_unrecorded": 3,
+    }
+    api.world[request_key(f"/trials/{regraded}/files/download", {"path": log_path, "phase": "agent"})] = {
+        "__text__": log_body
+    }
+
+    live = tmp_path / "live"
+    live_code, _, live_index = fetch(live, capsys, EARLY)
+    recorded = _recording(api.world, tmp_path / "inputs")
+    replay = tmp_path / "replay"
+    replay_code, _, replay_index = fetch(replay, capsys, EARLY, extra=("--recorded", str(recorded)))
+
+    assert live_code == replay_code == 0
+    assert replay_index == live_index
+    entry = next(e for e in live_index["executions"] if e["trial_id"] == regraded)
+    for root in (live, replay):
+        folder = root / entry["files"]["dir"]
+        assert (folder / log_path).read_text() == log_body
+        assert not (folder / source / "exception.txt").exists()
+        assert not (folder / source / "result.json").exists()
+    assert "unrecorded" not in entry["files"]
+    plain = next(e for e in live_index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
+    assert plain["files"]["count"] == len(WORLD[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"])
+    assert plain["files"]["complete"] is True and plain["files"]["omitted"] == []

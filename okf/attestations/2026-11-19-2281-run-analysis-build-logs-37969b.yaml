@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T14:20:19Z"
+  kind: reread
+  status: pass
+  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), and run-submission.md (lines 2855-3000) against plugin_inputs.py, ra_fetch.py, plugin.toml, and bundle.toml; did not re-read unrelated sections of run-submission.md."
+  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented ?phase=agent build-log recording, staging, and fetching for regraded trials."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T14:20:19Z"
+  kind: reread
+  status: pass
+  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), and run-submission.md (lines 2855-3000) against plugin_inputs.py, ra_fetch.py, plugin.toml, and bundle.toml; did not re-read unrelated sections of run-submission.md."
+  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented ?phase=agent build-log recording, staging, and fetching for regraded trials."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T14:20:19Z"
+  kind: reread
+  status: pass
+  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), and run-submission.md (lines 2855-3000) against plugin_inputs.py, ra_fetch.py, plugin.toml, and bundle.toml; did not re-read unrelated sections of run-submission.md."
+  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented ?phase=agent build-log recording, staging, and fetching for regraded trials."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T14:20:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped task-qa.md for plugin_inputs, _stage_trial, image-build, and phase=agent; only frontmatter covers line 125 matched; did not read the rest of task-qa.md."
+  details: "plugin_inputs._stage_trial change for regraded trial agent-phase build logs does not alter Task QA conversation or skill refinement behavior."
