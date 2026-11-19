@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/2168-tasks-half-width-hero"
+  at: "2026-11-19T15:23:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Frontend Overview and Stack layout-frames paragraph of okf/architectures/ui-lab-consoles.md against web/src/components/workspace-header.tsx, web/src/components/workspace-header.test.tsx and web/src/components/layout-frames.test.ts; the rest of the note was not re-read."
+  details: "WorkspaceHeader 230 px flex-basis wrap floor (2026-11-19, #2168): section Frontend Overview and Stack says WorkspaceHeader keeps flex-[1_1_230px] on its title column and layout-frames.test.ts checks six rules including self-conflicting cn() literals."
