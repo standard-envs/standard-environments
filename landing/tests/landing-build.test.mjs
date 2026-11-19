@@ -105,17 +105,18 @@ test("the diagrams' moving dots stop for readers who ask for reduced motion", ()
 });
 
 test(
-  "the about page names Benchmark builder, Campaigns, shipped plugin eval suites, and 2x cloud compute",
-  /** Verify shipped capabilities and accurate plugin eval and compute metering claims on /about/. */
+  "the about page names Benchmark builder, Campaigns, shipped plugin eval suites, and post-early-access compute billing",
+  /** Verify shipped capabilities, accurate plugin eval claims, and vision-plan billing timing on /about/. */
   () => {
     const html = readBuilt(site.out, "about/index.html");
     assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
     assert.doesNotMatch(html, /Every built-in agent plugin includes its own evaluation suite/, "Task QA and Skill refinement have no evals/ folder");
     assert.doesNotMatch(html, /billing off during early access/, "untraced early-access billing switch claim remains on /about/");
+    assert.doesNotMatch(html, /metered at 2×/, "unannounced internal markup rate should not appear as current pricing on /about/");
     assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
     assert.match(html, /Benchmark builder and SE Analyze include their own evaluation suites/);
     assert.match(html, /Campaigns let contributors split a run across their own credentials/);
-    assert.match(html, /metered at 2× our cloud compute cost\./);
+    assert.match(html, /hosted runs are billed at cost plus a margin once early access ends\./);
   },
 );
 
@@ -131,10 +132,17 @@ test(
     assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
     assert.doesNotMatch(index, /up to 20 model and harness configurations/i, "lineup selector cap misread as a product configuration cap");
     assert.doesNotMatch(index, /Each plugin ships with its own evaluation suite/i, "Task QA and Skill refinement have no evals/ folder");
+    assert.doesNotMatch(index, /metered at 2×/i, "unannounced internal markup rate should not appear as current pricing");
+    assert.doesNotMatch(index, /2 · Cost frontier/, "explore-2.webp shows Outcome and quality, not Cost frontier");
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
     assert.doesNotMatch(index, /Re-test on every model release, harness bump, or prompt PR/, "BespokeDiagram renders a bottom caption line (UI rule 3)");
+    assert.doesNotMatch(
+      readFileSync(new URL("../src/components/FeatureFrames.astro", import.meta.url), "utf8"),
+      /type\s+SlideDeck\b/,
+      "FeatureFrames.astro must not cap SLIDESHOWS to fixed tuple lengths",
+    );
 
     const { document } = parseHTML(index);
     for (const diagram of document.querySelectorAll("figure.diagram")) {
@@ -171,9 +179,10 @@ test(
     assert.match(index, /Compare your model and harness configurations on shared tasks/);
     assert.match(index, /Connect your full workflow, refine the skills with an agent, and ship a PR/);
     assert.match(index, /<b>Benchmark builder<\/b> and <b>SE Analyze<\/b> ship with their own evaluation suites/);
+    assert.match(index, /2 · Outcome &amp; intervals|2 · Outcome & intervals/);
+    assert.match(index, /Outcome and quality section ranking nine model groups/);
     assert.match(index, /Campaigns/);
     assert.match(index, /In-app plugins/);
-    assert.match(index, /cloud compute metered at 2× cost/);
     assert.match(index, /Bespoke environments/);
     assert.match(index, /We build environments to address any business outcome or objective\./);
     assert.match(index, /href="\/contact\/\?type=workflow"/);
@@ -505,5 +514,51 @@ test(
     setIntersecting(false);
     setIntersecting(true);
     assert.deepEqual(calls, ["pause", "pause"], "re-entering the viewport must not override manual Pause");
+  },
+);
+
+test(
+  "scrolling offscreen during a pending play() ignores AbortError and resumes when scrolling back",
+  /** Verify pause-induced AbortError rejections do not flip data-paused to manual pause. */
+  async () => {
+    const { document, calls, setIntersecting } = mountIndexFrames({ withObserver: true });
+    const video = document.querySelector(".flowVideo");
+    let rejectPending = null;
+    /** Return a pending promise on first play() and resolve subsequent plays. */
+    video.play = () => {
+      calls.push("play");
+      if (!rejectPending) {
+        return new Promise(/** Hold pending play rejection handle. */ (_resolve, reject) => {
+          rejectPending = reject;
+        });
+      }
+      return Promise.resolve();
+    };
+    /** Reject any in-flight play() with AbortError when pause() interrupts it. */
+    video.pause = () => {
+      calls.push("pause");
+      if (rejectPending) {
+        const abort = Object.assign(new Error("The play() request was interrupted by a call to pause()."), {
+          name: "AbortError",
+        });
+        const fn = rejectPending;
+        rejectPending = null;
+        fn(abort);
+      }
+    };
+
+    calls.length = 0;
+    setIntersecting(true);
+    setIntersecting(false);
+    await Promise.resolve();
+
+    const toggle = document.querySelector("[data-video-toggle]");
+    assert.equal(toggle.textContent.trim(), "Pause", "offscreen AbortError must not mark the toggle as Play");
+    assert.equal(toggle.getAttribute("aria-label"), "Pause campaign animation");
+
+    calls.length = 0;
+    setIntersecting(true);
+    await Promise.resolve();
+    assert.deepEqual(calls, ["play"], "re-entering the viewport after an interrupted play() must resume playback");
   },
 );

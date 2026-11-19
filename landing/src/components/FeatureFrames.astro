@@ -10,11 +10,9 @@ interface Slide {
   readonly alt: string;
 }
 
-type SlideDeck = readonly [Slide, Slide] | readonly [Slide, Slide, Slide, Slide];
-
 const { kind } = Astro.props;
 
-const SLIDESHOWS: Record<"create" | "explore" | "refine", SlideDeck> = {
+const SLIDESHOWS: Record<"create" | "explore" | "refine", readonly Slide[]> = {
   create: [
     {
       src: "/assets/features/shots/create-1.webp",
@@ -35,8 +33,8 @@ const SLIDESHOWS: Record<"create" | "explore" | "refine", SlideDeck> = {
     },
     {
       src: "/assets/features/shots/explore-2.webp",
-      label: "2 · Cost frontier",
-      alt: "RandomBench Analyze board plotting mean reward against per-trial cost with a Pareto frontier and ranked intervals.",
+      label: "2 · Outcome & intervals",
+      alt: "RandomBench Outcome and quality section ranking nine model groups with 95% Student t reward intervals and per-task scores.",
     },
     {
       src: "/assets/features/shots/explore-3.webp",

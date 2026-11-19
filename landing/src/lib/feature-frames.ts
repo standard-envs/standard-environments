@@ -37,19 +37,24 @@ export function mountFeatureFrames(
     const toggle = player.querySelector<HTMLButtonElement>("[data-video-toggle]");
     if (!video || !toggle) continue;
     let inView = !ObserverCtor;
+    let attempt = 0;
 
     /** Start or pause *video* based on viewport visibility, reduced-motion, and manual pause state. */
     const syncPlayer = () => {
+      const current = ++attempt;
       if (reduceMotion.matches || player.dataset.paused === "true" || !inView) {
         video.pause();
         return;
       }
       if (!video.currentSrc) video.load();
       setTogglePaused(toggle, false);
-      void video.play().catch(/** Restore Play state when playback is blocked so one click retries. */ () => {
-        player.dataset.paused = "true";
-        setTogglePaused(toggle, true);
-      });
+      void video.play().catch(
+        /** Restore Play state on blocked playback; ignore superseded or AbortError cancellations. */ (err: unknown) => {
+          if (current !== attempt || (err as { name?: string } | null)?.name === "AbortError") return;
+          player.dataset.paused = "true";
+          setTogglePaused(toggle, true);
+        },
+      );
     };
 
     toggle.addEventListener("click", /** Toggle manual pause or retry playback on the looping video. */ () => {
