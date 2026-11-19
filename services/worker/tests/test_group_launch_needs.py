@@ -504,6 +504,41 @@ async def test_a_gpu_group_re_picks_the_region_holding_its_cpu_siblings(
     assert first is not None and (first.index, first.available_vm_count) == (1, 3)
 
 
+async def test_a_gpu_group_re_pick_prices_a_cpu_sibling_on_the_candidates_own_type(
+    session, users
+) -> None:
+    """Default e2-standard-4 but each candidate tries n2-standard-8: us-east1 has CPUS
+    to spare and no N2_CPUS, so the group goes to us-east4 (#2326)."""
+    _, jobs = await _seed_group(session, count=3)
+    session.add(
+        JobSandboxGpu(job_id=jobs[0].job_id, phase="agent", count=1, gpu_types=["L4"])
+    )
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    cpu = {"boot_disk_gb": 50, "own_type": "e2-standard-4"}
+    runner = NeedsRunner(
+        capacity=FakeCapacity(
+            {
+                "us-east1": {"N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+                "us-east4": {"NVIDIA_L4_GPUS": 4.0},
+            }
+        ),
+        needs={
+            jobs[0].job_id: {"boot_disk_gb": 50, "own_type": "g2-standard-4"},
+            jobs[1].job_id: cpu,
+            jobs[2].job_id: cpu,
+        },
+    )
+    gcp = _two_regions("n2-standard-8").model_copy(
+        update={"machine_type": "e2-standard-4"}
+    )
+    service = _service(session, runner, gcp=gcp)
+    await _admit(service, session, *jobs)
+    pick = service._group_eligible_from(jobs[0], runner)
+    first, *_ = await pick(0, 3)
+    assert first is not None and (first.index, first.available_vm_count) == (1, 3)
+
+
 async def test_a_re_pick_counts_the_trials_per_vm_a_lane_reservation_left(
     session, users
 ) -> None:

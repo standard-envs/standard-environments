@@ -1434,6 +1434,7 @@ class JobService:
                 boot_disk_gb=disk,
                 stockouts=stockouts,
                 needs=needs,
+                cpu_settings=self._services.settings.gcpbatch,
             )
             current = next((e for e in eligible if e.index == prefer_index), None)
             if current is not None and current.stocked_out_at is None:
@@ -1450,6 +1451,7 @@ class JobService:
                 provisioning_model=provisioning,
                 boot_disk_gb=disk,
                 needs=needs,
+                cpu_settings=self._services.settings.gcpbatch,
             )
             return None, binding.metric, binding.headroom, binding.limit
 
@@ -1693,6 +1695,7 @@ class JobService:
                 boot_disk_gb=boot_disk_gb,
                 stockouts=stockouts,
                 needs=needs,
+                cpu_settings=self._services.settings.gcpbatch,
             )
         )
         if eligible:

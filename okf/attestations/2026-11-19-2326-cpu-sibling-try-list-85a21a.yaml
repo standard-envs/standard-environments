@@ -1,0 +1,19 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2326-cpu-sibling-try-list"
+  at: "2026-11-19T12:27:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the group-placement paragraphs around the changed sentence (own_type, hosting, placeable, the pick and the verdict) against placement.py _lead/_at_lead/eligible_candidates/binding_metric, machine_types.launched_on/launch_type, the worker pick call sites and the runner's _place walk; the rest of the note was not re-read."
+  details: "The left-out sentence on an unnamed CPU sibling of a GPU group now says it counts per candidate at its first try-list type through cpu_settings, and names the first-of-list pricing and the hosting/placeable reading as what is still left out."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/2326-cpu-sibling-try-list"
+  at: "2026-11-19T12:27:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because placement.py is a listed source. Searched each note for sibling, phase_placement, eligible_candidates, binding_metric, group_eligible_candidates, try list and machine_types: capacity-model.md has none of them and skill2env-authoring.md only lists placement.py as a source; neither note was read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2326-cpu-sibling-try-list"
+  at: "2026-11-19T12:27:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because placement.py is a listed source. Searched each note for sibling, phase_placement, eligible_candidates, binding_metric, group_eligible_candidates, try list and machine_types: capacity-model.md has none of them and skill2env-authoring.md only lists placement.py as a source; neither note was read in full."

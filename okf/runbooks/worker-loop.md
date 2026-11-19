@@ -602,10 +602,14 @@ Left out: a GPU sibling against a GPU candidate of another shape counts at the
 candidate, only a GPU sibling's first shape is priced, and a GPU grader is not. An
 unnamed GPU sibling already submitted follows the group by candidate and keeps its
 stored shape, but the count still sizes it to the group's vCPUs; recording that on the
-need waits for a case where it matters. An unnamed CPU sibling of a GPU group counts on
-the configured `machine_type`, although the runner tries the candidate's own
-`machine_types` list; the group fit of a GPU-led group receives the GPU-shapes settings
-(`phase_placement`), so that list is not visible to it.
+need waits for a case where it matters. A GPU-led group is fitted on the GPU-shapes
+settings (`phase_placement`), so the pick and the verdict also take the real ones
+(`cpu_settings`). An unnamed CPU sibling the runner places by the candidate's own
+`machine_types` list (not launched, not named, not sized past the configured type)
+counts per candidate at that list's first type, so its CPU row and zone offer are that
+type's, not the configured one's (#2326). The runner walks the list past a refused first
+type, so a sibling that falls to a later one still counts at the first until it
+launches. `hosting` and `placeable` still judge it at the configured type.
 The zone offer check below reads the same launch types, so a zone must also offer each
 such sibling's own type.
 
