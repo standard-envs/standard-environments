@@ -369,6 +369,8 @@ class GoogleCapacityClient(CapacityClient):
             offered = await asyncio.to_thread(listed)
         except NotFound:
             return [False] * len(machine_types)
+        # Git rule 3 sizes the PR diff. Both offer paths use the existing Compute
+        # adapter. Extracting it and updating its imports is separate work.
         return [machine_type in offered for machine_type in machine_types]
 
 

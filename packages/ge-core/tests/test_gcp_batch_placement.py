@@ -592,10 +592,12 @@ async def test_google_capacity_client_reads_quotas_and_not_found(
     assert await client.machine_type_offered("us-east1-d", "e2-standard-4") is False
 
 
+@pytest.mark.parametrize("zone_missing", [False, True])
 async def test_google_batches_distinct_sibling_offers_per_zone(
     monkeypatch: pytest.MonkeyPatch,
+    zone_missing: bool,
 ) -> None:
-    """Group eligibility and its waiting verdict each list a zone's shapes once."""
+    """List once per zone and treat a missing zone as conclusively unavailable."""
     from google.api_core.exceptions import NotFound
     from google.auth.credentials import AnonymousCredentials
     from google.cloud import compute_v1
@@ -628,6 +630,8 @@ async def test_google_batches_distinct_sibling_offers_per_zone(
             assert (
                 request.filter == '(name = "e2-standard-4") OR (name = "e2-standard-8")'
             )
+            if zone_missing and request.zone == "us-east1-b":
+                raise NotFound(request.zone)
             return [
                 compute_v1.MachineType(name=shape) for shape in offerings[request.zone]
             ]
@@ -641,14 +645,16 @@ async def test_google_batches_distinct_sibling_offers_per_zone(
     needs = Counter(
         [LaunchNeed(), LaunchNeed(cpus=8, memory_mib=16_384, declared=True)]
     )
-    [picked] = await group_eligible_candidates(
+    found = await group_eligible_candidates(
         settings, client, requested_machine_type=None, vm_count=2, needs=needs
     )
     verdict = await binding_metric(
         settings, client, requested_machine_type=None, needs=needs
     )
-    assert (picked.zones, picked.available_vm_count) == (["us-east1-b"], 2)
-    assert verdict.metric is None and verdict.eligible_now
+    picked = [(candidate.zones, candidate.available_vm_count) for candidate in found]
+    assert picked == ([] if zone_missing else [(["us-east1-b"], 2)])
+    assert verdict.metric is None
+    assert verdict.eligible_now == (not zone_missing)
     assert Counter(reads) == {("list", "us-east1-b"): 2, ("list", "us-east1-c"): 2}
 
 
