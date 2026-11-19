@@ -42,11 +42,14 @@ from ge_api.services.score_projection import (
     project_family,
     projection_differences,
 )
+from ge_api.testing import plan_modes_seen
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
+
+JOBS_READ_MARKER = "SELECT job_submissions.job_id, job_submissions.status ="
 
 
 def _sessions(session):
@@ -741,6 +744,44 @@ async def test_a_new_run_leaves_the_earlier_runs_rows_alone(session, users):
     await _commit(session)
     assert (await _outcome(session, first)).score_reward == 0.123
     assert (await _outcome(session, second)).score_reward == 0.9
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+async def test_projection_jobs_read_uses_custom_plans(session, users, scoped):
+    """Both jobs reads use custom plans and restore the caller's planner mode."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.25)
+    scope = [job.job_id] if scoped else None
+    await session.execute(sa.text("SET LOCAL plan_cache_mode = force_generic_plan"))
+
+    with plan_modes_seen(session, JOBS_READ_MARKER) as modes:
+        projection = await compute_family(session, task.org, task.name, scope)
+
+    assert modes == ["force_custom_plan"]
+    assert projection.outcomes[trial.trial_id]["score_reward"] == 0.25
+    assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
+
+
+async def test_failed_projection_jobs_read_restores_the_callers_mode(session, users):
+    """A database error rolls back the read and leaves the parent transaction usable."""
+    _benchmark_row, task, _group_row = await _family(session)
+    await session.execute(sa.text("SET LOCAL plan_cache_mode = force_generic_plan"))
+    engine = session.bind.engine.sync_engine
+
+    def fail_jobs_read(_conn, _cursor, statement, params, _context, _many):
+        """Make Postgres abort the transaction executing the targeted SELECT."""
+        if statement.startswith(JOBS_READ_MARKER):
+            return "SELECT 1 / 0", ()
+        return statement, params
+
+    sa.event.listen(engine, "before_cursor_execute", fail_jobs_read, retval=True)
+    try:
+        with pytest.raises(DBAPIError, match="division by zero"):
+            await compute_family(session, task.org, task.name)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", fail_jobs_read)
+
+    assert await session.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
 
 
 async def test_projecting_one_lineage_matches_projecting_the_family(session, users):

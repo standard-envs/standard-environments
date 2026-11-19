@@ -21,6 +21,7 @@ from sqlalchemy.util import await_only
 
 from ge_api.db.background import retry_beside
 from ge_api.db.base import uuid_array
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
@@ -370,28 +371,25 @@ async def compute_family(
         ).all():
             rewards[row.trial_id].append(row)
     family_tasks = sa.select(Task.task_id).where(Task.org == org, Task.name == name)
-    jobs = (
-        await session.execute(
-            sa.select(
-                JobSubmission.job_id,
-                sa.and_(
-                    completed_graded_run(), JobSubmission.purged_at.is_(None)
-                ).label("eligible"),
-            ).where(
-                JobSubmission.kind == HARBOR_RUN_KIND,
-                sa.or_(
-                    JobSubmission.task_id.in_(family_tasks),
-                    JobSubmission.job_id
-                    == sa.any_(uuid_array({t.job_id for t in trials})),
-                ),
-                *(
-                    ()
-                    if scope is None
-                    else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
-                ),
-            )
-        )
-    ).all()
+    jobs_read = sa.select(
+        JobSubmission.job_id,
+        sa.and_(completed_graded_run(), JobSubmission.purged_at.is_(None)).label(
+            "eligible"
+        ),
+    ).where(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        sa.or_(
+            JobSubmission.task_id.in_(family_tasks),
+            JobSubmission.job_id == sa.any_(uuid_array({t.job_id for t in trials})),
+        ),
+        *(
+            ()
+            if scope is None
+            else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
+        ),
+    )
+    async with session.begin_nested(), plan_as(session, "force_custom_plan"):
+        jobs = (await session.execute(jobs_read)).all()
     parents = {row.trial_id: row.retry_of_trial_id for row in trials}
     outcomes: dict[UUID, dict[str, Any]] = {}
     grades: dict[UUID, dict[str, Any]] = {}

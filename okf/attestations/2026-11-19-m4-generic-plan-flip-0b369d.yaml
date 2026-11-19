@@ -1,0 +1,26 @@
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/m4-generic-plan-flip"
+  at: "2026-11-19T18:38:49Z"
+  kind: reread
+  status: pass
+  method: "Read the cutover runbook planner section and Analyze Board scoring and statement timing against compute_family, plan_as, score_projection.drain, and the PostgreSQL regression tests."
+  details: "The jobs read pins the custom plan in a savepoint in both scopes. The drain tally includes its planner and savepoint statements."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/m4-generic-plan-flip"
+  at: "2026-11-19T18:38:49Z"
+  kind: reread
+  status: pass
+  method: "Read the cutover runbook planner section and Analyze Board scoring and statement timing against compute_family, plan_as, score_projection.drain, and the PostgreSQL regression tests."
+  details: "The jobs read pins the custom plan in a savepoint in both scopes. The drain tally includes its planner and savepoint statements."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/m4-generic-plan-flip"
+  at: "2026-11-19T18:38:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for Cloud SQL, planner, plan_cache_mode, score projection, compute_family, and savepoint. The referenced runbook's query-local pin changes no Cloud SQL settings or infrastructure. The rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/m4-generic-plan-flip"
+  at: "2026-11-19T18:41:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the campaigns body for the score drain, compute_family, planner mode, and savepoints. The existing means-query pin remains accurate, and the Analyze Board timing wording changes no campaign behavior. The rest of the note was not re-read."

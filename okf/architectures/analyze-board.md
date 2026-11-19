@@ -151,8 +151,9 @@ the commit (see "Marks and the rebuild"). The writers:
   failed one is repaired by the sweep, and a job in no comparison pays one read. Each `drain`
   call given rows logs one `score drain` line, even when it raises and even when the
   unscored skip removes every row (then `families=0`): its families, its projected jobs, the
-  statements its connection sent (counted by a listener on that connection for the call
-  only), and the milliseconds of the unscored skip, the projection, the run-end reads
+  statements its connection sent (including the planner and savepoint statements for the
+  jobs read, counted by a listener for the call only), and the milliseconds of the
+  unscored skip, the projection, the run-end reads
   (`run_lock_ms`, every `runs_ended` call with its lock wait), the rest of the family loop
   (`marks_ms`), `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A
   failed or retried attempt counts in its step, so the steps sum to `total_ms` to within
