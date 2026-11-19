@@ -187,8 +187,8 @@ async def sweep_stale_login_models(
     *,
     alias: str | None = None,
 ) -> int:
-    """Delete the gateway entries of revoked logins and replaced keys that no run on
-    their gateway still uses (only *alias*'s when given); a failed delete retries."""
+    """Delete the entries of revoked logins and replaced keys no run on their gateway
+    still uses (only *alias*'s when given); a failed delete waits for the next pass."""
     in_use = sa.or_(
         sa.select(JobGatewayRoute.secret_ref)
         .where(
@@ -221,10 +221,8 @@ async def sweep_stale_login_models(
                 UserCredential.revoked_at.is_not(None),
                 UserCredential.secret_ref != GatewayLoginModel.credential_secret_ref,
             ),
-            # Review: a revoked login's entry deleted under a run sends it to the
-            # operator's key or fails it, and the revoke already asks each run to
-            # cancel. A job route holds with no lapse bound, as its key lives until
-            # released; it carries no minted-at column to bound it by.
+            # Review: a run using a revoked login's entry keeps it; a job route holds
+            # until released, as it has no minted-at column to bound it.
             ~in_use,
             GatewayLoginModel.removed_at.is_(None),
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
@@ -243,9 +241,8 @@ async def sweep_stale_login_models(
         try:
             await lifecycle.forget_login_model(row.deployment_alias)
         except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the loop
-            # Review: a refused entry delete warns and waits for the next pass, as it
-            # always did. The ERROR for a key the gateway keeps refusing comes from that
-            # key's release step (the job route's counter or `escalate_stuck_release`).
+            # Review: a refused delete waits for the next pass; its key's release step
+            # raises the ERROR (the job route's counter or `escalate_stuck_release`).
             logger.warning(
                 "gateway entry %s still pending removal: %s",
                 row.deployment_alias,
@@ -265,9 +262,8 @@ async def forget_released_login_models(
 ) -> int:
     """Once *routes* have released their keys, delete each login entry they held that
     its login's revoke or key change made stale."""
-    # Review: a run still holding a revoked login's entry keeps it (ticket
-    # `q-key-fallthrough`). Two releases that commit together may each count the other
-    # as in use; the entry then waits for the next sweep pass.
+    # Review: a run holding a revoked login's entry keeps it (`q-key-fallthrough`);
+    # two releases committing together may each count the other; it waits a pass.
     aliases = {
         route.deployment_alias
         for route in routes
