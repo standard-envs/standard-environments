@@ -581,8 +581,7 @@ async def owned_run_folder_trial(
 ) -> Trial | None:
     """The trial when *principal* may read its run folder (its submitter or an admin,
     and not foreign private skill evidence); None otherwise."""
-    from ge_api.services.trial_projection import viewer_owns
-    from ge_api.services.visibility import trial_readable_to
+    from ge_api.services.visibility import trial_readable_to, viewer_owns
 
     trial = await session.scalar(
         sa.select(Trial).where(Trial.trial_id == trial_id, trial_readable_to(principal))
