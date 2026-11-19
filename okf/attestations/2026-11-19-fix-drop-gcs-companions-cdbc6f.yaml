@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the companion paragraph after adding the registry.gitlab.com reason, checked against #1483's description (GitLab served layers from storage.googleapis.com to GCP). The rest of the note was not re-read."
   details: "Names why registry.gitlab.com's row keeps storage.googleapis.com and what it exposes."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/drop-gcs-companions"
+  at: "2026-11-19T05:52:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the companion paragraph after narrowing its no-GCS sentence to the go.dev, proxy.golang.org and cdn.playwright.dev rows, against COMPANIONS in host_companions.py (registry.gitlab.com is the one row that still carries the host). The rest of the note was not re-read."
+  details: "The no-companion claim names the three download hosts, so it no longer contradicts the registry.gitlab.com exception."

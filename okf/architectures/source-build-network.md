@@ -65,9 +65,10 @@ cargo it installs reads `index.crates.io` and `static.crates.io`; a task that li
 module with no prebuilt;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
 `go.dev`'s row holds `proxy.golang.org` and `sum.golang.org`, which the `go` it installs
-reaches on its first build (job 37f0ec2b). No row adds `storage.googleapis.com`, although
-`proxy.golang.org` sends module and toolchain zips there with a 302 and `cdn.playwright.dev`
-sends Playwright's Chrome for Testing download there with a 307 (job d25e6d04). That
+reaches on its first build (job 37f0ec2b). Neither `go.dev`, `proxy.golang.org` nor
+`cdn.playwright.dev` brings `storage.googleapis.com`, although `proxy.golang.org` sends
+module and toolchain zips there with a 302 and `cdn.playwright.dev` sends Playwright's
+Chrome for Testing download there with a 307 (job d25e6d04). That
 hostname serves every Cloud Storage bucket, and a host allowlist cannot narrow a CONNECT to
 one bucket path, so a task that needs it lists it in `allowed_hosts`, where the task's
 approval shows it. `registry.gitlab.com`'s row (#1483) still carries it, because GitLab serves
