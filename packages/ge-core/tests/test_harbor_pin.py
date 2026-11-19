@@ -955,10 +955,8 @@ async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
 async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
     tmp_path: Path,
 ) -> None:
-    """A regrade replays a shared step's verifier in the agent environment, so it plans
-    that step's verifier phase there and no agent phase. Before harbor-patches#104 it
-    planned nothing, and Docker refused the replayed verifier's allowlist, which failed
-    every regrade of a multi-step trial whose judge had timed out (GE#2361)."""
+    """A regrade plans the verifier phase of each shared step it replays in the agent
+    environment, and no agent phase (harbor-patches#104, GE#2361)."""
     import contextlib
     from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1077,12 +1075,16 @@ async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
     env.capabilities.mounted = True
     env.os.value = "linux"
     env.exec.return_value = ExecResult(stdout="/", stderr="", return_code=0)
+    # Docker refuses only a policy it was not built to enforce, so this pins the plan
+    # it is built from; harbor-patches' integration test
+    # test_a_shared_step_regrades_under_an_allowlist runs the refusal on real Docker.
     env.validate_network_policy_support = MagicMock()
     env.with_default_user = lambda _user: contextlib.nullcontext()
     env.scoped_exec_env = MagicMock(side_effect=lambda _env: contextlib.nullcontext())
     created: list[dict[str, Any]] = []
 
     def record(**kwargs: Any) -> AsyncMock:
+        """Keep each created environment's arguments and return the mock."""
         created.append(kwargs)
         return env
 
