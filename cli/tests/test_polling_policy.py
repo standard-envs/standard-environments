@@ -365,6 +365,66 @@ def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("package_version", ["10.32.1", "10.24.0", "missing"])
+def test_setup_checks_pnpm_in_the_parser_package(
+    tmp_path: Path, package_version: str
+) -> None:
+    """Setup checks the same package context it installs and refuses a bad version."""
+    root = Path(__file__).resolve().parents[2]
+    checkout = tmp_path / "parser checkout"
+    package = checkout / "scripts/polling_guard/parser"
+    package.mkdir(parents=True)
+    shutil.copy(root / "scripts/polling_guard/parser/setup.sh", package / "setup.sh")
+    (checkout / ".nvmrc").write_text("24.22.1\n")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    node = fake / "node"
+    node.write_text("#!/bin/sh\necho v24.22.1\n")
+    node.chmod(0o755)
+    pnpm = fake / "pnpm"
+    pnpm.write_text(
+        "#!/bin/sh\n"
+        'selected="$PWD"\n'
+        'if [ "$1" = "--dir" ]; then selected="$2"; shift 2; fi\n'
+        'if [ "$1" = "--version" ]; then\n'
+        '  if [ "$selected" != "$TEST_PARSER_PACKAGE" ]; then echo 10.24.0; exit; fi\n'
+        '  [ "$TEST_PARSER_VERSION" != "missing" ] || exit 1\n'
+        '  echo "$TEST_PARSER_VERSION"\n'
+        'elif [ "$1" = "install" ] && [ "$selected" = "$TEST_PARSER_PACKAGE" ]; then\n'
+        '  printf "%s\\n" "$@" > "$TEST_PARSER_INSTALL_LOG"\n'
+        "else exit 1; fi\n"
+    )
+    pnpm.chmod(0o755)
+    install_log = tmp_path / "install.log"
+    result = subprocess.run(
+        ["sh", str(package / "setup.sh")],
+        cwd=checkout,
+        env={
+            **os.environ,
+            "PATH": f"{fake}:{os.environ['PATH']}",
+            "MISE_DATA_DIR": str(tmp_path / "no-mise"),
+            "TEST_PARSER_PACKAGE": str(package),
+            "TEST_PARSER_VERSION": package_version,
+            "TEST_PARSER_INSTALL_LOG": str(install_log),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if package_version == "10.32.1":
+        assert result.returncode == 0, result.stderr
+        assert install_log.read_text().splitlines() == [
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+        ]
+    else:
+        assert result.returncode == 1
+        found = "none" if package_version == "missing" else package_version
+        assert f"found {found}" in result.stderr
+        assert not install_log.exists()
+
+
 def test_pinned_node_lookup_only_accepts_a_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

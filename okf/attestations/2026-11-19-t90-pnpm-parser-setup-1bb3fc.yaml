@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/t90-pnpm-parser-setup"
+  at: "2026-11-19T23:52:43Z"
+  kind: reread
+  status: pass
+  method: "Read the parser setup and pre-push selection sections against setup.sh, the parser README and the setup tests; unrelated review and gate behavior was not reverified."
+  details: "The setup checks the pnpm version in the parser package context used for installation."
