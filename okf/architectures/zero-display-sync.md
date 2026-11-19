@@ -226,11 +226,12 @@ zero-cache hydrated the query in 66 to 291 ms. In the page, assembling the board
 
 Cells parts are 87% of a board's bytes. Loading them only when a tab draws them, and dropping the `task` and `config` keys repeated in each stored row, are separate changes.
 
-Not verified until released:
+Verified in production on 2026-11-19, after the release of `07cfc235d`: an anonymous `/sync/v53/connect` upgrade through Cloudflare that offers `permessage-deflate` gets `Sec-WebSocket-Extensions: permessage-deflate` in its 101, and one that offers nothing gets none. The probe must be a valid handshake: the real query parameters plus a `Sec-WebSocket-Protocol` header (`e30%3D`, the client's encoding of an empty object). zero-cache's dispatcher answers a request that fails validation, or a path other than `/sync/vN/connect`, through a plain WebSocket server that never compresses, so such a probe reads "no extension" whatever the configuration.
+
+Still not verified:
 
 - Page paint. The measuring Mac had no browser bridge.
-- Zero VM CPU per cold load. The VM is an e2-standard-2, and the fixture ran on a laptop where compression added about 30 ms.
-- Whether Cloudflare's edge and tunnel pass the compression on to browsers. Check `Sec-WebSocket-Extensions` on the 101 response.
+- Zero VM CPU per cold load. The VM is an e2-standard-2, and the fixture ran on a laptop where compression added about 30 ms. Right after the 2026-11-19 release the VM idled healthily (load average 0.62, 0.46, 0.36 on 2 vCPUs, about 5 GB of 8 GB free, read from inside GCP); CPU while boards are being read is still to be watched.
 - The ratio on real boards, which repeat less than the fixture's 15 to 1.
 
 ## Signed-out reads

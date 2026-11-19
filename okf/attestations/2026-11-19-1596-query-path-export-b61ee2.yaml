@@ -26,3 +26,17 @@
   status: pass
   method: "Re-read the corrected Node query ingress paragraph against services/zero/src/server.ts (GET /health, QUERY_PATH, 404 otherwise), src/config.ts (QUERY_PATH, MUTATE_PATH, zeroEnvironment) and proof/auth-events.ts; the other paragraphs were not re-read."
   details: "Query ingress paragraph: the ingress answers GET /health and QUERY_PATH, any other path including MUTATE_PATH gets a 404, and both zero-cache URLs are built from the two constants."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/1596-query-path-export"
+  at: "2026-11-19T06:58:57Z"
+  kind: reread
+  status: pass
+  method: "Read the Wire size section's closing paragraphs against services/zero/node_modules/@rocicorp/zero/out/zero-cache/src (types/websocket-handoff.js, workers/connect-params.js, workers/syncer.js, server/worker-dispatcher.js) and the production handshakes of 2026-11-19 06:57Z; the other sections were not re-read."
+  details: "Wire size: Cloudflare pass-through verified in production; the valid-handshake requirement for the probe added; Cloudflare bullet removed from the unverified list."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/1596-query-path-export"
+  at: "2026-11-19T06:59:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Wire size section's closing list against the orchestrator's 2026-11-19 read of ge-dev-zero (load average, memory); the VM figures are the orchestrator's, not mine."
+  details: "Wire size: Zero VM idle baseline recorded after the release; under-load CPU stays unverified."
