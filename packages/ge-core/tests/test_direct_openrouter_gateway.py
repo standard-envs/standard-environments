@@ -10,6 +10,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_core.adapters.direct_openrouter_gateway import (
     DirectOpenRouterGateway,
     HttpResponse,
@@ -216,6 +218,51 @@ async def test_a_public_read_leaves_no_entry_in_the_gateway() -> None:
     await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
 
     assert (gateway._cache, gateway._flights, gateway._retry_at) == ({}, {}, {})
+
+
+class _FailingTransport(_RecordingTransport):
+    """A transport whose every read times out (no status) or answers one status."""
+
+    def __init__(self, status: int | None, headers: dict[str, str]) -> None:
+        """Keep the one failure each read answers with."""
+        super().__init__(b"")
+        self._status = status
+        self._headers = headers
+
+    async def get(self, url, **kwargs):
+        """Record the read, then raise a timeout or answer the status."""
+        self.calls.append({"url": url, **kwargs})
+        if self._status is None:
+            raise TimeoutError
+        return HttpResponse(status_code=self._status, headers=self._headers, body=b"")
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "reason"),
+    [
+        (None, {}, CatalogUnavailableReason.PROVIDER_TIMEOUT),
+        (429, {"retry-after": "30"}, CatalogUnavailableReason.PROVIDER_RATE_LIMITED),
+        (503, {}, CatalogUnavailableReason.PROVIDER_UNAVAILABLE),
+    ],
+)
+async def test_a_failed_keyless_read_is_unavailable_and_holds_no_deadline(
+    status, headers, reason
+) -> None:
+    """37 (Review): a live public-list failure answers an unavailable catalog with its
+    reason, and the next read fetches again since a keyless read holds no deadline."""
+    transport = _FailingTransport(status, headers)
+    gateway = _gateway(transport, secret_store=_SecretStore())
+
+    first = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    second = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert (first.freshness, first.reason, first.models) == (
+        CatalogFreshness.UNAVAILABLE,
+        reason,
+        (),
+    )
+    assert second.reason is reason
+    assert len(transport.calls) == 2
 
 
 class _RaisingTransport:
