@@ -6,8 +6,15 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
+    // Review (PR 2300, unused allowImportingTsExtensions), shown invalid: web/src imports
+    // transitively compile ../services/zero/src/{queries,schema}.ts, which fail TS5097 without it.
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
+    "typeRoots": [
+      "./node_modules/@types",
+      "../web/node_modules/@types"
+    ],
     "paths": {
       "@/*": [
         "../web/src/*"
@@ -28,6 +35,7 @@
   },
   "include": [
     "src",
+    "tests",
     "remotion.config.ts"
   ]
 }

@@ -26,6 +26,7 @@ covers:
   - "motion/src/parts/*.tsx"
   - "motion/src/compositions/*.tsx"
   - "motion/src/stubs/*"
+  - "motion/tests/*"
   - "motion/fixtures/*"
   - "motion/public/screens/*"
 ---
@@ -33,15 +34,21 @@ covers:
 # Runbook: Motion graphics from the app's own components
 
 `motion/` renders short videos with Remotion 4.0.539 from the web app's real components, so a
-video shows the UI as it ships and a re-render picks up any UI change. The first one, How It Starts
-(30 s), plays in the Benchmarks guide's Start a campaign section.
+video shows the UI as it ships and a re-render picks up any UI change. `how-it-starts` (30 s) plays
+in the Benchmarks guide's Start a campaign section; `landing-campaigns` (8 s, `1280×800`) renders
+the single-setup RandomBench campaign loop (`WorkspaceHeader`, `CampaignSetupFields`,
+`CampaignPledgeProgress`/`CampaignScoreboard`, `CampaignTaskGrid`) for `landing/public/assets/features/campaigns-v3.{mp4,webm}`
+and `campaigns-v3-poster.webp`. Per the principal's 2026-11-18 direction to render the real `/campaigns/[id]`
+top section without the height-shifting lower panels (`CampaignRunningNow`, `CampaignStandings`, `FinishBanner`)
+and with a plain header action button in place of `EndCampaignAction`, `CampaignScoreboard` retains its in-app
+`provisional` and `running now` status tokens while the 6 unrecorded converted-round fixture tasks stay `running`.
 
 ## How it is built
 
 - `remotion.config.ts` aliases `@` to `web/src`, replaces `next/navigation` and `next/link` with
-  the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's.
-- A change to a web file motion imports must keep `pnpm run typecheck` green here: the pre-push hook runs
-  it for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` passes the fixture's
+  the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's; `tsconfig.json` includes `src`, `tests` and `remotion.config.ts`, resolves `@types` from motion and web, and enables `allowImportingTsExtensions` because `tests/*.test.mts` and transitive `services/zero/src/*.ts` imports carry `.ts` specifiers.
+- A change to a web file motion imports must keep `pnpm run typecheck` and `pnpm test` green here: the pre-push hook runs
+  them for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` passes the fixture's
   `dataset_id` and `custom_benchmark_id`, which the board's Benchmark button needs for its link.
 - `src/style.css` imports `web/src/app/globals.css`, adds web's components as Tailwind sources and
   turns off CSS transitions and animations, because each scene is drawn from the frame number alone.

@@ -262,7 +262,7 @@ the shared suite lock; the helper must come from the pushed checkout. The check 
 database URL is local, a `ge_test*` name and free of a query or fragment is
 `is_local_test_database` in `scripts/local_test_database.py`, which
 `scripts/time_board_rebuild.py` calls too with a narrower list of drivers. Motion changes install
-web's packages (its imports resolve from web), then its own lockfile, then run its type check;
+web's packages (its imports resolve from web), then its own lockfile, then run its type check and tests;
 a web change runs motion's check only when it touches a web file motion imports
 (`NODE_PACKAGE_INPUTS["motion/"]` in `scripts/run_touched_tests.py`, held to motion's `@/` imports by
 `test_every_web_file_motion_imports_is_a_registered_motion_input`, 2026-11-12: PR 1804 added two required

@@ -1,0 +1,84 @@
+---
+/** Architecture illustration for Bespoke Environments: production reality replicated into isolated two-VM sandboxes and living repo evals. */
+const inputs = [
+  { title: "Production events", sub: "Real payloads & state", y: 76 },
+  { title: "HAR API recordings", sub: "Deterministic replicas", y: 176 },
+  { title: "SaaS & MCP tools", sub: "Controlled tool surfaces", y: 276 },
+];
+
+/** Smooth cubic curve connecting input row *y* into the isolated sandbox container. */
+const inRoute = (y: number) => `M184,${y} C210,${y} 206,154 232,154`;
+---
+<figure class="diagram bespokeDiagram">
+  <svg
+    viewBox="0 0 620 340"
+    role="img"
+    aria-label="Production events, HAR API recordings, and SaaS or MCP tools feed an isolated agent sandbox paired with a network-isolated verifier and Harbor checks gate, synced to your repository benchmark."
+  >
+    <g font-size="10.5" font-weight="600" letter-spacing="0.9" fill="var(--muted)" text-anchor="middle">
+      <text x="96" y="22">YOUR WORKFLOW</text>
+      <text x="342" y="22">ISOLATED SANDBOX PAIR</text>
+      <text x="546" y="22">LIVING SUITE</text>
+    </g>
+
+    <g fill="none" stroke="var(--rule)" stroke-width="1.5">
+      {inputs.map(/** Connect one production input card into the agent sandbox. */ (item) => <path d={inRoute(item.y)} />)}
+      <path d="M342,192 L342,226" />
+      <path d="M452,154 C470,154 466,176 484,176" />
+      <path d="M452,262 C470,262 466,196 484,196" />
+    </g>
+
+    <path
+      id="bespokeLoop"
+      d="M546,232 C546,330 342,330 342,298"
+      fill="none"
+      stroke="var(--blue)"
+      stroke-width="1.5"
+      stroke-dasharray="5 5"
+    />
+
+    {inputs.map(/** Render one source input card on the left column. */ (item) => (
+      <g>
+        <rect x="8" y={item.y - 28} width="176" height="56" rx="10" fill="var(--raised)" stroke="var(--rule)" />
+        <text x="22" y={item.y - 4} font-size="13.5" font-weight="600" fill="var(--fg)">{item.title}</text>
+        <text x="22" y={item.y + 15} font-size="11.5" fill="var(--muted)">{item.sub}</text>
+      </g>
+    ))}
+
+    <rect x="232" y="48" width="220" height="264" rx="14" fill="var(--code-bg)" stroke="var(--frame)" stroke-dasharray="4 3" />
+
+    <rect x="248" y="66" width="188" height="126" rx="10" fill="var(--raised)" stroke="var(--frame)" />
+    <text x="262" y="90" font-size="13.5" font-weight="650" fill="var(--fg)">Agent container</text>
+    <text x="262" y="111" font-size="11.5" fill="var(--muted)">Replicated apps &amp; DB state</text>
+    <text x="262" y="130" font-size="11.5" fill="var(--muted)">Mocked HTTP &amp; MCP servers</text>
+    <rect x="262" y="146" width="160" height="28" rx="6" fill="var(--code-bg)" stroke="var(--rule)" />
+    <text x="342" y="164" font-size="11" font-weight="600" text-anchor="middle" fill="var(--blue)">Model × Harness × Skills</text>
+
+    <rect x="248" y="226" width="188" height="72" rx="10" fill="var(--raised)" stroke="var(--frame)" />
+    <text x="262" y="250" font-size="13" font-weight="650" fill="var(--fg)">Offline verifier VM</text>
+    <text x="262" y="269" font-size="11.5" fill="var(--muted)">Outcome + rubric judge</text>
+    <text x="262" y="286" font-size="11" font-weight="600" fill="var(--lime)">Harbor checks · validity gate</text>
+
+    <rect x="484" y="128" width="128" height="104" rx="10" fill="var(--raised)" stroke="var(--frame)" />
+    <text x="548" y="154" font-size="13.5" font-weight="650" text-anchor="middle" fill="var(--fg)">se.toml repo</text>
+    <text x="548" y="175" font-size="11.5" text-anchor="middle" fill="var(--muted)">Your keys &amp; CI</text>
+    <text x="548" y="194" font-size="11.5" text-anchor="middle" fill="var(--muted)">Score · Cost · PRs</text>
+    <rect x="504" y="206" width="88" height="6" rx="3" fill="var(--blue)" opacity="0.6" />
+
+    <g class="flow" fill="var(--blue)">
+      {inputs.map(/** Animate one request dot along each production input curve. */ (item, idx) => (
+        <circle r="3.5">
+          <animateMotion dur="3.4s" repeatCount="indefinite" begin={`-${idx * 0.9}s`} path={inRoute(item.y)} />
+        </circle>
+      ))}
+      <circle r="3.5">
+        <animateMotion dur="2.8s" repeatCount="indefinite" path="M452,154 C470,154 466,176 484,176" />
+      </circle>
+      <circle r="3.5">
+        <animateMotion dur="4.2s" repeatCount="indefinite">
+          <mpath href="#bespokeLoop" />
+        </animateMotion>
+      </circle>
+    </g>
+  </svg>
+</figure>

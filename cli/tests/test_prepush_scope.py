@@ -2128,6 +2128,7 @@ def test_motion_installs_web_and_its_lockfile_then_type_checks(
         ["make", "web/node_modules"],
         ["pnpm", "--dir", "motion", "install", "--frozen-lockfile"],
         ["pnpm", "--dir", "motion", "run", "typecheck"],
+        ["pnpm", "--dir", "motion", "test"],
     ]
 
 
