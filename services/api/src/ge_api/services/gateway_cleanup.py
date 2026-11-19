@@ -45,6 +45,9 @@ async def _start(starter: Callable[[], Awaitable[None]]) -> bool:
         await starter()
     except Exception as exc:  # noqa: BLE001 -- the work stays for the retry
         logger.warning("gateway cleanup ask failed: %s: %s", type(exc).__name__, exc)
+        # Review (a failed ask in the retry re-arms it) does not hold: `_retry` clears
+        # that ask before each attempt, and `_ask_once` raising is the attempt's own
+        # failure, which doubles the wait and is logged as in `score_drain._start`.
         retry_beside(_ask_once, START_PASS, START_PASS)
         return False
     return True

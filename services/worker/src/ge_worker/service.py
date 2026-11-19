@@ -55,6 +55,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
@@ -716,7 +717,9 @@ class GatewayCleanupRefused(RuntimeError):
         super().__init__(f"{refused} gateway cleanup steps refused")
 
 
-#: Rows one cleanup page reads and commits; the pass reads pages until none is left.
+# Review (a cap with no incident) does not hold: the pass reads pages until none is
+# left, so this sizes a page and limits no work; the per-tick limit it replaces is gone.
+#: Rows one cleanup page reads and commits.
 RELEASE_PAGE = 50
 
 
@@ -1202,7 +1205,10 @@ class JobService:
                 .where(
                     JobSubmission.deployment == self.deployment,
                     JobGatewayRoute.released_at.is_(None),
-                    JobGatewayRoute.job_id.notin_(list(tried)),
+                    sa.not_(JobGatewayRoute.job_id == sa.any_(uuid_array(tried))),
+                    # Review: a revoke releases a running job's key; its launch cannot
+                    # mint (`resolve_gateway_api_key` refuses a revoked login) and its
+                    # finish finds the route released.
                     sa.or_(
                         JobSubmission.status.in_(
                             (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
@@ -6744,7 +6750,9 @@ class JobService:
                 )
                 .where(
                     PluginRunGatewayRoute.released_at.is_(None),
-                    PluginRunGatewayRoute.route_id.notin_(list(tried)),
+                    sa.not_(
+                        PluginRunGatewayRoute.route_id == sa.any_(uuid_array(tried))
+                    ),
                     sa.or_(
                         PluginRunGatewayRoute.ended_at.is_not(None),
                         UserCredential.revoked_at.is_not(None),
@@ -6775,15 +6783,20 @@ class JobService:
         refused_contexts: list[UUID] = []
         done = 0
 
-        async def pages(step: Callable[[AsyncSession], Awaitable[int]]) -> None:
-            """Run *step* a page and a commit at a time until a page does nothing."""
+        async def pages(
+            step: Callable[[AsyncSession], Awaitable[int]],
+            refused: Sequence[object] = (),
+        ) -> None:
+            """Run *step* a page and a commit at a time until a page neither did work
+            nor added to *refused*, the rows it skipped."""
             nonlocal done
             while True:
+                skipped = len(refused)
                 async with self._sessionmaker() as session:
                     count = await step(session)
                     await session.commit()
                 done += count
-                if not count:
+                if not count and len(refused) == skipped:
                     return
 
         async def end_judges(session: AsyncSession) -> int:
@@ -6812,14 +6825,16 @@ class JobService:
                     sweep_stale_login_models,
                     lifecycle=lifecycle,
                     refused=refused_entries,
-                )
+                ),
+                refused_entries,
             )
         await pages(
             functools.partial(
                 purge_revoked_job_log_contexts,
                 secret_store=self._services.secrets,
                 refused=refused_contexts,
-            )
+            ),
+            refused_contexts,
         )
         left = len(refused_routes) + len(refused_entries) + len(refused_contexts)
         if left:

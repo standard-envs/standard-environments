@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Exists
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobLogRedactionContext,
     JobLogRedactionCredential,
@@ -215,7 +216,10 @@ async def purge_revoked_job_log_contexts(
             sa.select(JobLogRedactionContext)
             .where(
                 JobLogRedactionContext.purged_at.is_(None),
-                JobLogRedactionContext.context_id.notin_(refused or []),
+                sa.not_(
+                    JobLogRedactionContext.context_id
+                    == sa.any_(uuid_array(refused or []))
+                ),
                 sa.or_(
                     JobLogRedactionContext.invalidated_at.is_not(None),
                     _revoked_context(),

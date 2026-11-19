@@ -8314,6 +8314,214 @@ async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
     assert lifecycle.forgotten == [alias]
 
 
+async def test_a_pass_pages_past_more_tried_routes_than_one_query_can_bind(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Routes tried this pass are skipped through one array bind, so a backlog past
+    asyncpg's 32767 binds still pages and still finds the route not yet tried."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-tried-binds"
+    )
+    run_id = uuid4()
+    session.add_all(
+        [
+            _failed_job_with_route(lifecycle),
+            PluginRunGatewayRoute(
+                run_id=run_id,
+                gateway_id=lifecycle.gateway_id,
+                key_alias=f"ge-job-{run_id}",
+                model="cheaperinference/gpt-6-luna",
+                cli_model="gpt-6-luna",
+                protocol="openai_compatible",
+                secret_ref=f"plugin-run-key:{run_id}",
+                token_id=f"token-{run_id}",
+                credential_id=credential.credential_id,
+                credential_secret_ref=credential.secret_ref,
+                provider=credential.provider,
+                upstream_model="openai/gpt-6-luna",
+                deployment_alias="ge-own-binds",
+                input_cost_per_token=1e-6,
+                output_cost_per_token=5e-6,
+                catalog_observed_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    await session.commit()
+    tried = {uuid4() for _ in range(33_000)}
+
+    assert await service._release_job_routes(session, set(tried), []) == 1
+    assert await service._release_plugin_routes(session, lifecycle, set(tried), []) == 1
+
+
+async def test_the_sweep_skips_more_refused_entries_than_one_query_can_bind(
+    session, users
+) -> None:
+    """Refused entries are skipped through one array bind, so a pass past asyncpg's
+    32767 binds still reads its next page."""
+    refused = [f"ge-own-{index}" for index in range(33_000)]
+
+    assert (
+        await sweep_stale_login_models(
+            session, RecordingGatewayRoutes(), refused=refused
+        )
+        == 0
+    )
+
+
+async def test_the_login_entry_sweep_reaches_entries_behind_a_page_all_refused(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A page of entries the gateway refuses does not end the step: the pass skips
+    them, removes the entry behind them, and then reports the refusals."""
+    monkeypatch.setattr("ge_api.services.gateway_login_models._SWEEP_BATCH", 2)
+    lifecycle, service, first = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-sweep-refused"
+    )
+    credentials = [first]
+    for index in (1, 2):
+        credentials.append(
+            await register_credential(
+                session,
+                service._services.secrets,
+                user_id="dev-contributor",
+                provider=CredentialProvider.CHEAPERINFERENCE,
+                kind=CredentialKind.API_KEY,
+                label=f"cheaperinference-{index}",
+                secret=f"ci-sweep-refused-key-{index}-A9x_Kd3Qw8Ex2mQw8Ex2m",
+                salt=f"ci-sweep-refused-{index}",
+            )
+        )
+    for credential in credentials:
+        job = _own_key_job(lifecycle, credential)
+        session.add(job)
+        await session.flush()
+        await service._gateway_runtime(session, job)
+        job.status = RunStatus.SUCCEEDED
+        await revoke_credential(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id="dev-contributor",
+        )
+    await session.commit()
+    aliases = sorted(request.alias for request in lifecycle.registered)
+    assert len(aliases) == 3
+
+    forget = lifecycle.forget_login_model
+
+    async def refuse_the_first_page(alias: str) -> None:
+        """The gateway refuses the entries of the sweep's first page."""
+        if alias in aliases[:2]:
+            raise OSError("proxy unavailable")
+        await forget(alias)
+
+    lifecycle.forget_login_model = refuse_the_first_page
+    with pytest.raises(GatewayCleanupRefused):
+        await service.run_gateway_cleanup()
+
+    assert lifecycle.forgotten == [aliases[2]]
+
+
+async def test_the_log_context_purge_reaches_contexts_behind_a_page_all_refused(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The 32 contexts the store refuses fill the purge's first page; the pass skips
+    them and purges the context behind them."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-purge-refused"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    secrets = service._services.secrets
+    contexts = [
+        await record_job_log_redaction_context(session, secrets, job.job_id, [str(i)])
+        for i in range(33)
+    ]
+    for context in contexts:
+        context.invalidated_at = datetime.now(UTC)
+    await session.commit()
+    ordered = sorted(contexts, key=lambda context: context.context_id)
+    blocked = {context.secret_ref for context in ordered[:32]}
+    delete = secrets.delete
+
+    async def refuse_the_first_page(ref: str) -> None:
+        """The store refuses the contexts of the purge's first page."""
+        if ref in blocked:
+            raise OSError("store unavailable")
+        await delete(ref)
+
+    monkeypatch.setattr(secrets, "delete", refuse_the_first_page)
+    with pytest.raises(GatewayCleanupRefused):
+        await service.run_gateway_cleanup()
+
+    await session.refresh(ordered[32])
+    assert ordered[32].purged_at is not None
+
+
+async def test_a_job_finishing_after_its_logins_revoke_released_its_key_releases_once(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The pass a revoke asks for releases a running job's key; the job's own finish
+    then finds it released, revokes nothing a second time and still completes."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-revoke-then-finish"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    await session.commit()
+
+    await service.run_gateway_cleanup()
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.released_at is not None
+    assert [route.key_alias for route in lifecycle.released] == [f"ge-job-{job.job_id}"]
+
+    job.status = RunStatus.SUCCEEDED
+    await session.commit()
+    await service.finish(job.job_id, "test-run-fixture")
+
+    assert [route.key_alias for route in lifecycle.released] == [f"ge-job-{job.job_id}"]
+
+
+async def test_a_job_never_minted_cannot_mint_after_its_logins_revoke_released_it(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A launch that follows the revoke's release mints no key: the revoked login's
+    key cannot be resolved, so nothing is left live for a released route to hide."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-revoke-before-mint"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    await session.commit()
+
+    await service.run_gateway_cleanup()
+    await session.refresh(job.gateway_route)
+    assert job.gateway_route.released_at is not None
+
+    with pytest.raises(CredentialUnusable):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
+
+
 async def test_a_finished_job_leaves_a_valid_logins_entry_for_its_next_run(
     session, users, bundle_storage, tmp_path
 ) -> None:

@@ -11,6 +11,8 @@ from temporalio.exceptions import ActivityError, is_cancelled_exception
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
 
+# Review (a cap with no incident) does not hold: this ends one execution's history and
+# the work continues as new, as in `score_drain` and `analyze_rebuild`.
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
 
@@ -59,6 +61,9 @@ class GatewayCleanupWorkflow:
                 # A cancel ends the run; a pass that left a refusal waits, then reruns.
                 if is_cancelled_exception(error):
                     raise
+                # Review (a row no deployment clears doubles the wait to hours) does not
+                # hold: each worker's orphan reconcile asks, which ends the wait
+                # (`test_an_ask_ends_the_wait_after_a_refused_pass_at_once`).
                 failed += 1
                 await wait_after_failure(failed, lambda: self.asked)
                 continue

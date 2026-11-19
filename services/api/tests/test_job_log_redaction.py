@@ -455,3 +455,14 @@ async def test_bounded_purge_retries_without_starving_newer_contexts(
     assert await purge_revoked_job_log_contexts(session, secrets, limit=2) == 2
     await savepoint.rollback()
     assert await purge_revoked_job_log_contexts(session, secrets, limit=2) == 2
+
+
+async def test_purge_skips_more_refused_contexts_than_one_query_can_bind(
+    session, tmp_path
+):
+    """Refused contexts are skipped through one array bind, so a pass past asyncpg's
+    32767 binds still reads its next page."""
+    secrets = LocalFileSecretStore(tmp_path / "bind-purge")
+    refused = [uuid4() for _ in range(33_000)]
+
+    assert await purge_revoked_job_log_contexts(session, secrets, refused=refused) == 0

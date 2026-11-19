@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     GatewayLoginModel,
     JobGatewayRoute,
@@ -228,7 +229,9 @@ async def sweep_stale_login_models(
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
             # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
             GatewayLoginModel.gateway_id == lifecycle.gateway_id,
-            GatewayLoginModel.deployment_alias.notin_(refused or []),
+            sa.not_(
+                GatewayLoginModel.deployment_alias == sa.any_(text_array(refused or []))
+            ),
         )
         .order_by(GatewayLoginModel.deployment_alias)
         .limit(_SWEEP_BATCH)
