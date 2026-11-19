@@ -142,10 +142,13 @@ class _Proxy:
     """The LiteLLM listing: fails its first *failures* reads, then lists one model."""
 
     def __init__(self, failures: int = 0) -> None:
+        """Fail the first *failures* reads, and note which provider each one asked."""
         self.failures = failures
+        self.asked: list[str] = []
 
     async def platform_models(self, provider):
         """Raise while failures remain, as a gateway that is down does."""
+        self.asked.append(provider.id)
         if self.failures:
             self.failures -= 1
             raise LiteLlmProxyError("gateway down")
@@ -205,3 +208,35 @@ async def test_a_failed_gateway_read_at_start_is_asked_again_after_a_backoff(
     rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
     assert waits == [5]
+
+
+async def test_a_start_retry_asks_again_for_only_the_provider_that_failed(
+    session, tmp_path
+) -> None:
+    """36 (Code rule 10): of three providers one is down at deploy; the retry asks for
+    that one, and the two lists already stored are not fetched a second time."""
+    gateway = _Gateway(_live(), _live())
+    proxy = _Proxy(failures=1)
+    services = replace(
+        build_services(
+            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
+        ),
+        model_gateway=gateway,
+        litellm_proxy=proxy,
+    )
+    service = JobService(worker_sessions(session), services, WorkerSettings())
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    await asyncio.wait_for(
+        main._sync_platform_catalogs_at_start(service, WorkerSettings(), wait), 5
+    )
+
+    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
+    assert waits == [5]
+    assert len(gateway.asked) == 1
+    assert sorted(proxy.asked) == ["cheaperinference", "cheaperinference", "deepseek"]

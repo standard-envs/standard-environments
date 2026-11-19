@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -32,6 +32,11 @@ _MODELS = TypeAdapter(list[CatalogModel])
 
 class PlatformCatalogUnavailable(RuntimeError):
     """A provider's live list could not be read; its stored row stands."""
+
+    def __init__(self, message: str, failed: tuple[str, ...] = ()) -> None:
+        """Keep the failed providers' ids, so a retry can ask for only those."""
+        super().__init__(message)
+        self.failed = failed
 
 
 def _dump(
@@ -207,16 +212,16 @@ async def _store_changed(
 async def refresh_platform_catalogs(
     sessions: async_sessionmaker[AsyncSession],
     catalogs: ModelCatalogService,
-    provider_id: str | None = None,
+    providers: Collection[str] | None = None,
     *,
     proxy: LiteLlmProxyClient | None = None,
 ) -> tuple[str, ...]:
-    """Fetch each live list, and the gateway's with *proxy*, into its row; a change
-    sends `platform_models`, and a failed fetch keeps its row and fails the pass."""
+    """Fetch the lists of *providers* (all when None), the gateway's with *proxy*, into
+    rows; a change sends `platform_models`; a failed fetch keeps its row and fails."""
     changed: list[str] = []
-    failures: list[str] = []
+    failures: dict[str, str] = {}
     for pid in catalogs.stored_provider_ids():
-        if provider_id not in (None, pid):
+        if providers is not None and pid not in providers:
             continue
         # The database clock stamps when the fetch is sent, so every writer orders by
         # one clock whatever its own process clock says.
@@ -230,23 +235,25 @@ async def refresh_platform_catalogs(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
         if live.freshness is not CatalogFreshness.FRESH or not live.models:
-            failures.append(f"{pid}: {live.reason or 'no models listed'}")
+            failures[pid] = f"{live.reason or 'no models listed'}"
             continue
         live = replace(live, observed_at=sent_at)
         if await _store_changed(sessions, pid, live):
             changed.append(pid)
     for pid in gateway_providers():
-        if proxy is None or provider_id not in (None, pid):
+        if proxy is None or (providers is not None and pid not in providers):
             continue
         try:
             listed = await _gateway_catalog(proxy, pid)
         except LiteLlmProxyError as exc:
-            failures.append(f"{pid}: {exc}")
+            failures[pid] = str(exc)
             continue
         if await _store_changed(sessions, pid, listed):
             changed.append(pid)
     if failures:
         raise PlatformCatalogUnavailable(
-            "platform catalog refresh failed -- " + "; ".join(failures)
+            "platform catalog refresh failed -- "
+            + "; ".join(f"{pid}: {why}" for pid, why in failures.items()),
+            tuple(failures),
         )
     return tuple(changed)

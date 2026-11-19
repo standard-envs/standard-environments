@@ -461,10 +461,11 @@ it, from whichever process. The
 `platform_models` event goes out when the row is first written or its endpoint or
 models differ, and a failed fetch leaves the row (the admin route answers 502
 with the provider's reason). The start pass asks again after a failure-only backoff
-(`_backoff_delay`, 5 to 30 seconds) until it stores, so a rate limit at deploy leaves a
-picker without OpenRouter for seconds, not until the next restart. Two fetchers stay:
-the manual Cloud Run `openrouter_sync.py` writes gateway rows, the worker writes the
-app row. A
+(`_backoff_delay`, 5 to 30 seconds) until it stores, and asks only the providers that
+failed (`PlatformCatalogUnavailable.failed`), so a rate limit at deploy leaves a picker
+without OpenRouter for seconds, not until the next restart, and the lists already stored
+are not fetched again. Two fetchers stay: the manual Cloud Run `openrouter_sync.py`
+writes gateway rows, the worker writes the app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
 

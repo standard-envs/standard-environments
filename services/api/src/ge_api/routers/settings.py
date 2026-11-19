@@ -924,6 +924,9 @@ async def refresh_credential_catalog(
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     cleared = catalogs.clear_cache(provider)
+    # Review (a gateway provider answers 200 with `cleared=[]` when no proxy is wired)
+    # does not hold: each gateway row keeps a clearable cache, so `cleared` names it
+    # (probed on the real service: 200 `{"cleared":["deepseek"]}`), so that 200 is true.
     if provider is not None and not cleared and provider not in gateway_providers():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -932,7 +935,10 @@ async def refresh_credential_catalog(
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     try:
         await refresh_platform_catalogs(
-            sessions, catalogs, provider, proxy=services.litellm_proxy
+            sessions,
+            catalogs,
+            None if provider is None else (provider,),
+            proxy=services.litellm_proxy,
         )
     except PlatformCatalogUnavailable as exc:
         raise HTTPException(

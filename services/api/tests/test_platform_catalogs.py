@@ -662,9 +662,12 @@ async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(
         }
     )
 
-    with pytest.raises(PlatformCatalogUnavailable, match="deepseek: gateway down"):
+    with pytest.raises(
+        PlatformCatalogUnavailable, match="deepseek: gateway down"
+    ) as failed:
         await refresh_platform_catalogs(sessions, service, proxy=proxy)
 
+    assert failed.value.failed == ("deepseek",)
     kept = await platform_catalogs.stored_gateway_models(session, "deepseek")
     stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
     assert kept is not None and [m.display_name for m in kept] == ["kept"]

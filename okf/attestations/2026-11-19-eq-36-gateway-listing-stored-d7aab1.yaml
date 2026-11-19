@@ -47,3 +47,17 @@
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
   details: "No text changed; the stored gateway listing (36) touches none of their claims."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-19T20:03:24Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraph (start pass, refresh, 502) against _sync_platform_catalogs_at_start (pending = PlatformCatalogUnavailable.failed, passed to JobService.sync_platform_catalogs(providers)), refresh_platform_catalogs(providers) and test_a_start_retry_asks_again_for_only_the_provider_that_failed (red: public list fetched twice; green after). The rest of the note was not re-read."
+  details: "The start pass's retry asks only the providers that failed; lists already stored are not fetched again."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-19T20:03:26Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-catalog-sync sentence against _sync_platform_catalogs_at_start and JobService.sync_platform_catalogs(providers) and the same red-then-green start-pass test. The rest of the runbook was not re-read."
+  details: "The start run asks again for only the providers that failed."

@@ -517,9 +517,8 @@ async def test_stored_gateway_rows_serve_the_roster_without_a_model_info_request
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """36: two roster reads list both gateway providers' stored models and send the
-    gateway no `/model/info` request. 460: every non-openrouter provider row is read,
-    so the `deepseek` row appears beside `cheaperinference` with no endpoint change."""
+    """36: two roster reads list the stored models of `cheaperinference` and `deepseek`
+    (460: every non-openrouter row is read) and send the gateway no `/model/info`."""
     from ge_api.deps import get_harness_registry
     from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 

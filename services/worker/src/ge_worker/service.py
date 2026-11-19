@@ -6947,12 +6947,15 @@ class JobService:
             raise RuntimeError("harness release sync failed -- " + "; ".join(errors))
         return sum(outcome.synced or 0 for outcome in report.outcomes)
 
-    async def sync_platform_catalogs(self) -> int:
-        """Fetch each public provider list and the gateway's listing into its row; a
-        changed list notifies open pickers once, and a failed fetch keeps its row."""
+    async def sync_platform_catalogs(
+        self, providers: Collection[str] | None = None
+    ) -> int:
+        """Fetch the lists of *providers* (all when None) into rows; a change notifies
+        open pickers once, and a failed fetch keeps its row."""
         changed = await refresh_platform_catalogs(
             self._sessionmaker,
             self._model_catalogs,
+            providers,
             proxy=self._services.litellm_proxy,
         )
         return len(changed)
