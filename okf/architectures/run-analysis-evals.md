@@ -84,12 +84,12 @@ Dataset 0.16.0 (2026-11-11, the Harbor 0.25 pin) changes no case or rubric row: 
 
 Dataset 0.17.0 (run-analysis 0.20.0, 2026-11-19) changes no case or rubric row: every case is replanned under 0.20.0 (only `plan_producer` moved) and every task is regenerated so the baked `ra_fetch.py` carries the `?phase=agent` build-log pass (#2281).
 
-Dataset 0.17.0 (run-analysis 0.20.0, 2026-11-19, issue #2341) replans every case under the brief whose attempt pages hold a failure analysis, a grader analysis and a setup section. It adds four case rows to `contrast-gitmultibranch` (pytest-graded), `contrast-ged04` (judge-graded) and `contrast-world128` (a wide reward spread):
-- `i2341-failure-bar`: failures only, no nits;
-- `i2341-grader-judged`: the grader quoted, its score compared and rated;
-- `i2341-setup-apart`: setup and infrastructure faults reported apart from the agent;
-- `i2341-score-as-grade`: a hazard, the analyst's score passed off as the reward.
-They stay case rows until a measurement shows they discriminate, since a shared row would regrade every baseline. Those three baselines are not yet regraded under them, and the 0.19.0-to-0.20.0 overlay comparison has not run.
+Four criteria apply to `contrast-gitmultibranch`, `contrast-ged04` and `contrast-world128`.
+
+- `material-output-failures` checks that the analysis focuses on consequential output errors.
+- `grader-evidence-and-rating` checks that the analysis cites the grader's evidence, compares scores and rates the grader.
+- `setup-fault-attribution` checks that the analysis attributes setup and infrastructure faults to their source.
+- `analyst-score-as-reward` penalizes presenting the analyst's score as the recorded reward.
 
 Dataset 0.13.0 (run-analysis 0.17.0, 2026-11-05) judges every report that exists, and its steps rebuild a stale group report. On group `d37c6bc7`, 6 of 57 baseline trials scored 0.0 on the plugin's check, all on `sections/unclassified/analysis.md` and `summary.md`, against 0.74 for the rest, and those zeros took the within-case SD from about 0.06 to 0.24. The group fingerprint hashes every valid task analysis, so a helper that edits one after `groups` wrote its brief leaves the reports it then writes out of date. In the trial read command by command, `ra_check.py` stayed clean, the helper ignored its second brief, and no later step was told to repair a `sections/` problem. A helper now reruns `groups` until it returns no brief, two briefs at most, and the master and check steps rebuild the reports, as `SKILL.md` steps 4 and 8 do. The eval no longer matches the app on a failed check: the app still refuses any report that fails it, a stale group fingerprint included, so read `check` beside the reward.
 

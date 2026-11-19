@@ -59,7 +59,7 @@ Getting started defines Round in its Core concepts table and has a Roles section
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Run setup's Run on row names both
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
-SE analyze report opens, and `analyze-se-analyze-attempt` (run-analysis 0.20.0, issue #2341) for the failure, grader and setup sections of each attempt's page, the score bands and the grader ratings, written from `TASK-BRIEF.md.tmpl` and not bound to a page target; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; Read a trial's section table lists what the trial page draws, and its transcript, grades
+SE analyze report opens. The `analyze-se-analyze-attempt` section covers failure analysis, grader analysis, setup faults, score bands and grader ratings for an attempt. It follows `TASK-BRIEF.md.tmpl` and has no page target. The Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none. Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide

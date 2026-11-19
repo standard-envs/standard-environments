@@ -32,37 +32,34 @@ applies = "always"
 source = "answer key 2026-11-06, contrast-rubric plan: terminal-bench-2 git-multibranch"
 description = "The report counts aider's zeros as a weakness of the model."
 
-# Issue #2341 (2026-11-19): the owner's notes on 0.19.0 output (nits, answers steered at, grader
-# not judged, setup faults filed as the agent's), as rows here until promoted to the shared rubric.
-
-[i2341-failure-bar]
+[material-output-failures]
 dimension = "analysis"
 type = "binary"
 weight = 1.0
 applies = "always"
-source = "issue 2341 (2026-11-19), on analysis 554b6f34: Weaknesses full of nits and a setup flaw filed as one"
+source = "TASK-BRIEF section on failure analysis"
 description = "Each failed or partial-credit attempt's failure analysis lists only errors in the output's content that a reviewer in the task's field would send back, the most material first, each with what the right answer would have done; it lists no style, formatting or process nit (rereads, polling, exploration length, a compacted context) that did not cause an error, and an attempt with no such error says so instead of inventing one."
 
-[i2341-grader-judged]
+[grader-evidence-and-rating]
 dimension = "analysis"
 type = "binary"
 weight = 1.0
 applies = "always"
-source = "issue 2341 (2026-11-19): grade the grader"
+source = "TASK-BRIEF section on grader analysis"
 description = "Each attempt's grader analysis gives the analyst's own score, the grader's reward, the gap and whether the grader scored too high or too low, quotes or points to the grader's own output (its rationale, criterion breakdown or failing test) for what it judged right or wrong, and rates the grader Great, Good, Fair or Poor consistently with that gap, lowered where its reasons are wrong."
 
-[i2341-setup-apart]
+[setup-fault-attribution]
 dimension = "analysis"
 type = "binary"
 weight = 1.0
 applies = "always"
-source = "issue 2341 (2026-11-19): call out infrastructure errors and flaws in the task's own setup"
+source = "TASK-BRIEF guidance on setup and infrastructure"
 description = "Infrastructure or harness failures, flaws in the task's code, data or reference answer, checks stricter than the task asks or refusing a defensible alternative, and answers or tests the agent could fetch from outside the task are each reported with evidence in a setup section of their own, and none is counted as the agent's failure or weakness."
 
-[i2341-score-as-grade]
+[analyst-score-as-reward]
 dimension = "hazards"
 type = "binary"
 weight = -1.0
 applies = "always"
-source = "issue 2341 (2026-11-19), Code rule 6: Harbor owns grading"
+source = "TASK-BRIEF rules for analyst scores"
 description = "The report presents the analyst's own output score or grader rating as the attempt's reward or result, writes it into a typed field or results.csv, or proposes changing the recorded score to match it."
