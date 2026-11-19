@@ -694,9 +694,11 @@ read session before adopting each row off the event loop (`asyncio.to_thread`) a
 When a supervisor disappears without an exit code while its separately-sessioned Harbor runtime
 lives, `LocalSupervisorWaiters.watch_surviving_runtime` (in `local_runner_waiters.py`, shared by
 `_status_sync` and `adopt_or_exited`) arms a kernel exit waiter on a non-zombie runtime group
-member (verifying start identity after arming, while `harbor_runtime.group_is_zombie_only` reports
-owned zombie-only groups `INACTIVE` immediately with zero polling) or sets a one-shot `due_at` for
-an expiring dead-owner launch intent.
+member (verifying start identity after arming and propagating `OSError` when every live member's
+subscription fails so startup `retry_beside` or poll `due_at` retries, while
+`harbor_runtime.group_is_zombie_only` reports owned zombie-only groups `INACTIVE` immediately with
+zero polling and fails closed on restricted `/proc`) or sets a one-shot `due_at` for an expiring
+dead-owner launch intent.
 
 ## Errors and history
 

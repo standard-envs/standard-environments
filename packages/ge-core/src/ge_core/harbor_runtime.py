@@ -93,11 +93,34 @@ def process_start_identity(pid: int) -> str | None:
     return None
 
 
-def _group_member_states(pgid: int) -> list[tuple[int, int, bool]] | None:
+def _proc_hides_pids() -> bool:
+    """True when Linux `/proc` is unreadable or mounted with `hidepid` enabled."""
+    try:
+        mounts = Path("/proc/mounts").read_text()
+    except OSError:
+        return True
+    for line in mounts.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] == "/proc" and parts[2] == "proc":
+            for opt in parts[3].split(","):
+                if opt.startswith("hidepid=") and opt.split("=", 1)[1] not in {
+                    "0",
+                    "off",
+                }:
+                    return True
+            return False
+    return False
+
+
+def _group_member_states(
+    pgid: int, *, strict: bool = False
+) -> list[tuple[int, int, bool]] | None:
     """Return `(pid, uid, is_zombie)` for each process in *pgid*, or None if unread."""
     if pgid <= 0:
         return []
     if sys.platform.startswith("linux"):
+        if strict and _proc_hides_pids():
+            return None
         members: list[tuple[int, int, bool]] = []
         try:
             entries = list(Path("/proc").iterdir())
@@ -112,7 +135,11 @@ def _group_member_states(pgid: int) -> list[tuple[int, int, bool]] | None:
                 fields = stat_text[stat_text.rfind(")") + 2 :].split()
                 if int(fields[2]) == pgid:
                     members.append((int(entry.name), uid, fields[0] in {"Z", "X", "x"}))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
             except (OSError, UnicodeError, IndexError, ValueError):
+                if strict:
+                    return None
                 continue
         return members
     if sys.platform == "darwin":
@@ -153,7 +180,7 @@ def _group_member_states(pgid: int) -> list[tuple[int, int, bool]] | None:
 
 def non_zombie_group_members(pgid: int) -> list[int]:
     """Return live non-zombie PIDs owned by this user in process group *pgid*."""
-    states = _group_member_states(pgid)
+    states = _group_member_states(pgid, strict=False)
     if not states:
         return []
     my_uid = os.getuid()
@@ -168,7 +195,7 @@ def group_is_zombie_only(pgid: int, leader_pid: int, leader_identity: str) -> bo
             fields = stat_text[stat_text.rfind(")") + 2 :].split()
             if int(fields[2]) == pgid and fields[0] not in {"Z", "X", "x"}:
                 return False
-    states = _group_member_states(pgid)
+    states = _group_member_states(pgid, strict=True)
     if not states:
         return False
     my_uid = os.getuid()

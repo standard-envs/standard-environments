@@ -451,7 +451,6 @@ class LocalHarborRunner:
         self._submission_gate = threading.Lock()
         self._rolled_back_submissions: set[UUID] = set()
         self._waiters = LocalSupervisorWaiters(arm_wait=lambda: _arm_pid_exit_wait)
-        self._watched_supervisors = self._waiters.watched_supervisors
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds

@@ -381,6 +381,15 @@ async def test_a_dead_owner_launch_intent_sets_a_one_shot_expiry_deadline(
     await asyncio.to_thread(writer.wait, 5)
     assert writer.returncode == 0
 
+    staged = job_dir / ".runtime.json.handoff.tmp"
+    staged.write_text("partial")
+    assert await service.poll_once(row.job_id, "run-1", arm=True) is True
+    async with factory() as check:
+        staged_persisted = await check.get_one(JobSubmission, row.job_id)
+    assert staged_persisted.status is RunStatus.RUNNING
+    assert staged_persisted.due_at is None
+    staged.unlink()
+
     assert await service.poll_once(row.job_id, "run-1", arm=True) is True
     async with factory() as check:
         persisted = await check.get_one(JobSubmission, row.job_id)

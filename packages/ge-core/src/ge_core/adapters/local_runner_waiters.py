@@ -207,19 +207,26 @@ class LocalSupervisorWaiters:
         if callback is not None:
             callback(job_id)
 
-    def _arm_runtime_member_waiter(self, runner: LocalRunnerHost, job_id: UUID) -> bool:
+    def _arm_runtime_member_waiter(
+        self, runner: LocalRunnerHost, job_id: UUID
+    ) -> tuple[bool, OSError | None]:
         """Arm a kernel exit waiter on one non-zombie PID in *job_id*'s runtime group,
-        verifying start identity after arming without re-arming a PID already waited."""
+        returning `(armed, last_oserror)` without re-arming a PID already waited."""
         try:
             record = read_runtime_record(runner.job_dir(job_id) / _RUNTIME_STATE_FILE)
-        except (OSError, UnicodeError, ValueError):
-            return False
+        except FileNotFoundError:
+            return False, None
+        except OSError as exc:
+            return False, exc
+        except (UnicodeError, ValueError):
+            return False, None
         arm = self._arm_wait()
+        last_error: OSError | None = None
         with self._lock:
             live_members = non_zombie_group_members(record.pgid)
             watched = self.watched_supervisors.get(job_id)
             if watched is not None and watched in live_members:
-                return True
+                return True, None
             waited = self._waited_runtime_pids.setdefault(job_id, set())
             ordered = ([record.pid] if record.pid in live_members else []) + [
                 pid for pid in live_members if pid != record.pid
@@ -235,7 +242,8 @@ class LocalSupervisorWaiters:
                     continue
                 try:
                     armed = arm(candidate)
-                except OSError:
+                except OSError as exc:
+                    last_error = exc
                     logger.warning(
                         "arming runtime exit waiter for job %s pid %d failed",
                         job_id,
@@ -265,12 +273,13 @@ class LocalSupervisorWaiters:
                 except BaseException:
                     if self.watched_supervisors.get(job_id) == candidate:
                         del self.watched_supervisors[job_id]
+                    waited.discard(candidate)
                     close_wait()
                     raise
-                return True
+                return True, None
             if not waited:
                 self._waited_runtime_pids.pop(job_id, None)
-            return False
+            return False, last_error
 
     def watch_surviving_runtime(
         self,
@@ -312,12 +321,13 @@ class LocalSupervisorWaiters:
             return state, None
         if runner.on_supervisor_exit is None:
             return state, None
-        if self._arm_runtime_member_waiter(runner, job_id):
+        armed, arm_error = self._arm_runtime_member_waiter(runner, job_id)
+        if armed:
             return state, None
-        return (
-            runner._runtime_state_sync(job_id, supervisor_exited=supervisor_exited),
-            None,
-        )
+        state = runner._runtime_state_sync(job_id, supervisor_exited=supervisor_exited)
+        if state is not RuntimeState.INACTIVE and arm_error is not None:
+            raise arm_error
+        return state, None
 
     def adopt_or_exited(
         self,

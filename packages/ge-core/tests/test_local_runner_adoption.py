@@ -373,3 +373,225 @@ async def test_watch_surviving_runtime_is_idempotent_and_chains_across_group_mem
             os.killpg(reaper.pid, signal.SIGKILL)
         if reaper.poll() is None:
             reaper.wait(timeout=5)
+
+
+async def test_arming_runtime_waiter_propagates_oserror_when_no_member_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If `arm_pid_exit_wait` raises `OSError` for every live runtime member, both
+    `adopt_or_exited` and `status` propagate it so failure-retry paths re-adopt."""
+    from ge_core.harbor_runtime import process_start_identity
+
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    handle = RunHandle(
+        job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid)
+    )
+    runner._write_handle(handle)
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    ident = process_start_identity(proc.pid)
+    assert ident is not None
+    runtime_path = job_dir / "runtime.json"
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "run_id": str(uuid4()),
+                "pid": proc.pid,
+                "pgid": proc.pid,
+                "start_identity": ident,
+            }
+        )
+    )
+    os.chmod(runtime_path, 0o600)
+
+    loop = asyncio.get_running_loop()
+    wakes: asyncio.Queue[UUID] = asyncio.Queue()
+
+    def notify_wake(jid: UUID) -> None:
+        """Forward waiter wakes onto the test event loop."""
+        loop.call_soon_threadsafe(wakes.put_nowait, jid)
+
+    runner.on_supervisor_exit = notify_wake
+    real_arm = local_runner_mod._arm_pid_exit_wait
+    attempts = 0
+
+    def emfile_twice(pid: int) -> Any:
+        """Fail with `EMFILE` twice on the runtime PID, then delegate to `real_arm`."""
+        nonlocal attempts
+        if pid == proc.pid:
+            attempts += 1
+            if attempts <= 2:
+                raise OSError(errno.EMFILE, "too many open files")
+        return real_arm(pid)
+
+    monkeypatch.setattr(local_runner_mod, "_arm_pid_exit_wait", emfile_twice)
+    try:
+        with pytest.raises(OSError, match="too many open files"):
+            runner.adopt_or_exited(job_id)
+        with pytest.raises(OSError, match="too many open files"):
+            await runner.status(handle)
+
+        assert runner.adopt_or_exited(job_id) is False
+        assert proc.stdin is not None
+        proc.stdin.close()
+        await asyncio.to_thread(proc.wait, 5)
+        assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    finally:
+        if proc.stdin is not None and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+
+
+def test_linux_zombie_check_fails_closed_on_hidden_or_unreadable_proc_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`group_is_zombie_only` returns False on Linux when a `/proc/<pid>` entry raises
+    `PermissionError` or `/proc` is mounted with `hidepid` hiding other users' PIDs."""
+    from ge_core import harbor_runtime
+
+    proc_root = tmp_path / "proc"
+    (proc_root / "sys/kernel/random").mkdir(parents=True)
+    (proc_root / "sys/kernel/random/boot_id").write_text("boot-1\n")
+    mounts = proc_root / "mounts"
+    mounts.write_text("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n")
+
+    leader = proc_root / "100"
+    leader.mkdir()
+    zeros = " ".join(["0"] * 15)
+    (leader / "stat").write_text(f"100 (harbor) Z 1 100 100 {zeros} 4242 0\n")
+
+    real_path = Path
+
+    def fake_path(raw: str | os.PathLike[str]) -> Path:
+        """Redirect `/proc` lookups into `proc_root`."""
+        text = os.fspath(raw)
+        if text == "/proc":
+            return proc_root
+        if text.startswith("/proc/"):
+            return proc_root / text.removeprefix("/proc/")
+        return real_path(raw)
+
+    monkeypatch.setattr(harbor_runtime.sys, "platform", "linux")
+    monkeypatch.setattr(harbor_runtime, "Path", fake_path)
+
+    assert harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242") is True
+
+    hidden_sibling = proc_root / "101"
+    hidden_sibling.mkdir()
+    unreadable_stat = hidden_sibling / "stat"
+    unreadable_stat.write_text(f"101 (worker) S 100 100 100 {zeros} 4243 0\n")
+    unreadable_stat.chmod(0o000)
+    try:
+        if os.geteuid() != 0:
+            assert (
+                harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242")
+                is False
+            )
+    finally:
+        unreadable_stat.chmod(0o600)
+    unreadable_stat.unlink()
+    hidden_sibling.rmdir()
+
+    mounts.write_text("proc /proc proc rw,relatime,hidepid=2 0 0\n")
+    assert harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242") is False
+
+    live_own = proc_root / "102"
+    live_own.mkdir()
+    (live_own / "stat").write_text(f"102 (child) S 100 100 100 {zeros} 4244 0\n")
+    assert harbor_runtime.non_zombie_group_members(100) == [102]
+    (live_own / "stat").unlink()
+    live_own.rmdir()
+
+    mounts.write_text("proc /proc proc rw,relatime,hidepid=invisible 0 0\n")
+    assert harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242") is False
+
+
+async def test_failed_waiter_thread_start_discards_candidate_so_retry_can_rearm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If `Thread.start()` raises when adopting a runtime member, the candidate PID is
+    discarded from `_waited_runtime_pids` so the next attempt re-arms it."""
+    from ge_core.adapters import local_runner_waiters
+    from ge_core.harbor_runtime import process_start_identity
+
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    handle = RunHandle(
+        job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid)
+    )
+    runner._write_handle(handle)
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    ident = process_start_identity(proc.pid)
+    assert ident is not None
+    runtime_path = job_dir / "runtime.json"
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "run_id": str(uuid4()),
+                "pid": proc.pid,
+                "pgid": proc.pid,
+                "start_identity": ident,
+            }
+        )
+    )
+    os.chmod(runtime_path, 0o600)
+
+    loop = asyncio.get_running_loop()
+    wakes: asyncio.Queue[UUID] = asyncio.Queue()
+    runner.on_supervisor_exit = lambda jid: loop.call_soon_threadsafe(
+        wakes.put_nowait, jid
+    )
+    real_thread = local_runner_waiters.threading.Thread
+    failed_once = False
+
+    class FlakyThread(real_thread):  # type: ignore[misc]
+        """Fail `.start()` once for the adopted runtime waiter thread."""
+
+        def start(self) -> None:
+            """Raise `RuntimeError` on the first runtime-adopted thread start."""
+            nonlocal failed_once
+            if self.name.startswith("runtime-adopted-") and not failed_once:
+                failed_once = True
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    monkeypatch.setattr(local_runner_waiters.threading, "Thread", FlakyThread)
+    try:
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            runner.adopt_or_exited(job_id)
+
+        assert runner.adopt_or_exited(job_id) is False
+        assert proc.stdin is not None
+        proc.stdin.close()
+        await asyncio.to_thread(proc.wait, 5)
+        assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    finally:
+        if proc.stdin is not None and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)

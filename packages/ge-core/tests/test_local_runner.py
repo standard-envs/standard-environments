@@ -1154,6 +1154,7 @@ async def test_dead_supervisor_with_staged_runtime_record_remains_unknown(
     current = await runner.status(handle)
 
     assert current.status is RunStatus.RUNNING
+    assert current.next_look_at is None
     assert await runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
     with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)

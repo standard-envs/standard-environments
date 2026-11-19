@@ -201,3 +201,24 @@
   status: pass
   method: "Re-verified item 9 of live-events.md after re-checking exit_code_path.exists() post-_pid_alive in local_runner.py and gating post-killpg group_is_zombie_only to Linux in harbor_runtime.py; rest of note not re-read."
   details: "Re-check exit_code after _pid_alive in _status_sync and gate post-killpg zombie check to Linux."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T22:12:21Z"
+  kind: reread
+  status: pass
+  method: "Read local_runner_waiters.py and harbor_runtime.py against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; rest of both notes not re-read."
+  details: "Propagate OSError when runtime-member exit subscriptions fail and fail closed on restricted/unreadable Linux /proc."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T22:12:21Z"
+  kind: reread
+  status: pass
+  method: "Read local_runner_waiters.py and harbor_runtime.py against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; rest of both notes not re-read."
+  details: "Propagate OSError when runtime-member exit subscriptions fail and fail closed on restricted/unreadable Linux /proc."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T22:44:30Z"
+  kind: reread
+  status: pass
+  method: "Re-verified item 9 of live-events.md after removing unused _watched_supervisors alias in local_runner.py; rest of note not re-read."
+  details: "Remove unused _watched_supervisors alias on LocalHarborRunner."

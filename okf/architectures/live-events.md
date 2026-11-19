@@ -873,10 +873,13 @@ authorization and durable evidence rules.
    while its separate Harbor runtime group remains active,
    `LocalSupervisorWaiters.watch_surviving_runtime` (called from `_status_sync` and
    `adopt_or_exited`) arms a kernel exit waiter on a live non-zombie group member
-   (verifying start identity after arming and never re-arming a waited PID, while
-   `harbor_runtime.group_is_zombie_only` reports owned zombie-only groups `INACTIVE`
-   immediately with zero polling), or sets a one-shot `due_at` for an unclaimed
-   dead-owner launch intent; a worker without `host` scope keeps no local runner.
+   (verifying start identity after arming, never re-arming a waited PID, and
+   propagating `OSError` when no live member could be subscribed so startup or poll
+   failure-retry paths re-adopt, while `harbor_runtime.group_is_zombie_only` reports
+   owned zombie-only groups `INACTIVE` immediately with zero polling and fails closed
+   when Linux `/proc` hides or refuses entries), or sets a one-shot `due_at` for an
+   unclaimed dead-owner launch intent; a worker without `host` scope keeps no local
+   runner.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
