@@ -19,6 +19,7 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
 )
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import JobSpec
 
@@ -99,6 +100,33 @@ async def test_task_secret_material_without_ids_keeps_registry(
         spec = JobSpec(
             job_id=job_id, harbor_job_config={}, task_secrets={"TOKEN": "synthetic"}
         )
+        with pytest.raises(DBAPIError) as blocked:
+            await service._capture_log_redaction_context(capture, job, spec)
+        assert blocked.value.orig.sqlstate == "55P03"
+
+
+@pytest.mark.parametrize(
+    "field", ["litellm_key", "gateway_runtime", "judge_gateway_runtime"]
+)
+async def test_gateway_material_keeps_registry(
+    isolated_engine, bundle_storage, tmp_path, field: str
+) -> None:
+    """Gateway keys are credentials even without saved-credential IDs."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, job_id, _ = await _seed(factory)
+    async with factory() as holder, factory() as capture:
+        await lock_secret_registry(holder)
+        job = await capture.get(JobSubmission, job_id)
+        await capture.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        service = make_service(
+            capture, FakeRunner(), data_dir=tmp_path, storage=bundle_storage
+        )
+        value = (
+            "synthetic"
+            if field == "litellm_key"
+            else GatewayRuntime(key="synthetic", base_url="https://example.test")
+        )
+        spec = JobSpec(job_id=job_id, harbor_job_config={}, **{field: value})
         with pytest.raises(DBAPIError) as blocked:
             await service._capture_log_redaction_context(capture, job, spec)
         assert blocked.value.orig.sqlstate == "55P03"

@@ -5201,6 +5201,9 @@ class JobService:
             and not spec.task_secrets
             and spec.credential is None
             and spec.judge_credential is None
+            and spec.litellm_key is None
+            and spec.gateway_runtime is None
+            and spec.judge_gateway_runtime is None
         ):
             job.log_redaction_by_pattern = True
             await session.flush()
