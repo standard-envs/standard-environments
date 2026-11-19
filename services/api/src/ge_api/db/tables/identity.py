@@ -42,6 +42,12 @@ class User(Base):
     """
 
     __tablename__ = "users"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "follow_origin IS NULL OR follow_origin IN ('manual', 'auto')",
+            name="follow_origin_closed",
+        ),
+    )
 
     #: Opaque and provider-independent. There is deliberately no format check
     #: here -- a CHECK constraint on the shape of this string is precisely the
@@ -69,6 +75,8 @@ class User(Base):
     record_gateway_calls: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
+    #: Account-wide fork update setting (`manual` or `auto`); null resolves to `manual`.
+    follow_origin: Mapped[str | None] = mapped_column(sa.Text)
     display_scrub_generation: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, default=0, server_default="0"
     )

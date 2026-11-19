@@ -1,0 +1,596 @@
+"""Follow-origin storage, single-chain SQL resolution, and lock-free PUT routes."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
+from test_fork_update import _behind, _edit, _save, _update
+from test_migrations import _alembic_config
+from test_run_groups_api_regrade import _fail, _keep_trial
+
+from ge_api.db.schema_revision import alembic_head
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroupAttemptSlot,
+    RunGroupTask,
+    Task,
+    Trial,
+    User,
+)
+from ge_api.testing import as_user
+from ge_core.ports.identity import Principal, Role
+
+STRANGER = "dev-lab"
+
+
+async def _ensure_stranger(session) -> None:
+    """Create a signed-in non-owner account with no grants."""
+    existing = await session.get(User, STRANGER)
+    if existing is None:
+        session.add(User(user_id=STRANGER, role=Role.LAB, email="stranger@example.com"))
+        await session.flush()
+
+
+async def _run_counts(session, task_id: UUID) -> list[int]:
+    """Run rows on *task_id*: group tasks, attempt slots, and trials."""
+    return [
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(table).where(column == task_id)
+        )
+        for table, column in (
+            (RunGroupTask, RunGroupTask.task_id),
+            (RunGroupAttemptSlot, RunGroupAttemptSlot.task_id),
+            (Trial, Trial.task_id),
+        )
+    ]
+
+
+async def test_settings_follow_origin_round_trip_and_validation(
+    session, client, users
+) -> None:
+    """Account GET/PUT accepts manual, auto, and null, and refuses invalid values."""
+    initial = await client.get("/settings/follow-origin", headers=as_user(FORKER))
+    assert initial.status_code == 200, initial.text
+    assert initial.json() == {
+        "follow_origin": None,
+        "effective_follow_origin": "manual",
+    }
+
+    saved_auto = await client.put(
+        "/settings/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "auto"},
+    )
+    assert saved_auto.status_code == 200, saved_auto.text
+    assert saved_auto.json() == {
+        "follow_origin": "auto",
+        "effective_follow_origin": "auto",
+    }
+
+    read_auto = await client.get("/settings/follow-origin", headers=as_user(FORKER))
+    assert read_auto.status_code == 200, read_auto.text
+    assert read_auto.json() == {
+        "follow_origin": "auto",
+        "effective_follow_origin": "auto",
+    }
+
+    saved_manual = await client.put(
+        "/settings/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert saved_manual.status_code == 200, saved_manual.text
+    assert saved_manual.json() == {
+        "follow_origin": "manual",
+        "effective_follow_origin": "manual",
+    }
+
+    cleared = await client.put(
+        "/settings/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {
+        "follow_origin": None,
+        "effective_follow_origin": "manual",
+    }
+
+    for invalid in ({"follow_origin": "off"}, {}, {"follow_origin": "auto", "x": 1}):
+        bad = await client.put(
+            "/settings/follow-origin", headers=as_user(FORKER), json=invalid
+        )
+        assert bad.status_code == 422, bad.text
+
+    from fastapi import HTTPException
+
+    from ge_api.routers.settings import get_own_follow_origin, put_own_follow_origin
+    from ge_api.schemas import FollowOriginWrite
+
+    ghost = Principal(user_id=f"missing-profile-{uuid4()}", role=Role.CONTRIBUTOR)
+    with pytest.raises(HTTPException) as get_exc:
+        await get_own_follow_origin(ghost, session)
+    assert get_exc.value.status_code == 404
+    with pytest.raises(HTTPException) as put_exc:
+        await put_own_follow_origin(
+            ghost, session, FollowOriginWrite(follow_origin="auto")
+        )
+    assert put_exc.value.status_code == 404
+
+
+async def test_single_chain_sql_resolution_precedence(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """SQL resolution walks task, supplied live member benchmark, owner, then manual."""
+    from ge_api.services.follow_origin import (
+        resolved_benchmark_follow_origin,
+        resolved_follow_origin,
+    )
+
+    fork_id, bench_a_id, origin, _ = await _behind(
+        session, client, bundle_storage, tmp_path
+    )
+    fork_uuid = UUID(fork_id)
+    bench_a_uuid = UUID(bench_a_id)
+    fork_row = await session.get(Task, fork_uuid)
+    assert fork_row is not None
+
+    created_b = await client.post(
+        "/custom-benchmarks",
+        headers=as_user(FORKER),
+        json={
+            **NEW_BENCHMARK,
+            "name": "Second set",
+            "tasks": [{"task_id": fork_id, "digest": fork_row.digest}],
+        },
+    )
+    assert created_b.status_code == 201, created_b.text
+    bench_b_id = created_b.json()["benchmark_id"]
+    bench_b_uuid = UUID(bench_b_id)
+
+    created_c = await client.post(
+        "/custom-benchmarks",
+        headers=as_user(FORKER),
+        json={**NEW_BENCHMARK, "name": "Unrelated set"},
+    )
+    assert created_c.status_code == 201, created_c.text
+    bench_c_id = created_c.json()["benchmark_id"]
+    bench_c_uuid = UUID(bench_c_id)
+
+    async def fork_mode(benchmark_uuid: UUID | None = None) -> str:
+        """Evaluate `resolved_follow_origin` in Postgres for the fork."""
+        mode = await session.scalar(
+            sa.select(resolved_follow_origin(benchmark_uuid)).where(
+                Task.task_id == fork_uuid
+            )
+        )
+        assert mode is not None
+        return mode
+
+    async def bench_mode(benchmark_uuid: UUID) -> str:
+        """Evaluate `resolved_benchmark_follow_origin` in Postgres for one benchmark."""
+        mode = await session.scalar(
+            sa.select(resolved_benchmark_follow_origin()).where(
+                CustomBenchmark.benchmark_id == benchmark_uuid
+            )
+        )
+        assert mode is not None
+        return mode
+
+    assert await fork_mode() == "manual"
+    assert await fork_mode(bench_a_uuid) == "manual"
+    assert await bench_mode(bench_a_uuid) == "manual"
+
+    owner_auto = await client.put(
+        "/settings/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "auto"},
+    )
+    assert owner_auto.status_code == 200, owner_auto.text
+    assert await fork_mode() == "auto"
+    assert await fork_mode(bench_a_uuid) == "auto"
+    assert await bench_mode(bench_a_uuid) == "auto"
+
+    bench_a_manual = await client.put(
+        f"/custom-benchmarks/{bench_a_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert bench_a_manual.status_code == 200, bench_a_manual.text
+    assert bench_a_manual.json() == {
+        "follow_origin": "manual",
+        "effective_follow_origin": "manual",
+    }
+    assert await fork_mode() == "auto"
+    assert await fork_mode(bench_a_uuid) == "manual"
+    assert await fork_mode(bench_b_uuid) == "auto"
+
+    bench_c_manual = await client.put(
+        f"/custom-benchmarks/{bench_c_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert bench_c_manual.status_code == 200, bench_c_manual.text
+    assert await fork_mode(bench_c_uuid) == "auto"
+
+    fork_auto = await client.put(
+        f"/forks/{fork_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "auto"},
+    )
+    assert fork_auto.status_code == 200, fork_auto.text
+    assert fork_auto.json() == {
+        "follow_origin": "auto",
+        "effective_follow_origin": "auto",
+    }
+    assert await fork_mode(bench_a_uuid) == "auto"
+
+    fork_cleared = await client.put(
+        f"/forks/{fork_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": None},
+    )
+    assert fork_cleared.status_code == 200, fork_cleared.text
+    assert fork_cleared.json() == {
+        "follow_origin": None,
+        "effective_follow_origin": "auto",
+    }
+    assert await fork_mode(bench_a_uuid) == "manual"
+
+    archived = await client.post(
+        f"/custom-benchmarks/{bench_a_id}/archive", headers=as_user(FORKER)
+    )
+    assert archived.status_code == 200, archived.text
+    assert await fork_mode(bench_a_uuid) == "auto"
+
+
+async def test_fork_and_benchmark_put_owner_only_and_lock_free(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """PUT routes use lock-free conditional UPDATEs and separate 404, 403, and 409."""
+    await _ensure_stranger(session)
+    fork_id, bench_id, origin, _ = await _behind(
+        session, client, bundle_storage, tmp_path
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(email="editor@example.com")
+    )
+    grant = await client.put(
+        f"/custom-benchmarks/{bench_id}/shares",
+        headers=as_user(FORKER),
+        json={"email": "editor@example.com", "can_edit": True},
+    )
+    assert grant.status_code == 204, grant.text
+
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement: str, *_args) -> None:
+        """Collect SQL statements executed during the PUT calls."""
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        ok_fork = await client.put(
+            f"/forks/{fork_id}/follow-origin",
+            headers=as_user(FORKER),
+            json={"follow_origin": "auto"},
+        )
+        ok_bench = await client.put(
+            f"/custom-benchmarks/{bench_id}/follow-origin",
+            headers=as_user(FORKER),
+            json={"follow_origin": "auto"},
+        )
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+
+    assert ok_fork.status_code == 200, ok_fork.text
+    assert ok_bench.status_code == 200, ok_bench.text
+    joined_sql = "\n".join(statements).upper()
+    assert "PG_ADVISORY" not in joined_sql
+    assert "FOR UPDATE" not in joined_sql
+    assert "FOR NO KEY UPDATE" not in joined_sql
+    assert "FOR KEY SHARE" not in joined_sql
+    assert "FOR SHARE" not in joined_sql
+
+    stranger_fork = await client.put(
+        f"/forks/{fork_id}/follow-origin",
+        headers=as_user(STRANGER),
+        json={"follow_origin": "manual"},
+    )
+    assert stranger_fork.status_code == 404, stranger_fork.text
+
+    for non_owner in (ADMIN, OWNER):
+        denied_fork = await client.put(
+            f"/forks/{fork_id}/follow-origin",
+            headers=as_user(non_owner),
+            json={"follow_origin": "manual"},
+        )
+        assert denied_fork.status_code == 403, denied_fork.text
+
+    non_fork = await client.put(
+        f"/forks/{origin.task_id}/follow-origin",
+        headers=as_user(OWNER),
+        json={"follow_origin": "auto"},
+    )
+    assert non_fork.status_code == 409, non_fork.text
+
+    stranger_bench = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(STRANGER),
+        json={"follow_origin": "manual"},
+    )
+    assert stranger_bench.status_code == 404, stranger_bench.text
+
+    for non_owner in (ADMIN, OWNER):
+        denied_bench = await client.put(
+            f"/custom-benchmarks/{bench_id}/follow-origin",
+            headers=as_user(non_owner),
+            json={"follow_origin": "manual"},
+        )
+        assert denied_bench.status_code == 403, denied_bench.text
+
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == UUID(bench_id))
+        .values(
+            visibility="public",
+            published_at=sa.func.now(),
+            published_by=ADMIN,
+        )
+    )
+    await session.flush()
+
+    published_viewer = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(STRANGER),
+        json={"follow_origin": "manual"},
+    )
+    assert published_viewer.status_code == 403, published_viewer.text
+
+    published_owner = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert published_owner.status_code == 409, published_owner.text
+
+    _, admin_bench_id = await _fork_into_benchmark(
+        client, origin, name="Admin published", user=ADMIN
+    )
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == UUID(admin_bench_id))
+        .values(
+            visibility="public",
+            published_at=sa.func.now(),
+            published_by=ADMIN,
+        )
+    )
+    await session.flush()
+    admin_own_published = await client.put(
+        f"/custom-benchmarks/{admin_bench_id}/follow-origin",
+        headers=as_user(ADMIN),
+        json={"follow_origin": "auto"},
+    )
+    assert admin_own_published.status_code == 200, admin_own_published.text
+
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == UUID(bench_id))
+        .values(
+            visibility="private",
+            published_at=None,
+            published_by=None,
+            deletion_started_at=sa.func.now(),
+        )
+    )
+    await session.flush()
+    deleting = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert deleting.status_code == 409, deleting.text
+
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == UUID(bench_id))
+        .values(deletion_started_at=None, archived_at=sa.func.now())
+    )
+    await session.flush()
+    archived = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert archived.status_code == 409, archived.text
+
+    draft = await _edit(client, fork_id, "instruction.md", "Edited fork v2.\n")
+    v2_id = await _save(client, draft)
+    assert v2_id != fork_id
+    superseded = await client.put(
+        f"/forks/{fork_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert superseded.status_code == 409, superseded.text
+
+
+async def test_follow_origin_carries_forward_and_keeps_runs_on_prior_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """apply_update and draft save copy follow_origin forward while runs stay put."""
+    fork_id, bench_id, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    set_auto = await client.put(
+        f"/forks/{fork_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "auto"},
+    )
+    assert set_auto.status_code == 200, set_auto.text
+
+    launched = await client.post(
+        "/run-groups",
+        headers=as_user(FORKER),
+        json={
+            "custom_benchmark_id": bench_id,
+            "selection": {"mode": "all"},
+            "idempotency_key": "follow-origin-before-update",
+            "run": {
+                "agents": ["nop"],
+                "n_attempts": 1,
+                "sandbox": {"provider": "docker"},
+            },
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    job = await session.get(
+        JobSubmission, UUID(launched.json()["children"][0]["job_id"])
+    )
+    v1 = await session.get(Task, UUID(fork_id))
+    assert job is not None and v1 is not None
+    _fail(job, stage="grader", reason="runner_transport")
+    await _keep_trial(session, job, v1, tmp_path / "trial", bundle_storage)
+    await session.flush()
+
+    before = await _run_counts(session, v1.task_id)
+    assert all(before), before
+
+    applied = await _update(client, fork_id)
+    assert applied.status_code == 201, applied.text
+    v2_id = UUID(applied.json()["task_id"])
+    v2 = await session.get(Task, v2_id)
+    assert v2 is not None and v2.follow_origin == "auto"
+    assert await _run_counts(session, v1.task_id) == before
+    assert await _run_counts(session, v2_id) == [0, 0, 0]
+
+    draft = await _edit(client, str(v2_id), "instruction.md", "Draft v3.\n")
+    v3_id = UUID(await _save(client, draft))
+    v3 = await session.get(Task, v3_id)
+    assert v3 is not None and v3.follow_origin == "auto"
+
+
+def test_database_check_constraints_and_single_head(migrated_database: str) -> None:
+    """DB CHECKs reject invalid modes and non-fork overrides, and schema matches."""
+    config = _alembic_config(migrated_database)
+    assert isinstance(alembic_head(), str)
+    command.check(config)
+
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"follow-origin-check-{uuid4()}"
+    bench_id = uuid4()
+    task_id = uuid4()
+    parent_digest = "sha256:" + "1" * 64
+    fork_id = uuid4()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:u, 'contributor'::role)"
+                ),
+                {"u": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO custom_benchmarks "
+                    "(benchmark_id, owner_id, name, domain_keys, "
+                    "capability_keys, taxonomy_version) "
+                    "VALUES (:b, :u, :n, '{software_computing}', "
+                    "'{coding_software_maintenance}', 'v1')"
+                ),
+                {"b": bench_id, "u": user_id, "n": f"check-{bench_id}"},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, "
+                    "provenance, contributor_id, title) "
+                    "VALUES (:t, 'check', :n, 1, :d, 'accepted'::review_state, "
+                    "'contributed'::task_provenance, :u, 'Origin')"
+                ),
+                {
+                    "t": task_id,
+                    "n": f"origin-{task_id}",
+                    "d": parent_digest,
+                    "u": user_id,
+                },
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, "
+                    "provenance, contributor_id, forked_from_digest, title) "
+                    "VALUES (:t, 'check', :n, 1, :d, 'accepted'::review_state, "
+                    "'contributed'::task_provenance, :u, :p, 'Fork')"
+                ),
+                {
+                    "t": fork_id,
+                    "n": f"fork-{fork_id}",
+                    "d": "sha256:" + "2" * 64,
+                    "u": user_id,
+                    "p": parent_digest,
+                },
+            )
+
+        for statement, params in (
+            (
+                "UPDATE users SET follow_origin = 'off' WHERE user_id = :u",
+                {"u": user_id},
+            ),
+            (
+                "UPDATE custom_benchmarks SET follow_origin = 'off' "
+                "WHERE benchmark_id = :b",
+                {"b": bench_id},
+            ),
+            (
+                "UPDATE tasks SET follow_origin = 'off' WHERE task_id = :t",
+                {"t": fork_id},
+            ),
+            (
+                "UPDATE tasks SET follow_origin = 'auto' WHERE task_id = :t",
+                {"t": task_id},
+            ),
+        ):
+            with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+                conn.execute(sa.text(statement), params)
+
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE users SET follow_origin = 'auto' WHERE user_id = :u"),
+                {"u": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE custom_benchmarks SET follow_origin = 'manual' "
+                    "WHERE benchmark_id = :b"
+                ),
+                {"b": bench_id},
+            )
+            conn.execute(
+                sa.text("UPDATE tasks SET follow_origin = 'auto' WHERE task_id = :t"),
+                {"t": fork_id},
+            )
+
+        command.downgrade(config, "1e72a3f6db74")
+        command.upgrade(config, "head")
+        command.check(config)
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM tasks WHERE task_id IN (:t, :f)"),
+                {"t": task_id, "f": fork_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM custom_benchmarks WHERE benchmark_id = :b"),
+                {"b": bench_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM users WHERE user_id = :u"),
+                {"u": user_id},
+            )
+        engine.dispose()

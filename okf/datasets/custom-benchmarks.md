@@ -61,6 +61,9 @@ sources:
   - "services/api/src/ge_api/services/task_reads.py"
   - "web/src/components/fork-origin-chip.tsx"
   - "services/api/src/ge_api/services/fork_updates.py"
+  - "services/api/src/ge_api/services/follow_origin.py"
+  - "services/api/src/ge_api/routers/follow_origin_http.py"
+  - "services/api/migrations/versions/20261119_follow_origin_setting.py"
   - "web/src/components/fork-update.tsx"
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
   - "services/api/migrations/versions/20261108_task_run_returns.py"
@@ -1103,7 +1106,9 @@ page has no Update action for a visitor. `fork_origin.can_update` is true only f
 `runnable_to` the reader; the same query takes `max(version)` under both rules. That query is
 `task_reads.fork_origins`, which `attach_fork_origin` and Update all's list (third slice, below)
 both call. The web reads a missing `can_update` as false, so a task read from an API one release
-behind still parses. The off/notify/auto setting is a later slice of #1841.
+behind still parses. The `manual`/`auto` follow-origin setting's storage, single-chain SQL
+resolution and `PUT` routes are in the fifth slice, below; the worker drain and page toggles are a
+later slice of #1841.
 
 A fork's owner can update it to the origin's newer version (#1841, second slice,
 2026-11-15). `GET /forks/{id}/update` previews and
@@ -1266,6 +1271,29 @@ conditions) opens the single-fork dialog with `onSaved`, which closes it and sta
 instead of opening the new version. While the Tasks tab holds an unsaved order both items are
 disabled with "(save or discard the order first)", as Archive is: a new version would leave the
 order holding the old id, which Save order would post back.
+
+Follow-origin setting storage, single-chain SQL resolution and `PUT` routes live in
+`services/follow_origin.py` and `routers/follow_origin_http.py` (#1841, fifth slice, 2026-11-19;
+the worker drain and UI toggles arrive in the sixth slice). `users`, `custom_benchmarks` and `tasks`
+carry a nullable `follow_origin` text column (`migrations/versions/20261119_follow_origin_setting.py`)
+checked to `'manual'` or `'auto'` (`NULL` inherits; `tasks` also checks `forked_from_digest IS NOT
+NULL`, and there is no `off` value, so the behind-origin chip, Update and Update all stay unchanged).
+Saving a fork's next version through `bundles.index_prepared_bundle` (including `apply_update` and
+`se push`) or `review.mint_task_from_revision` copies `follow_origin` onto the new version while
+leaving runs and trials on the prior version. `resolved_follow_origin(benchmark_id=None)` evaluates
+`coalesce(Task.follow_origin, benchmark.follow_origin, owner.follow_origin, 'manual')` when
+`benchmark_id` names a live (`archived_at IS NULL` and `deletion_started_at IS NULL`) custom
+benchmark holding the fork, or `coalesce(Task.follow_origin, owner.follow_origin, 'manual')` when no
+`benchmark_id` is supplied; `resolved_benchmark_follow_origin()` evaluates
+`coalesce(CustomBenchmark.follow_origin, owner.follow_origin, 'manual')`. `GET` and `PUT
+/settings/follow-origin`, `PUT /custom-benchmarks/{benchmark_id}/follow-origin` and `PUT
+/forks/{fork_task_id}/follow-origin` (`CurrentUser`) accept `'manual' | 'auto' | null` and return
+`{follow_origin, effective_follow_origin}`. Each `PUT` runs one conditional `UPDATE ... RETURNING`
+with no `lock_task_identity`, `FOR UPDATE` or `FOR NO KEY UPDATE`; on a miss, one read separates
+`404` (invisible fork or benchmark under `visible_to` / `benchmark_access`, or missing `users` row),
+`403` (any visible non-owner, admins, shared editors and published-benchmark viewers included), and
+`409` (non-fork, superseded fork, archived or deleting benchmark, or a published benchmark when the
+owner is not an admin). `test_follow_origin.py` covers each rule.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

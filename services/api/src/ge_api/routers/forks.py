@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
 
-from ge_api.deps import Admin, Contributor, DbSession, Storage
+from ge_api.deps import Admin, Contributor, CurrentUser, DbSession, Storage
 
 # Reviewed (2026-09-30): routers share HTTP helpers directly, as studio_control
 # imports from endpoints and tasks from authoring; both routes answer a benchmark
@@ -18,7 +18,14 @@ from ge_api.routers.custom_benchmarks import (
     benchmark_read,
     http_error,
 )
+from ge_api.routers.follow_origin_http import (
+    FOLLOW_ORIGIN_ERRORS,
+    follow_origin_http_error,
+    follow_origin_read,
+)
 from ge_api.schemas import (
+    FollowOriginRead,
+    FollowOriginWrite,
     ForkRequest,
     ForkResult,
     ForkRunReturnRead,
@@ -32,6 +39,12 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
     owned_detail,
+)
+from ge_api.services.follow_origin import (
+    FollowOriginForbidden,
+    FollowOriginMissing,
+    FollowOriginRefused,
+    write_fork_follow_origin,
 )
 from ge_api.services.fork_run_returns import (
     ForkRunReturnMissing,
@@ -236,3 +249,30 @@ async def undo_fork_run_return(
     """Undoes a return; a fork that was never returned changes nothing."""
     await undo_return(session, fork_task_id)
     await session.commit()
+
+
+@router.put(
+    "/{fork_task_id}/follow-origin",
+    response_model=FollowOriginRead,
+    responses=FOLLOW_ORIGIN_ERRORS,
+    summary="Set or clear a fork's explicit follow-origin mode",
+)
+async def put_fork_follow_origin(
+    fork_task_id: UUID,
+    body: FollowOriginWrite,
+    principal: CurrentUser,
+    session: DbSession,
+) -> FollowOriginRead:
+    """Owner-only setting (`manual`, `auto`, or `null` to inherit); takes no lock."""
+    try:
+        state = await write_fork_follow_origin(
+            session, principal, fork_task_id, body.follow_origin
+        )
+    except (
+        FollowOriginMissing,
+        FollowOriginForbidden,
+        FollowOriginRefused,
+    ) as exc:
+        raise follow_origin_http_error(exc) from exc
+    await session.commit()
+    return follow_origin_read(state)

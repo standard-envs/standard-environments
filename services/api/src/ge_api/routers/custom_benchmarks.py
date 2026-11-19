@@ -29,6 +29,11 @@ from ge_api.deps import (
     DbSession,
     LiveRelays,
 )
+from ge_api.routers.follow_origin_http import (
+    FOLLOW_ORIGIN_ERRORS,
+    follow_origin_http_error,
+    follow_origin_read,
+)
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
     admitted_round_read,
@@ -53,6 +58,8 @@ from ge_api.schemas import (
     CustomBenchmarkWrite,
     DatasetLeaderboardProgressRead,
     DeletionConfirm,
+    FollowOriginRead,
+    FollowOriginWrite,
     GroupWatch,
     LeaderboardComparisonGroup,
     LeaderboardGroupsRead,
@@ -109,6 +116,12 @@ from ge_api.services.custom_benchmarks import (
     require_runnable,
     set_member_order,
     update_custom_benchmark,
+)
+from ge_api.services.follow_origin import (
+    FollowOriginForbidden,
+    FollowOriginMissing,
+    FollowOriginRefused,
+    write_benchmark_follow_origin,
 )
 from ge_api.services.fork_updates import behind_forks, has_behind_forks
 from ge_api.services.leaderboard_settings import read_settings, write_settings
@@ -1333,3 +1346,30 @@ async def remove_benchmark_share(
         )
     )
     await session.commit()
+
+
+@router.put(
+    "/{benchmark_id}/follow-origin",
+    response_model=FollowOriginRead,
+    responses=FOLLOW_ORIGIN_ERRORS,
+    summary="Set or clear a custom benchmark's follow-origin mode",
+)
+async def put_benchmark_follow_origin(
+    benchmark_id: UUID,
+    body: FollowOriginWrite,
+    principal: CurrentUser,
+    session: DbSession,
+) -> FollowOriginRead:
+    """Owner-only setting (`manual`, `auto`, or `null` to inherit); takes no lock."""
+    try:
+        state = await write_benchmark_follow_origin(
+            session, principal, benchmark_id, body.follow_origin
+        )
+    except (
+        FollowOriginMissing,
+        FollowOriginForbidden,
+        FollowOriginRefused,
+    ) as exc:
+        raise follow_origin_http_error(exc) from exc
+    await session.commit()
+    return follow_origin_read(state)

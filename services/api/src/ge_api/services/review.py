@@ -603,6 +603,18 @@ async def mint_task_from_revision(
         source_task_id=metadata.qualified_name,
         persist=False,
     )
+    lineage = (
+        draft.forked_from_digest
+        if draft.forked_from_digest is not None
+        else base_task.forked_from_digest
+        if base_task is not None
+        else None
+    )
+    follow_origin = (
+        base_task.follow_origin
+        if base_task is not None and lineage is not None
+        else None
+    )
     task = Task(
         org=draft.org,
         name=draft.name,
@@ -610,13 +622,8 @@ async def mint_task_from_revision(
         digest=revision.harbor_digest,
         archive_digest=revision.manifest_digest,
         source_draft_revision_id=revision.revision_id,
-        forked_from_digest=(
-            draft.forked_from_digest
-            if draft.forked_from_digest is not None
-            else base_task.forked_from_digest
-            if base_task is not None
-            else None
-        ),
+        forked_from_digest=lineage,
+        follow_origin=follow_origin,
         state=state,
         provenance=provenance,
         visibility=visibility,
