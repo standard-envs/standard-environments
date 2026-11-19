@@ -144,6 +144,9 @@ def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
     the commit keeps its sha."""
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=env, check=True, capture_output=True)
+    # Review finding shown invalid (#1996): the depth is the design, not a cap. The world serves one commit
+    # because history is this repository's 427 MiB pack per world built (2026-11-19); a push through the
+    # depth-1 world works (test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_branch).
     fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
     done = subprocess.run([*fetch, f"{commit}:refs/heads/{branch}"], env=env, capture_output=True, text=True)
     if done.returncode:
