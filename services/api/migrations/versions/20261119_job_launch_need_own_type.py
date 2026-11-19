@@ -11,7 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add one nullable column, a catalog change with no table rewrite; a need kept
+    """Add one nullable column, a catalog change with no table rewrite. A need kept
     before it has none and counts at the candidate's type, as before."""
     op.add_column("job_launch_needs", sa.Column("own_type", sa.Text(), nullable=True))
 

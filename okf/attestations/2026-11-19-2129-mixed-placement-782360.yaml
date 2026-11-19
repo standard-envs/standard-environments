@@ -47,3 +47,10 @@
   status: pass
   method: "Read the left-out sentences and the zone-offer paragraph of Run-group placement waves against placement._zone_offer_checks, machine_types.launches and launched_on after merging #2290; the rest of the note was not re-read."
   details: "The zone offer check reads the same launch types, so it now covers a sibling's own type; the earlier left-out saying the fit reads quota only is replaced."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:22:09Z"
+  kind: reread
+  status: pass
+  method: "Reread the #2129 paragraph of Run-group placement waves after ce-noslop split its sentences, against machine_types.launched_on, LaunchNeed.own_type and the runner's _submit_shape; the rest of the note was not re-read."
+  details: "Wording only: the paragraph states the same rule, the same source of own_type, the same left-outs and the zone offer check as before."
