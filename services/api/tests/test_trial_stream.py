@@ -50,9 +50,8 @@ OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 @pytest.fixture
 async def client(api_app, session):
-    """Shadows `ge_api.testing.client`: also wires `app.state.sessionmaker`
-    to the fixture `session` (166), since a second, uncommitted connection
-    can never see this test's writes -- only the shared session can."""
+    """Use the fixture session for most requests; the isolated close test
+    replaces it."""
     import httpx
 
     class _SameSessionScope:
@@ -601,14 +600,72 @@ async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(
 
 
 async def test_an_open_local_stream_closes_from_the_database_once_the_folder_ships(
-    client, session, users, stream_task, tmp_path
+    client, api_app, isolated_engine, bundle_storage, tmp_path
 ) -> None:
     """457: the docker lane removes its folder after the ship; a connection
     open at that moment closes `complete` from the database, never `failed`."""
-    job, trial = await _stream_job(session, stream_task, tmp_path)
-    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
-    session.add(Job(job_id=job.job_id, n_total_trials=1))
-    await session.flush()
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.session import SESSION_AUTOFLUSH
+    from ge_api.db.tables import Contributor, User, UserCapability
+    from ge_api.deps import get_session
+    from ge_core.models.user import Capability, ContributorStatus
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    api_app.dependency_overrides.pop(get_session, None)
+    api_app.state.sessionmaker = factory
+
+    async with factory() as setup:
+        setup.add_all(
+            [
+                User(
+                    user_id="dev-contributor",
+                    role=Role.CONTRIBUTOR,
+                    display_name="Dev Contributor",
+                ),
+                User(
+                    user_id="dev-reviewer",
+                    role=Role.CONTRIBUTOR,
+                    display_name="Dev Reviewer",
+                ),
+                User(user_id="dev-lab", role=Role.LAB, display_name="Dev Lab"),
+                User(user_id="dev-dev", role=Role.DEV, display_name="Dev Friend"),
+                User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"),
+            ]
+        )
+        await setup.flush()
+        setup.add(
+            UserCapability(user_id="dev-reviewer", capability=Capability.CAN_REVIEW)
+        )
+        setup.add_all(
+            [
+                Contributor(
+                    user_id="dev-contributor",
+                    handle="dev-contributor",
+                    status=ContributorStatus.ACTIVE,
+                ),
+                Contributor(
+                    user_id="dev-reviewer",
+                    handle="dev-reviewer",
+                    status=ContributorStatus.CORE,
+                ),
+            ]
+        )
+        await setup.flush()
+        task = (
+            await ingest_bundle(
+                setup,
+                bundle_storage,
+                CONTRIBUTOR,
+                write_bundle(tmp_path / "bundle"),
+            )
+        ).task
+        job, trial = await _stream_job(setup, task, tmp_path)
+        stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+        setup.add(Job(job_id=job.job_id, n_total_trials=1))
+        await setup.commit()
 
     open_stream = asyncio.create_task(
         client.get(
@@ -620,20 +677,23 @@ async def test_an_open_local_stream_closes_from_the_database_once_the_folder_shi
     assert not open_stream.done()
 
     # The worker's terminal pass: ingested, acked, folder shipped and gone.
-    session.add(
-        Trial(
-            trial_id=FINAL_TRIAL_ID,
-            job_id=job.job_id,
-            trial_name=trial.name,
-            task_name="acme/widget",
-            agent_name="codex",
-            submitted_by="dev-contributor",
-            credential_source=CredentialSource.UNKNOWN,
-            harbor_payload={},
+    async with factory() as mutation:
+        mutation.add(
+            Trial(
+                trial_id=FINAL_TRIAL_ID,
+                job_id=job.job_id,
+                trial_name=trial.name,
+                task_name="acme/widget",
+                agent_name="codex",
+                submitted_by="dev-contributor",
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload={},
+            )
         )
-    )
-    job.status = RunStatus.SUCCEEDED
-    await session.flush()
+        persisted_job = await mutation.get(JobSubmission, job.job_id)
+        assert persisted_job is not None
+        persisted_job.status = RunStatus.SUCCEEDED
+        await mutation.commit()
     shutil.rmtree(trial.parent)
 
     response = await asyncio.wait_for(open_stream, timeout=10)
