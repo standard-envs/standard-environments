@@ -11,8 +11,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add one nullable column, a catalog change with no table rewrite. An endpoint
-    with none is unclaimed, so its next stale read may re-probe it."""
+    """Add one nullable column, a catalog change with no table rewrite. A null value
+    leaves the endpoint unclaimed, so its next stale read may re-probe it."""
     op.add_column(
         "model_endpoints",
         sa.Column("probe_requested_at", sa.DateTime(timezone=True), nullable=True),

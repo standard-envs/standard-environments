@@ -2912,7 +2912,7 @@ async def test_an_in_flight_reprobe_is_neither_awaited_nor_repeated(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
 ) -> None:
     """A second read while the endpoint's probe is held answers at once and starts no
-    second probe, the claim on its row stops it (Codex P2, PR 419; ticket 39)."""
+    second probe; the claim on its row stops it (Codex P2, PR 419; ticket 39)."""
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     server = GatedServer(LLAMA_CPP_ROUTES)
@@ -3060,7 +3060,7 @@ async def test_a_successful_reprobe_clears_its_claim(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
 ) -> None:
     """Codex P2, PR 419, now on the row (ticket 39): a success clears its claim; an
-    expired one needs no pruning, the backoff comparison passes it."""
+    expired one needs no pruning, because `_unclaimed` ignores it."""
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
 
@@ -3190,7 +3190,7 @@ async def test_a_probe_made_fresh_under_the_lock_is_not_repeated(
     )
     assert held.status == EndpointStatus.CONNECTED
     assert held.probe_reason is None
-    # Stood down before its claim, so the next stale read may try again at once.
+    # The re-probe stood down before claiming, so the next stale read may try at once.
     assert held.probe_requested_at is None
 
 
@@ -3254,7 +3254,7 @@ async def test_a_hanging_endpoint_does_not_hold_up_a_stale_peer(
     peer_finished = asyncio.Event()
 
     async def recording(*args, **kwargs) -> None:
-        """Run the real re-probe; the peer's one ends while the hanging one is held."""
+        """Run the real re-probe, then signal if it was the peer endpoint's."""
         try:
             await original(*args, **kwargs)
         finally:
@@ -3593,8 +3593,8 @@ async def test_two_reads_reprobes_share_one_gate_through_a_plain_defer(
     finally:
         api_app.state.services = services
 
-    # The read writes no claim, so the second read queues both endpoints; the first's
-    # claim stops its second task before a probe (ticket 39).
+    # The read writes no claim, so the second read queues both endpoints; the first
+    # endpoint's claim stops its second task before it probes (ticket 39).
     assert started == [1, 2]
     hosts = api_app.state.endpoint_transport.servers.values()
     assert [sum(call[2] == "/v1/models" for call in s.calls) for s in hosts] == [1, 1]

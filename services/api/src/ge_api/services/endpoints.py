@@ -945,8 +945,8 @@ async def _reprobe(
                 endpoint.upstream_key_secret_ref,
             )
             previous_probe_at = endpoint.last_probe_at
-            # Written here, not by the read, so the read stays a plain SELECT; a probe
-            # held by another process (or before a restart) leaves the claim in place.
+            # Claimed here, not by the read, so the read stays a plain SELECT; the
+            # UPDATE matches nothing while any process's younger claim is on the row.
             now = datetime.now(UTC)
             if not await session.scalar(
                 sa.update(ModelEndpoint)
