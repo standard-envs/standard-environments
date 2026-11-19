@@ -187,6 +187,7 @@ function liveStatePublisher(streamRef: string) {
   };
 }
 
+/** Render the workbench for an active run with optional fixture overrides for job, transcript, fetch, and stream. */
 async function renderActiveWorkbench(options: {
   retryState?: Record<string, unknown>;
   job?: Partial<api.PlatformJob>;
@@ -691,6 +692,36 @@ it.each([
   }
 });
 
+/** Return stub artifact and run-folder listings distinguishing default and `phase=agent` requests. */
+async function agentPhaseFilesFetch(input: RequestInfo | URL): Promise<Response> {
+  const url = new URL(String(input), "http://test");
+  if (url.pathname.endsWith("/artifacts")) {
+    return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
+  }
+  if (url.pathname.endsWith("/files")) {
+    const path =
+      url.searchParams.get("phase") === "agent"
+        ? "image-build-environment.jsonl"
+        : "result.json";
+    return Response.json({
+      files: [
+        {
+          path,
+          media_type: "application/json",
+          size_bytes: 512,
+          modified_at: null,
+          previewable: true,
+          downloadable: true,
+        },
+      ],
+      truncated: false,
+      directories: [],
+    });
+  }
+  return Response.json(RETRY_STATE_UNAVAILABLE);
+}
+
+/** Verify the workbench Outputs tab gates the agent phase folder on `shouldOfferAgentPhaseFolder`. */
 it.each([
   [{ canAnalyze: true, agentPhaseFolder: true }, true],
   [{ canAnalyze: true, agentPhaseFolder: false }, false],
@@ -701,33 +732,7 @@ it.each([
     const user = userEvent.setup();
     const { fetchTranscript } = await renderActiveWorkbench({
       transcript,
-      fetchImpl: async (input) => {
-        const url = new URL(String(input), "http://test");
-        if (url.pathname.endsWith("/artifacts")) {
-          return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
-        }
-        if (url.pathname.endsWith("/files")) {
-          const path =
-            url.searchParams.get("phase") === "agent"
-              ? "image-build-environment.jsonl"
-              : "result.json";
-          return Response.json({
-            files: [
-              {
-                path,
-                media_type: "application/json",
-                size_bytes: 512,
-                modified_at: null,
-                previewable: true,
-                downloadable: true,
-              },
-            ],
-            truncated: false,
-            directories: [],
-          });
-        }
-        return Response.json(RETRY_STATE_UNAVAILABLE);
-      },
+      fetchImpl: agentPhaseFilesFetch,
     });
 
     await waitFor(() => expect(fetchTranscript).toHaveBeenCalled());
