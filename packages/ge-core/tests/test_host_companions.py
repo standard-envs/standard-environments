@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, REVIEWED_HOSTS
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS
 from ge_core.harbor.host_companions import (
     BUILD_PLATFORM_HOSTS,
     COMPANIONS,
@@ -75,23 +75,6 @@ def test_playwright_dev_cdn_carries_microsoft_download_host():
     )
 
 
-@pytest.mark.parametrize(
-    ("installer", "harness"),
-    [
-        ("antigravity.google", "antigravity-cli"),
-        ("claude.ai", "claude-code"),
-        ("cursor.com", "cursor-cli"),
-    ],
-)
-def test_agent_installer_carries_only_its_reviewed_download_host(installer, harness):
-    """Job 08cdb18a: a task image's agy install was refused its manifest host. Each row
-    holds only hosts its harness's reviewed setup reaches, so no agent list widens."""
-    companions = with_companions([installer])[1:]
-    assert companions
-    assert set(companions) <= set(REVIEWED_HOSTS[harness].setup)
-    assert "storage.googleapis.com" not in companions
-
-
 @pytest.mark.parametrize("parent", ["cdn.playwright.dev", "go.dev", "proxy.golang.org"])
 def test_cloud_storage_redirects_are_left_to_the_task(parent):
     """These hosts redirect to storage.googleapis.com, which serves every bucket, so
@@ -148,6 +131,26 @@ def test_huggingface_carries_its_cdn_hosts():
     assert "us.gcp.cdn.hf.co" not in with_companions(["github.com"])
 
 
+async def _answer_inspections(*args, **kwargs):
+    """Answer the inspections BuildNetwork.start makes."""
+    if args[:2] == ("image", "inspect"):
+        return "sha256:" + "a" * 64
+    if args[0] == "inspect":
+        return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+    return ""
+
+
+def _approved(tmp_path, hosts):
+    """A task.toml build allowlist naming *hosts*, read back as its policy."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        f"allowed_hosts = {json.dumps(hosts)}\n"
+    )
+    return read_build_network_policy(root)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("parent", ["github.com", "huggingface.co", "go.dev"])
 async def test_download_host_companions_reach_both_build_and_run_proxies(
@@ -161,17 +164,8 @@ async def test_download_host_companions_reach_both_build_and_run_proxies(
         f'allowed_hosts = ["{parent}"]\n'
     )
     policy = read_build_network_policy(root)
-
-    async def command(*args, **kwargs):
-        """Answer the inspections start makes."""
-        if args[:2] == ("image", "inspect"):
-            return "sha256:" + "a" * 64
-        if args[0] == "inspect":
-            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
-        return ""
-
     network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
-    await network.start(command)
+    await network.start(_answer_inspections)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
     for bypass in proxy["bypasses"]:
@@ -225,3 +219,31 @@ def test_a_platform_host_brings_its_companions() -> None:
     """Codex, PR 1298: a build reaches NodeSource without listing it, so node-gyp's
     `nodejs.org` must follow from the platform list too."""
     assert "nodejs.org" in with_platform_hosts(["github.com"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("installer", "download"),
+    [
+        (
+            "antigravity.google",
+            "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+        ),
+        ("claude.ai", "downloads.claude.ai"),
+        ("cursor.com", "downloads.cursor.com"),
+    ],
+)
+async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
+    tmp_path, installer, download
+):
+    """Job 08cdb18a: a task image's agy install was refused its manifest host. Builds
+    reach each installer's reviewed host; agent setup lists and GCS stay unchanged."""
+    policy = _approved(tmp_path, [installer])
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert download in bypass["matchers"]
+        assert "storage.googleapis.com" not in bypass["matchers"]
+        assert "registry.npmjs.org" not in bypass["matchers"]
+    assert with_companions([installer]) == (installer,)

@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, REVIEWED_HOSTS
 from ge_core.harbor.host_companions import with_companions, with_platform_hosts
 from ge_core.task_tree import TaskPath
 
@@ -21,6 +22,13 @@ _RUN_PORT = 3129
 #: gost 503s at 15 s without upstream headers, yet mirrors stall 26-30 s first. 120 s is
 #: well past apt's 30 s, so apt gives up first; a string, as gost ignores a JSON number.
 _HEADER_WAIT = "120s"
+#: Agent CLI installers a task image may run itself, each with the harness whose review
+#: names its download host (agy's manifest host was refused in job 08cdb18a).
+_INSTALLER_HARNESSES = {
+    "antigravity.google": "antigravity-cli",
+    "claude.ai": "claude-code",
+    "cursor.com": "cursor-cli",
+}
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 _DENY4 = (
     "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, "
@@ -98,6 +106,19 @@ def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
             "allowed_hosts": sorted(hosts),
         }
     )
+
+
+def _with_installer_hosts(hosts: tuple[str, ...]) -> tuple[str, ...]:
+    """*hosts*, then each named installer's own download hosts from its harness review;
+    shared installer hosts and storage.googleapis.com stay the task's to list."""
+    downloads = (
+        host
+        for installer, harness in _INSTALLER_HARNESSES.items()
+        if installer in hosts
+        for host in REVIEWED_HOSTS[harness].setup
+        if host not in INSTALLER_HOSTS and host != "storage.googleapis.com"
+    )
+    return tuple(dict.fromkeys([*hosts, *downloads]))
 
 
 def _proxy_rules() -> str:
@@ -212,9 +233,11 @@ class BuildNetwork:
                         "name": name + "-approved",
                         "whitelist": True,
                         "matchers": list(
-                            with_platform_hosts(policy.allowed_hosts)
-                            if self.platform_hosts
-                            else with_companions(policy.allowed_hosts)
+                            (
+                                with_platform_hosts
+                                if self.platform_hosts
+                                else with_companions
+                            )(_with_installer_hosts(policy.allowed_hosts))
                         ),
                     }
                     for name, _, policy in listeners

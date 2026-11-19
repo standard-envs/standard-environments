@@ -71,17 +71,22 @@ browser CDN) and `cdn.playwright.dev` (newer Playwright's FFmpeg path) each 307 
 `go.dev`, `proxy.golang.org` nor `cdn.playwright.dev` brings `storage.googleapis.com`,
 although `proxy.golang.org` sends module and toolchain zips there with a 302 and
 `cdn.playwright.dev` sends Playwright's Chrome for Testing download there with a 307
-(job d25e6d04); Microsoft's host does not serve Chrome for Testing (400). Agent CLI
-installers that a task image runs itself fetch from a second host: `antigravity.google`'s
-reads its manifest from the `antigravity-cli-auto-updater-974169037036.us-central1.run.app`
-updater (refused in job 08cdb18a), `claude.ai`'s downloads from `downloads.claude.ai` and
-`cursor.com`'s from `downloads.cursor.com`, each a host its harness's `REVIEWED_HOSTS` setup
-already reaches. That
+(job d25e6d04); Microsoft's host does not serve Chrome for Testing (400). That
 hostname serves every Cloud Storage bucket, and a host allowlist cannot narrow a CONNECT to
 one bucket path, so a task that needs it lists it in `allowed_hosts`, where the task's
 approval shows it. `registry.gitlab.com`'s row (#1483) still carries it, because GitLab serves
 image layers to GCP callers from there, so a task listing that registry also gives its RUN
 steps every bucket.
+Agent CLI installers that a task image runs itself download from a second host. A build
+that lists `antigravity.google`, `claude.ai` or `cursor.com` also reaches that harness's
+setup hosts in `REVIEWED_HOSTS`, minus the shared installer hosts and
+`storage.googleapis.com` (`_with_installer_hosts` in `source_network.py`). Today that is one
+host each: the agy installer's manifest on the
+`antigravity-cli-auto-updater-974169037036.us-central1.run.app` updater (refused in job
+08cdb18a), `downloads.claude.ai` and `downloads.cursor.com`. They are not companions, so no
+agent's setup hosts change. agy's release bucket on `storage.googleapis.com` is still the
+task's to list, and a task listing `claude.ai` only for sign-in also gets
+`downloads.claude.ai` in its build.
 `github.com` sends an archive, tarball or zipball to `codeload.github.com`, a release download to
 `release-assets.githubusercontent.com` and a `/raw/` link to `raw.githubusercontent.com`; every
 harness lists all three already, so no agent's setup hosts change. `huggingface.co` sends a

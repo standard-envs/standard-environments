@@ -1,7 +1,7 @@
 - note: "okf/architectures/source-build-network.md"
-  by: "claude/agent-installer-hosts"
-  at: "2026-11-19T23:25:01Z"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-19T23:36:23Z"
   kind: reread
   status: pass
-  method: "Read the companion paragraph against COMPANIONS in host_companions.py after adding the antigravity.google, claude.ai and cursor.com rows. On 2026-11-19 the installer scripts named their download hosts: antigravity.google/cli/install.sh reads manifests from the run.app updater, claude.ai/install.sh 302s to downloads.claude.ai, whose bootstrap downloads there, and cursor.com/install downloads from downloads.cursor.com. Each companion is in its harness's REVIEWED_HOSTS setup. The new test fails without the rows. The rest of the note was not re-read."
-  details: "Companion paragraph names the three agent CLI installer rows and job 08cdb18a."
+  method: "pytest + host dump"
+  details: "_with_installer_hosts adds exactly one reviewed download host per installer (run.app updater, downloads.claude.ai, downloads.cursor.com); new test fails without it; COMPANIONS unchanged"
