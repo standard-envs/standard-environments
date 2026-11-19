@@ -639,6 +639,9 @@ async def run_phase(
         )
         harbor_job = job_dir / LOCAL_JOBS_SUBDIR / str(job_id)
         measured.verifier_timeouts = verifier_timeouts(harbor_job)
+        # Review finding shown invalid (T33): counted in every phase like
+        # verifier_timeouts, since usage.json records what each phase measured, and
+        # rereading each small result.json happens once, at phase end.
         measured.trials, measured.trials_without_agent_output = agent_output_counts(
             harbor_job
         )

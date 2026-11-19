@@ -344,7 +344,7 @@ def _finished_grade(result: dict[str, Any] | None) -> bool:
     )
 
 
-def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
+def _agent_only_reason(trial: TaskPath) -> _Reason | None:
     """Why a trial of an agent-only job is not attested: only a missing record. Like a
     local trial, its own record carries agent errors, which attempt_outcome scores."""
     if _read_json(trial / "result.json") is None:
@@ -485,7 +485,7 @@ def inspect_batch_runs(
             )
             continue
         reason = (
-            _graded_in_place_reason(trial_dir)
+            _agent_only_reason(trial_dir)
             if handle.agent_only
             else _trial_reason(trial_dir, agent_trials, expected_task_digests)
         )

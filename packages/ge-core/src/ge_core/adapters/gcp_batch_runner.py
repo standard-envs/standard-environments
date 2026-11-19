@@ -4670,6 +4670,9 @@ def _lowered_limits_may_have_failed(
 def _no_agent_output(usage: PhaseUsage | None) -> bool:
     """Whether every trial the agent phase ran recorded no agent output; no usage.json,
     a VM without the count, or no trials keeps today's grader hand-off."""
+    # Review finding shown invalid (T33): no trial drops out for lack of a result.json,
+    # since this runs only after Harbor's phase SUCCEEDED and Harbor's Trial.run writes
+    # result.json in a `finally`; ingest finds trials by result.json on either path.
     if usage is None or not usage.trials:
         return False
     return usage.trials_without_agent_output == usage.trials

@@ -26,6 +26,7 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     done_object,
     manifest_object,
+    usage_object,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.runner import (
@@ -34,6 +35,7 @@ from ge_core.gcp_batch.runner import (
     resolve_job_config,
     run_phase,
 )
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
@@ -511,9 +513,6 @@ async def test_usage_counts_the_trials_that_recorded_no_agent_output(
 ) -> None:
     """A task image that never built leaves a trial with no agent output, and usage.json
     counts it beside the trials; the adapter decides from both whether a grader runs."""
-    from ge_core.gcp_batch.manifest import usage_object
-    from ge_core.gcp_batch.usage import PhaseUsage
-
     harbor = _fake_harbor(
         tmp_path, trial_exception="TaskImageBuildError", agent_ran=agent_ran
     )

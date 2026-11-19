@@ -403,7 +403,7 @@ phase's two are equal and not zero, the adapter places no grader VM
 (`gcp_batch_runner._no_agent_output`). It records `GcpBatchHandle.settled_at_agent`,
 settles the job and reads the agent tree as its output, as for a job graded in place
 (`GcpBatchHandle.agent_only`, `grading_phase()`, `batch_evidence._job_reason` and
-`_graded_in_place_reason`). The VM writes `usage.json` before `done.json`, and the
+`_agent_only_reason`). The VM writes `usage.json` before `done.json`, and the
 adapter reads it only once it has read `done.json`. No `usage.json`, or one from a VM
 without the counts, keeps the grader hand-off. The counts are not in `done.json`
 because the deployed worker's `PhaseDone` refuses unknown keys.
