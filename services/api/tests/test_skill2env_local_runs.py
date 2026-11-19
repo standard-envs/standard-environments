@@ -204,6 +204,7 @@ async def test_local_source_pins_survive_job_persistence(session, users, tmp_pat
         submitted_by="dev-contributor",
         environment="docker",
         environment_kwargs=frozen,
+        may_spend_owner_keys=False,
     )
     await session.refresh(job)
     assert job.environment_kwargs == frozen
@@ -216,6 +217,7 @@ async def test_local_source_pins_survive_job_persistence(session, users, tmp_pat
         submitted_by="dev-contributor",
         environment="docker",
         environment_kwargs=frozen,
+        may_spend_owner_keys=False,
     )
     assert replay.job_id == job.job_id
 

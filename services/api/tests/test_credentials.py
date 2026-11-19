@@ -3681,6 +3681,7 @@ async def test_the_database_refuses_a_credential_variable_directly(
         model_catalogs=[],
         agents=["claude-code"],
         submitted_by=users["contributor"],
+        may_spend_owner_keys=False,
     )
 
     session.add(
@@ -4133,6 +4134,7 @@ async def test_a_named_credential_without_a_submitter_is_refused(
             model_catalogs=[],
             agents=["claude-code"],
             credential_id=uuid4(),
+            may_spend_owner_keys=False,
         )
 
     assert "must name a submitter" in str(excinfo.value)

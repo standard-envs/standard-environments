@@ -2398,6 +2398,7 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
         uuid4(),
         user_id="dev-contributor",
         judge_selector=f"openai/{judge_alias}",
+        may_spend_owner_keys=False,
     )
 
     assert route is not None and route.model == route.judge_model == judge_alias
@@ -2443,6 +2444,7 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_load_setti
         uuid4(),
         user_id="dev-contributor",
         judge_selector=f"openai/{judge_alias}",
+        may_spend_owner_keys=False,
     )
 
     assert route is not None and route.model == judge_alias

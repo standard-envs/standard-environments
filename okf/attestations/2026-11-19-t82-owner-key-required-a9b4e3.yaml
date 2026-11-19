@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:28Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-key paragraph and added sentence against jobs and run_group_retries signatures, API principal forwarding, cli._run_job_submit and _ensure_user; the CLI and signature tests cover the change. The rest of the note was not re-read."
+  details: "The eight service boundaries require an explicit owner-key decision; job-submit passes False."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/t82-owner-key-required"
+  at: "2026-11-19T18:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for may_spend_owner_keys, job-submit, owner-key and owner/retry or submit; ADR 0009 still correctly names the acting principal and worker-loop names the unrelated ge-ingest command. No note was otherwise re-read."
+  details: "Dependency-only: requiring the existing authorization argument and CLI False decision changes no other documented behavior."

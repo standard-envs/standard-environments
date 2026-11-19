@@ -5076,6 +5076,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 ),
                 n_attempts=args.n_attempts,
                 submitted_by=principal.user_id,
+                may_spend_owner_keys=False,
                 estimated_usd=args.estimated_usd,
                 environment=environment,
                 environment_kwargs=environment_kwargs,

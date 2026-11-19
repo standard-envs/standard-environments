@@ -51,6 +51,7 @@ async def test_a_gcpbatch_claim_writes_nothing_to_disk(
         estimated_usd=0.0,
         environment="gcpbatch",
         environment_kwargs={"project_id": "project", "region": "us-east1"},
+        may_spend_owner_keys=False,
     )
 
     with recorded_disk_writes(tmp_path / "blobs") as writes:
