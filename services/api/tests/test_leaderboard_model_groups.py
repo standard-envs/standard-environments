@@ -8,7 +8,11 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    page_with_evidence,
+    seed_comparison_evidence,
+)
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
@@ -825,7 +829,7 @@ async def test_a_page_stored_before_covered_usage_is_rebuilt_with_it(
     assert row["completed_rounds"] == 0 and row["usage"]["scored_attempts"] == 1
     await mark_roundless_pages(sessions)
     assert not await marked()
-    old = deepcopy(stored.page)
+    old = await page_with_evidence(session, stored)
     old["incomplete"][0]["usage"] = aggregate_usage([], 0).model_dump(mode="json")
     stored.page = old
     await session.flush()
@@ -869,11 +873,12 @@ async def test_a_model_page_stored_without_in_progress_times_is_marked(
         """The page's attempts outside its completed rounds."""
         return [e for r in page["items"] for e in r["evidence"] if not e["included"]]
 
-    assert pending(stored.page)
-    assert all(e["completion_seconds"] is not None for e in pending(stored.page))
+    current = await page_with_evidence(session, stored)
+    assert pending(current)
+    assert all(e["completion_seconds"] is not None for e in pending(current))
     await mark_untimed_pages(sessions)
     assert not await marked()
-    old = deepcopy(stored.page)
+    old = deepcopy(current)
     for attempt in pending(old):
         attempt["completion_seconds"] = None
     stored.page = old
@@ -881,7 +886,7 @@ async def test_a_model_page_stored_without_in_progress_times_is_marked(
     await mark_untimed_pages(sessions)
     assert await marked()
     await build_setup(session, setup)
-    page = await setup_page(session, setup)
+    page = await page_with_evidence(session, await stored_setup(session, setup))
     assert all(e["completion_seconds"] is not None for e in pending(page))
     await mark_untimed_pages(sessions)
     assert not await marked()

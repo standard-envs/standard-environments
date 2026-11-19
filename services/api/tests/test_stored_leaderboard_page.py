@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import (
     comparison_document,
+    page_with_evidence,
     seed_board_evidence,
     seed_comparison_evidence,
 )
@@ -1344,25 +1345,18 @@ async def _with_uncounted_sample(client, session):
     await _make_stranger_a_sharee(session)
     await _share_with_stranger(client, benchmark)
     counted = next(r for r in await _rows(session, benchmark) if r.is_default)
-    sample = (await _page_with_evidence(session, counted))["items"][0]["evidence"][0]
+    sample = (await page_with_evidence(session, counted))["items"][0]["evidence"][0]
     like = await session.get(RunGroup, UUID(sample["group_id"]))
     await _add_run(session, benchmark, owner_only=True, first_only=True, like=like)
     page = next(r for r in await _rows(session, benchmark) if r.is_default)
     evidence = [
         e
-        for row in (await _page_with_evidence(session, page))["items"]
+        for row in (await page_with_evidence(session, page))["items"]
         for e in row["evidence"]
     ]
     uncounted = {UUID(e["trial_id"]) for e in evidence if not e["included"]}
     assert uncounted
     return benchmark, group_id, page, uncounted
-
-
-async def _page_with_evidence(session, stored):
-    """Read a copy of a stored page with the evidence its references name."""
-    page = deepcopy(stored.page)
-    assert await restore_evidence(session, stored.board_id, page, stored.page_id)
-    return page
 
 
 def _in_progress(page):
@@ -1382,7 +1376,7 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
     sessions = worker_sessions(session)
     await rebuild_all_marked(sessions)
     stored = next(r for r in await _rows(session, benchmark) if r.is_default)
-    current = await _page_with_evidence(session, stored)
+    current = await page_with_evidence(session, stored)
     assert _in_progress(current)
     assert all(e["completion_seconds"] is not None for e in _in_progress(current))
     await mark_untimed_pages(sessions)
@@ -1425,7 +1419,7 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
     rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)
     assert all(
         e["completion_seconds"] is not None
-        for e in _in_progress(await _page_with_evidence(session, rebuilt))
+        for e in _in_progress(await page_with_evidence(session, rebuilt))
     )
 
 

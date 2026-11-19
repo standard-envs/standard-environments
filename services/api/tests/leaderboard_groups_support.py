@@ -1,6 +1,7 @@
 """Realistic saved-comparison evidence shared by integration and browser checks."""
 
 import string
+from copy import deepcopy
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _digest, _tri
 
 from ge_api.db.tables import LeaderboardGroup, Task
 from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import drain_score_queue
 
@@ -125,3 +127,10 @@ async def store_groups(session, benchmark, definitions):
 async def stored_groups(session, benchmark):
     """A benchmark's saved group definitions, in the editor's order."""
     return await benchmark_owner(benchmark).definitions(session)
+
+
+async def page_with_evidence(session, stored):
+    """Read a copy of a stored page with the evidence its references name."""
+    page = deepcopy(stored.page)
+    assert await restore_evidence(session, stored.board_id, page, stored.page_id)
+    return page
