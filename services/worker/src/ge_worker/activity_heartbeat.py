@@ -22,6 +22,9 @@ async def heartbeating() -> AsyncIterator[None]:
         """Pulse until the activity step exits or is cancelled, repeating the details
         the last try left so a retry's keepalive never erases them."""
         while True:
+            # Review: a marker recorded after the attempt began is overwritten by the
+            # next pulse; the three release steps raise right after
+            # `escalate_stuck_release`, so none outlives a pulse.
             activity.heartbeat(*activity.info().heartbeat_details)
             await asyncio.sleep(every)
 

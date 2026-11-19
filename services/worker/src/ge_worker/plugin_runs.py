@@ -958,7 +958,8 @@ async def release_route(
         if deps.gateway is None:
             # Review: `main` reported nothing live here. A worker with no gateway cannot
             # mint (`activate_gateway` raises), and a mint whose commit failed goes by
-            # alias in `plugin_run_finish`, so only a recorded mint is left live.
+            # alias in `plugin_run_finish`, so only a recorded mint is left live: its
+            # step retries, with an ERROR from the sixth try, until a gateway returns.
             if route.minted_at is not None:
                 live.append(route.role)
             continue
