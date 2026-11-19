@@ -105,16 +105,25 @@ test("the diagrams' moving dots stop for readers who ask for reduced motion", ()
 });
 
 test(
-  "the about page names Benchmark builder, Campaigns, shipped plugin eval suites, and post-early-access compute billing",
-  /** Verify shipped capabilities, accurate plugin eval claims, and vision-plan billing timing on /about/. */
+  "the about page names Benchmark builder, Campaigns, configurable plugins, and post-early-access compute billing",
+  /** Verify shipped capabilities, accurate plugin copy, and vision-plan billing timing on /about/. */
   () => {
     const html = readBuilt(site.out, "about/index.html");
     assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
-    assert.doesNotMatch(html, /Every built-in agent plugin includes its own evaluation suite/, "Task QA and Skill refinement have no evals/ folder");
+    assert.doesNotMatch(html, /evaluation suites?/i, "private repo plugin evals should not be promised as visitor-runnable suites on /about/");
+    assert.doesNotMatch(
+      html,
+      /no network|network-isolated|separate (?:isolated )?grader\b/i,
+      "unqualified separate/no-network grader claims misstate in-place multi-step and shared-verifier grading on /about/",
+    );
     assert.doesNotMatch(html, /billing off during early access/, "untraced early-access billing switch claim remains on /about/");
     assert.doesNotMatch(html, /metered at 2×/, "unannounced internal markup rate should not appear as current pricing on /about/");
     assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
-    assert.match(html, /Benchmark builder and SE Analyze include their own evaluation suites/);
+    assert.match(html, /Built-in agent plugins run on the model, harness and credential you choose/);
+    assert.match(
+      html,
+      /single-step tasks with a separate verifier grade on a second machine from the declared artifacts, while multi-step and shared-verifier tasks grade in place/,
+    );
     assert.match(html, /Campaigns let contributors split a run across their own credentials/);
     assert.match(html, /hosted runs are billed at cost plus a margin once early access ends\./);
   },
@@ -131,9 +140,17 @@ test(
     assert.doesNotMatch(index, /whether a lead is real/i, "retired ambiguous 'lead' copy remains");
     assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
     assert.doesNotMatch(index, /up to 20 model and harness configurations/i, "lineup selector cap misread as a product configuration cap");
-    assert.doesNotMatch(index, /Each plugin ships with its own evaluation suite/i, "Task QA and Skill refinement have no evals/ folder");
+    assert.doesNotMatch(index, /evaluation suites?/i, "private repo plugin evals should not be promised as visitor-runnable suites");
+    assert.doesNotMatch(index, /per-role/i, "conversational plugins have a single pick rather than per-role routing");
+    assert.doesNotMatch(index, /no network/i, "rubric-judge graders use host allowlists rather than running with no network");
     assert.doesNotMatch(index, /metered at 2×/i, "unannounced internal markup rate should not appear as current pricing");
     assert.doesNotMatch(index, /2 · Cost frontier/, "explore-2.webp shows Outcome and quality, not Cost frontier");
+    assert.doesNotMatch(
+      index,
+      /Offline verifier VM|Isolated verifier VM|ISOLATED SANDBOX PAIR|separate grader VM|The grader runs in a separate|network-isolated (?:verifier|grader)/i,
+      "unqualified separate-VM or network-isolated grader claims misstate in-place multi-step/shared-verifier grading and host allowlists",
+    );
+    assert.match(index, /separate-VM or in-place Harbor grading as each task declares/);
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
@@ -145,6 +162,12 @@ test(
     );
 
     const { document } = parseHTML(index);
+    const bespokeOuter = document.querySelector('.bespokeDiagram rect[x="232"][y="48"]');
+    assert.equal(bespokeOuter?.getAttribute("fill"), "var(--bg)", "outer sandbox pane must contrast with inner --raised cards in dark mode");
+    const stackLabel = [...document.querySelectorAll(".bespokeDiagram text")].find(
+      /** Match the Model x Harness x Skills badge text element. */ (el) => (el.textContent ?? "").includes("Model × Harness × Skills"),
+    );
+    assert.equal(stackLabel?.getAttribute("font-weight"), "600");
     for (const diagram of document.querySelectorAll("figure.diagram")) {
       assert.equal(diagram.querySelector("figcaption"), null, "a landing diagram renders a visitor-facing figcaption (UI rule 3)");
     }
@@ -178,7 +201,15 @@ test(
     assert.match(index, /Separate real model gains from run-to-run noise, and see what each point costs/);
     assert.match(index, /Compare your model and harness configurations on shared tasks/);
     assert.match(index, /Connect your full workflow, refine the skills with an agent, and ship a PR/);
-    assert.match(index, /<b>Benchmark builder<\/b> and <b>SE Analyze<\/b> ship with their own evaluation suites/);
+    assert.match(
+      index,
+      /Run <b>Benchmark builder<\/b>, <b>SE Analyze<\/b>, <b>Task QA<\/b>, and <b>Skill refinement<\/b> on the CLI, model, and saved subscription or API key you pick in <b>Settings → Plugins<\/b>\./,
+    );
+    assert.match(
+      index,
+      /Single-step tasks with a separate verifier grade on a second machine from the recorded output, while multi-step and shared-verifier tasks grade in place\./,
+    );
+    assert.match(index, /Harbor verifier/);
     assert.match(index, /2 · Outcome &amp; intervals|2 · Outcome & intervals/);
     assert.match(index, /Outcome and quality section ranking nine model groups/);
     assert.match(index, /Campaigns/);

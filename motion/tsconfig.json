@@ -11,10 +11,6 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "typeRoots": [
-      "./node_modules/@types",
-      "../web/node_modules/@types"
-    ],
     "paths": {
       "@/*": [
         "../web/src/*"

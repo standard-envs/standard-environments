@@ -56,7 +56,7 @@ const setupWireSchema = z.object({
   lane: z.string(),
 });
 
-const campaignWireSchema = z.object({
+export const campaignWireSchema = z.object({
   campaign_id: z.string().uuid(),
   dataset_id: z.string().uuid().nullable(),
   custom_benchmark_id: z.string().uuid().nullable().optional().default(null),
@@ -293,7 +293,7 @@ async function campaignReply(response: Response): Promise<unknown> {
 }
 
 /** A wire campaign in the app's names. */
-function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
+export function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
   const { setup } = wire;
   return {
     campaignId: wire.campaign_id,

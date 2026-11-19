@@ -1,0 +1,70 @@
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:22:34Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md against motion/package.json, motion/tsconfig.json, motion/src/fixture.ts, motion/src/parts/setup-band.tsx, motion/src/compositions/how-it-starts.tsx, motion/src/compositions/landing-loops.tsx and motion/tests/board-state.test.mts; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Exported campaignWireSchema/campaignFromWire into motion/src/fixture.ts (recordedCampaign), read finished count from campaignStanding in both compositions, added an interior crossfade assertion, and declared @types/node 26.6.6 in motion/package.json."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:22:35Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/pages/index.astro, landing/src/pages/about.astro, landing/src/components/BespokeDiagram.astro and landing/tests/landing-build.test.mjs. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Updated BespokeDiagram dark-mode outer sandbox fill (var(--bg)) and Isolated verifier VM wording, and narrowed plugin evaluation-suite copy in index.astro and about.astro."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:22:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/campaigns-client.ts added export modifiers on existing campaignWireSchema and campaignFromWire for motion/src/fixture.ts. Searched okf/architectures/campaigns.md for campaignWireSchema, campaignFromWire and campaigns-client (hit only in covers frontmatter line 24). Wire shape, routes and board behavior are unchanged; the rest of the note was not re-read."
+  details: "Exported campaignWireSchema and campaignFromWire from web/src/data/campaigns-client.ts with no change to wire schema or client behavior."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:28:48Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md against motion/package.json, motion/tsconfig.json, motion/src/fixture.ts, motion/src/parts/setup-band.tsx, motion/src/compositions/how-it-starts.tsx, motion/src/compositions/landing-loops.tsx and motion/tests/board-state.test.mts; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Narrowed SetupBand to pick only benchmark/dataset target fields from recordedCampaign, added AST-based wiring checks and fixture reward assertions in board-state.test.mts, and noted campaign-board.tsx parity in how-it-starts.tsx."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:28:51Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/pages/index.astro, landing/src/pages/about.astro, landing/src/components/BespokeDiagram.astro and landing/tests/landing-build.test.mjs. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Aligned isolated-grader wording across / and /about/, kept font-weight 600 on BespokeDiagram's stack badge, and focused Settings -> Plugins copy on user-picked CLI, model and credential."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:57:44Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md (lines 1-74) against motion/tests/board-state.test.mts, motion/src/compositions/landing-loops.tsx and motion/src/compositions/how-it-starts.tsx; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Extended board-state.test.mts with AST argument/JSX-prop checks and static-markup composition renders verifying reward-backed scoreboard finished counts and crossfade overlay opacity."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T13:16:52Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/tests/landing-build.test.mjs, landing/src/pages/index.astro and landing/src/pages/about.astro. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Guarded against reintroducing network-isolated grader wording on / and /about/ in landing/tests/landing-build.test.mjs."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T13:37:01Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md (lines 1-74) against motion/tests/board-state.test.mts, motion/src/parts/setup-band.tsx, motion/src/compositions/how-it-starts.tsx and motion/src/compositions/landing-loops.tsx; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Checked SetupBand's rendered custom-benchmark and dataset/org links across HowItStarts setup frames and replaced raw call/JSX source-text assertions with rendered HTML assertions."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T13:59:11Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/pages/index.astro, landing/src/pages/about.astro, landing/src/components/BespokeDiagram.astro and landing/tests/landing-build.test.mjs; walked http://localhost:4321/ and /about/ in headless Chrome. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Qualified separate-VM vs in-place Harbor grading for multi-step and shared-verifier tasks across /, /about/ and BespokeDiagram."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T13:59:12Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md (lines 1-74) against motion/tests/board-state.test.mts, motion/src/parts/setup-band.tsx and motion/src/compositions/landing-loops.tsx; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Asserted per-stage crossfade opacity (current-frame stage opaque, frame-0 overlay faded) and removed the SetupBand spread AST shape check."

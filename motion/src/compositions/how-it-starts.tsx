@@ -28,13 +28,14 @@ function Board({ from, dim = false }: { from: number; dim?: boolean }) {
   const frame = useCurrentFrame() + from;
   const tiles = boardAt(frame, TIMES);
   const fired = frame >= TIMES.fireAt;
-  const finished = tiles.filter(/** Keep finished tiles. */ (tile) => tile.state === "finished");
-  const score = campaignStanding(tiles, []).score;
+  // Review (da059ce05, standing.finished vs state count), shown invalid: matches campaign-board.tsx:238-239,
+  // and all 324 finished fixture rows carry numeric rewards (verified in board-state.test.mts).
+  const standing = campaignStanding(tiles, []);
   const zoom = interpolate(frame, [BEAT.split[0], BEAT.run[1]], [1, 1.04], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <div className="absolute left-1/2 top-6 space-y-4" style={{ width: BOARD_WIDTH, opacity: dim ? 0.14 : 1, transform: `translateX(-50%) scale(${BOARD_SCALE * zoom})`, transformOrigin: "50% 0%" }}>
       {fired ? (
-        <CampaignScoreboard score={score} finished={finished.length} running={tiles.filter(/** Keep running tiles. */ (tile) => tile.state === "running").length} taskTotal={recordedTaskTotal} provisional />
+        <CampaignScoreboard score={standing.score} finished={standing.finished} running={tiles.filter(/** Keep running tiles. */ (tile) => tile.state === "running").length} taskTotal={recordedTaskTotal} provisional />
       ) : (
         <CampaignPledgeProgress pledged={tiles.filter(/** Keep pledged tiles. */ (tile) => tile.state !== "open").length} taskTotal={recordedTaskTotal} />
       )}
