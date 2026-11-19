@@ -543,8 +543,8 @@ async def test_a_refused_gateway_release_is_retried_without_finishing_again() ->
 
 
 async def test_a_history_closed_before_the_release_step_still_replays() -> None:
-    """A run recorded on main (c7fc30cee) ended at `job_finish`; the step added after
-    it sits behind a patch marker, so that history replays without it."""
+    """A history recorded before the release step existed ended at `job_finish`; the
+    step sits behind a patch marker, so that history replays without it."""
     from pathlib import Path
 
     from temporalio.worker import Replayer

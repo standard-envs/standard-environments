@@ -1066,7 +1066,8 @@ class JobService:
             if row.token_id is None:
                 # Review: a pause hand-back clears `token_id` with the key live, but a
                 # manager's `release` revokes it by alias, and a worker with no manager
-                # never mints (`_gateway_runtime` raises), so it has nothing to revoke.
+                # never mints (`_gateway_runtime` raises). The manager exists whenever
+                # the deployment's gateway settings do (`adapters/factory.py`).
                 return True
             logger.warning(
                 "gateway route manager is unavailable for release of %s", job.job_id

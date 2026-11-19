@@ -17,6 +17,9 @@ RESTART_SAFE = RetryPolicy(
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=2),
 )
+# Review finding shown invalid: this ceiling refuses no work, it only bounds the wait
+# before a live key's revoke is asked again; `RESTART_SAFE` has one too, and without it
+# Temporal waits up to 100 times the initial interval (200 s).
 #: Idempotent job steps retry through worker faults; the row decides what they do.
 STEP_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
