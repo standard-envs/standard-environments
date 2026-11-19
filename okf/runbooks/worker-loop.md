@@ -585,8 +585,10 @@ type. A GPU sibling also keeps the GPU types its request allows, in order, in
 `own_gpu_types`. One that names no shape counts on the first host `gpu_shapes` finds
 for those types at the CPU group's vCPUs, as `phase_shapes` does at submit, so an `L4`,
 `T4` pair on a 32-vCPU group counts as the T4 host. When no allowed type has a host that
-size `submit` refuses it there, so it is left out of the fit and `hosting` drops that
-candidate; a need kept before `own_gpu_types` cannot say and counts at its stored shape.
+size (for a need kept before `own_gpu_types`, its stored type) it counts at its stored
+shape, so its GPU row and zone offer are still checked and `hosting` keeps the
+candidate. A need does not say whether its sibling is already submitted, and a dropped
+quota check is silent where a refused `submit` is loud, so it is counted, never left out.
 A named shape (kept as the need's `floor`) and a launch already on a GPU shape stay as
 they are. A CPU sibling that launched in a CPU group keeps that group's family
 (`submitted_on`, or the resized handle's type recorded as `floor`). A need kept before
@@ -596,9 +598,12 @@ that runs before the per-region one now fits every sibling, so a spent
 `CPUS_ALL_REGIONS` or `GPUS_ALL_REGIONS` refuses a group only when no sibling fits.
 Left out: a GPU sibling against a GPU candidate of another shape counts at the
 candidate, only a GPU sibling's first shape is priced, and a GPU grader is not. An
-unnamed CPU sibling of a GPU group counts on the configured `machine_type`, although the
-runner tries the candidate's own `machine_types` list; the group fit of a GPU-led group
-receives the GPU-shapes settings (`phase_placement`), so that list is not visible to it.
+unnamed GPU sibling already submitted follows the group by candidate and keeps its
+stored shape, but the count still sizes it to the group's vCPUs; recording that on the
+need waits for a case where it matters. An unnamed CPU sibling of a GPU group counts on
+the configured `machine_type`, although the runner tries the candidate's own
+`machine_types` list; the group fit of a GPU-led group receives the GPU-shapes settings
+(`phase_placement`), so that list is not visible to it.
 The zone offer check below reads the same launch types, so a zone must also offer each
 such sibling's own type.
 

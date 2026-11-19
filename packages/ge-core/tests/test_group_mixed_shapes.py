@@ -17,6 +17,7 @@ from ge_core.gcp_batch.placement import (
     QuotaPacing,
     binding_metric,
     eligible_candidates,
+    group_eligible_candidates,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 
@@ -28,6 +29,11 @@ CPU = LaunchNeed(
 )
 #: A GPU agent as the runner keeps it: no CPUs or memory, and its first GPU shape.
 GPU = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-8")
+#: A 32-vCPU task, and a two-L4 agent whose allowed types have no host that size.
+BIG_CPU = replace(CPU, cpus=32, memory_mib=131072, own_type="e2-standard-32")
+TWO_L4 = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-24", own_gpu_types="L4")
+#: A zone offering the 32-vCPU CPU type and the two-L4 shape.
+BOTH_OFFERED = {"e2-standard-32", "g2-standard-24"}
 
 
 def _region(machine_type: str):
@@ -242,21 +248,74 @@ def test_a_gpu_sibling_allowing_several_types_takes_the_first_with_a_sized_host(
     assert launched_on(pair, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:2"
 
 
-def test_a_gpu_sibling_no_allowed_type_sizes_to_is_left_out_of_that_group():
-    """Two L4s have no 32-vCPU host, so `submit` refuses the group there, but a need
-    kept before `own_gpu_types` cannot say and counts at its stored shape."""
-    stored = "g2-standard-24"
-    only_l4 = LaunchNeed(boot_disk_gb=50, own_type=stored, own_gpu_types="L4")
-    assert launched_on(only_l4, "e2-standard-32") is None
-    assert launched_on(replace(only_l4, own_gpu_types=None), "e2-standard-32") == stored
+def test_a_gpu_sibling_no_allowed_type_sizes_to_counts_at_its_stored_shape():
+    """Two L4s have no 32-vCPU host, so the sibling counts at the shape it was kept
+    with, and `submit` decides the group, with or without `own_gpu_types`."""
+    assert launched_on(TWO_L4, "e2-standard-32") == "g2-standard-24"
+    assert launched_on(replace(TWO_L4, own_gpu_types=None), "e2-standard-32") == (
+        "g2-standard-24"
+    )
 
 
-def test_hosting_drops_the_cpu_type_no_gpu_sibling_can_launch_on():
-    """The 32-vCPU type cannot host two L4s, so only the 4-vCPU one is kept."""
-    two_l4 = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-24", own_gpu_types="L4")
-    assert hosting({two_l4: 1}, ["e2-standard-4", "e2-standard-32"]) == [
-        "e2-standard-4"
+def test_hosting_keeps_the_cpu_type_no_gpu_sibling_has_a_host_on():
+    """The sibling counts at its stored shape on both types, so neither is dropped."""
+    types = ["e2-standard-4", "e2-standard-32"]
+    assert hosting({TWO_L4: 1}, types) == types
+
+
+async def test_a_cpu_group_still_charges_the_l4_row_for_a_gpu_sibling_with_no_host():
+    """One free L4 cannot hold two, so the g2 sibling waits on the L4 row."""
+    capacity = _capacity("e2-standard-32", l4=1.0, offered=BOTH_OFFERED)
+    fitted = await _fit("e2-standard-32", capacity, Counter({BIG_CPU: 1, TWO_L4: 1}))
+    assert fitted.available_vm_count == 1
+    assert fitted.pacing is not None and fitted.pacing.metric == L4_METRIC
+
+
+async def test_a_cpu_groups_zone_must_offer_a_gpu_siblings_stored_shape():
+    """A zone without the g2 shape refuses the group; one that offers it keeps it."""
+    needs = Counter({BIG_CPU: 1, TWO_L4: 1})
+    offering = _capacity("e2-standard-32", l4=2.0, offered=BOTH_OFFERED)
+    assert (await _fit("e2-standard-32", offering, needs)).available_vm_count == 2
+    lacking = _capacity("e2-standard-32", l4=2.0, offered={"e2-standard-32"})
+    found = await eligible_candidates(
+        _region("e2-standard-32"),
+        lacking,
+        machine_type="e2-standard-32",
+        vm_count=2,
+        needs=needs,
+    )
+    assert found == []
+
+
+async def test_a_group_keeps_each_cpu_candidate_a_gpu_sibling_has_no_host_on():
+    """A 4- and a 32-vCPU candidate both stay, each paced by the one free L4."""
+    regions = {"us-east1": "e2-standard-4", "us-east4": "e2-standard-32"}
+    settings = _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-b"],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+            for region, machine_type in regions.items()
+        ]
+    )
+    quotas = _quotas(*regions)
+    quotas |= {(region, L4_METRIC): (2.0, 1.0) for region in regions}
+    capacity = FakeCapacity(quotas, {f"{region}-b": BOTH_OFFERED for region in regions})
+    found = await group_eligible_candidates(
+        settings,
+        capacity,
+        requested_machine_type=None,
+        vm_count=2,
+        needs=Counter({BIG_CPU: 1, TWO_L4: 1}),
+    )
+    assert [(f.machine_type, f.available_vm_count) for f in found] == [
+        ("e2-standard-4", 1),
+        ("e2-standard-32", 1),
     ]
+    assert all(f.pacing and f.pacing.metric == L4_METRIC for f in found)
 
 
 def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():
