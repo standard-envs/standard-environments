@@ -40,10 +40,10 @@ def _one_region():
 
 
 def _capacity(*, cpus: float = 200.0, disk_gb: float = 100000.0) -> FakeCapacity:
-    """us-east1 with *cpus* and *disk_gb* of headroom, offering e2-standard-4."""
+    """us-east1 with *cpus* and *disk_gb* of headroom, offering 4- and 8-vCPU E2s."""
     return FakeCapacity(
         _quotas("us-east1", cpus=cpus, disk_gb=disk_gb),
-        {"us-east1-b": {"e2-standard-4"}},
+        {"us-east1-b": {"e2-standard-4", "e2-standard-8"}},
     )
 
 
@@ -57,6 +57,53 @@ async def _fit(capacity: FakeCapacity, needs: list[LaunchNeed]):
         needs=Counter(needs),
     )
     return found[0] if found else None
+
+
+@pytest.mark.parametrize("offers_larger_type", [False, True])
+async def test_group_zone_must_offer_every_siblings_launch_type(
+    offers_larger_type: bool,
+) -> None:
+    """The 4- and 8-vCPU siblings must both be able to launch in the zone."""
+    settings = _one_region()
+    capacity = _capacity()
+    if not offers_larger_type:
+        capacity.offered["us-east1-b"].remove("e2-standard-8")
+    needs = Counter([LaunchNeed(), EIGHT])
+    found = await group_eligible_candidates(
+        settings, capacity, requested_machine_type=None, vm_count=2, needs=needs
+    )
+    verdict = await binding_metric(
+        settings, capacity, requested_machine_type=None, needs=needs
+    )
+    zones = [zone for candidate in found for zone in candidate.zones]
+    assert (zones, verdict.metric, verdict.eligible_now) == (
+        ["us-east1-b"] if offers_larger_type else [],
+        None,
+        offers_larger_type,
+    )
+
+
+async def test_group_checks_distinct_launch_types_in_each_zone() -> None:
+    """Only the zone offering both types fits, and disk sizes share an offer probe."""
+    settings = _settings(zones=["us-east1-b", "us-east1-c", "us-east1-d"])
+    capacity = _capacity()
+    capacity.offered["us-east1-c"] = {"e2-standard-4"}
+    capacity.offered["us-east1-d"] = {"e2-standard-8"}
+    needs = Counter([LaunchNeed(), EIGHT, replace(EIGHT, boot_disk_gb=100)])
+    [picked] = await group_eligible_candidates(
+        settings, capacity, requested_machine_type=None, vm_count=3, needs=needs
+    )
+    assert (picked.zones, picked.available_vm_count) == (["us-east1-b"], 3)
+    assert capacity.calls.count(("offered", "us-east1-b", "e2-standard-8")) == 1
+
+
+async def test_group_can_place_when_all_siblings_resize_to_an_offered_type() -> None:
+    """All siblings launch the offered 8-vCPU type from a 4-vCPU candidate."""
+    capacity = _capacity()
+    capacity.offered["us-east1-b"].remove("e2-standard-4")
+    fitted = await _fit(capacity, [EIGHT, EIGHT])
+    assert fitted is not None
+    assert (fitted.zones, fitted.available_vm_count) == (["us-east1-b"], 2)
 
 
 async def test_a_wave_takes_the_smallest_siblings_and_names_the_disk_row():
@@ -156,12 +203,15 @@ def _n2_then_e2():
 
 
 def _n2_and_e2_capacity(cpus: float) -> FakeCapacity:
-    """*cpus* of N2 quota in us-east1 and of E2 quota in us-east4, both offered."""
+    """*cpus* of N2 quota in us-east1 and E2 quota in us-east4, with launch types."""
     quotas = _quotas("us-east1", "us-east4", cpus=cpus)
     quotas[("us-east1", "N2_CPUS")] = (cpus, 0.0)
     return FakeCapacity(
         quotas,
-        {"us-east1-b": {"n2-standard-4"}, "us-east4-a": {"e2-standard-4"}},
+        {
+            "us-east1-b": {"n2-standard-4", "n2-standard-64"},
+            "us-east4-a": {"e2-standard-4"},
+        },
     )
 
 
@@ -197,7 +247,9 @@ async def test_a_sibling_naming_its_type_counts_that_type_fitted_to_the_candidat
     """A 2-vCPU task naming n2-highmem-16 launches e2-highmem-16 when its group
     follows e2-standard-4, so 20 vCPUs hold one such sibling, not two."""
     named = LaunchNeed(cpus=2, memory_mib=4096, declared=True, floor="n2-highmem-16")
-    fitted = await _fit(_capacity(cpus=20.0), [named, named])
+    capacity = _capacity(cpus=20.0)
+    capacity.offered["us-east1-b"].add("e2-highmem-16")
+    fitted = await _fit(capacity, [named, named])
     assert fitted is not None
     assert fitted.available_vm_count == 1
 
@@ -246,7 +298,7 @@ async def test_a_re_pick_fits_a_launched_sibling_at_its_follow():
     quotas = _quotas("us-east1", cpus=0.0) | _quotas("us-east4", cpus=16.0)
     quotas[("us-east4", "N2_CPUS")] = (16.0, 0.0)
     capacity = FakeCapacity(
-        quotas, {"us-east1-b": {"e2-standard-4"}, "us-east4-b": {"n2-standard-4"}}
+        quotas, {"us-east1-b": {"e2-highmem-16"}, "us-east4-b": {"n2-highmem-16"}}
     )
     found = await group_eligible_candidates(
         settings,
@@ -268,7 +320,7 @@ NONE_HOLD = LaunchNeed(cpus=512, memory_mib=4096, declared=True)
 
 def _two_families(n2_cpus: float):
     """us-east1 on e2-standard-4 with 100 vCPUs free, declared first, and us-east4 on
-    n2-standard-2 with *n2_cpus* free, both offering their type."""
+    n2-standard-2 with *n2_cpus* free, both offering their launch types."""
     settings = _settings(
         machine_type="n2-standard-2",
         placements=[
@@ -286,7 +338,10 @@ def _two_families(n2_cpus: float):
     )
     quotas = _quotas("us-east1", cpus=100.0) | _quotas("us-east4", cpus=0.0)
     quotas[("us-east4", "N2_CPUS")] = (n2_cpus, 0.0)
-    offered = {"us-east1-b": {"e2-standard-4"}, "us-east4-b": {"n2-standard-2"}}
+    offered = {
+        "us-east1-b": {"e2-standard-2"},
+        "us-east4-b": {"n2-standard-2", "n2-standard-64"},
+    }
     return settings, FakeCapacity(quotas, offered)
 
 
@@ -349,7 +404,7 @@ async def test_a_group_no_one_family_launches_whole_is_still_placed():
     quotas[("us-east1", "N2_CPUS")] = (1000.0, 0.0)
     quotas[("us-east4", "N2D_CPUS")] = (1000.0, 0.0)
     capacity = FakeCapacity(
-        quotas, {"us-east1-b": {"n2-standard-4"}, "us-east4-b": {"n2d-standard-4"}}
+        quotas, {"us-east1-b": {"n2-highmem-128"}, "us-east4-b": {"n2d-standard-224"}}
     )
     found = await group_eligible_candidates(
         settings,

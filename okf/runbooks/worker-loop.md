@@ -600,6 +600,10 @@ job's handle disk (`handle_boot_disk`), both on the group's machine type. The si
 `run_group_vm_count`'s, pending and running, so a running sibling is counted in both
 quota usage and the fit (#2099).
 
+The pick and the waiting verdict require each eligible zone to offer every
+distinct type the siblings would launch there (#2157). Siblings whose launches
+differ only by disk size share an offer check.
+
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
 is a filter, never a ranking"): a region offering a full fit always outranks one
