@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: searched benchmark-builder.md and task-qa-comparisons.md for expires_at, TaskQaWorkflow, task_qa_poll, wake_expiring_sessions_beside, CREDENTIAL_EXPIRY, session_revoked, and runtime_allowed (zero hits); neither note was otherwise re-read."
   details: "Dependency-only: task-qa.md updated its TaskQaWorkflow credential expiry deadline paragraph."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/eq-35b-expiry-deadline"
+  at: "2026-11-19T21:22:00Z"
+  kind: reread
+  status: pass
+  method: "Read runtime_allowed in services/api/src/ge_api/services/task_qa.py against the credential-expiry passages of task-qa.md and live-events.md; the rest of both notes was not re-read."
+  details: "Preserve 1-argument credential_health(credential) call in runtime_allowed when now is None."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-expiry-deadline"
+  at: "2026-11-19T21:22:00Z"
+  kind: reread
+  status: pass
+  method: "Read runtime_allowed in services/api/src/ge_api/services/task_qa.py against the credential-expiry passages of task-qa.md and live-events.md; the rest of both notes was not re-read."
+  details: "Preserve 1-argument credential_health(credential) call in runtime_allowed when now is None."

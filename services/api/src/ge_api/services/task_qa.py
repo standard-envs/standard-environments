@@ -614,7 +614,12 @@ async def runtime_allowed(
     if (
         credential is None
         or cleared
-        or credential_health(credential, now=now) not in RUNNABLE_HEALTH
+        or (
+            credential_health(credential)
+            if now is None
+            else credential_health(credential, now=now)
+        )
+        not in RUNNABLE_HEALTH
     ):
         title = conversational_plugin(row.plugin).manifest.title
         raise HTTPException(409, f"The {title} credential is no longer available")
