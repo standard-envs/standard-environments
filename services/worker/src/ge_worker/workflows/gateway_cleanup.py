@@ -39,6 +39,9 @@ class GatewayCleanupWorkflow:
     async def run(self, request: GatewayCleanupInput) -> None:
         """Clean until a pass leaves nothing refused and no ask arrived during it."""
         failed = request.failed_passes
+        # Review (headless, replay of 100-pass continue-as-new) stands: ContinueAsNew is
+        # terminal and closes its run, so no open workflow history holds one; passes
+        # 0..99 emit identical activity/timer commands, and pass 101 runs live.
         while True:
             # Asks grow the history without spending passes, so the server's suggestion
             # hands over; the next execution opens with a pass that answers them.
