@@ -35,3 +35,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because run-submission.md changed its hourly-cap paragraph. Searched each note for MAX_OPENS_PER_HOUR, _count_open, upload_session, hourly and an-hour wording: no match about upload opens. The only hourly hit, in worker-loop.md, is the harness-release-sync schedule, which is unrelated. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:43:04Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 1875-1879 after the wording change from PR 40 to EQ-40 (40 is the ticket number). The only change is that label; the claims about the removed cap were checked earlier against upload_sessions.open_session and are unchanged. The rest of the note was not re-read."
+  details: "Hourly-cap paragraph now cites EQ-40, the ticket, not a PR number."

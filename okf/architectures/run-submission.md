@@ -1873,7 +1873,7 @@ The bridge holds the list to 1 MiB for every caller, a key or a browser session;
 request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
 caller's two upload slots (`deps.upload_slot`), as a finalize does.
 There is no hourly limit on opens. The 1,000-an-hour cap on opens with a file to send
-(`MAX_OPENS_PER_HOUR`, 429 with the wait) was removed on 2026-11-19 by PR 40. No incident
+(`MAX_OPENS_PER_HOUR`, 429 with the wait) was removed on 2026-11-19 by EQ-40. No incident
 is recorded for it. It came with the feature in #833, and its count lived in each API
 process. `se push` opens one session for each task, and each open with a file to send is
 admitted. Only the sessions open at once are bounded, by the cap above.
