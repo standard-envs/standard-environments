@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/2323-stale-plugin-signin-test"
+  at: "2026-11-19T10:48:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Roles paragraph's 'Refreshing the roles' sign-ins' passage against plugin_runs.py's launch() and _sign_in_owners. The diff moves two comment lines in launch() and changes no code. The passage's order (the batch runs before the row lock, because a revoke holds the registry while it waits on that row) and its skip of a run not queued here at the version that staged it still match. The rest of the note was not re-read."
+  details: "No note change: #2323 moves a comment in launch() and adds two tests pinning _sign_in_owners' version and queued-run refusals."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2323-stale-plugin-signin-test"
+  at: "2026-11-19T10:48:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_runs.py changed, where the diff moves two comment lines in launch() and changes no code. Searched each body for row lock, first transaction, refresh_due_sign_ins, _refresh_sign_ins, plugin_run_launch and launch refresh. task-qa.md's hits (lines 844-855 and 1305) are the conversation launch's refresh and the run's event, which the moved comment does not describe; worker-loop.md has no hit about the plugin launch. The notes were not otherwise read."
+  details: "Dependency-only: no behaviour change in plugin_runs.py; only a comment moved."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2323-stale-plugin-signin-test"
+  at: "2026-11-19T10:48:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_runs.py changed, where the diff moves two comment lines in launch() and changes no code. Searched each body for row lock, first transaction, refresh_due_sign_ins, _refresh_sign_ins, plugin_run_launch and launch refresh. task-qa.md's hits (lines 844-855 and 1305) are the conversation launch's refresh and the run's event, which the moved comment does not describe; worker-loop.md has no hit about the plugin launch. The notes were not otherwise read."
+  details: "Dependency-only: no behaviour change in plugin_runs.py; only a comment moved."

@@ -30,7 +30,7 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
-from ge_api.analysis_targets import AnalysisStatus
+from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
@@ -570,6 +570,78 @@ async def test_a_launch_on_another_deployment_refreshes_no_sign_in(
         reader = await session.get_one(UserCredential, reader_id)
         stored = json.loads(await store.get(reader.secret_ref))
     assert (launched.execution, jobs.runs, asked) == ("", [], [])
+    assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
+
+
+# Review finding shown invalid (split this module past 1,000 lines): these tests share
+# its sign-in helpers (_seed_two_signin_roles, _due, _answer_refreshes); the repo sets
+# no file-length limit, and the owner ruled the same finding a nit on 2026-11-15.
+async def test_a_launch_of_a_stale_plugin_refreshes_no_sign_in(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """A run an older plugin version staged is refused before any provider is asked to
+    rotate its due sign-in, so the stored token stays as it was."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    async with sessions() as session, session.begin():
+        analysis = await session.get_one(Analysis, analysis_id)
+        analysis.producer = f"{analysis.producer.partition('@')[0]}@0.0.0-old"
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record each refresh token presented."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        return _tokens("rt-reader-new")
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    with pytest.raises(PluginRunUnavailable, match="staged this run"):
+        await activities.launch(str(analysis_id), SKILL)
+
+    async with sessions() as session:
+        reader = await session.get_one(UserCredential, reader_id)
+        stored = json.loads(await store.get(reader.secret_ref))
+    assert (jobs.runs, asked) == ([], [])
+    # Review finding shown invalid: `asked` sees only refreshes made through the
+    # patched client; the stored token also catches a rotation made any other way.
+    # That preface is CLAUDE.md Code rule 2's marker for a refuted finding; it stays.
+    assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
+
+
+async def test_a_launch_of_a_switched_off_plugin_refreshes_no_sign_in(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """A run queued before an admin switched its plugin off is refused before any
+    provider is asked to rotate its due sign-in, so the stored token stays as it was."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    async with sessions() as session, session.begin():
+        settings = await session.get_one(PluginSettings, "run-analysis")
+        settings.launch = PluginLaunch.OFF
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record each refresh token presented."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        return _tokens("rt-reader-new")
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    with pytest.raises(PluginRunUnavailable, match="switched this plugin off"):
+        await activities.launch(str(analysis_id), SKILL)
+
+    async with sessions() as session:
+        reader = await session.get_one(UserCredential, reader_id)
+        stored = json.loads(await store.get(reader.secret_ref))
+    assert (jobs.runs, asked) == ([], [])
     assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
 
 
