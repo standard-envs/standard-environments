@@ -6018,6 +6018,9 @@ async def test_notice_during_failed_retirement_rechecks_a_requeued_job(
         await asyncio.gather(observed, wait, return_exceptions=True)
 
 
+# Preview-wait tests stay beside the other preview and retirement tests here, since
+# they share this module's RecordingTrialWatcher, make_service and
+# _drain_live_previews helpers; moving only some would split that suite (2279 review).
 async def test_preview_retirement_recovers_when_terminal_read_fails_once(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
