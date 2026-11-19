@@ -354,11 +354,11 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.task_qa import session_revoked
+from ge_worker.workflows.payloads import JobLook, Phase
 
 # The retirement wait intentionally shares the job-step retry ceiling, so a
 # change to that policy also changes this failure-only backoff.
-from ge_worker.workflows.job_workflow import _STEP_RETRY
-from ge_worker.workflows.payloads import JobLook, Phase
+from ge_worker.workflows.retry import STEP_RETRY
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -5298,7 +5298,7 @@ class JobService:
     async def _retire_when_not_live(self, job_id: UUID) -> None:
         """Retire this worker's preview of a job once its row stops being live; each
         notice on the row, and a reconnected listener, reads it again."""
-        assert _STEP_RETRY.maximum_interval is not None
+        assert STEP_RETRY.maximum_interval is not None
         retry = _PREVIEW_RETIRE_RETRY_SECONDS
         # Not `wait_until`: it raises while the listener is down, which would end this
         # best-effort wait; a reconnect wakes this one to read the row again.
@@ -5329,7 +5329,7 @@ class JobService:
                         await asyncio.wait_for(changed.wait(), timeout=retry)
                     except TimeoutError:
                         retry = min(
-                            retry * 2, _STEP_RETRY.maximum_interval.total_seconds()
+                            retry * 2, STEP_RETRY.maximum_interval.total_seconds()
                         )
                         continue
                     break
