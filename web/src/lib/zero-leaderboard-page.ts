@@ -123,12 +123,12 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   const { revision, offset } = input;
   const sortKey = input.sort?.join(",") ?? "";
   const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const page = useMemo(() => {
+  const page = useMemo(/** Attach evidence references to this viewer's page cut. */ () => {
     if (!read.row) return undefined;
     const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] });
     if (!cut || !selection || !cut.evidence_board_id) return cut;
     const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id};
-    return {...cut, items: cut.items.map(row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(row => ({...row, evidence_ref}))};
+    return {...cut, items: cut.items.map(/** Bind a ranked row to its page version. */ row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(/** Bind an incomplete row to its page version. */ row => ({...row, evidence_ref}))};
   }, [read.row, revision, offset, sortKey, selection]);
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;

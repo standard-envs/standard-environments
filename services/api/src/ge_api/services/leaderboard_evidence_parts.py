@@ -74,7 +74,7 @@ async def restore_evidence(
     """Restore authorized evidence; return False when the stored page is incomplete."""
     # Review: the stored-page writer serializes typed page models, whose items and
     # incomplete fields are lists of rows; it cannot write null collections or rows.
-    rows = [row for row in (*page.get("items", []), *page.get("incomplete", []))]
+    rows = [*page.get("items", []), *page.get("incomplete", [])]
     named = [row for row in rows if "evidence" not in row]
     if not named:
         return True

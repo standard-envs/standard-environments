@@ -184,16 +184,16 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   if (needsFullPage && Number.isFinite(live.freshAfter) && (boundary.scope !== fullScope || boundary.freshAfter !== live.freshAfter)) {
     setBoundary({scope: fullScope, freshAfter: live.freshAfter});
   }
-  const offlineFullPage = needsFullPage && !Number.isFinite(live.freshAfter);
+  const unsettledFullPage = needsFullPage && !Number.isFinite(live.freshAfter);
   let freshAfter = live.freshAfter;
-  if (offlineFullPage) freshAfter = boundary.scope === fullScope ? boundary.freshAfter : 0;
+  if (unsettledFullPage) freshAfter = boundary.scope === fullScope ? boundary.freshAfter : 0;
   const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter };
   const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
-  const [offlineAsked, setOfflineAsked] = useState("");
+  const [unsettledAsked, setUnsettledAsked] = useState("");
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
-    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && (needsFullPage || !live.page) && (needsFullPage ? !offlineFullPage || offlineAsked !== fullScope : live.fallbackReady) && (!owner.groupRequired || effectiveGroupId !== null),
+    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && (needsFullPage || !live.page) && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : live.fallbackReady) && (!owner.groupRequired || effectiveGroupId !== null),
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
@@ -206,13 +206,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     let active = true;
     queueMicrotask(/** Apply the latch only while this view still owns it. */ () => {
       if (!active) return;
-      if (offlineFullPage && (restQuery.isFetching || restQuery.data !== undefined || restQuery.error)) setOfflineAsked(fullScope);
-      else if (!offlineFullPage) setOfflineAsked("");
+      if (unsettledFullPage && (restQuery.isFetching || restQuery.data !== undefined || restQuery.error)) setUnsettledAsked(fullScope);
+      else if (!unsettledFullPage) setUnsettledAsked("");
     });
     return /** Discard a queued latch for the old view. */ () => {active = false;};
-  }, [offlineFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
-  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !offlineFullPage);
-  useBuildingWake(offlineFullPage ? undefined : restQuery.data, benchmarkId, restKey);
+  }, [unsettledFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
+  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage);
+  useBuildingWake(unsettledFullPage ? undefined : restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, needsFullPage ? undefined : live.page, freshAfter, live.updatedAt);
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });

@@ -55,7 +55,7 @@ function hasEvidenceSource(row: {evidence?: unknown[]; evidence_count?: number; 
 /** A replicated row may name evidence parts instead of carrying their contents. */
 export const storedEvidenceSchema = rowSchema.pick({evidence_count: true, evidence_part: true, evidence_digest: true})
   .extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
-  .transform(row => ({...row, evidence: row.evidence ?? []}));
+  .transform(/** Hold no samples until a referenced evidence part arrives. */ row => ({...row, evidence: row.evidence ?? []}));
 const storedRowSchema = rowSchema.omit({evidence: true}).and(storedEvidenceSchema);
 export const storedPageSchema = pageSchema.extend({items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema)});
 

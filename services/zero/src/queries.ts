@@ -182,6 +182,7 @@ export const queries = defineQueries({
     // The part is readable only for the page version and board the endpoint granted.
     evidence: defineQuery(evidenceArgs, /** Match the grant and replica's lowercase board id. */ ({args, ctx}) => {
       const board = args.boardId.toLowerCase();
+      // The handler always supplies grants; an absent list is a local replica containing only server-synced rows.
       const allowed = !ctx.allowedEvidence || ctx.allowedEvidence.includes(JSON.stringify([board, args.part]));
       return zql.analyzeBoardParts.where('part', args.part).where('boardId', 'IN', allowed ? [board] : []);
     }),
