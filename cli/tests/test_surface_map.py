@@ -195,7 +195,7 @@ def test_a_named_source_stays_in_aim_beside_three_rarer_links() -> None:
     }
     current = _map(sources, tests)
     change = sm.Change(service, frozenset({"page"}), behaves_differently=True)
-    assert service in current.aimed()[test]
+    assert current.aimed()[test] == frozenset({table, usage, schemas, service})
     assert _chosen(current, change) == {test, caller}
 
 
