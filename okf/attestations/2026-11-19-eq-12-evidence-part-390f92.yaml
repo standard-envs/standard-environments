@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched these notes for pageEvidence, leaderboard evidence, analyze_board_parts and sync/authorize; searched docs-authoring for docs_seed. Did not read the notes in full."
   details: "Dependency-only: the evidence split changes stored-page delivery and one guide sentence, not campaign rules, the historical comparison or guide authoring."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T08:24:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored page and Stored as parts sections against analyze_stats._keep_page, analyze_parts, leaderboard_evidence_parts and stored_leaderboard; the remainder of this note was not re-read."
+  details: "Page evidence now lives in coverage-versioned shared parts and authorized REST reads restore it; document part assembly excludes that namespace."
