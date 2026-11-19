@@ -451,7 +451,7 @@ that plans the network of each shared step it replays (harbor-patches#104), and 
 judge whose requests share one cached prefix, with rubric parts that share a judge graded in one
 request (harbor-patches#105)). The first 0.25 pin
 was `9aa40e3f`, then `526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`, `5c21e3b6`,
-`efd01db7`, `d81a1977`, `01f41f181`, `5f779de2d`, `3aa7ede39` and `7f93db4f`. What moved in GE:
+`efd01db7`, `d81a1977`, `01f41f181`, `5f779de2d`, `3aa7ede39`, `7f93db4f` and `64d7feea`. What moved in GE:
 <!-- Each pin keeps the spelling its harbor-fork-chain.md section uses, so three run 9 characters. -->
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.

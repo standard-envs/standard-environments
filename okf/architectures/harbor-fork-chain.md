@@ -910,7 +910,7 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
 - Expected effect, from a cost model over the 316 RewardKit judge requests recorded 2026-11-12 to
   2026-11-19 (148 individual, 168 batched), not a measurement: 3.41M token-units at the old pin to
   2.20M (-35.5%), counting uncached input at 1, cache writes at 1.25 and reads at 0.1. Scores were not replayed on the new
-  layout (principal, 2026-11-19).
+  layout (principal, 2026-11-19), so grade parity with the old pin is unverified.
 - `test_the_pin_grades_parts_that_share_a_judge_in_one_request` and
   `test_the_pin_sends_individual_criteria_one_cached_prefix` in
   `packages/ge-core/tests/test_harbor_pin_judge_cache.py` run RewardKit's `run` on two parts of
