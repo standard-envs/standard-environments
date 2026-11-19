@@ -243,9 +243,8 @@ def _require_test_database(url: sa.URL, message: str) -> str:
 
 def _disable_autovacuum(url: sa.URL) -> None:
     """Turn off autovacuum and clear stale planner statistics on test tables."""
-    # Review note (PR 2275): DB lifecycle helpers stay in testing.py rather than
-    # splitting out so existing test imports and monkeypatches remain untouched
-    # within this targeted bugfix PR.
+    # DB lifecycle helpers stay in this module rather than splitting out: suites
+    # and scripts import and monkeypatch them directly on `ge_api.testing`.
     _require_test_database(url, "only a ge_test database disables autovacuum")
     engine = sa.create_engine(
         url.set(drivername="postgresql+psycopg"),

@@ -503,6 +503,8 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
                 )
                 connection.execute(sa.text("VACUUM (ANALYZE) run_groups"))
                 connection.execute(sa.text("ANALYZE jobs"))
+                connection.execute(sa.text("ANALYZE tasks"))
+                connection.execute(sa.text("ANALYZE trials"))
                 stale_tuples = connection.scalar(
                     sa.text(
                         "SELECT reltuples FROM pg_class WHERE relname = 'run_groups'"
@@ -512,14 +514,42 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
         finally:
             reused_engine.dispose()
 
-        testing.migrate_test_database(sa.engine.make_url(worker_url))
+        def with_auto_maintenance(
+            _conn, _cursor, statement, parameters, _context, _executemany
+        ):
+            """Expose synthetic autoanalyze/autovacuum timestamps to the cleanup SQL."""
+            target = "LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid"
+            if target not in statement:
+                return statement, parameters
+            replacement = (
+                "LEFT JOIN ("
+                "SELECT relid, last_vacuum, "
+                "CASE WHEN relname = 'tasks' THEN now() ELSE last_autovacuum END "
+                "AS last_autovacuum, "
+                "last_analyze, "
+                "CASE WHEN relname = 'jobs' THEN now() ELSE last_autoanalyze END "
+                "AS last_autoanalyze "
+                "FROM pg_catalog.pg_stat_user_tables"
+                ") s ON s.relid = c.oid"
+            )
+            return statement.replace(target, replacement, 1), parameters
+
+        sa.event.listen(
+            sa.Engine, "before_cursor_execute", with_auto_maintenance, retval=True
+        )
+        try:
+            testing.migrate_test_database(sa.engine.make_url(worker_url))
+        finally:
+            sa.event.remove(sa.Engine, "before_cursor_execute", with_auto_maintenance)
         reused_rows = dict(
             (name, (tuples, options))
             for name, tuples, options, *_rest in _table_autovacuum_state(worker_url)
         )
         assert reused_rows["run_groups"][0] == -1.0
         assert "autovacuum_enabled=false" in (reused_rows["run_groups"][1] or ())
-        assert reused_rows["jobs"][0] == 0.0
+        assert reused_rows["jobs"][0] == -1.0
+        assert reused_rows["tasks"][0] == -1.0
+        assert reused_rows["trials"][0] == 0.0
 
         with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
             _assert_autovacuum_disabled(cloned, expected_tuples=expected_tuples)
