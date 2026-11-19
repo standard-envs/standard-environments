@@ -39,7 +39,7 @@ export function WorkspaceHeader({
         )}>
           ◈
         </span>
-        <div className={cn("min-w-0 basis-[230px] flex-1", compact && "flex flex-wrap items-center gap-x-3")}>
+        <div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex flex-wrap items-center gap-x-3")}>
           <div className={cn("flex flex-wrap items-center gap-2", compact && "order-last")}>
             {eyebrow && !compact ? <span className="section-label">{eyebrow}</span> : null}
             {meta}

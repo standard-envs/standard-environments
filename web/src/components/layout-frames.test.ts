@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
+import { twMerge } from "tailwind-merge";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // Relative to web/, where vitest.config.mts runs every suite (effort-label.test.ts reads the same way).
@@ -25,9 +27,79 @@ function lineAt(text: string, index: number) {
   return text.slice(0, index).split("\n").length;
 }
 
+/** Find `cn(...)` calls where `twMerge` unconditionally drops an earlier class token. */
+function cnSelfConflictFaults(source: string): number[] {
+  const ast = ts.createSourceFile("module.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const faults: number[] = [];
+  const inlined = new Set<ts.Node>();
+  /** Check one unconditional sequence of `clsx` expressions and recurse into conditional branches. */
+  const checkScope = (exprs: readonly ts.Expression[]): void => {
+    const unconditional: ts.StringLiteralLike[] = [];
+    /** Collect unconditional class literals from `node` and check conditional branches separately. */
+    const add = (node: ts.Expression): void => {
+      if (ts.isParenthesizedExpression(node)) add(node.expression);
+      else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) unconditional.push(node);
+      else if (ts.isArrayLiteralExpression(node)) {
+        for (const el of node.elements) {
+          if (ts.isSpreadElement(el)) faults.push(ast.getLineAndCharacterOfPosition(el.getStart(ast)).line + 1);
+          else if (!ts.isOmittedExpression(el)) add(el);
+        }
+      } else if (ts.isObjectLiteralExpression(node)) {
+        for (const prop of node.properties) {
+          if (ts.isPropertyAssignment(prop) && (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name))) {
+            if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) unconditional.push(prop.name);
+            else checkScope([prop.name]);
+          }
+        }
+      } else if (ts.isConditionalExpression(node)) {
+        // Conditional branches run in their own scope: overriding an earlier default class with
+        // a conditional one (e.g. py-3 with compact && py-1.5) is what tailwind-merge is for.
+        checkScope([node.whenTrue]);
+        checkScope([node.whenFalse]);
+      } else if (ts.isBinaryExpression(node)) {
+        const op = node.operatorToken.kind;
+        if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkScope([node.left]);
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkScope([node.right]);
+      } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
+        inlined.add(node);
+        for (const arg of node.arguments) {
+          if (ts.isSpreadElement(arg)) faults.push(ast.getLineAndCharacterOfPosition(arg.getStart(ast)).line + 1);
+          else add(arg);
+        }
+      }
+    };
+    for (const expr of exprs) add(expr);
+    const parts: { node: ts.StringLiteralLike; text: string }[] = [];
+    for (const lit of unconditional) {
+      const text = lit.text.trim().replace(/\s+/g, " ");
+      if (text) parts.push({ node: lit, text });
+    }
+    if (parts.length === 0) return;
+    let joined = "";
+    for (const part of parts) joined = joined ? `${joined} ${part.text}` : part.text;
+    if (twMerge(joined) !== joined) {
+      faults.push(ast.getLineAndCharacterOfPosition(parts[0]!.node.getStart(ast)).line + 1);
+    }
+  };
+  /** Visit every top-level `cn(...)` call expression in the file. */
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn" && !inlined.has(node)) {
+      const args: ts.Expression[] = [];
+      for (const arg of node.arguments) {
+        if (ts.isSpreadElement(arg)) faults.push(ast.getLineAndCharacterOfPosition(arg.getStart(ast)).line + 1);
+        else args.push(arg);
+      }
+      checkScope(args);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return faults;
+}
+
 /** Name the lines of a TSX source whose class strings break a frame rule. */
 function tsxFrameFaults(source: string): number[] {
-  return Array.from(source.matchAll(UNITS)).flatMap(/** Judge one className or string literal. */ (match) => {
+  const frameFaults = Array.from(source.matchAll(UNITS)).flatMap(/** Judge one className or string literal. */ (match) => {
     const classes = new Set(match[0].split(/[\s"'`{}$,?()&|]+/));
     const hidden = classes.has("overflow-hidden") && FRAME_HEIGHTS.some(/** Spot a frame height token. */ (height) => classes.has(height));
     const unbounded = classes.has("overflow-clip") && !(classes.has("min-h-0") && classes.has("min-w-0"));
@@ -41,6 +113,7 @@ function tsxFrameFaults(source: string): number[] {
     if (!(hidden || unbounded || unreachable || widened || stranded)) return [];
     return [lineAt(source, match.index + Math.max(0, match[0].search(/overflow-|grid-cols-\[minmax/)))];
   });
+  return [...frameFaults, ...cnSelfConflictFaults(source)];
 }
 
 /** Name the lines of a stylesheet whose rules break a frame rule. */
@@ -93,6 +166,25 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className="workspace-header flex h-[45px] shrink-0 items-center px-3.5" />')).toEqual([1]);
     expect(tsxFrameFaults('<div className="workspace-header flex h-[45px] shrink-0 items-center overflow-x-auto px-3.5" />')).toEqual([]);
     expect(tsxFrameFaults('<div className="workspace-header flex min-h-[64px] flex-wrap items-center" />')).toEqual([]);
+  });
+
+  it("rejects cn() class strings that unconditionally overwrite each other under tailwind-merge", /** Verify single-literal, cross-argument, array, object and nested cn() conflicts. */ () => {
+    expect(tsxFrameFaults('<div className={cn("min-w-0 basis-[230px] flex-1", compact && "flex")} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0", "basis-[230px]", compact && "flex", "flex-1")} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn(["basis-[230px]", "flex-1"])} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn({ "basis-[230px]": true, "flex-1": true })} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn({ "px-4 p-2": compact })} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("basis-[230px]", cn("flex-1"))} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn(compact ? "px-4 p-2" : "px-2")} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn(...extraClasses)} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn([...extraClasses])} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0", cn(...extraClasses))} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex")} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn(["min-w-0", "flex-[1_1_230px]"])} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn("py-3", { "py-1.5": compact, "px-4": true })} />')).toEqual([]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0", cn("flex-[1_1_230px]"))} />')).toEqual([]);
+    expect(tsxFrameFaults('<header className={cn("py-3", compact && "py-1.5", kind === "px-4 p-2" && "px-2")} />')).toEqual([]);
+    expect(tsxFrameFaults('// cn("min-w-0 basis-[230px] flex-1")\n<div className="flex" />')).toEqual([]);
   });
 
   it("reads CSS module frames the same way", () => {
