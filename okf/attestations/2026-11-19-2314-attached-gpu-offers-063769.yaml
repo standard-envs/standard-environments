@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/2314-attached-gpu-offers"
+  at: "2026-11-19T08:51:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for placement.py, GoogleCapacityClient, attached accelerators, machineTypes, acceleratorTypes, and zone offers. The matching passages list placement.py as a source. The source adds the capacity client class docstring, and the new test exercises the existing exact-probe path. The review was limited to these matches."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/2314-attached-gpu-offers"
+  at: "2026-11-19T08:51:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for placement.py, GoogleCapacityClient, attached accelerators, machineTypes, acceleratorTypes, and zone offers. The matching passages list placement.py as a source. The source adds the capacity client class docstring, and the new test exercises the existing exact-probe path. The review was limited to these matches."

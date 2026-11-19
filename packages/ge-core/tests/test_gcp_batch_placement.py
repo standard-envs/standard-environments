@@ -9,6 +9,7 @@ import asyncio
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -591,6 +592,41 @@ async def test_google_capacity_client_reads_quotas_and_not_found(
     assert await client.region_quota("us-east1", "N2_CPUS") is None
     assert await client.machine_type_offered("us-east1-b", "e2-standard-4") is True
     assert await client.machine_type_offered("us-east1-d", "e2-standard-4") is False
+
+
+async def test_google_checks_attached_gpu_offers_with_exact_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An attached T4 needs both exact probes even in a two-type request."""
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import compute_v1
+
+    machine_types = Mock(spec=compute_v1.MachineTypesClient)
+    machine_types.list.return_value = [
+        compute_v1.MachineType(name="n1-standard-4"),
+        compute_v1.MachineType(name="n1-standard-8"),
+    ]
+    accelerators = Mock(spec=compute_v1.AcceleratorTypesClient)
+    monkeypatch.setattr(
+        compute_v1, "MachineTypesClient", Mock(return_value=machine_types)
+    )
+    monkeypatch.setattr(
+        compute_v1, "AcceleratorTypesClient", Mock(return_value=accelerators)
+    )
+    client = GoogleCapacityClient(project="proj", credentials=AnonymousCredentials())
+    zone = "us-east1-b"
+
+    assert await client.machine_types_offered(
+        zone, ["n1-standard-4+nvidia-tesla-t4:1", "n1-standard-8"]
+    ) == [True, True]
+    assert machine_types.get.call_args_list == [
+        call(project="proj", zone=zone, machine_type="n1-standard-4"),
+        call(project="proj", zone=zone, machine_type="n1-standard-8"),
+    ]
+    accelerators.get.assert_called_once_with(
+        project="proj", zone=zone, accelerator_type="nvidia-tesla-t4"
+    )
+    machine_types.list.assert_not_called()
 
 
 @pytest.mark.parametrize("list_status", [200, 403, 404, 503])
