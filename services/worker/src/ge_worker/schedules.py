@@ -78,16 +78,9 @@ def identity_sync_every(
 def housekeeping(
     settings: WorkerSettings, identity_sync: timedelta | None = None
 ) -> tuple[Sweep, ...]:
-    """The Schedule rows; the reconcile interval paces credentials and the estate."""
+    """The Schedule rows; the reconcile interval paces the estate."""
     reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
     rows = [
-        Sweep(
-            "credential-refresh",
-            reconcile,
-            "refresh_credentials",
-            Kind.KNOWN_TIME,
-            "A subscription token has a known expiry.",
-        ),
         Sweep(
             "human-review-repair",
             timedelta(minutes=1),

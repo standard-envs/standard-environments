@@ -60,6 +60,13 @@ CURSOR_INSTALL_SCRIPT = (
 )
 
 
+def test_housekeeping_does_not_schedule_subscription_refresh() -> None:
+    """A sign-in is refreshed on use, never by a recurring row."""
+    assert "credential-refresh" not in {
+        row.schedule_id for row in housekeeping(WorkerSettings())
+    }
+
+
 @pytest.fixture
 async def temporal() -> AsyncIterator[WorkflowEnvironment]:
     binary = shutil.which("temporal")
