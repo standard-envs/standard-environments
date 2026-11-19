@@ -62,8 +62,7 @@ for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitra
   }
 });
 
-test('the query server answers the query URL zero-cache is told to call, and 404s its mutate URL and a sibling path', async () => {
-  /** Ask the real query server for each URL in the environment zero-cache gets, and for a sibling of the query path. */
+test('the query server answers the query URL zero-cache is told to call, and 404s its mutate URL and a sibling path', /** Request the real server with the URLs `zeroEnvironment` builds, so a path renamed on one side only fails here. */ async () => {
   const {port, child} = await startQueryServer();
   try {
     const {ZERO_QUERY_URL: configured, ZERO_MUTATE_URL: mutate} = zeroEnvironment({}, '/data/operators', port);
