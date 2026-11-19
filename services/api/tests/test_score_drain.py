@@ -150,7 +150,7 @@ def _new_tasks(count: int) -> list[Task]:
     return [
         Task(
             org=OWNER,
-            name=f"published-{uuid4().hex[:8]}",
+            name=f"published-{uuid4().hex}",
             version=1,
             digest=_digest(f"task-{uuid4()}"),
             archive_digest=_digest(f"archive-{uuid4()}"),

@@ -12,8 +12,10 @@ totals `results.py::_token_cost_totals` produces (input includes cache; None is
 from __future__ import annotations
 
 import hashlib
+import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import count
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -75,7 +77,7 @@ async def _benchmark(session, count: int = 3) -> tuple[CustomBenchmark, list[Tas
     """An owner's benchmark over `count` pinned tasks."""
     benchmark = CustomBenchmark(
         owner_id=OWNER,
-        name=f"rounds-{uuid4().hex[:6]}",
+        name=f"rounds-{uuid4().hex}",
         domain_keys=["software_computing"],
         capability_keys=["coding_software_maintenance"],
         taxonomy_version="v1",
@@ -85,7 +87,7 @@ async def _benchmark(session, count: int = 3) -> tuple[CustomBenchmark, list[Tas
     tasks = [
         Task(
             org=OWNER,
-            name=f"t-{uuid4().hex[:6]}",
+            name=f"t-{uuid4().hex}",
             version=1,
             digest=_digest(f"task-{uuid4()}"),
             archive_digest=_digest(f"archive-{uuid4()}"),
@@ -1132,3 +1134,44 @@ async def test_a_grade_only_replacement_supersedes_a_regrade_of_the_attempt(
     assert (member["run_count"], member["graded_trial_count"]) == (1, 1)
     listed = await _graded_run_lists(client, tasks[0])
     assert listed["by_tasks"] == listed["runs"] == {str(replacement.job_id)}
+
+
+async def test_benchmark_helper_names_never_collide_under_shared_uuid_prefixes(
+    session, users, bundle_storage, monkeypatch
+) -> None:
+    """Distinct UUIDs sharing an 8-hex prefix still produce unique benchmark and task
+    names across `_benchmark` and its sibling seeding helpers."""
+    import test_run_groups_drafts as drafts
+    import test_score_drain as score_drain
+
+    seq = count(1)
+
+    def shared_prefix_uuid() -> UUID:
+        """Yield distinct UUIDv4 values whose leading 8 hex digits all match."""
+        return UUID(f"deadbeef-0000-4000-8000-{next(seq):012x}")
+
+    for module in (sys.modules[__name__], drafts, score_drain):
+        monkeypatch.setattr(module, "uuid4", shared_prefix_uuid)
+
+    first_bench, first_tasks = await _benchmark(session, count=2)
+    second_bench, second_tasks = await _benchmark(session, count=2)
+    published = score_drain._new_tasks(2)
+    session.add_all(published)
+    await session.flush()
+    draft_bench_id, draft_tasks = await drafts._benchmark(
+        session, bundle_storage, count=2
+    )
+    second_draft_id, second_draft_tasks = await drafts._benchmark(
+        session, bundle_storage, count=1
+    )
+
+    assert first_bench.name != second_bench.name
+    assert draft_bench_id != second_draft_id
+    all_tasks = [
+        *first_tasks,
+        *second_tasks,
+        *published,
+        *draft_tasks,
+        *second_draft_tasks,
+    ]
+    assert len({task.name for task in all_tasks}) == len(all_tasks)
