@@ -50,3 +50,10 @@
   status: pass
   method: "Re-read the in-flight-slots row (line 449) against routers/settings.py (create_user_credential and update_user_credential commit after reject_duplicate_credential, before _validate_registration_material) and services/user_cli_models.py (_locked_row, request_listing, request_sign_in_listings); the two new no_transaction_open tests were red first ([True] == [False]) and pass, and test_credentials.py passes. The rest of the note was not re-read."
   details: "PR 2363 round 2: saving or replacing a key commits its duplicate check before it waits for a validation slot, so a waiting submission holds no database connection; parallel refreshes of one group wait on its row lock, which covers only the queue write."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/agent1-eq-41-round3"
+  at: "2026-11-19T19:27:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the row at line 449 after review round 3 against services/credentials.py validate_credential_material (lines 211-253): it calls a provider only for a compute credential kind or an API key of a gateway-only provider with a catalog adapter, and returns before any provider I/O otherwise; routers/settings.py _validate_registration_material takes both slots for every key. The rest of the note was not re-read."
+  details: "Qualified the row: only keys that registration probes ask the provider on each submission, and other keys take the slot and return without a provider call (round-3 finding)."
