@@ -263,7 +263,7 @@ def test_hosting_keeps_the_cpu_type_no_gpu_sibling_has_a_host_on():
 
 
 async def test_a_cpu_group_still_charges_the_l4_row_for_a_gpu_sibling_with_no_host():
-    """One free L4 cannot hold two, so the g2 sibling waits on it, not on nothing."""
+    """One free L4 cannot hold two, so the g2 sibling waits on the L4 row."""
     capacity = _capacity("e2-standard-32", l4=1.0, offered=BOTH_OFFERED)
     fitted = await _fit("e2-standard-32", capacity, Counter({BIG_CPU: 1, TWO_L4: 1}))
     assert fitted.available_vm_count == 1
