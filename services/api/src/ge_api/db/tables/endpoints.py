@@ -85,6 +85,9 @@ class ModelEndpoint(Base):
     last_probe_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Why the last probe failed; null after a success.
     probe_reason: Mapped[str | None] = mapped_column(sa.Text)
+    #: When a read's background re-probe last claimed this endpoint; every process
+    #: honours it for REPROBE_BACKOFF.
+    probe_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     slot: Mapped[RelaySlot | None] = relationship(
