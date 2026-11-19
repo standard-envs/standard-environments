@@ -27,41 +27,58 @@ function lineAt(text: string, index: number) {
   return text.slice(0, index).split("\n").length;
 }
 
-/** Find string literals inside `cn(...)` calls where `twMerge` drops one of the literal's own classes. */
+/** Find `cn(...)` calls where `twMerge` unconditionally drops an earlier class token. */
 function cnSelfConflictFaults(source: string): number[] {
   const ast = ts.createSourceFile("module.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const faults: number[] = [];
-  /** Record a fault when `node`'s own whitespace-separated tokens overwrite each other. */
-  const checkLiteral = (node: ts.StringLiteralLike): void => {
-    const normalized = node.text.trim().replace(/\s+/g, " ");
-    if (normalized && twMerge(normalized) !== normalized) {
-      faults.push(ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1);
-    }
-  };
-  /** Walk `clsx` class-producing positions inside a `cn(...)` argument. */
-  const checkValue = (node: ts.Expression): void => {
-    if (ts.isParenthesizedExpression(node)) checkValue(node.expression);
-    else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) checkLiteral(node);
-    else if (ts.isConditionalExpression(node)) { checkValue(node.whenTrue); checkValue(node.whenFalse); }
-    else if (ts.isArrayLiteralExpression(node)) {
-      for (const el of node.elements) if (!ts.isOmittedExpression(el)) checkValue(ts.isSpreadElement(el) ? el.expression : el);
-    } else if (ts.isObjectLiteralExpression(node)) {
-      for (const prop of node.properties) {
-        if (ts.isPropertyAssignment(prop) && (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name))) checkLiteral(prop.name);
+  const inlined = new Set<ts.Node>();
+  /** Check one unconditional sequence of `clsx` expressions and recurse into conditional branches. */
+  const checkScope = (exprs: readonly ts.Expression[]): void => {
+    const unconditional: ts.StringLiteralLike[] = [];
+    /** Collect unconditional class literals from `node` and check conditional branches separately. */
+    const add = (node: ts.Expression): void => {
+      if (ts.isParenthesizedExpression(node)) add(node.expression);
+      else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) unconditional.push(node);
+      else if (ts.isArrayLiteralExpression(node)) {
+        for (const el of node.elements) if (!ts.isOmittedExpression(el) && !ts.isSpreadElement(el)) add(el);
+      } else if (ts.isObjectLiteralExpression(node)) {
+        for (const prop of node.properties) {
+          if (ts.isPropertyAssignment(prop) && (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name))) {
+            if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) unconditional.push(prop.name);
+            else checkScope([prop.name]);
+          }
+        }
+      } else if (ts.isConditionalExpression(node)) {
+        checkScope([node.whenTrue]);
+        checkScope([node.whenFalse]);
+      } else if (ts.isBinaryExpression(node)) {
+        const op = node.operatorToken.kind;
+        if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkScope([node.left]);
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkScope([node.right]);
+      } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
+        inlined.add(node);
+        for (const arg of node.arguments) if (!ts.isSpreadElement(arg)) add(arg);
       }
-    } else if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.kind;
-      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkValue(node.left);
-      if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkValue(node.right);
-    } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
-      for (const arg of node.arguments) checkValue(ts.isSpreadElement(arg) ? arg.expression : arg);
+    };
+    for (const expr of exprs) add(expr);
+    const parts: { node: ts.StringLiteralLike; text: string }[] = [];
+    for (const lit of unconditional) {
+      const text = lit.text.trim().replace(/\s+/g, " ");
+      if (text) parts.push({ node: lit, text });
+    }
+    if (parts.length === 0) return;
+    let joined = "";
+    for (const part of parts) joined = joined ? `${joined} ${part.text}` : part.text;
+    if (twMerge(joined) !== joined) {
+      faults.push(ast.getLineAndCharacterOfPosition(parts[0]!.node.getStart(ast)).line + 1);
     }
   };
-  /** Visit every `cn(...)` call expression in the file. */
+  /** Visit every top-level `cn(...)` call expression in the file. */
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
-      for (const arg of node.arguments) checkValue(ts.isSpreadElement(arg) ? arg.expression : arg);
-      return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn" && !inlined.has(node)) {
+      const args: ts.Expression[] = [];
+      for (const arg of node.arguments) if (!ts.isSpreadElement(arg)) args.push(arg);
+      checkScope(args);
     }
     ts.forEachChild(node, visit);
   };
@@ -140,8 +157,9 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className="workspace-header flex min-h-[64px] flex-wrap items-center" />')).toEqual([]);
   });
 
-  it("rejects a cn() literal whose own classes overwrite each other under tailwind-merge", () => {
+  it("rejects cn() class strings that unconditionally overwrite each other under tailwind-merge", /** Verify single-literal and cross-argument unconditional conflicts. */ () => {
     expect(tsxFrameFaults('<div className={cn("min-w-0 basis-[230px] flex-1", compact && "flex")} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0", "basis-[230px]", compact && "flex", "flex-1")} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn(compact ? "px-4 p-2" : "px-2")} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex")} />')).toEqual([]);
     expect(tsxFrameFaults('<header className={cn("py-3", compact && "py-1.5", kind === "px-4 p-2" && "px-2")} />')).toEqual([]);

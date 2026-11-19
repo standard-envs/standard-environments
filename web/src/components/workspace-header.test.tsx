@@ -33,7 +33,10 @@ describe("WorkspaceHeader positioning", () => {
     expect(screen.getByRole("banner")).not.toHaveClass("sticky", "top-0");
   });
 
-  it.each([false, true])("keeps a 230px flex basis on the title column (compact=%s)", async (compact) => {
+  it.each([false, true])(
+    "keeps a 230px flex basis on the title column (compact=%s)",
+    /** Verify cn() and Tailwind preserve the 230px wrap floor in normal and compact modes. */
+    async (compact) => {
     render(
       <WorkspaceHeader
         compact={compact}
