@@ -360,8 +360,8 @@ then deletes the entry. A refused release fails the pass and reruns it after a w
 counts only on the entry's own gateway: the alias omits the gateway, and
 until 2026-11-19 an unreleased route on a retired gateway held a replaced key's current entry.
 The revoke asks each job whose agent route or live judge route spends the login to cancel, and
-launch takes the credential's shared admission lock before any credential row lock (`claim_and_launch`,
-`_judge_gateway_runtime`) and locks the job row before the secret registry in
+launch takes the credential's shared admission lock before any credential row lock (`claim_and_launch`)
+and locks the job row before the secret registry in
 `_capture_log_redaction_context`, so a concurrent revoke's snapshot waits for a judge route to
 commit without deadlocking; until 2026-11-19 only the agent route counted, so a job whose grader
 alone used the login was never asked and its judge key lived to the job's end. The cancel-to-release time is not measured. Two releases that commit together no longer hold each other's entry: the pass runs

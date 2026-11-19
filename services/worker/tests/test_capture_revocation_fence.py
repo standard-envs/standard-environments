@@ -290,7 +290,13 @@ async def test_capture_in_owned_session_locks_job_before_registry_against_revoke
         await asyncio.wait_for(capture_at_registry.wait(), timeout=15)
         revoke_task = asyncio.create_task(run_revoke())
         blocked = await asyncio.wait_for(
-            wait_until_blocked_or_done(isolated_engine, capture_pid[0], revoke_task),
+            wait_until_blocked_or_done(
+                isolated_engine,
+                capture_pid[0],
+                revoke_task,
+                lock_sql="FROM job_submissions",
+                lock_param=None,
+            ),
             timeout=15,
         )
         resume_capture.set()

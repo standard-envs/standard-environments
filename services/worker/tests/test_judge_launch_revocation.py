@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
@@ -47,22 +48,43 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import drive
 
-_LOCK_SETTLE_SECONDS = 0.25
+_LOCK_SETTLE_SECONDS = 0.5
 
 
 async def wait_until_blocked_or_done(
-    engine: AsyncEngine, blocker_pid: int, waiter: asyncio.Task[object]
+    engine: AsyncEngine,
+    blocker_pid: int,
+    waiter: asyncio.Task[object],
+    *,
+    lock_sql: str = "PG_ADVISORY_XACT_LOCK",
+    lock_param: str | None = "credential-admission",
 ) -> bool:
-    """Wait once for *waiter* to send its locking SQL and enter Postgres's lock wait,
-    then read `pg_blocking_pids` once; fail loudly if neither blocked nor done."""
+    """Wait once for *waiter* itself to dispatch its contested *lock_sql* statement and
+    enter Postgres's lock wait, then read `pg_blocking_pids` once (zero polling)."""
     locking_sent = asyncio.Event()
+    needle = lock_sql.upper()
 
     def on_execute(
-        _conn: object, _cursor: object, statement: str, *_rest: object
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        parameters: object,
+        *_rest: object,
     ) -> None:
-        """Note when *waiter*'s transaction begins sending its locking statements."""
-        upper = statement.upper()
-        if "FOR UPDATE" in upper or "PG_ADVISORY_XACT_LOCK" in upper:
+        """Fire only when *waiter*'s own task sends the target locking SQL."""
+        if asyncio.current_task() is not waiter or needle not in statement.upper():
+            return
+        if lock_param is None:
+            locking_sent.set()
+            return
+        values = (
+            parameters.values()
+            if isinstance(parameters, Mapping)
+            else parameters
+            if isinstance(parameters, (tuple, list))
+            else ()
+        )
+        if any(lock_param in str(val) for val in values):
             locking_sent.set()
 
     sa.event.listen(engine.sync_engine, "before_cursor_execute", on_execute)
@@ -212,6 +234,19 @@ async def test_revoking_an_own_key_judge_during_launch_waits_for_route_commit(
         return await real_judge_runtime(session, target, credential_id)
 
     monkeypatch.setattr(service, "_judge_gateway_runtime", record_pid_and_prepare)
+    shared_admission_locks = 0
+
+    def count_shared_admission(
+        _conn: object, _cursor: object, statement: str, *_rest: object
+    ) -> None:
+        """Count shared credential-admission locks taken during judge launch."""
+        nonlocal shared_admission_locks
+        if "PG_ADVISORY_XACT_LOCK_SHARED" in statement.upper():
+            shared_admission_locks += 1
+
+    sa.event.listen(
+        isolated_engine.sync_engine, "before_cursor_execute", count_shared_admission
+    )
 
     async def revoke() -> None:
         """Revoke the judge login on a second session while launch holds its route."""
@@ -243,7 +278,13 @@ async def test_revoking_an_own_key_judge_during_launch_waits_for_route_commit(
             *(t for t in (launch_task, revoke_task) if t is not None),
             return_exceptions=True,
         )
+        sa.event.remove(
+            isolated_engine.sync_engine,
+            "before_cursor_execute",
+            count_shared_admission,
+        )
     assert blocked
+    assert shared_admission_locks == 1
     async with factory() as check:
         persisted = await check.get_one(JobSubmission, job.job_id)
     assert persisted.cancel_requested_at is not None
@@ -317,3 +358,76 @@ async def test_revoking_a_shared_agent_and_judge_login_during_launch_does_not_de
     async with factory() as check:
         persisted = await check.get_one(JobSubmission, job.job_id)
     assert persisted.cancel_requested_at is not None
+
+
+async def test_wait_until_blocked_or_done_waits_for_target_lock_on_waiter_task(
+    isolated_engine: AsyncEngine,
+) -> None:
+    """`wait_until_blocked_or_done` ignores unrelated sessions and earlier uncontended
+    locks even when a slow intermediate query exceeds the settle window."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    release_holder = asyncio.Event()
+    holder_ready = asyncio.Event()
+    holder_pid: list[int] = []
+
+    async def hold_target() -> None:
+        """Hold the contested advisory lock until the assertion completes."""
+        async with factory() as session, session.begin():
+            pid = await session.scalar(sa.text("SELECT pg_backend_pid()"))
+            assert isinstance(pid, int)
+            holder_pid.append(pid)
+            await session.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                {"scope": "target-scope"},
+            )
+            holder_ready.set()
+            await release_holder.wait()
+
+    async def bystander_lock() -> None:
+        """Issue an unrelated `target-scope` lock on a different asyncio task."""
+        async with factory() as bystander, bystander.begin():
+            await bystander.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                {"scope": "target-scope-bystander"},
+            )
+
+    async def slow_waiter() -> None:
+        """Take an uncontended lock, run a >250ms query, then block on target."""
+        await asyncio.create_task(bystander_lock())
+        async with factory() as session, session.begin():
+            await session.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                {"scope": "uncontended-first"},
+            )
+            await session.execute(sa.text("SELECT pg_sleep(0.35)"))
+            await session.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                {"scope": "target-scope"},
+            )
+
+    holder_task = asyncio.create_task(hold_target())
+    waiter_task: asyncio.Task[None] | None = None
+    try:
+        await asyncio.wait_for(holder_ready.wait(), timeout=5)
+        waiter_task = asyncio.create_task(slow_waiter())
+        blocked = await asyncio.wait_for(
+            wait_until_blocked_or_done(
+                isolated_engine,
+                holder_pid[0],
+                waiter_task,
+                lock_param="target-scope",
+            ),
+            timeout=5,
+        )
+        assert blocked
+        release_holder.set()
+        await asyncio.wait_for(asyncio.gather(holder_task, waiter_task), timeout=5)
+    finally:
+        release_holder.set()
+        for task in (holder_task, waiter_task):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(
+            *(t for t in (holder_task, waiter_task) if t is not None),
+            return_exceptions=True,
+        )

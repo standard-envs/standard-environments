@@ -54,3 +54,38 @@
   status: unknown
   method: "Dependency-only: named by ge-okf impact through analyze-board.md, catalog-search-index.md and temporal-orchestration.md. Searched all three for PASSES_PER_EXECUTION, is_continue_as_new_suggested, continue-as-new, _judge_gateway_runtime, lock_credential_admission_scope, GatewayCleanupWorkflow, CatalogSearchIndexWorkflow, AnalyzeBoardRebuildWorkflow and ScoreDrainWorkflow: zero matches. Not otherwise re-read."
   details: "No change to campaign, benchmark-builder or capacity-model rules."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T22:38:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified own-key judge section of platform-gateway.md and service.py references across the 5 notes after removing duplicate lock_credential_admission_scope in _judge_gateway_runtime; rest of notes not re-read."
+  details: "Remove duplicate shared admission lock in _judge_gateway_runtime now that claim_and_launch acquires it first."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T22:38:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified own-key judge section of platform-gateway.md and service.py references across the 5 notes after removing duplicate lock_credential_admission_scope in _judge_gateway_runtime; rest of notes not re-read."
+  details: "Remove duplicate shared admission lock in _judge_gateway_runtime now that claim_and_launch acquires it first."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T22:38:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified own-key judge section of platform-gateway.md and service.py references across the 5 notes after removing duplicate lock_credential_admission_scope in _judge_gateway_runtime; rest of notes not re-read."
+  details: "Remove duplicate shared admission lock in _judge_gateway_runtime now that claim_and_launch acquires it first."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T22:38:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified own-key judge section of platform-gateway.md and service.py references across the 5 notes after removing duplicate lock_credential_admission_scope in _judge_gateway_runtime; rest of notes not re-read."
+  details: "Remove duplicate shared admission lock in _judge_gateway_runtime now that claim_and_launch acquires it first."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/eq-pr-2305-followup"
+  at: "2026-11-19T22:38:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified own-key judge section of platform-gateway.md and service.py references across the 5 notes after removing duplicate lock_credential_admission_scope in _judge_gateway_runtime; rest of notes not re-read."
+  details: "Remove duplicate shared admission lock in _judge_gateway_runtime now that claim_and_launch acquires it first."

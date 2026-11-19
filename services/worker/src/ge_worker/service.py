@@ -1025,10 +1025,6 @@ class JobService:
             populate_existing=True,
         )
         if route is None:
-            # Shared admission lock makes revoke wait until the route commits.
-            await lock_credential_admission_scope(
-                session, credential_id=credential_id, shared=True
-            )
             credential = await session.get(
                 UserCredential, credential_id, populate_existing=True
             )
