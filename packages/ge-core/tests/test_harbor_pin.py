@@ -1017,6 +1017,18 @@ def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> Non
                 "conversation_id": "c1",
                 "step_index": 1,
                 "usage": {
+                    "input_tokens": 5,
+                    "output_tokens": 10,
+                    "thinking_tokens": 5,
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 1,
+                "usage": {
                     "input_tokens": 10,
                     "output_tokens": 20,
                     "thinking_tokens": 12,
