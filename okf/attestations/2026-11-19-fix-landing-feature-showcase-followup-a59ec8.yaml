@@ -33,3 +33,10 @@
   status: pass
   method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/pages/index.astro, landing/src/pages/about.astro, landing/src/components/BespokeDiagram.astro and landing/tests/landing-build.test.mjs. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
   details: "Aligned isolated-grader wording across / and /about/, kept font-weight 600 on BespokeDiagram's stack badge, and focused Settings -> Plugins copy on user-picked CLI, model and credential."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T12:57:44Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md (lines 1-74) against motion/tests/board-state.test.mts, motion/src/compositions/landing-loops.tsx and motion/src/compositions/how-it-starts.tsx; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
+  details: "Extended board-state.test.mts with AST argument/JSX-prop checks and static-markup composition renders verifying reward-backed scoreboard finished counts and crossfade overlay opacity."

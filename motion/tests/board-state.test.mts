@@ -1,11 +1,169 @@
 // Unit tests for shared campaign board tile state transitions, crossfade timing, and single-source exports.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createRequire, registerHooks } from "node:module";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import React, { type ReactElement } from "react";
 import ts from "typescript";
 import type { CampaignTask } from "../../web/src/data/campaigns-client.ts";
 import { campaignStanding } from "../../web/src/lib/campaign-standing.ts";
 import { boardTilesAt, CONTRIBUTORS, loopCrossfadeOpacity, type BoardTimes } from "../src/board-state.ts";
+
+const requireFromMotion = createRequire(import.meta.url);
+const { renderToStaticMarkup } = requireFromMotion("react-dom/server") as {
+  renderToStaticMarkup: (element: ReactElement) => string;
+};
+
+interface MotionHarnessState {
+  frame: number;
+  durationInFrames: number;
+  width: number;
+  height: number;
+  tilesOverride: readonly CampaignTask[] | null;
+}
+
+const harnessState: MotionHarnessState = {
+  frame: 0,
+  durationInFrames: 240,
+  width: 1280,
+  height: 800,
+  tilesOverride: null,
+};
+(globalThis as Record<string, unknown>).__motionHarnessState = harnessState;
+(globalThis as Record<string, unknown>).__motionBoardTilesAt = boardTilesAt;
+
+/** Resolve an extensionless TypeScript/TSX module candidate on disk to a file URL. */
+function resolveTsCandidate(basePath: string): string | null {
+  for (const suffix of ["", ".ts", ".tsx", "/index.ts", "/index.tsx"]) {
+    const candidate = `${basePath}${suffix}`;
+    if (existsSync(candidate) && statSync(candidate).isFile()) return pathToFileURL(candidate).href;
+  }
+  return null;
+}
+
+const motionSrcDir = fileURLToPath(new URL("../src/", import.meta.url));
+const webSrcDir = fileURLToPath(new URL("../../web/src/", import.meta.url));
+const webPkgUrl = new URL("../../web/package.json", import.meta.url).href;
+const realBoardScriptUrl = new URL("../src/board-script.ts", import.meta.url).href;
+
+registerHooks({
+  /** Resolve motion's @/ aliases, Next stubs, Remotion frame harness, and web dependencies. */
+  resolve(specifier, context, nextResolve) {
+    const parentPath = context.parentURL?.startsWith("file:") ? fileURLToPath(context.parentURL) : "";
+    if (specifier === "remotion" && parentPath.startsWith(motionSrcDir)) {
+      return { url: "motion-test:remotion", shortCircuit: true };
+    }
+    if (specifier === "../board-script" && parentPath.startsWith(`${motionSrcDir}compositions/`)) {
+      return { url: "motion-test:board-script", shortCircuit: true };
+    }
+    if (specifier === "next/link") {
+      return { url: new URL("../src/stubs/next-link.tsx", import.meta.url).href, shortCircuit: true };
+    }
+    if (specifier === "next/navigation") {
+      return { url: new URL("../src/stubs/next-navigation.ts", import.meta.url).href, shortCircuit: true };
+    }
+    if (specifier.startsWith("@/")) {
+      const hit = resolveTsCandidate(`${webSrcDir}${specifier.slice(2)}`);
+      if (hit) return { url: hit, shortCircuit: true };
+    }
+    if ((specifier.startsWith("./") || specifier.startsWith("../")) && parentPath) {
+      const hit = resolveTsCandidate(fileURLToPath(new URL(specifier, context.parentURL)));
+      if (hit) return { url: hit, shortCircuit: true };
+    }
+    if (
+      specifier === "react" ||
+      specifier.startsWith("react/") ||
+      specifier === "react-dom" ||
+      specifier.startsWith("react-dom/")
+    ) {
+      return nextResolve(specifier, { ...context, parentURL: import.meta.url });
+    }
+    const effectiveContext = context.parentURL?.startsWith("motion-test:")
+      ? { ...context, parentURL: import.meta.url }
+      : context;
+    try {
+      return nextResolve(specifier, effectiveContext);
+    } catch (err) {
+      if (parentPath.startsWith(webSrcDir) || parentPath.startsWith(motionSrcDir)) {
+        return nextResolve(specifier, { ...effectiveContext, parentURL: webPkgUrl });
+      }
+      throw err;
+    }
+  },
+  /** Transpile TSX/TS composition imports and serve controlled frame/tile harness modules. */
+  load(url, context, nextLoad) {
+    if (url === "motion-test:remotion") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          import React, { createContext, useContext } from "react";
+          import { AbsoluteFill, interpolate } from "remotion";
+          const OffsetCtx = createContext(0);
+          export { AbsoluteFill, interpolate };
+          /** Return the active composition frame relative to any enclosing Sequence. */
+          export function useCurrentFrame() {
+            return globalThis.__motionHarnessState.frame - useContext(OffsetCtx);
+          }
+          /** Return the active composition video dimensions and frame count. */
+          export function useVideoConfig() {
+            const s = globalThis.__motionHarnessState;
+            return { fps: 30, durationInFrames: s.durationInFrames, width: s.width, height: s.height };
+          }
+          /** Render children only while the global frame lies inside [from, from + durationInFrames). */
+          export function Sequence({ from = 0, durationInFrames = Infinity, children }) {
+            const base = useContext(OffsetCtx);
+            const rel = globalThis.__motionHarnessState.frame - base;
+            if (rel < from || rel >= from + durationInFrames) return null;
+            return React.createElement(OffsetCtx.Provider, { value: base + from }, children);
+          }
+          /** Return *p* unchanged during static markup tests. */
+          export function staticFile(p) { return p; }
+          /** Render an HTML img element during static markup tests. */
+          export function Img(props) { return React.createElement("img", props); }
+        `,
+      };
+    }
+    if (url === "motion-test:board-script") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          import { boardAt as realBoardAt } from ${JSON.stringify(realBoardScriptUrl)};
+          /** Project tilesOverride when set during tests, otherwise delegate to real boardAt. */
+          export function boardAt(frame, times) {
+            const override = globalThis.__motionHarnessState.tilesOverride;
+            if (!override) return realBoardAt(frame, times);
+            return globalThis.__motionBoardTilesAt(override, override.length, frame, times);
+          }
+        `,
+      };
+    }
+    if (url.startsWith("file:") && url.endsWith(".json")) {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `export default ${readFileSync(fileURLToPath(url), "utf8")};`,
+      };
+    }
+    if (url.startsWith("file:") && (url.endsWith(".tsx") || url.endsWith(".ts"))) {
+      const filePath = fileURLToPath(url);
+      if (filePath.startsWith(motionSrcDir) || filePath.startsWith(webSrcDir)) {
+        const compiled = ts.transpileModule(readFileSync(filePath, "utf8"), {
+          fileName: filePath,
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ESNext,
+            jsx: ts.JsxEmit.ReactJSX,
+          },
+        });
+        return { format: "module", shortCircuit: true, source: compiled.outputText };
+      }
+    }
+    return nextLoad(url, context);
+  },
+});
 
 /** Build one synthetic CampaignTask fixture row at *ordinal*. */
 function makeTile(
@@ -144,10 +302,11 @@ function collectExportedNames(ast: ts.SourceFile): string[] {
   return names.sort();
 }
 
-/** Collect all import module specifiers and JSX spread target identifiers from *relPath*. */
+/** Collect imports, full call signatures, JSX prop bindings, and object spreads from *relPath*. */
 function inspectSourceAst(relPath: string): {
   readonly imports: string[];
   readonly calls: string[];
+  readonly jsxProps: string[];
   readonly spreads: string[];
 } {
   const ast = ts.createSourceFile(
@@ -159,26 +318,38 @@ function inspectSourceAst(relPath: string): {
   );
   const imports: string[] = [];
   const calls: string[] = [];
+  const jsxProps: string[] = [];
   const spreads: string[] = [];
   /** Visit every AST node in *node* without matching comments or string literals. */
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       imports.push(node.moduleSpecifier.text);
     } else if (ts.isCallExpression(node)) {
-      calls.push(node.expression.getText(ast));
+      const args = node.arguments.map(/** Render call argument source text. */ (arg) => arg.getText(ast)).join(", ");
+      calls.push(`${node.expression.getText(ast)}(${args})`);
+    } else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName.getText(ast);
+      for (const prop of node.attributes.properties) {
+        if (!ts.isJsxAttribute(prop) || !prop.initializer) continue;
+        const name = prop.name.getText(ast);
+        const rawVal = ts.isJsxExpression(prop.initializer)
+          ? (prop.initializer.expression?.getText(ast) ?? "")
+          : prop.initializer.getText(ast);
+        jsxProps.push(`${tag}.${name}=${rawVal}`);
+      }
     } else if (ts.isSpreadAssignment(node)) {
       spreads.push(node.expression.getText(ast));
     }
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  return { imports, calls, spreads };
+  return { imports, calls, jsxProps, spreads };
 }
 
 test(
   "compositions share web campaignStanding, seamless last-frame crossfade, single-source exports, and test typechecking",
   /** Verify campaignStanding count/score parity, crossfade ramp, AST wiring, and standalone @types/node. */
-  () => {
+  async () => {
     const tiles = [
       makeTile(0, "finished", 1.0),
       makeTile(1, "finished", 0.5),
@@ -215,14 +386,21 @@ test(
     );
 
     const fixtureInfo = inspectSourceAst("../src/fixture.ts");
-    assert.ok(fixtureInfo.calls.includes("campaignFromWire") && fixtureInfo.calls.includes("campaignWireSchema.parse"));
+    assert.ok(fixtureInfo.calls.includes("campaignFromWire(campaignWireSchema.parse(raw.campaign))"));
 
     const loopsInfo = inspectSourceAst("../src/compositions/landing-loops.tsx");
     assert.equal(loopsInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
-    assert.ok(loopsInfo.calls.includes("campaignStanding") && loopsInfo.calls.includes("loopCrossfadeOpacity"));
+    assert.ok(loopsInfo.calls.includes("campaignStanding(tiles, [])"));
+    assert.ok(loopsInfo.calls.includes("loopCrossfadeOpacity(frame, durationInFrames)"));
+    assert.ok(loopsInfo.jsxProps.includes("CampaignScoreboard.score=standing.score"));
+    assert.ok(loopsInfo.jsxProps.includes("CampaignScoreboard.finished=standing.finished"));
+    assert.ok(loopsInfo.jsxProps.includes("CampaignBoardStage.atFrame=0"));
+    assert.ok(loopsInfo.jsxProps.includes("CampaignBoardStage.opacity=loopCrossfade"));
 
     const howInfo = inspectSourceAst("../src/compositions/how-it-starts.tsx");
-    assert.ok(howInfo.calls.includes("campaignStanding"));
+    assert.ok(howInfo.calls.includes("campaignStanding(tiles, [])"));
+    assert.ok(howInfo.jsxProps.includes("CampaignScoreboard.score=standing.score"));
+    assert.ok(howInfo.jsxProps.includes("CampaignScoreboard.finished=standing.finished"));
 
     const setupBandInfo = inspectSourceAst("../src/parts/setup-band.tsx");
     assert.equal(setupBandInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
@@ -248,5 +426,55 @@ test(
       false,
       "motion/tsconfig.json should resolve @types/node from motion's own devDependencies",
     );
+  },
+);
+
+test(
+  "LandingCampaignsLoop and HowItStarts render reward-backed finished counts and crossfade opacity",
+  /** Render both compositions with a null-reward finished tile and verify scoreboard and crossfade HTML. */
+  async () => {
+    const tiles = [
+      makeTile(0, "finished", 1.0),
+      makeTile(1, "finished", 0.5),
+      makeTile(2, "finished", null),
+      makeTile(3, "running", 0.9),
+    ];
+    const { LandingCampaignsLoop } = await import("../src/compositions/landing-loops.tsx");
+    const { HowItStarts } = await import("../src/compositions/how-it-starts.tsx");
+    try {
+      harnessState.tilesOverride = tiles;
+      harnessState.durationInFrames = 240;
+      harnessState.width = 1280;
+      harnessState.height = 800;
+
+      harnessState.frame = 222;
+      const loopNoFadeHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
+      assert.match(loopNoFadeHtml, />0\.75<\/span>[\s\S]*?benchmark score/);
+      assert.match(loopNoFadeHtml, /aria-label="Tasks finished"[^>]*aria-valuenow="2"/);
+      assert.match(loopNoFadeHtml, />2<\/span> of 330 finished/);
+      assert.equal(loopNoFadeHtml.match(/aria-label="Setup"/g)?.length, 1, "frame 222 renders no frame-0 crossfade overlay");
+
+      harnessState.frame = 230;
+      const loopMidFadeHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
+      assert.equal(loopMidFadeHtml.match(/aria-label="Setup"/g)?.length, 2, "interior crossfade frame 230 mounts frame-0 wrap stage");
+      assert.ok(loopMidFadeHtml.includes(`opacity:${8 / 17}`), "wrap stage carries loopCrossfadeOpacity(230, 240)");
+      assert.match(loopMidFadeHtml, /class="visible" aria-hidden="false"><section aria-label="Pledges"[\s\S]*?>0<\/span>/);
+
+      harnessState.frame = 239;
+      const loopLastHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
+      assert.equal(loopLastHtml.match(/aria-label="Setup"/g)?.length, 2, "last frame 239 mounts frame-0 wrap stage");
+      assert.equal(loopLastHtml.match(/opacity:1"/g)?.length, 2, "last frame 239 reaches full 1.0 wrap opacity");
+
+      harnessState.durationInFrames = 900;
+      harnessState.width = 1920;
+      harnessState.height = 1080;
+      harnessState.frame = 734;
+      const howRunHtml = renderToStaticMarkup(React.createElement(HowItStarts));
+      assert.match(howRunHtml, />0\.75<\/span>[\s\S]*?benchmark score/);
+      assert.match(howRunHtml, /aria-label="Tasks finished"[^>]*aria-valuenow="2"/);
+      assert.match(howRunHtml, />2<\/span> of 330 finished/);
+    } finally {
+      harnessState.tilesOverride = null;
+    }
   },
 );
