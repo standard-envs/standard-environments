@@ -471,6 +471,7 @@ NARROWING: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "skill2env_task_origins": (("INSERT", "UPDATE"), ("security_approved_at",)),
     "run_groups": (("UPDATE",), ("custom_benchmark_id", "owner_only")),
     "run_group_jobs": (("UPDATE", "DELETE"), ("group_id",)),
+    "run_group_tasks": (("INSERT", "UPDATE"), ("task_id",)),
     "run_group_task_revisions": (("INSERT",), ()),
     "run_group_attempt_executions": (("UPDATE", "DELETE"), ("group_id",)),
 }
@@ -482,7 +483,8 @@ def hold_sql(table: str, seeds: str) -> tuple[str, ...]:
     events, columns = NARROWING[table]
     side = "CASE WHEN TG_OP = 'INSERT' THEN NEW ELSE OLD END"
     # Deleting keys, not a held-runs filter: Zero 1.11.5's client refuses not(exists()).
-    body = f"""{_lineage(seeds.format(r="written"))}, held AS (
+    body = f"""PERFORM pg_advisory_xact_lock({_LOCK_CLASS}, 0);
+    {_lineage(seeds.format(r="written"))}, held AS (
         INSERT INTO run_list_holds (job_id)
         SELECT job_id FROM lineage WHERE job_id IS NOT NULL
         ON CONFLICT (job_id, held_in) DO NOTHING
