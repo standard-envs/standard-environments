@@ -23,9 +23,7 @@ import asyncio
 import contextlib
 import io
 import logging
-import time
 import zipfile
-from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
@@ -185,96 +183,22 @@ from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-_VALIDATION_TTL_SECONDS = 15.0
-_VALIDATION_CACHE_LIMIT = 1024
 _VALIDATION_PROCESS_SLOTS = asyncio.Semaphore(4)
 _VALIDATION_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
     WeakValueDictionary()
 )
-_VALIDATION_CACHE: OrderedDict[str, tuple[float, type[Exception] | None, str]] = (
-    OrderedDict()
-)
-_VALIDATION_CACHE_LOCK = asyncio.Lock()
 
-#: 424, Codex security: one in-flight account listing per principal, four per
-#: process, and a per-principal window so credential churn cannot turn the
-#: endpoint into sustained outbound provider traffic.
+#: 424, Codex security: one in-flight account listing per principal and four per
+#: process; ticket 41 removed the per-principal window (Code rules 12, 13).
 _LISTING_PROCESS_SLOTS = asyncio.Semaphore(4)
 _LISTING_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
     WeakValueDictionary()
 )
-_LISTING_WINDOW_SECONDS = 60.0
-_LISTING_WINDOW_LIMIT = 30
-_LISTING_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
-_LISTING_RECENT_USERS = 1024
 
 #: Same shape as a model listing: one in-flight usage check per principal,
-#: four on the process, and the same per-principal window.
+#: four on the process.
 _USAGE_PROCESS_SLOTS = asyncio.Semaphore(4)
 _USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = WeakValueDictionary()
-_USAGE_WINDOW_SECONDS = 60.0
-_USAGE_WINDOW_LIMIT = 30
-_USAGE_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
-_USAGE_RECENT_USERS = 1024
-
-
-def _admit_window(
-    user_id: str,
-    recent_by_user: OrderedDict[str, deque[float]],
-    *,
-    limit: int,
-    window_seconds: float,
-    what: str,
-    tracked_users: int,
-) -> None:
-    """Sliding-window admission. A full window is a 429 with `Retry-After`."""
-    now = time.monotonic()
-    recent = recent_by_user.setdefault(user_id, deque())
-    recent_by_user.move_to_end(user_id)
-    while recent and now - recent[0] >= window_seconds:
-        recent.popleft()
-    if len(recent) >= limit:
-        retry_after = max(1, int(window_seconds - (now - recent[0])) + 1)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                f"at most {limit} {what} per {int(window_seconds)} s; "
-                f"retry in {retry_after} s"
-            ),
-            headers={"Retry-After": str(retry_after)},
-        )
-    recent.append(now)
-    # Only expired windows are evicted (CodeRabbit r9): the least-recent entry
-    # is the oldest, so once it is still live every later one is too.
-    while len(recent_by_user) > tracked_users:
-        _oldest, window = next(iter(recent_by_user.items()))
-        if window and now - window[-1] < window_seconds:
-            break
-        recent_by_user.popitem(last=False)
-
-
-def _admit_usage(user_id: str) -> None:
-    """One principal's usage-check window."""
-    _admit_window(
-        user_id,
-        _USAGE_RECENT,
-        limit=_USAGE_WINDOW_LIMIT,
-        window_seconds=_USAGE_WINDOW_SECONDS,
-        what="usage checks",
-        tracked_users=_USAGE_RECENT_USERS,
-    )
-
-
-def _admit_listing(user_id: str) -> None:
-    """One principal's credential-listing window."""
-    _admit_window(
-        user_id,
-        _LISTING_RECENT,
-        limit=_LISTING_WINDOW_LIMIT,
-        window_seconds=_LISTING_WINDOW_SECONDS,
-        what="credential listings",
-        tracked_users=_LISTING_RECENT_USERS,
-    )
 
 
 async def _validate_registration_material(
@@ -283,40 +207,12 @@ async def _validate_registration_material(
     provider: CredentialProvider,
     kind: CredentialKind,
     secret: str,
-    salt: str,
     store: SecretStore,
 ) -> None:
-    """Coalesce validation per user/key and bound process-wide provider I/O."""
-    key = f"{user_id}:{provider.value}:{kind.value}:{fingerprint(secret, salt=salt)}"
+    """One validation per user at a time, four per process; no verdict is kept."""
     tenant_slot = _VALIDATION_TENANT_SLOTS.setdefault(user_id, asyncio.Semaphore(1))
-    async with tenant_slot:
-        async with _VALIDATION_CACHE_LOCK:
-            cached = _VALIDATION_CACHE.get(key)
-            if (
-                cached is not None
-                and time.monotonic() - cached[0] < _VALIDATION_TTL_SECONDS
-            ):
-                _VALIDATION_CACHE.move_to_end(key)
-                cached_error_type, cached_message = cached[1], cached[2]
-                if cached_error_type is not None:
-                    raise cached_error_type(cached_message)
-                return
-        error_type: type[Exception] | None
-        message = ""
-        async with _VALIDATION_PROCESS_SLOTS:
-            try:
-                await validate_credential_material(provider, kind, secret, store)
-            except (CredentialUnusable, CredentialValidationUnavailable) as exc:
-                error_type, message = type(exc), str(exc)
-            else:
-                error_type = None
-        async with _VALIDATION_CACHE_LOCK:
-            _VALIDATION_CACHE[key] = (time.monotonic(), error_type, message)
-            _VALIDATION_CACHE.move_to_end(key)
-            while len(_VALIDATION_CACHE) > _VALIDATION_CACHE_LIMIT:
-                _VALIDATION_CACHE.popitem(last=False)
-        if error_type is not None:
-            raise error_type(message)
+    async with tenant_slot, _VALIDATION_PROCESS_SLOTS:
+        await validate_credential_material(provider, kind, secret, store)
 
 
 @router.get(
@@ -599,8 +495,6 @@ async def stored_user_credential_usage(
     principal: CurrentUser, session: DbSession
 ) -> list[CredentialUsageRead]:
     """The last click's answers, hidden for a credential whose secret has changed."""
-    # Review: no `_admit_listing` here. That window guards routes that call providers;
-    # this is one indexed read, like `GET /credentials`, which has none either.
     reports = await stored_usage_reports(session, user_id=principal.user_id)
     return [_usage(report) for report in reports]
 
@@ -616,7 +510,10 @@ async def check_user_credential_usage(
     services: CoreServices,
 ) -> list[CredentialUsageRead]:
     """One click for every live credential; the answers replace the stored ones."""
-    _admit_usage(principal.user_id)
+    # Review (2026-11-19), shown invalid: a limit on one user's waiting requests was
+    # asked for. Code rule 12 bars a cap with no recorded incident, and ticket 41
+    # removed the 30-a-minute window for that reason; waiters queue on the slot
+    # below, so one user still runs one provider check at a time.
     tenant_slot = _USAGE_TENANT_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
@@ -665,12 +562,14 @@ async def create_user_credential(
             secret=body.secret,
             salt=salt,
         )
+        # The provider call must not hold a pool connection; nothing is written yet,
+        # so ending the read transaction here gives up nothing.
+        await session.commit()
         await _validate_registration_material(
             user_id=principal.user_id,
             provider=body.provider,
             kind=body.kind,
             secret=body.secret,
-            salt=salt,
             store=services.secrets,
         )
         credential = await register_credential(
@@ -751,7 +650,6 @@ async def get_credential_models(
 ) -> CredentialModelsRead:
     """The BYOK picker's per-credential listing (424): fetched once per
     credential instead of embedded per agent in the roster."""
-    _admit_listing(principal.user_id)
     tenant_slot = _LISTING_TENANT_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
@@ -813,11 +711,10 @@ async def refresh_credential_models(
                 "does not imply access to it"
             ),
         ) from exc
-    _admit_listing(principal.user_id)
-    # Review (2026-11-18), shown invalid: main also counted a revoked sign-in's refresh
-    # against the listing window and queued nothing, since revoke had dropped its lists.
-    # Settings shows the button only on live keys, and the CLI names both reasons
-    # nothing was queued.
+    # Review (2026-11-19), shown invalid: refreshes queue on the row lock, held for one
+    # read, a database_now and a flush with no provider or VM call, until this request
+    # commits. Bounding waiters is a cap with no incident (Code rule 12); skip_locked
+    # would answer with nothing queued while another refresh is mid-write.
     queued = (
         []
         if credential.revoked_at is not None
@@ -894,12 +791,13 @@ async def update_user_credential(
                     salt=salt,
                     excluding=credential_id,
                 )
+                # As in POST: no pool connection waits on the provider call.
+                await session.commit()
                 await _validate_registration_material(
                     user_id=principal.user_id,
                     provider=credential.provider,
                     kind=credential.kind,
                     secret=body.secret,
-                    salt=salt,
                     store=services.secrets,
                 )
                 credential, replaced = await replace_credential_secret(

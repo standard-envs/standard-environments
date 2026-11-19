@@ -726,23 +726,73 @@ async def test_one_reader_failing_leaves_the_other_rows(
     assert "café" not in response.text
 
 
-async def test_the_usage_window_refuses_the_next_check(
+async def test_31_usage_checks_in_a_minute_all_answer(
     client: httpx.AsyncClient,
     users: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A principal's next check inside the window is a 429."""
-    from ge_api.routers import settings as settings_router
-
-    settings_router._USAGE_RECENT.clear()
-    monkeypatch.setattr(settings_router, "_USAGE_WINDOW_LIMIT", 1)
+    """41: no per-process window counts checks (Code rules 12, 13); one in flight per
+    principal bounds them. Red before: the 31st in a minute was a 429."""
     headers = as_user(users["contributor"])
 
-    first = await client.post("/settings/credentials/usage", headers=headers)
-    second = await client.post("/settings/credentials/usage", headers=headers)
+    statuses = [
+        (await client.post("/settings/credentials/usage", headers=headers)).status_code
+        for _ in range(31)
+    ]
 
-    assert first.status_code == 200, first.text
-    assert second.status_code == 429, second.text
+    assert statuses == [200] * 31
+
+
+async def test_a_click_waits_for_the_callers_check_in_flight(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Review (PR 2363): a click parked behind the caller's slot starts no provider
+    check until that slot is free, so one user runs one check at a time."""
+    from ge_api.routers import settings as settings_router
+
+    class _ParkingSlot(asyncio.Semaphore):
+        """A one-holder slot that marks when a request starts to wait on it."""
+
+        def __init__(self) -> None:
+            """Hold one place and an unset parked mark."""
+            super().__init__(1)
+            self.parked = asyncio.Event()
+
+        async def acquire(self) -> bool:
+            """Mark the wait, then wait for the place."""
+            self.parked.set()
+            return await super().acquire()
+
+    checks: list[str] = []
+    real_check = settings_router.check_credential_usage
+
+    async def counting_check(session, secrets, *, user_id, http):
+        """Record each provider check the route starts, then run it."""
+        checks.append(user_id)
+        return await real_check(session, secrets, user_id=user_id, http=http)
+
+    monkeypatch.setattr(settings_router, "check_credential_usage", counting_check)
+    slot = _ParkingSlot()
+    await slot.acquire()  # the caller's check in flight holds the one slot
+    slot.parked.clear()  # only the request's own wait counts
+    settings_router._USAGE_TENANT_SLOTS[users["contributor"]] = slot
+    try:
+        request = asyncio.create_task(
+            client.post(
+                "/settings/credentials/usage", headers=as_user(users["contributor"])
+            )
+        )
+        await asyncio.wait_for(slot.parked.wait(), timeout=5)
+        await asyncio.sleep(0)
+        assert checks == [], "a provider check ran while the caller's slot was held"
+        slot.release()
+        response = await asyncio.wait_for(request, timeout=10)
+    finally:
+        settings_router._USAGE_TENANT_SLOTS.pop(users["contributor"], None)
+
+    assert response.status_code == 200, response.text
+    assert checks == [users["contributor"]]
 
 
 # --- Admin keys, assignment, and stored reads (shapes probed 2026-11-11) ---

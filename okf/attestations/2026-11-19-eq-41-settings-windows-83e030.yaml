@@ -1,0 +1,59 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the row at line 449 against routers/settings.py after the change: _LISTING_RECENT, _USAGE_RECENT, _admit_window/_admit_listing/_admit_usage and _VALIDATION_CACHE with its lock, TTL and limit are gone; _LISTING_*, _USAGE_* and _VALIDATION_* semaphores remain (one per user, four per process); refresh calls request_listing in services/user_cli_models.py, which keeps one waiting request per group. Tests: test_credential_models_answers_31_listings_in_a_minute, test_31_usage_checks_in_a_minute_all_answer, test_31_refreshes_in_a_minute_queue_one_request, test_a_rejected_key_sent_twice_asks_the_provider_twice and test_cheaperinference_validation_is_one_per_user_and_process_bounded pass. The rest of the note was not re-read."
+  details: "The listing row now says listing, usage checks and key validation are bounded by in-flight slots, refresh by its stored queue, and that the 30-a-minute windows and the 15 s validation cache were removed on 2026-11-19 (ticket 41), turning a rate limit into a concurrency limit."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:23Z"
+  kind: reread
+  status: pass
+  method: "Read lines 262-268 against refresh_credential_models in routers/settings.py and request_listing in services/user_cli_models.py: the route no longer calls _admit_listing, and request_listing returns False and joins the waiting request when one already waits for the group. test_31_refreshes_in_a_minute_queue_one_request passes (31 answers of 200, one stored request). The rest of the note was not re-read."
+  details: "The refresh paragraph no longer says it shares a per-process listing window that returns 429; it says no window counts refreshes and a group keeps one waiting request."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:49:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed. Searched the note for settings-credentials, model-lists, Refresh models, per 60, 30 requests, listing window, how long to wait and credential listings; it describes how guides are authored and seeded, not this guide's sentences. The rest of the note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:49:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the row at line 449 after review round 0 against routers/settings.py: _validate_registration_material takes the per-user and process semaphores and calls validate_credential_material on every request with no stored verdict; test_a_rejected_key_sent_twice_asks_the_provider_twice passes (two provider calls). The rest of the note was not re-read."
+  details: "Added that every submission of a key, even a rejected one sent again, asks the provider again, and that the in-flight slots are the only bound on that traffic (pre-push review finding)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/agent1-eq-41-round2"
+  at: "2026-11-19T18:36:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the in-flight-slots row (line 449) against routers/settings.py (create_user_credential and update_user_credential commit after reject_duplicate_credential, before _validate_registration_material) and services/user_cli_models.py (_locked_row, request_listing, request_sign_in_listings); the two new no_transaction_open tests were red first ([True] == [False]) and pass, and test_credentials.py passes. The rest of the note was not re-read."
+  details: "PR 2363 round 2: saving or replacing a key commits its duplicate check before it waits for a validation slot, so a waiting submission holds no database connection; parallel refreshes of one group wait on its row lock, which covers only the queue write."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/agent1-eq-41-round3"
+  at: "2026-11-19T19:27:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the row at line 449 after review round 3 against services/credentials.py validate_credential_material (lines 211-253): it calls a provider only for a compute credential kind or an API key of a gateway-only provider with a catalog adapter, and returns before any provider I/O otherwise; routers/settings.py _validate_registration_material takes both slots for every key. The rest of the note was not re-read."
+  details: "Qualified the row: only keys that registration probes ask the provider on each submission, and other keys take the slot and return without a provider call (round-3 finding)."

@@ -65,6 +65,7 @@ from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
 from ge_core.run_plugins import JUDGE_ROLE
+from ge_core.scrubber import fingerprint
 
 
 def test_live_secrets_is_part_of_the_explicit_service_api() -> None:
@@ -660,6 +661,85 @@ async def test_a_huggingface_token_registers_replaces_and_revokes(
     assert all(item["provider"] != "huggingface" for item in listed.json())
 
 
+# Review (2026-11-19), shown invalid: these stay beside the route's other registration
+# and secret-replace tests and the `_body` helper they share. Moving three would split
+# one route's tests across two modules; splitting this module is its own refactor,
+# outside this PR's one purpose (Git rule 3).
+async def test_registration_calls_the_provider_with_no_transaction_open(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """Review (PR 2363): POST commits its duplicate check before the provider call, so
+    a registration waiting on the user's validation slot holds no pool connection."""
+    open_during: list[bool] = []
+
+    async def validate(provider, kind, secret, store):
+        """Record whether the request's session had a transaction open."""
+        open_during.append(session.in_transaction())
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="huggingface", kind="api_key", label=None, secret=FAKE_HF_TOKEN
+        ),
+        headers=as_user(users["contributor"]),
+    )
+    assert created.status_code == 201, created.text
+    assert open_during == [False]
+
+
+async def test_a_secret_replacement_calls_the_provider_with_no_transaction_open(
+    client: httpx.AsyncClient,
+    api_app,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """Review (PR 2363): PATCH with a new secret commits its reads before the provider
+    call, as POST does, and the replacement still lands."""
+    salt = api_app.state.services.settings.secrets.fingerprint_salt
+    credential = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=users["contributor"],
+        provider=CredentialProvider.HUGGINGFACE,
+        kind=CredentialKind.API_KEY,
+        label="hf",
+        secret=FAKE_HF_TOKEN,
+        salt=salt,
+    )
+    open_during: list[bool] = []
+
+    async def validate(provider, kind, secret, store):
+        """Record whether the request's session had a transaction open."""
+        open_during.append(session.in_transaction())
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    rotated = FAKE_HF_TOKEN + "Rotated"
+    replaced = await client.patch(
+        f"/settings/credentials/{credential.credential_id}",
+        json={"secret": rotated},
+        headers=as_user(users["contributor"]),
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert open_during == [False]
+    stored = await session.scalar(
+        sa.select(UserCredential.fingerprint).where(
+            UserCredential.credential_id == credential.credential_id
+        )
+    )
+    assert stored == fingerprint(rotated, salt=salt)
+
+
 async def test_a_huggingface_token_the_provider_rejects_is_refused_at_save(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -674,7 +754,6 @@ async def test_a_huggingface_token_the_provider_rejects_is_refused_at_save(
 
     monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", reject)
     headers = as_user(users["contributor"])
-    # Its own value: the router remembers a verdict per user and secret.
     response = await client.post(
         "/settings/credentials",
         json=_body(
@@ -689,6 +768,33 @@ async def test_a_huggingface_token_the_provider_rejects_is_refused_at_save(
     assert response.json()["detail"] == "Hugging Face rejected this token"
     listed = await client.get("/settings/credentials", headers=headers)
     assert listed.json() == []
+
+
+async def test_a_rejected_key_sent_twice_asks_the_provider_twice(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """41: no verdict is kept between requests, so the same rejected key sent twice
+    asks the provider twice. Red before: a 15 s in-process cache answered the second."""
+    calls: list[str] = []
+
+    async def reject(provider, kind, secret, store):
+        """Count the provider call, then refuse as its identity check would."""
+        calls.append(secret)
+        raise CredentialUnusable("Hugging Face rejected this token")
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", reject)
+    secret = FAKE_HF_TOKEN + "Twice"
+    body = _body(provider="huggingface", kind="api_key", label=None, secret=secret)
+    headers = as_user(users["contributor"])
+
+    first = await client.post("/settings/credentials", json=body, headers=headers)
+    second = await client.post("/settings/credentials", json=body, headers=headers)
+
+    assert [first.status_code, second.status_code] == [422, 422]
+    assert calls == [secret, secret]
 
 
 async def test_a_huggingface_subscription_kind_is_refused_without_a_provider_call(
@@ -822,10 +928,12 @@ async def test_cheaperinference_duplicate_is_refused_before_provider_validation(
     assert response.status_code == 409, response.text
 
 
-async def test_cheaperinference_validation_is_coalesced_and_process_bounded(
+async def test_cheaperinference_validation_is_one_per_user_and_process_bounded(
     api_app,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """41: one user's validations run one at a time and each asks the provider, since
+    no verdict is kept; four run at once per process. Red before: 8 asks made 1 call."""
     from ge_api.routers.settings import _validate_registration_material
 
     calls = 0
@@ -846,7 +954,6 @@ async def test_cheaperinference_validation_is_coalesced_and_process_bounded(
     common = {
         "provider": CredentialProvider.CHEAPERINFERENCE,
         "kind": CredentialKind.API_KEY,
-        "salt": "validation-limiter",
         "store": api_app.state.services.secrets,
     }
     await asyncio.gather(
@@ -857,8 +964,10 @@ async def test_cheaperinference_validation_is_coalesced_and_process_bounded(
             for _ in range(8)
         )
     )
-    assert calls == 1
+    assert calls == 8
+    assert max_active == 1
 
+    max_active = 0
     await asyncio.gather(
         *(
             _validate_registration_material(
@@ -869,7 +978,7 @@ async def test_cheaperinference_validation_is_coalesced_and_process_bounded(
             for index in range(8)
         )
     )
-    assert calls == 9
+    assert calls == 16
     assert max_active == 4
 
 

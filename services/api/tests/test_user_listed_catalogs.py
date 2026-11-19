@@ -898,21 +898,22 @@ async def test_refresh_of_an_unknown_sign_in_is_not_found(client, users) -> None
     assert response.status_code == 404, response.text
 
 
-async def test_refresh_shares_the_principal_listing_window(client, users, monkeypatch):
-    """Repeated refreshes cannot bypass the existing per-principal admission window."""
-    from collections import OrderedDict
-
-    from ge_api.routers import settings as settings_router
-
-    monkeypatch.setattr(settings_router, "_LISTING_RECENT", OrderedDict())
-    monkeypatch.setattr(settings_router, "_LISTING_WINDOW_LIMIT", 1)
+async def test_31_refreshes_in_a_minute_queue_one_request(client, session, users):
+    """41: no window refuses a refresh; the stored queue keeps one waiting request per
+    group however often it is clicked. Red before: the 31st in a minute was a 429."""
     mine = await _codex_key_via_api(client, users)
+    await _release(session, "codex", "0.159.3", age=1)
     path = f"/settings/credentials/{mine}/models/refresh"
     headers = as_user(users["contributor"])
-    assert (await client.post(path, headers=headers)).status_code == 200
-    response = await client.post(path, headers=headers)
-    assert response.status_code == 429
-    assert int(response.headers["retry-after"]) > 0
+
+    statuses = [
+        (await client.post(path, headers=headers)).status_code for _ in range(31)
+    ]
+
+    assert statuses == [200] * 31
+    assert await _asks(session, users["contributor"], "codex") == [
+        ("api_key", [mine], "0.159.3")
+    ]
 
 
 async def test_refresh_of_a_sign_in_with_no_list_queues_its_group(

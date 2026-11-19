@@ -2819,7 +2819,7 @@ describe("fetchCredentialModels (ticket 424)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ detail: "at most 30 credential listings per 60 s; retry in 7 s" }), {
+        new Response(JSON.stringify({ detail: "Too Many Requests" }), {
           status: 429,
           headers: { "content-type": "application/json", "Retry-After": "7" },
         }),
@@ -2831,7 +2831,7 @@ describe("fetchCredentialModels (ticket 424)", () => {
       .then(() => null, (error: unknown) => error);
     expect(failure).toBeInstanceOf(client.ApiRequestError);
     expect(failure).toMatchObject({ status: 429, retryAfterMs: 7_000 });
-    expect((failure as Error).message).toMatch(/credential listings per/);
+    expect((failure as Error).message).toMatch(/Too Many Requests/);
   });
 });
 
