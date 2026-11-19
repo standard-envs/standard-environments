@@ -768,6 +768,26 @@ describe("RunsSurface table", () => {
     await waitFor(() => expect(lastActiveQuery().submittedBy).toBeUndefined());
   });
 
+  /** A status change keeps the submitter, so the list holds its page while the next read loads. */
+  it("holds the list's page while a status change of the same submitter reloads", async () => {
+    const first = run({ jobId: "first", taskName: "first-task" });
+    const next = run({ jobId: "next", taskName: "next-task", status: "failed" });
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(pageOf([]));
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([first]));
+    renderRuns();
+    expect((await screen.findAllByText(/first-task/)).length).toBeGreaterThan(0);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(runsApi, "fetchRuns").mockImplementation(async () => { await gate; return pageOf([next]); });
+    await userEvent.selectOptions(screen.getByLabelText("Status"), "failed");
+
+    await waitFor(() => expect(lastListQuery().status).toBe("failed"));
+    expect(screen.queryAllByText(/first-task/).length).toBeGreaterThan(0);
+    release();
+    expect((await screen.findAllByText(/next-task/)).length).toBeGreaterThan(0);
+  });
+
   /** Re-checking Only mine takes the other account's run off the list and the strip at once,
    *  while the filtered read is still held. */
   it("drops the other filter's page from the list and the strip while Only mine reloads", async () => {
