@@ -593,6 +593,27 @@ async def test_a_gpu_groups_first_placement_prices_a_cpu_sibling_on_the_candidat
     assert (first.index, first.available_vm_count) == (1, 3)
 
 
+async def test_a_gpu_groups_launched_cpu_sibling_follows_on_the_candidates_type(
+    session, users
+) -> None:
+    """Launched after the GPU sibling, a CPU sibling notes the group's GPU shape, and a
+    re-pick still counts it on n2-standard-8: us-east1 has N2_CPUS, no CPUS (#2326)."""
+    service, runner, _, jobs = await _gpu_group_on_candidate_types(
+        session,
+        {
+            "us-east1": {"CPUS": 0.0, "N2_CPUS": 16.0, "NVIDIA_L4_GPUS": 4.0},
+            "us-east4": {"CPUS": 0.0, "N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+        },
+    )
+    await _launch(service, session, jobs[0])
+    await _launch(service, session, jobs[1])
+    kept = await session.get(JobLaunchNeed, jobs[1].job_id)
+    assert kept is not None and kept.submitted_on == "g2-standard-4"
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    again, *_ = await service._group_eligible_from(jobs[0], runner)(0, 3)
+    assert again is not None and (again.index, again.available_vm_count) == (0, 3)
+
+
 async def test_a_re_pick_counts_the_trials_per_vm_a_lane_reservation_left(
     session, users
 ) -> None:

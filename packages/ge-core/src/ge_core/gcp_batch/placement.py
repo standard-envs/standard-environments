@@ -558,16 +558,18 @@ def _at_lead(
     lead: str | None,
 ) -> Mapping[LaunchNeed, int] | None:
     """*needs* with each CPU sibling the runner places from the candidate's own list
-    (not named, not launched, no larger than the default) counted at *lead* as it is."""
+    (not named, no larger than the default, none launched on a CPU type) at *lead*."""
     if cpu_settings is None or not needs:
         return needs
     base = cpu_settings.machine_type
     counts: Counter[LaunchNeed] = Counter()
     for need, siblings in needs.items():
+        # A launched one notes the group's GPU shape (`_keep_submitted_on`) and still
+        # follows by the list; a CPU type there is the one it really launched on.
         listed = (
             need.own_type == base
             and need.floor is None
-            and need.submitted_on is None
+            and (need.submitted_on is None or _gpu_of(need.submitted_on) is not None)
             and launch_type(need, base) == base
         )
         # The runner records no type for one the default holds (`_derived_shape`), so

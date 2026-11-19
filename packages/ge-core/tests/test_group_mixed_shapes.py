@@ -600,3 +600,16 @@ async def test_a_gpu_led_group_keeps_counting_a_sibling_the_runner_does_not_list
     capacity = _led_capacity({"us-east1": offers}, cpus=8.0, n2=0.0)
     fitted = await _led_fit(real, gpu, capacity, Counter({need: 2}))
     assert fitted is not None and fitted.available_vm_count == wave
+
+
+async def test_a_gpu_led_group_prices_a_launched_cpu_sibling_on_the_candidates_type():
+    """A CPU sibling launched in a GPU-led group notes its GPU shape; a re-pick counts
+    it on the candidate's n2-standard-8, not on CPUS (0), as the first fit did."""
+    real, gpu = _led("n2-standard-8")
+    launched = replace(UNSIZED, submitted_on=GPU_HOST)
+    capacity = _led_capacity(
+        {"us-east1": {GPU_HOST, "n2-standard-8"}}, cpus=0.0, n2=16.0
+    )
+    fitted = await _led_fit(real, gpu, capacity, Counter({launched: 3}))
+    assert fitted is not None and fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(metric="N2_CPUS", headroom=16.0, limit=16.0)
