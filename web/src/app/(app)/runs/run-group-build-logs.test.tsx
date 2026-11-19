@@ -18,6 +18,7 @@ afterEach(() => {
   saveBlob.mockReset();
 });
 
+/** A 200 JSON response carrying *body*. */
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
@@ -46,6 +47,7 @@ async function api(url: string): Promise<Response> {
   return new Response(`${TEXT}\n`, { status: 200 });
 }
 
+/** Render the Build log control for one trial over *fetchMock*; returns the fetch spy. */
 function renderLogs(fetchMock: (url: string) => Promise<Response>) {
   const fetchSpy = vi.fn(fetchMock);
   vi.stubGlobal("fetch", fetchSpy);

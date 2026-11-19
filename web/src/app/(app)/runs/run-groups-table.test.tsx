@@ -475,6 +475,7 @@ it("renders a retained originating failure for the group and failed child", asyn
 
 it("offers the failed trial's build log under the group failure to its owner (#2281)", async () => {
   const rootError = "environment: docker buildx failed (exit 1); see image-build-environment.jsonl";
+  /** The failed group as the API sends it, submitted by *submittedBy*. */
   const wire = (submittedBy: string) =>
     groupWire({
       submitted_by: submittedBy,
