@@ -1,0 +1,14 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "gemini/2177-download-user-agent"
+  at: "2026-11-19T15:13:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Grader image judge CLIs paragraph in code-review-plugin.md and the USER_AGENT sentence in main-vm.md against images/web/fetch_node.py, packages/plugins/code-review/generator/generate.py, test_build_hosted_image_script.py, test_pinned_clis.py, and test_generator.py. Did not re-read the rest of either note."
+  details: "Added ge_core.pinned_clis.USER_AGENT ('pinned-cli-fetch/1.0') to images/web/fetch_node.py and code-review/generator/generate.py's install_agy_py() and regenerated all 65 install_agy.py copies."
+- note: "okf/runbooks/main-vm.md"
+  by: "gemini/2177-download-user-agent"
+  at: "2026-11-19T15:13:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Grader image judge CLIs paragraph in code-review-plugin.md and the USER_AGENT sentence in main-vm.md against images/web/fetch_node.py, packages/plugins/code-review/generator/generate.py, test_build_hosted_image_script.py, test_pinned_clis.py, and test_generator.py. Did not re-read the rest of either note."
+  details: "Added ge_core.pinned_clis.USER_AGENT ('pinned-cli-fetch/1.0') to images/web/fetch_node.py and code-review/generator/generate.py's install_agy_py() and regenerated all 65 install_agy.py copies."

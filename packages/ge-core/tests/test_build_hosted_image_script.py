@@ -744,6 +744,32 @@ def test_fetch_node_takes_the_musl_build_from_nodejs_org(
     assert calls == [(("9.9.9", "c" * 64, "x64-musl", target), {})]
 
 
+def test_fetch_node_sends_the_pinned_client_name(tmp_path: Path, monkeypatch) -> None:
+    """nodejs.org gets the pinned_clis client name, never Python-urllib."""
+    import urllib.request
+
+    from ge_core import pinned_clis
+
+    fetch = _load_fetch_node()
+    tarball = _node_tarball(tmp_path, "9.9.9")
+    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+    sent: list[object] = []
+
+    def urlopen(request: object) -> object:
+        """Record the request and stream the canned tarball."""
+        sent.append(request)
+        return tarball.open("rb")
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    fetch.install("9.9.9", digest, "x64", tmp_path / "out")
+
+    (request,) = sent
+    assert fetch.USER_AGENT == pinned_clis.USER_AGENT
+    assert isinstance(request, urllib.request.Request)
+    assert request.get_header("User-agent") == pinned_clis.USER_AGENT
+    assert (tmp_path / "out" / "bin" / "node").is_file()
+
+
 def _local_store(
     monkeypatch, mod, listing: str, *, rm_status: int = 0, ids: list[str] | None = None
 ) -> list[list[str]]:

@@ -428,7 +428,9 @@ def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
     script = gen.install_agy_py(row)
     dest = tmp_path / "agy"
     monkeypatch.setattr(platform, "machine", lambda: machine)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(tars[url]))
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda request, timeout: io.BytesIO(tars[request.full_url])
+    )
 
     exec(compile(script.replace("/usr/local/bin/agy", str(dest)), "install_agy", "exec"))
 
@@ -474,9 +476,9 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
     agy = GEN.JUDGE_CLIS["agy"]
     fetched: list[str] = []
 
-    def urlopen(url, timeout):
+    def urlopen(request, timeout):
         """Record the asked URL and stop before any download."""
-        fetched.append(url)
+        fetched.append(request.full_url)
         raise ConnectionAbortedError
 
     monkeypatch.setattr(platform, "machine", lambda: machine)
@@ -495,6 +497,31 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
     ]
     assert len(set(digests)) == len(digests)
     assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests)
+
+
+def test_install_agy_py_sends_the_pinned_client_name(monkeypatch):
+    """install_agy.py sends the same explicit client name as pinned_clis, never Python-urllib."""
+    import platform
+    import urllib.request
+
+    from ge_core import pinned_clis
+
+    sent: list[object] = []
+
+    def urlopen(request, timeout):
+        """Record the request and stop before any network call."""
+        sent.append(request)
+        raise ConnectionAbortedError
+
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    script = _load("generate_agy_agent", GENERATOR / "generate.py").install_agy_py()
+    with pytest.raises(ConnectionAbortedError):
+        exec(compile(script, "install_agy", "exec"))
+
+    (request,) = sent
+    assert isinstance(request, urllib.request.Request)
+    assert request.get_header("User-agent") == pinned_clis.USER_AGENT
 
 
 def test_every_committed_grader_bakes_its_judge_clis_at_the_platform_pin():

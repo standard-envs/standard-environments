@@ -33,7 +33,7 @@ for _path in (str(SRC), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from ge_core.pinned_clis import UPDATE_OFF, PinnedCli, pinned_cli  # noqa: E402
+from ge_core.pinned_clis import UPDATE_OFF, USER_AGENT, PinnedCli, pinned_cli  # noqa: E402
 from snapshot import build_case_repo, git_env  # noqa: E402
 
 from review_core.contracts.models import REVIEWERS, SEVERITIES  # noqa: E402
@@ -289,6 +289,7 @@ import platform
 import tarfile
 import urllib.request
 
+USER_AGENT = {json.dumps(USER_AGENT)}
 BUILDS = {{
 {builds}}}
 
@@ -296,7 +297,8 @@ machine = platform.machine().lower()
 build = BUILDS.get({{"amd64": "x86_64", "aarch64": "arm64"}}.get(machine, machine))
 if build is None:
     raise SystemExit(f"no agy build is pinned for {{machine}}")
-data = urllib.request.urlopen(build["url"], timeout=300).read()
+request = urllib.request.Request(build["url"], headers={{"User-Agent": USER_AGENT}})
+data = urllib.request.urlopen(request, timeout=300).read()
 algo, _, digest = build["digest"].partition(":")
 if hashlib.new(algo, data).hexdigest() != digest:
     raise SystemExit("agy download does not match its pinned digest")
