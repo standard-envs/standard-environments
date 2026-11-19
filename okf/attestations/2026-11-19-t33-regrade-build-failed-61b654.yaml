@@ -1,0 +1,14 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/t33-regrade-build-failed"
+  at: "2026-11-19T16:41:42Z"
+  kind: reread
+  status: pass
+  method: "Attestation only (T33, 2026-11-19): named because it lists packages/ge-core/tests/test_gcp_batch_runner.py, which gains two adapter tests (an agent phase whose usage.json counts every trial without agent output settles with no grader VM; no usage.json, one without the counts, or one trial of two keeps the grader hand-off). Searched the body for test_gcp_batch_runner, grader, regrade, agent phase and usage: its grader passages describe Skill2Env's separate grader image and Harbor's artifact contract, not the Batch agent-to-grader hand-off. Not re-read otherwise."
+  details: "Nothing this note describes changes; the GCP Batch hand-off change is in two-vm-gcp-batch.md."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/t33-regrade-build-failed"
+  at: "2026-11-19T16:41:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (T33, 2026-11-19): named because run-outcome-classification.md, which it depends on, gained one sentence linking the gcpbatch case of the task_image_build_failed rule to two-vm-gcp-batch.md. Searched this note for run-outcome-classification, task_image_build, build fail, RegradeError and agent phase: its one link cites the reward contract (a mean from 0 to 1), which did not change. The rest was not read."
+  details: "Dependency-only: run-outcome-classification.md gained a cross-link on gcpbatch build failures; the reward contract this note cites is unchanged."

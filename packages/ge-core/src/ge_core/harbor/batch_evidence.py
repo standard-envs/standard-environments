@@ -301,14 +301,15 @@ def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
 
 def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     """Why a GCP Batch job's evidence is not attested, or None if every phase checks;
-    a job graded in place has only its agent phase, and a regrade only its grader."""
+    an agent-only job (`GcpBatchHandle.agent_only`) has only that phase, and a regrade
+    only its grader."""
     if handle.phase is not handle.grading_phase() or (
-        handle.graded_in_place and handle.grader is not None
+        handle.agent_only and handle.grader is not None
     ):
         return "batch_phase_not_succeeded"
     regrade = handle.regrade_source_job_id is not None
     phases = [] if regrade else [(BatchPhase.AGENT, handle.agent)]
-    if not handle.graded_in_place:
+    if not handle.agent_only:
         if handle.grader is None:
             return "batch_phase_not_succeeded"
         phases.append((BatchPhase.GRADER, handle.grader))
@@ -344,7 +345,7 @@ def _finished_grade(result: dict[str, Any] | None) -> bool:
 
 
 def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
-    """Why a trial graded in place is not attested: only a missing record. Like a
+    """Why a trial of an agent-only job is not attested: only a missing record. Like a
     local trial, its own record carries agent errors, which attempt_outcome scores."""
     if _read_json(trial / "result.json") is None:
         return "batch_grader_incomplete"
@@ -448,7 +449,7 @@ def inspect_batch_runs(
     )
     grader_trials = _trial_dirs(output)
     grader_state = _shim_state_dir(job_dir / grading.value)
-    grading_record = handle.agent if handle.graded_in_place else handle.grader
+    grading_record = handle.agent if handle.agent_only else handle.grader
     assert grader_state is not None and grading_record is not None
     receipt_digest = grading_record.output_digest
 
@@ -485,7 +486,7 @@ def inspect_batch_runs(
             continue
         reason = (
             _graded_in_place_reason(trial_dir)
-            if handle.graded_in_place
+            if handle.agent_only
             else _trial_reason(trial_dir, agent_trials, expected_task_digests)
         )
         if reason is not None:

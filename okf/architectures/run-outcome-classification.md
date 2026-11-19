@@ -1862,7 +1862,10 @@ and automatic retry disabled. It is an execution error,
 not a completed zero reward. Source inspection and builds happen inside Harbor's
 per-trial lifecycle so one invalid recipe does not cancel sibling tasks. The real
 Docker fixture in `test_task_image_build.py` verifies that a good task scores while
-a sibling with a failing Dockerfile has an exception and no verifier result.
+a sibling with a failing Dockerfile has an exception and no verifier result. On
+gcpbatch, a job whose trials all failed this way ends at its agent phase, so a grader's
+`RegradeError` no longer replaces the exception
+([two-VM GCP Batch](two-vm-gcp-batch.md#an-agent-phase-with-no-agent-output-ends-the-job-2026-11-19)).
 
 ## Logs are job evidence, independent of trial retention (2026-09-10)
 

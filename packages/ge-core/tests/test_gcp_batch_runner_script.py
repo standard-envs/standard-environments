@@ -57,10 +57,16 @@ environment_mode = "separate"
 
 
 def _fake_harbor(
-    tmp_path: Path, *, exit_code: int = 0, trial_exception: str | None = None
+    tmp_path: Path,
+    *,
+    exit_code: int = 0,
+    trial_exception: str | None = None,
+    agent_ran: bool = True,
 ) -> Path:
     """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env; each
-    trial's result.json carries *trial_exception* as Harbor's `exception_info`."""
+    trial's result.json carries *trial_exception* as Harbor's `exception_info`, and
+    an `agent_result` unless *agent_ran* is False."""
+    agent_result = {"n_input_tokens": 10, "n_output_tokens": 2} if agent_ran else None
     exception = (
         {
             "exception_type": trial_exception,
@@ -86,7 +92,8 @@ def _fake_harbor(
                 (trial / "artifacts").mkdir()
                 trial_id = f"00000000-0000-0000-0000-{{n:012d}}"
                 (trial / "result.json").write_text(
-                    json.dumps({{"id": trial_id, "exception_info": {exception!r}}})
+                    json.dumps({{"id": trial_id, "exception_info": {exception!r},
+                                "agent_result": {agent_result!r}}})
                 )
                 lock = {{"environment": {{"docker_image": "example/img:1"}}}}
                 (trial / "lock.json").write_text(json.dumps(lock))
@@ -496,6 +503,38 @@ async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:
     assert done.status is RunStatus.FAILED
     assert done.harbor_exit_code == 3
     assert await named.exists(done_object(manifest.job_id, BatchPhase.AGENT))
+
+
+@pytest.mark.parametrize(("agent_ran", "without"), [(True, 0), (False, 1)])
+async def test_usage_counts_the_trials_that_recorded_no_agent_output(
+    tmp_path: Path, agent_ran: bool, without: int
+) -> None:
+    """A task image that never built leaves a trial with no agent output, and usage.json
+    counts it beside the trials; the adapter decides from both whether a grader runs."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    harbor = _fake_harbor(
+        tmp_path, trial_exception="TaskImageBuildError", agent_ran=agent_ran
+    )
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        usage=_Sampled(),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert (usage.trials, usage.trials_without_agent_output) == (1, without)
 
 
 async def test_grader_without_source_digest_is_a_setup_error(tmp_path: Path) -> None:

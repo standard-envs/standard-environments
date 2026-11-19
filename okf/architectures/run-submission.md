@@ -3034,7 +3034,9 @@ The import records that store's scope beside its private snapshot digest; the co
   Only this checked output is published; the temporary tree is removed on exit.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
   `jobs/<job_id>/<phase>/` holds `manifest.json`, `done.json` and, since 2026-11-01,
-  `usage.json`, what the phase's VM used (`gcp_batch/manifest.py`, `gcp_batch/usage.py`),
+  `usage.json`, what the phase's VM used (`gcp_batch/manifest.py`, `gcp_batch/usage.py`;
+  its trial counts steer whether an agent phase ends the job, as
+  [two-VM GCP Batch](two-vm-gcp-batch.md#an-agent-phase-with-no-agent-output-ends-the-job-2026-11-19) says),
   plus the live transcript stream (`live_relay.live_prefix`). A Cloud Storage notification
   (`infra/gcpbatch/relay_events.tf`, `OBJECT_FINALIZE` under `jobs/`) only observes writes: the
   worker's event consumer keeps those under `jobs/<job_id>/agent/live/<trial>/` (a batch, a

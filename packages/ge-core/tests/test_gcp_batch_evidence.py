@@ -580,9 +580,12 @@ def tree_handle(tree: Tree) -> GcpBatchHandle:
 
 
 class InPlaceTree:
-    """A job graded in place: one agent phase whose own trial carries the verifier."""
+    """A job graded in place: one agent phase whose own trial carries the verifier;
+    *settled*, a split job whose agent phase recorded no agent output and ended it."""
 
-    def __init__(self, tmp_path: Path, *, result: dict | None = None) -> None:
+    def __init__(
+        self, tmp_path: Path, *, result: dict | None = None, settled: bool = False
+    ) -> None:
         self.job_id = uuid4()
         self.trial_id = uuid4()
         self.job_dir = tmp_path / str(self.job_id)
@@ -614,7 +617,8 @@ class InPlaceTree:
             ),
             materialised=True,
             secret_deleted=True,
-            graded_in_place=True,
+            graded_in_place=not settled,
+            settled_at_agent=settled,
         )
         (self.job_dir / "handle.json").write_text(handle.model_dump_json())
 
@@ -654,6 +658,18 @@ def test_an_in_place_trial_is_attested_and_its_outcome_left_to_scoring(
     tree is attested and attempt_outcome decides what an agent timeout scores."""
     tree = InPlaceTree(tmp_path, result=result)
     assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
+    tmp_path: Path,
+) -> None:
+    """No grader ran, so the agent record, which carries Harbor's build exception, is
+    the job's evidence, as for a job graded in place."""
+    built = {"exception_info": {"exception_type": "TaskImageBuildError"}}
+    tree = InPlaceTree(tmp_path, result={**built, "agent_result": None}, settled=True)
+    evidence = tree.inspect()
+    assert evidence == FilesystemEvidence("batch_attested", None, True)
+    assert evidence.receipt_digest == tree_digest(tree.job_dir / "agent")
 
 
 def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:

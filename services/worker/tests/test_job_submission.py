@@ -7008,6 +7008,55 @@ async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order
     assert job.failure_retryable is retryable
 
 
+async def test_a_job_settled_at_its_agent_phase_by_a_failed_build_is_not_retried(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A gcpbatch job settled at its agent phase hands ingest the agent record alone:
+    its trial keeps Harbor's build exception, and the failure starts no second run."""
+    built = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=None,
+        agent_execution=None,
+        verifier_result=None,
+        exception_info={
+            "exception_type": "TaskImageBuildError",
+            "exception_message": "environment: docker buildx failed (exit 1)",
+            "exception_traceback": "environment image build failed",
+            "occurred_at": "2026-11-18T22:41:09Z",
+        },
+    )
+    runner = FakeRunner(job_result([built]))
+    service = make_service(
+        session, runner, data_dir=tmp_path / "settled", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    for _ in range(3):
+        await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "agent",
+        "task_image_build_failed",
+        False,
+    )
+    assert job.attempts == 1
+    assert len(runner.submissions) == 1
+    trials = list(
+        await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
+    )
+    assert [trial.exception_type for trial in trials] == ["TaskImageBuildError"]
+
+
 async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

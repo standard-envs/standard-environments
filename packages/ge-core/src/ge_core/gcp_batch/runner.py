@@ -50,7 +50,12 @@ from ge_core.gcp_batch.manifest import (
     usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.gcp_batch.usage import PhaseUsage, UsageSampler, verifier_timeouts
+from ge_core.gcp_batch.usage import (
+    PhaseUsage,
+    UsageSampler,
+    agent_output_counts,
+    verifier_timeouts,
+)
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_build import cleanup_image_builds
@@ -632,8 +637,10 @@ async def run_phase(
             max(disk_used.values()),
             disk_total,
         )
-        measured.verifier_timeouts = verifier_timeouts(
-            job_dir / LOCAL_JOBS_SUBDIR / str(job_id)
+        harbor_job = job_dir / LOCAL_JOBS_SUBDIR / str(job_id)
+        measured.verifier_timeouts = verifier_timeouts(harbor_job)
+        measured.trials, measured.trials_without_agent_output = agent_output_counts(
+            harbor_job
         )
         try:
             await named.write(
