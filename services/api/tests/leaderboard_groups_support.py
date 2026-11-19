@@ -97,10 +97,9 @@ async def seed_board_evidence(session, configurations, tasks, attempts=1):
                     finished_at=FINISHED + timedelta(minutes=index, seconds=attempt),
                 )
     await session.flush()
-    # A test database has no planner statistics (#2275); ANALYZE gives the drain the
-    # row counts it plans from. It runs for every caller, in the caller's transaction,
-    # and blocks only another ANALYZE or DDL on these tables, which no caller issues
-    # (review finding shown invalid, 2026-11-19).
+    # The ANALYZE runs for every caller, in the caller's transaction, and blocks only
+    # another ANALYZE or DDL on these tables, which no caller issues (review finding
+    # shown invalid, 2026-11-19).
     await session.execute(sa.text("ANALYZE " + ", ".join(EVIDENCE_TABLES)))
     await drain_score_queue(session, rebuild=False)
     return benchmark, rows, group
