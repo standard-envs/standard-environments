@@ -2,6 +2,7 @@
 `compact_trajectory`, the writer of `trial_metric_projections.document`."""
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1136,6 +1137,73 @@ def test_a_sealed_total_wins_over_the_sum_of_turns():
         }
     )
     assert _values(agent_name="codex", trace=trace)["reasoning_tokens"] == (25.0, True)
+
+
+def test_antigravity_cli_sealed_reasoning_total_reads_in_ge_metrics(tmp_path: Path):
+    """`AntigravityCli` trajectory seals `total_reasoning_tokens` for GE metrics."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.models.agent.context import AgentContext
+
+    def compact_from_stream(
+        name: str, *stream_events: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Convert one stream with `populate_context_post_run` and compact it."""
+        logs_dir = tmp_path / name
+        logs_dir.mkdir()
+        (logs_dir / "antigravity-cli.trajectory.jsonl").write_text(
+            json.dumps(
+                {
+                    "type": "USER_INPUT",
+                    "step_index": 0,
+                    "content": "do the task",
+                    "created_at": "2026-08-25T12:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (logs_dir / "antigravity-stream.jsonl").write_text(
+            "\n".join(json.dumps(event) for event in stream_events),
+            encoding="utf-8",
+        )
+        AntigravityCli(
+            logs_dir=logs_dir, model_name="gemini/gemini-3.5-flash"
+        ).populate_context_post_run(AgentContext())
+        return compact_trajectory(
+            json.loads((logs_dir / "trajectory.json").read_text(encoding="utf-8"))
+        )
+
+    sealed_trace = compact_from_stream(
+        "with_thinking",
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "c1",
+                "usage": {
+                    "input_tokens": 500,
+                    "output_tokens": 100,
+                    "cache_read_tokens": 50,
+                    "thinking_tokens": 63,
+                },
+            },
+        },
+    )
+    assert _values(agent_name="antigravity-cli", trace=sealed_trace)[
+        "reasoning_tokens"
+    ] == (63.0, True)
+
+    absent_trace = compact_from_stream(
+        "without_thinking",
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "c1",
+                "usage": {"input_tokens": 10, "output_tokens": 20},
+            },
+        },
+    )
+    assert "reasoning_tokens" not in _values(
+        agent_name="antigravity-cli", trace=absent_trace
+    )
 
 
 def test_grok_use_tool_dispatches_name_their_mcp_server():
