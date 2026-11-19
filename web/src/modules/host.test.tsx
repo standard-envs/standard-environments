@@ -88,6 +88,31 @@ describe("projectActions", () => {
     expect(setGroundTruth).not.toHaveBeenCalled();
   });
 
+  it("keeps catalog refresh for an admin and strips it from a contributor", async () => {
+    const refreshCatalog = vi.fn(async () => ["openai"]);
+    const refreshModels = vi.fn(async () => []);
+    const writes = {
+      "credentials.refreshCatalog": refreshCatalog,
+      "credentials.refreshModels": refreshModels,
+    };
+    const admin = projectActions(
+      ["credentials.refreshCatalog", "credentials.refreshModels"],
+      writes,
+      CAPS.admin,
+    );
+    expect(admin["credentials.refreshCatalog"]).toBe(refreshCatalog);
+    expect(admin["credentials.refreshModels"]).toBe(refreshModels);
+    const contributor = projectActions(
+      ["credentials.refreshCatalog", "credentials.refreshModels"],
+      writes,
+      CAPS.contributor,
+    );
+    expect(contributor["credentials.refreshModels"]).toBe(refreshModels);
+    expect(contributor["credentials.refreshCatalog"]).not.toBe(refreshCatalog);
+    await (contributor["credentials.refreshCatalog"] as () => Promise<void>)();
+    expect(refreshCatalog).not.toHaveBeenCalled();
+  });
+
   it("strips every write for a read-only viewer", async () => {
     const setInstruction = vi.fn(async () => {});
     const setTitle = vi.fn(async () => {});

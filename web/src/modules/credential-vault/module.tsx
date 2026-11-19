@@ -96,9 +96,9 @@ export default function CredentialVault({
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
-  const [modelsPending, setModelsPending] = useState<string | null>(null);
-  const [modelsNote, setModelsNote] = useState<{ id: string; text: string } | null>(null);
-  const [modelsError, setModelsError] = useState<{ id: string; text: string } | null>(null);
+  const [modelsPending, setModelsPending] = useState<ReadonlySet<string>>(() => new Set());
+  const [modelsNotes, setModelsNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [modelsErrors, setModelsErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [catalogPending, setCatalogPending] = useState(false);
   const [catalogNote, setCatalogNote] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -132,19 +132,38 @@ export default function CredentialVault({
 
   /** Queue a fresh listing for one sign-in. An empty queue is status, not an error. */
   async function refreshModels(credentialId: string) {
-    setModelsPending(credentialId);
-    setModelsError((current) => (current?.id === credentialId ? null : current));
+    setModelsPending((current) => new Set(current).add(credentialId));
+    setModelsErrors((current) => {
+      if (!current.has(credentialId)) return current;
+      const next = new Map(current);
+      next.delete(credentialId);
+      return next;
+    });
     try {
       const queued = await actions["credentials.refreshModels"](credentialId);
-      if (queued) setModelsNote({ id: credentialId, text: modelsRefreshNote(queued) });
+      if (queued) {
+        setModelsNotes((current) => new Map(current).set(credentialId, modelsRefreshNote(queued)));
+      }
     } catch (error) {
-      setModelsNote((current) => (current?.id === credentialId ? null : current));
-      setModelsError({
-        id: credentialId,
-        text: error instanceof Error ? error.message : "Refresh failed.",
+      setModelsNotes((current) => {
+        if (!current.has(credentialId)) return current;
+        const next = new Map(current);
+        next.delete(credentialId);
+        return next;
       });
+      setModelsErrors((current) =>
+        new Map(current).set(
+          credentialId,
+          error instanceof Error ? error.message : "Refresh failed.",
+        ),
+      );
     } finally {
-      setModelsPending(null);
+      setModelsPending((current) => {
+        if (!current.has(credentialId)) return current;
+        const next = new Set(current);
+        next.delete(credentialId);
+        return next;
+      });
     }
   }
 
@@ -278,9 +297,9 @@ export default function CredentialVault({
             allowRevoke={config.allowRevoke}
             allowEdit={config.allowEdit}
             allowModelsRefresh={config.allowModelsRefresh}
-            refreshingModels={modelsPending === credential.id}
-            modelsNote={modelsNote?.id === credential.id ? modelsNote.text : null}
-            modelsError={modelsError?.id === credential.id ? modelsError.text : null}
+            refreshingModels={modelsPending.has(credential.id)}
+            modelsNote={modelsNotes.get(credential.id) ?? null}
+            modelsError={modelsErrors.get(credential.id) ?? null}
             onRefreshModels={() => void refreshModels(credential.id)}
             usage={credential.revokedAt ? undefined : usageById.get(credential.id)}
             adminKeys={

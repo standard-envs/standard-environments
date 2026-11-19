@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -1954,6 +1954,53 @@ describe("refresh models and catalog", () => {
     renderVault([credential()]);
     expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Refresh catalog" })).toBeNull();
+  });
+
+  it("keeps each sign-in's refresh spinning and both statuses", async () => {
+    const user = userEvent.setup();
+    let resolveA: (queued: { harness: string; version: string }[]) => void = () => {};
+    let resolveB: (queued: { harness: string; version: string }[]) => void = () => {};
+    const refreshModels = vi.fn((id: string) => {
+      if (id === "cred-a") {
+        return new Promise<{ harness: string; version: string }[]>((resolve) => {
+          resolveA = resolve;
+        });
+      }
+      return new Promise<{ harness: string; version: string }[]>((resolve) => {
+        resolveB = resolve;
+      });
+    });
+    renderVault(
+      [
+        credential({ id: "cred-a", label: "alpha" }),
+        credential({ id: "cred-b", label: "beta" }),
+      ],
+      refreshConfig,
+      { "credentials.refreshModels": refreshModels },
+    );
+    const row = (label: string) => {
+      const node = screen.getByText(label).closest(".border-b");
+      if (!(node instanceof HTMLElement)) throw new Error(`no row for ${label}`);
+      return within(node);
+    };
+
+    await user.click(row("alpha").getByRole("button", { name: "Refresh models" }));
+    await user.click(row("beta").getByRole("button", { name: "Refresh models" }));
+
+    expect(row("alpha").getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+    expect(row("beta").getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+    await act(async () => {
+      resolveA([{ harness: "codex", version: "0.159.3" }]);
+    });
+    expect(row("alpha").getByText("Queued codex 0.159.3.")).toBeInTheDocument();
+    expect(row("beta").getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+    await act(async () => {
+      resolveB([]);
+    });
+    expect(row("alpha").getByText("Queued codex 0.159.3.")).toBeInTheDocument();
+    expect(row("beta").getByText("No stored list to refresh.")).toBeInTheDocument();
+    expect(row("alpha").queryByRole("button", { name: "Refreshing…" })).toBeNull();
+    expect(row("beta").queryByRole("button", { name: "Refreshing…" })).toBeNull();
   });
 
   it("refreshes a live sign-in and leaves a revoked one alone", async () => {

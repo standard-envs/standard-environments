@@ -75,3 +75,17 @@
   status: unknown
   method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
   details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T06:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read the imperative-wait paragraph against web/src. readUntil is called from agent-selector.tsx (first pick) and studio-load-form.tsx. waitForQuery is defined in live-events.tsx and named only in eslint.config.mjs; a grep of web/src found no caller. The rest of the note was not re-read."
+  details: "The card relist left, so waitForQuery has no caller. readUntil still serves the first pick and the Studio load form."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T06:54:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for waitForQuery, relist, readUntil, and listing. No hits. Its sources frontmatter names live-events.md, which is why impact named it. The note body was not re-read."
+  details: "Named because live-events.md changed. Its docs-persistence claims do not mention the card relist or waitForQuery."
