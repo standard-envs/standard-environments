@@ -54,6 +54,7 @@ covers:
   - "web/src/components/task-sections/task-sections.module.css"
   - "web/src/components/file-tree.tsx"
   - "web/src/components/page-size-select.tsx"
+  - "web/src/components/run-folder.tsx"
 ---
 
 # UI Lab and Workbench Console Architecture
@@ -243,7 +244,10 @@ reads **Failed**, not a dash, and its Error cell names the `attempt_failure` cod
 with the message in the tooltip; every lane and harness is shown the same way. The
 table scrolls sideways when it is wider than the pane. Each row offers GE analyze on
 the run's job and, where `can_analyze` allows, Harbor's Analyze, whose report opens
-under the table.
+under the table. The run pane's **Outputs** tab shows the retained outputs, the run
+folder (`RunFolder`), and, when `shouldOfferAgentPhaseFolder` (`components/run-folder.tsx`)
+holds for a regraded trial, the **agent phase folder** (`phase="agent"`) below it (#2281;
+the draft workbench `/tasks/drafts/{id}` has no Outputs tab or run folder).
 
 The Files section shows the bundle in the harness library's source browser
 (`components/source-browser.tsx`): path search, a paged tree, and a line-numbered

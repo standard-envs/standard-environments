@@ -32,7 +32,11 @@ import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { TrialGradings } from "@/components/trial-gradings";
 import { TrialHumanPreference } from "@/components/trial-human-preference";
-import { RunFolder } from "@/components/run-folder";
+import {
+  RunFolder,
+  shouldOfferAgentPhaseFolder,
+  shouldOfferRunFolder,
+} from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
 import { fetchJob, isApiTrialId } from "@/data/client";
@@ -68,24 +72,12 @@ import { trialVerifierQuery } from "@/data/trial-verifier-query";
 
 const TRAJECTORY = "agent/trajectory.json";
 
-export { TrialAnalysisControl, TrialGradingRetryControl };
-
-/** The run folder is the submitter's and an admin's only: a redacted viewer's
- *  request is a deliberate 404, which must not read as "no files" (PR 445 C5). */
-export function shouldOfferRunFolder(
-  apiTrial: boolean,
-  transcript: Transcript | undefined,
-): boolean {
-  return apiTrial && transcript !== undefined && transcript.canAnalyze !== false;
-}
-
-/** #2281: the agent-tree folder a regraded trial came from, where its build log sits. */
-export function shouldOfferAgentPhaseFolder(
-  apiTrial: boolean,
-  transcript: Transcript | undefined,
-): boolean {
-  return shouldOfferRunFolder(apiTrial, transcript) && transcript?.agentPhaseFolder === true;
-}
+export {
+  shouldOfferAgentPhaseFolder,
+  shouldOfferRunFolder,
+  TrialAnalysisControl,
+  TrialGradingRetryControl,
+};
 
 export function shouldOfferTrialAnalysis(
   apiTrial: boolean,

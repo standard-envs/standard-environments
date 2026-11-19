@@ -8,7 +8,7 @@
  */
 
 import { QueryClient } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -190,6 +190,7 @@ function liveStatePublisher(streamRef: string) {
 async function renderActiveWorkbench(options: {
   retryState?: Record<string, unknown>;
   job?: Partial<api.PlatformJob>;
+  transcript?: Partial<Transcript>;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   streamImpl?: typeof trialStream.streamTrial;
 } = {}) {
@@ -202,7 +203,10 @@ async function renderActiveWorkbench(options: {
   const fetchJob = vi
     .spyOn(api, "fetchJob")
     .mockResolvedValue({ ...JOB, ...options.job });
-  vi.spyOn(api, "fetchTranscript").mockResolvedValue(TRANSCRIPT);
+  const fetchTranscript = vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+    ...TRANSCRIPT,
+    ...options.transcript,
+  });
   vi.spyOn(api, "fetchGrade").mockResolvedValue(GRADE);
   stubAgentRoster({
     items: [],
@@ -246,7 +250,7 @@ async function renderActiveWorkbench(options: {
   // active trial is a live reference or a retained one; Outputs is not
   // (round 2 finding 1) — callers that need it await it themselves.
   await screen.findByRole("tab", { name: "Transcript" });
-  return { client, fetchJob };
+  return { client, fetchJob, fetchTranscript };
 }
 
 afterEach(() => {
@@ -686,3 +690,59 @@ it.each([
     expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
   }
 });
+
+it.each([
+  [{ canAnalyze: true, agentPhaseFolder: true }, true],
+  [{ canAnalyze: true, agentPhaseFolder: false }, false],
+  [{ canAnalyze: false, agentPhaseFolder: true }, false],
+] as const)(
+  "workbench Outputs tab offers the agent phase folder only when shouldOfferAgentPhaseFolder holds (#2281)",
+  async (transcript, offered) => {
+    const user = userEvent.setup();
+    const { fetchTranscript } = await renderActiveWorkbench({
+      transcript,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input), "http://test");
+        if (url.pathname.endsWith("/artifacts")) {
+          return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
+        }
+        if (url.pathname.endsWith("/files")) {
+          const path =
+            url.searchParams.get("phase") === "agent"
+              ? "image-build-environment.jsonl"
+              : "result.json";
+          return Response.json({
+            files: [
+              {
+                path,
+                media_type: "application/json",
+                size_bytes: 512,
+                modified_at: null,
+                previewable: true,
+                downloadable: true,
+              },
+            ],
+            truncated: false,
+            directories: [],
+          });
+        }
+        return Response.json(RETRY_STATE_UNAVAILABLE);
+      },
+    });
+
+    await waitFor(() => expect(fetchTranscript).toHaveBeenCalled());
+    await fetchTranscript.mock.results[0]?.value;
+    await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+    expect(await screen.findByRole("heading", { name: "run folder" })).toBeInTheDocument();
+
+    if (offered) {
+      expect(await screen.findByRole("heading", { name: "agent phase folder" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "show agent phase folder" }));
+      expect(
+        await screen.findByRole("button", { name: "image-build-environment.jsonl" }),
+      ).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole("heading", { name: "agent phase folder" })).toBeNull();
+    }
+  },
+);

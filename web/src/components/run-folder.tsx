@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import type { Transcript } from "@/contracts";
 import {
   fetchRunFolderDownload,
   fetchTrialFile,
@@ -14,6 +15,23 @@ import {
 } from "@/data/trial-stream";
 import { Button } from "@/components/ui/button";
 import { saveBlob } from "@/lib/download";
+
+/** The run folder is the submitter's and an admin's only: a redacted viewer's
+ *  request is a deliberate 404, which must not read as "no files" (PR 445 C5). */
+export function shouldOfferRunFolder(
+  apiTrial: boolean,
+  transcript: Pick<Transcript, "canAnalyze"> | undefined,
+): boolean {
+  return apiTrial && transcript !== undefined && transcript.canAnalyze !== false;
+}
+
+/** #2281: the agent-tree folder a regraded trial came from, where its build log sits. */
+export function shouldOfferAgentPhaseFolder(
+  apiTrial: boolean,
+  transcript: Pick<Transcript, "canAnalyze" | "agentPhaseFolder"> | undefined,
+): boolean {
+  return shouldOfferRunFolder(apiTrial, transcript) && transcript?.agentPhaseFolder === true;
+}
 
 /** The tree a run-folder cache key names: *phase*, or `run` for the trial's own folder. */
 function treeKey(phase?: RunFolderPhase): string {

@@ -1,0 +1,28 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/2281-workbench-agent-phase-folder"
+  at: "2026-11-19T17:32:00Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles.md (section 5, lines 211-265) and dataset-loading-pipeline.md (lines 914-950) against run-folder.tsx, trial-review.tsx, workbench.tsx, read-a-trial.json, and workbench.json; did not re-read unrelated sections."
+  details: "Shared shouldOfferAgentPhaseFolder in run-folder.tsx across trial-review.tsx and workbench.tsx so the task workbench Outputs tab renders the agent phase folder below the run folder for regraded trials."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/2281-workbench-agent-phase-folder"
+  at: "2026-11-19T17:32:00Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles.md (section 5, lines 211-265) and dataset-loading-pipeline.md (lines 914-950) against run-folder.tsx, trial-review.tsx, workbench.tsx, read-a-trial.json, and workbench.json; did not re-read unrelated sections."
+  details: "Documented that the task workbench Outputs tab renders the agent phase folder below the run folder via run-folder.tsx shouldOfferAgentPhaseFolder (while the draft workbench has no run folder)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/2281-workbench-agent-phase-folder"
+  at: "2026-11-19T17:32:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped temporal-orchestration.md for shouldOfferAgentPhaseFolder, WorkbenchOutputsTab, and agent_phase_folder (0 matches); did not read the rest of temporal-orchestration.md."
+  details: "Frontend task workbench Outputs tab agent-phase folder display does not alter Temporal workflow orchestration."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/2281-workbench-agent-phase-folder"
+  at: "2026-11-19T17:45:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped docs-authoring.md for read-a-trial-agent-phase-folder and workbench-runs-p (0 matches); did not read the rest of docs-authoring.md."
+  details: "Updating read-a-trial.json and workbench.json guide copy for the agent phase folder does not alter docs editor or seed loader architecture."

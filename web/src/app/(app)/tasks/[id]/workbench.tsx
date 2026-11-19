@@ -13,7 +13,7 @@ import { TaskSuggestions } from "@/components/task-suggestions";
 import { TaskTomlPanel } from "@/components/task-toml-panel";
 import { JobLogs } from "@/components/job-logs";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
-import { RunFolder } from "@/components/run-folder";
+import { RunFolder, shouldOfferAgentPhaseFolder } from "@/components/run-folder";
 import {
   TaskEnvironment,
   TaskFiles,
@@ -618,6 +618,7 @@ export function Workbench({
                     <WorkbenchOutputsTab
                       trialId={retainedTrial}
                       devUserId={identity.userId}
+                      agentPhaseFolder={shouldOfferAgentPhaseFolder(true, resources.transcript)}
                     />
                   ),
                 }] : []),
@@ -758,9 +759,11 @@ export function Workbench({
 export function WorkbenchOutputsTab({
   trialId,
   devUserId,
+  agentPhaseFolder = false,
 }: {
   trialId: string;
   devUserId: string;
+  agentPhaseFolder?: boolean;
 }) {
   const traces = useQuery({
     queryKey: tracesQueryKey(trialId, devUserId),
@@ -811,6 +814,9 @@ export function WorkbenchOutputsTab({
       )}
       {/* 451: the whole run folder, whatever the agent was asked to retain. */}
       <RunFolder trialId={trialId} devUserId={devUserId} defaultShown />
+      {agentPhaseFolder ? (
+        <RunFolder trialId={trialId} devUserId={devUserId} phase="agent" />
+      ) : null}
     </>
   );
 }
