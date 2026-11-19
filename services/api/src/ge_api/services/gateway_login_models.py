@@ -219,8 +219,10 @@ async def sweep_stale_login_models(
                 UserCredential.revoked_at.is_not(None),
                 UserCredential.secret_ref != GatewayLoginModel.credential_secret_ref,
             ),
-            # A run keeps the entry it registered until it ends; a revoked login's
-            # deleted entry would let that run fall through to the operator's key.
+            # Review: a revoked login's entry deleted under a run sends it to the
+            # operator's key or fails it, and the revoke already asks each run to
+            # cancel. A job route holds with no lapse bound, as its key lives until
+            # released; it carries no minted-at column to bound it by.
             ~in_use,
             GatewayLoginModel.removed_at.is_(None),
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
