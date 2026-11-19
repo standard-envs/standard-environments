@@ -1,0 +1,265 @@
+"""The merge check tests a PR on the main it will land on, not the main it left."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts import merge_check
+from scripts import run_touched_tests as gate
+
+
+def _test_file(source: str, name: str, check: str) -> str:
+    """A test module importing from *source* whose test *name* asserts *check*."""
+    return f"from services.demo.{source}\n\n\ndef {name}():\n    assert {check}\n"
+
+
+PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["services/demo/tests"]\n'
+DOCKERFILE = (
+    "FROM python\n"
+    "RUN set -eux; \\\n"
+    "    python -c \"import services.demo.main; print('control plane import ok')\"\n"
+)
+BASE = {
+    "pyproject.toml": PYPROJECT,
+    "images/control-plane/Dockerfile": DOCKERFILE,
+    "services/demo/__init__.py": "",
+    "services/demo/a.py": "X = 1\n",
+    "services/demo/main.py": "VALUE = 2\n",
+    "services/demo/worker.py": "def run(activities):\n    return len(activities)\n",
+    "services/demo/tests/test_a.py": _test_file("a import X", "test_x", "X == 1"),
+}
+RENAMED = {
+    "services/demo/a.py": "Y = 1\n",
+    "services/demo/tests/test_a.py": _test_file("a import Y", "test_y", "Y == 1"),
+}
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run git in *repo* as a fixed author and return its output."""
+    command = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    done = subprocess.run(
+        [*command, "-c", "commit.gpgsign=false", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    """Write *files* into *repo*, commit them and return the commit."""
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "c")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A clone of a bare origin whose main holds BASE, with the check pointed at it."""
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True
+    )
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    _commit(work, BASE)
+    _git(work, "remote", "add", "origin", str(origin))
+    _git(work, "push", "-q", "origin", "main")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(gate, "make_gate_temp_dir", lambda: str(scratch))
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    monkeypatch.setattr(merge_check, "PYTHON", (sys.executable,))
+    monkeypatch.chdir(work)
+    return work
+
+
+def _land_on_main(work: Path, files: dict[str, str]) -> str:
+    """Commit *files* on top of origin's main and push them there, as a merge does."""
+    _git(work, "fetch", "-q", "origin", "main")
+    _git(work, "checkout", "-q", "--detach", "origin/main")
+    sha = _commit(work, files)
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    return sha
+
+
+def _open_pr(work: Path, number: int, base: str, files: dict[str, str]) -> str:
+    """Commit *files* on *base* and publish them as GitHub's ref for PR *number*."""
+    _git(work, "checkout", "-q", "--detach", base)
+    sha = _commit(work, files)
+    _git(work, "push", "-q", "origin", f"HEAD:refs/pull/{number}/head")
+    return sha
+
+
+def _pytest(paths: list[str], **_: object) -> None:
+    """Run *paths* with this interpreter's pytest in the current tree."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            "pyproject.toml",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *paths,
+        ],
+        check=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("files", "tier"),
+    [
+        (
+            {"services/demo/main.py": "from services.demo.a import X\n\nVALUE = X\n"},
+            "import",
+        ),
+        (
+            {"services/demo/tests/test_b.py": _test_file("a import X", "test_b", "X")},
+            "collect",
+        ),
+    ],
+)
+def test_a_name_main_removed_fails_the_merge_result(
+    clone: Path, capsys: pytest.CaptureFixture[str], files: dict[str, str], tier: str
+) -> None:
+    """A PR importing a name main has since removed passes alone and fails merged."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(clone, RENAMED)
+    _open_pr(clone, 7, base, files)
+
+    assert merge_check.check(7, "origin") == 1
+    out = capsys.readouterr().out
+    assert f"merge-check: {tier} failed" in out
+    assert "cannot import name 'X'" in out
+
+
+def test_a_changed_test_that_fails_only_merged_fails_tier_two(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tier 2 runs the PR's own changed tests on the merge result, and only those."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(
+        clone,
+        {
+            "services/demo/worker.py": (
+                "def run(activities):\n"
+                "    assert 'release' in activities, 'release activity missing'\n"
+                "    return len(activities)\n"
+            ),
+            "services/demo/tests/test_worker.py": (
+                "from services.demo.worker import run\n\n\n"
+                "def test_release():\n    assert run(['bind', 'release']) == 2\n"
+            ),
+            "services/demo/tests/test_a.py": _test_file(
+                "a import X", "test_x", "X == 1 > 0"
+            ),
+        },
+    )
+    added = "services/demo/tests/test_retry.py"
+    _open_pr(
+        clone,
+        8,
+        base,
+        {
+            "services/demo/a.py": "X = 1\nZ = 3\n",
+            added: _test_file("worker import run", "test_retry", "run(['bind']) == 1"),
+        },
+    )
+    ran: list[list[str]] = []
+
+    def execute(paths: list[str], **options: object) -> None:
+        """Record what tier 2 asked for, then run it for real."""
+        ran.append(paths)
+        _pytest(paths)
+
+    monkeypatch.setattr(gate, "execute", execute)
+
+    assert merge_check.check(8, "origin") == 1
+    assert ran == [[added]]
+    assert "merge-check: changed tests failed" in capsys.readouterr().out
+
+
+def test_a_head_that_already_holds_main_is_not_checked_again(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A head built on the current main was tested on its merge result by its push."""
+    main = _land_on_main(clone, RENAMED)
+    _open_pr(
+        clone, 9, main, {"services/demo/tests/test_c.py": "def test_c():\n    pass\n"}
+    )
+    monkeypatch.setattr(merge_check, "PYTHON", ("false",))
+    monkeypatch.setattr(gate, "execute", pytest.fail)
+
+    assert merge_check.check(9, "origin") == 0
+    assert "already contains main" in capsys.readouterr().out
+
+
+def test_a_clean_merge_result_passes_and_names_the_checked_head(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A PR that still works on the moved main passes, naming the head to merge."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(
+        clone, {"services/demo/worker.py": "def run(activities):\n    return 0\n"}
+    )
+    head = _open_pr(
+        clone,
+        10,
+        base,
+        {"services/demo/tests/test_d.py": _test_file("a import X", "test_d", "X")},
+    )
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(10, "origin") == 0
+    assert f"--match-head-commit {head}" in capsys.readouterr().out
+
+
+def test_main_moving_during_the_check_asks_for_one_more_run(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A merge that lands mid-check makes the result stale; the check does not loop."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _open_pr(
+        clone, 11, base, {"services/demo/tests/test_e.py": "def test_e():\n    pass\n"}
+    )
+    _land_on_main(
+        clone, {"services/demo/worker.py": "def run(activities):\n    return 0\n"}
+    )
+    other = clone.parent / "other"
+    subprocess.run(
+        ["git", "clone", "-q", str(clone.parent / "origin.git"), str(other)], check=True
+    )
+    calls: list[list[str]] = []
+
+    def execute(paths: list[str], **options: object) -> None:
+        """Pass, while another merge lands on origin's main."""
+        calls.append(paths)
+        _commit(other, {"services/demo/late.py": "LATE = 1\n"})
+        _git(other, "push", "-q", "origin", "HEAD:main")
+
+    monkeypatch.setattr(gate, "execute", execute)
+
+    assert merge_check.check(11, "origin") == 3
+    assert len(calls) == 1
+    assert "main moved" in capsys.readouterr().out
+
+
+def test_a_textual_conflict_is_reported_without_running_anything(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """GitHub would refuse a conflicting merge too, so the check stops at the tree."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(clone, {"services/demo/main.py": "VALUE = 3\n"})
+    _open_pr(clone, 12, base, {"services/demo/main.py": "VALUE = 4\n"})
+    monkeypatch.setattr(merge_check, "PYTHON", ("false",))
+    monkeypatch.setattr(gate, "execute", pytest.fail)
+
+    assert merge_check.check(12, "origin") == 1
+    assert "conflict" in capsys.readouterr().out
