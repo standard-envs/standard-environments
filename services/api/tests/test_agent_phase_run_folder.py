@@ -3,7 +3,9 @@ log, is served by the run folder routes and named by the build-logs route."""
 
 from __future__ import annotations
 
+import io
 import json
+import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -144,6 +146,32 @@ async def test_the_agent_tree_build_log_is_listed_previewed_and_downloaded(
     # Without the choice the folder stays the grader's, as before.
     assert grader.status_code == 200, grader.text
     assert grader.json()["directories"] == [GRADED]
+
+
+async def test_the_agent_folder_archive_packs_the_agent_trees_build_log(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """The agent folder's Download folder packs the agent tree, not the grader's."""
+    trial = await _regraded_trial(session, tmp_path, api_app)
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files/archive",
+            params={"phase": "agent"},
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 200, response.text
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
+        files = {m.name: m for m in archive.getmembers() if m.isfile()}
+        log = [
+            n for n in files if n.endswith(f"{SOURCE}/image-build-environment.jsonl")
+        ]
+        assert len(log) == 1, sorted(files)
+        packed = archive.extractfile(files[log[0]])
+        assert packed is not None and packed.read() == BUILD_LOG
+    assert not [name for name in files if GRADED in name]
 
 
 async def test_the_build_logs_route_names_the_log_in_either_tree(

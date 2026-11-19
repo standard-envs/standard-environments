@@ -4,6 +4,7 @@ import {
   retryTrialGrading,
   fetchTrialAnalysis,
   fetchTrialFileDownload,
+  fetchRunFolderDownload,
   TrialStreamError,
   fetchRecordedTrajectory,
   fetchTrialOutput,
@@ -1163,6 +1164,23 @@ describe("trial traces", () => {
 
     expect(run.filename).toBe(`${TRIAL}-harbor.log`);
     expect(agent.filename).toBe(`${TRIAL}-agent-phase-harbor.log`);
+  });
+
+  it("asks the archive route for the agent tree with phase=agent and names the archive for it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("gz")));
+
+    const run = await fetchRunFolderDownload(TRIAL);
+    const agent = await fetchRunFolderDownload(TRIAL, "agent");
+
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url), "http://test"));
+    expect(urls.map((url) => [url.pathname.split("/").at(-1), url.searchParams.get("phase")])).toEqual([
+      ["archive", null],
+      ["archive", "agent"],
+    ]);
+    expect([run.filename, agent.filename]).toEqual([
+      `${TRIAL}-run-folder.tar.gz`,
+      `${TRIAL}-agent-phase-folder.tar.gz`,
+    ]);
   });
 
   it("surfaces a refused download rather than saving an error page", async () => {

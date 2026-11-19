@@ -14,7 +14,6 @@ import {
 } from "@/data/trial-stream";
 import { Button } from "@/components/ui/button";
 import { saveBlob } from "@/lib/download";
-import { cn } from "@/lib/utils";
 
 /** The tree a run-folder cache key names: *phase*, or `run` for the trial's own folder. */
 function treeKey(phase?: RunFolderPhase): string {
@@ -118,7 +117,7 @@ export function readable(text: string, mediaType: string, truncated: boolean): s
   }
 }
 
-/** A button that saves one scrubbed file or folder, saying so while busy or after a failure. */
+/** A button that saves one scrubbed file or folder; a failure is announced beside it. */
 export function Download({
   label,
   ariaLabel,
@@ -130,27 +129,32 @@ export function Download({
 }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   return (
-    <Button
-      size="sm"
-      aria-label={ariaLabel}
-      disabled={state === "busy"}
-      onClick={async () => {
-        setState("busy");
-        try {
-          const file = await fetchFile();
-          saveBlob(file.filename, file.blob);
-          setState("idle");
-        } catch {
-          // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule (Code
-          // rule 5 is the narrowest value); the button turns red and says "failed",
-          // which is how the run folder and the Build log report a failed download.
-          setState("failed");
-        }
-      }}
-      className={cn(state === "failed" && "text-err")}
-    >
-      {state === "busy" ? "downloading…" : state === "failed" ? "failed" : label}
-    </Button>
+    <>
+      <Button
+        size="sm"
+        aria-label={ariaLabel}
+        disabled={state === "busy"}
+        onClick={async () => {
+          setState("busy");
+          try {
+            const file = await fetchFile();
+            saveBlob(file.filename, file.blob);
+            setState("idle");
+          } catch {
+            // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule (Code
+            // rule 5 is the narrowest value); the alert beside the button reports it.
+            setState("failed");
+          }
+        }}
+      >
+        {state === "busy" ? "downloading…" : label}
+      </Button>
+      {state === "failed" ? (
+        <span role="alert" className="text-xs text-err">
+          Download failed
+        </span>
+      ) : null}
+    </>
   );
 }
 

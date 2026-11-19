@@ -120,3 +120,18 @@ it("shows a failed listing in place instead of saying no log was kept", async ()
   expect(await screen.findByRole("alert")).toHaveTextContent("Failed to list build logs");
   expect(screen.queryByText("This run kept no build log.")).not.toBeInTheDocument();
 });
+
+it("announces a failed download beside the button", async () => {
+  const user = userEvent.setup();
+  renderLogs(async (url) =>
+    String(url).includes("/files/download") ? new Response("gone", { status: 503 }) : api(url),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Build log" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Download image-build-environment.jsonl" }),
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Download failed");
+  expect(saveBlob).not.toHaveBeenCalled();
+});
