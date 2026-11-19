@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/okf-repoint-members-note"
+  at: "2026-11-19T19:00:15Z"
+  kind: reread
+  status: pass
+  method: "Read lines 213-226 of okf/architectures/analyze-board.md against repoint_members (lines 761-828) and _mark_member_boards (lines 723-745) in services/api/src/ge_api/services/custom_benchmarks.py and mark_member_boards (lines 2018-2045) in services/api/src/ge_api/services/analyze_stats.py at main (e3a8352ab). The rest of analyze-board.md was not re-read."
+  details: "Corrected the repoint_members sentence in okf/architectures/analyze-board.md to state that it calls _mark_member_boards with [old.task_id, new.task_id] on each moved benchmark, marking its model-group settings, legacy group, and any saved group naming either version or comparing its family."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/okf-repoint-members-note"
+  at: "2026-11-19T19:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/run-submission.md for 1,000, hourly, PER_HOUR, _count_open, and _opens and read lines 1850-1910 against services/api/src/ge_api/services/upload_sessions.py lines 1-195 at current main (e3a8352ab): _count_open and MAX_OPENS_PER_HOUR are absent and open_session enforces only MAX_OPEN_SESSIONS = 2; body lines 1875-1879 already state the hourly cap removal from PR 2340. Historic verification line 48 was left untouched. The rest of the note was not re-read."
+  details: "Verified run-submission.md body lines 1875-1879 match upload_sessions.py (1-195) at current main (e3a8352ab) with no hourly cap or _count_open remaining."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/okf-repoint-members-note"
+  at: "2026-11-19T19:01:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md for repoint_members, mark_member_boards, changes no board, and analyze-board and read the hits (line 12 source link and line 56 open-tile move); campaigns.md makes no claim about repoint_members board marking. The rest of campaigns.md was not re-read."
+  details: "Named because okf/architectures/analyze-board.md changed; campaign tile pinning claims are unchanged."
