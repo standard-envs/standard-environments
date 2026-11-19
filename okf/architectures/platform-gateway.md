@@ -450,8 +450,11 @@ holds nothing for a keyless list. The worker's `platform-catalog-sync` row (hour
 `platform_catalog_sync_interval_seconds`, plus a start pass) and the admin refresh
 (`POST /settings/credentials/catalogs/refresh`) fetch live and store through
 `refresh_platform_catalogs`; the `platform_models` event goes out only when the
-stored models differ, and a failed fetch leaves the row for the next pass (the
-admin route answers 502). Two fetchers stay: the manual Cloud Run
+stored models differ, and a failed fetch leaves the row (the admin route answers 502
+with the provider's reason). The start pass asks again after a failure-only backoff
+(`_backoff_delay`, 5 to 30 seconds) until it stores, so a rate limit at deploy leaves a
+picker without OpenRouter for seconds, not up to an hour; the hourly row covers a later
+failure. Two fetchers stay: the manual Cloud Run
 `openrouter_sync.py` writes gateway rows, the worker writes the app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.

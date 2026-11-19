@@ -159,17 +159,28 @@ async def _ask_unsourced_listings(
         return
 
 
-async def _sync_platform_catalogs_at_start(service: JobService) -> None:
-    """Store each public provider list once at start; a failure leaves the rows as they
-    are and the hourly `platform-catalog-sync` row tries again."""
-    try:
-        changed = await service.sync_platform_catalogs()
-    except Exception as exc:  # noqa: BLE001 -- the hourly row retries
-        logger.warning(
-            "platform catalog sync at start failed type=%s", type(exc).__name__
-        )
+async def _sync_platform_catalogs_at_start(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Store each public provider list at start; a failure is logged and tried again
+    after `_backoff_delay` while the worker serves on, until it succeeds or stops."""
+    attempt = 0
+    while True:
+        try:
+            changed = await service.sync_platform_catalogs()
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "platform catalog sync at start failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("synced platform catalogs at start changed=%d", changed)
         return
-    logger.info("synced platform catalogs at start changed=%d", changed)
 
 
 async def _drain_automatic_retries(

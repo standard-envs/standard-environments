@@ -19,10 +19,10 @@
   status: unknown
   method: "Dependency-only: named by the impact check through docs_seed/run-setup.json. Searched the body for run-setup, run-setup-agent-p, model list, platform_catalogs and platform_catalogs, platform_models, DISPLAY_ALLOW_STALE, build_model_catalog_service, catalogs/refresh, catalog_public, public OpenRouter and model list; only a line about importing split run-setup bindings, which the sentence does not touch. The rest of the note was not read."
   details: "Ticket 37: one sentence added to run-setup-agent-p in docs_seed/run-setup.json."
-- note: "okf/architectures/oidc-byok-vaulting.md"
+- note: "okf/architectures/run-outcome-classification.md"
   by: "claude/eq-37-openrouter-catalog-stored"
-  at: "2026-11-19T17:48:34Z"
+  at: "2026-11-19T18:08:28Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named by the impact check through services/api/tests/test_credentials.py. Searched the body for stored_provider_ids, platform_catalogs, catalogs/refresh, build_model_catalog_service, refresh_credential_catalog and platform_catalogs, platform_models, DISPLAY_ALLOW_STALE, build_model_catalog_service, catalogs/refresh, catalog_public, public OpenRouter and model list; no match. The rest of the note was not read."
-  details: "Ticket 37: two fakes in test_credentials.py gained stored_provider_ids()."
+  method: "Dependency-only: named by the impact check through web/src/data/hooks.ts, where only a comment on credentials.refreshCatalog changed. Searched the body for refreshCatalog, platform_models, clear_cache, catalogs/refresh, Refresh catalog and credentials.refresh; no match. The rest of the note was not read."
+  details: "Ticket 37: a comment in web/src/data/hooks.ts now says the catalog refresh notifies platform_models when the stored public list changed."
