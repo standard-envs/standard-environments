@@ -139,5 +139,6 @@ async def test_finish_saves_metrics_after_its_own_commits():
     order: list[str] = []
     worker = _terminal_worker(order, RunStatus.SUCCEEDED)
     worker._release_gateway_route = AsyncMock()
+    worker._ask_for_job_routes = AsyncMock()
     await JobService.finish(worker, uuid4(), "run")
     assert order == ["commit", "commit", "save"]

@@ -159,3 +159,10 @@
   status: pass
   method: "Reread the Gateway cleanup section's pass-order sentence and its writers sentence against run_gateway_cleanup, _release_job_routes, _release_plugin_routes and JobService._ask_for_job_routes (finish and release_gateway ask only for a job with a key route or a judge route). The rest of the note was not re-read."
   details: "Job and plugin keys are released only when finished or ended; finish and release_gateway ask only when the job holds a route."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T07:13:59Z"
+  kind: reread
+  status: pass
+  method: "Reread the terminal-release paragraph's revoke-cancel sentence against credentials.revoke_credential (judge_route_jobs: PluginRunGatewayRoute with role JUDGE_ROLE, this credential_id and released_at IS NULL, joined to the cancel set) and the Plugin runs (2026-11-07) bullet's cleanup-pass sentence against _release_plugin_routes (ended_at IS NOT NULL only). Did not reread the rest of the note."
+  details: "A revoke now asks a job to cancel when its live judge route spends the login; the plugin cleanup sentence says a live route keeps its key until it ends."

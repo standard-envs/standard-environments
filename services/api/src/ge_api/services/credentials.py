@@ -115,6 +115,7 @@ from ge_core.ports.secrets import (
     SecretNotFound,
     SecretStore,
 )
+from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.scrubber import (
     CredentialTooShort,
     fingerprint,
@@ -1899,11 +1900,20 @@ async def revoke_credential(
         JobGatewayRoute.credential_id == credential_id,
         JobGatewayRoute.released_at.is_(None),
     )
+    # A grader's live judge route spends the login too, so its job is asked to cancel.
+    judge_route_jobs = sa.select(PluginRunGatewayRoute.run_id).where(
+        PluginRunGatewayRoute.credential_id == credential_id,
+        PluginRunGatewayRoute.role == JUDGE_ROLE,
+        PluginRunGatewayRoute.released_at.is_(None),
+    )
     active_jobs = list(
         await session.scalars(
             sa.select(JobSubmission)
             .where(
-                JobSubmission.job_id.in_(active_route_jobs),
+                sa.or_(
+                    JobSubmission.job_id.in_(active_route_jobs),
+                    JobSubmission.job_id.in_(judge_route_jobs),
+                ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.job_id)

@@ -625,6 +625,7 @@ async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
     worker = SimpleNamespace(
         _owned_session=owned,
         _release_gateway_route=AsyncMock(),
+        _ask_for_job_routes=AsyncMock(),
         _end_judge_route=AsyncMock(),
         _revoke_judge_route=AsyncMock(),
         _save_trial_copies=AsyncMock(),
