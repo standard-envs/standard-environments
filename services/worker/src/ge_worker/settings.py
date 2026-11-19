@@ -116,6 +116,8 @@ class WorkerSettings(BaseSettings):
     secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
     #: How often the harness CLI release catalog re-syncs from npm; 0 disables.
     harness_release_sync_interval_seconds: int = Field(default=3600, ge=0)
+    #: How often each stored public provider list re-syncs; 0 disables.
+    platform_catalog_sync_interval_seconds: int = Field(default=3600, ge=0)
     #: The main VM closes finished jobs' open usage attempts for the billing job.
     usage_close_enabled: bool = False
     #: The `ge-billing` job's export table, `project.dataset.table`; bills that project.

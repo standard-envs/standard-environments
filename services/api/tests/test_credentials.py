@@ -5468,6 +5468,9 @@ async def test_refresh_now_clears_a_named_live_catalog(
             calls.append(provider_id)
             return ("claude-code",)
 
+        def stored_provider_ids(self) -> tuple[str, ...]:
+            return ()
+
     api_app.dependency_overrides[get_model_catalogs] = lambda: _RecordingCatalogs()
     try:
         response = await client.post(
@@ -5577,6 +5580,9 @@ async def test_refresh_now_reports_only_providers_that_had_a_cache(
 
         def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
             return ("claude-code",) if provider_id is None else ()
+
+        def stored_provider_ids(self) -> tuple[str, ...]:
+            return ()
 
     api_app.dependency_overrides[get_model_catalogs] = lambda: _NothingToClear()
     try:

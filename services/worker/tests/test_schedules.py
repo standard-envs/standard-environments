@@ -663,6 +663,18 @@ def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
     assert "harness-release-sync" not in {row.schedule_id for row in disabled}
 
 
+def test_the_public_provider_lists_are_synced_hourly_by_an_outside_clock() -> None:
+    """Providers announce no new model, so one hourly row stores each public list
+    (37); 0 turns it off."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert rows["platform-catalog-sync"].every == timedelta(hours=1)
+    assert rows["platform-catalog-sync"].method == "sync_platform_catalogs"
+    assert rows["platform-catalog-sync"].kind == Kind.OUTSIDE_SYSTEM
+    disabled = housekeeping(WorkerSettings(platform_catalog_sync_interval_seconds=0))
+    assert "platform-catalog-sync" not in {row.schedule_id for row in disabled}
+
+
 async def test_the_harness_release_sweep_catalogs_the_newest_codex(
     session, isolated_engine, monkeypatch
 ) -> None:

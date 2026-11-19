@@ -1134,6 +1134,8 @@ def api_app(
     )
     # Mirror production: distinct adapters and semaphores over one content store.
     app.state.artifact_storage = LocalFileStorage(tmp_path / "blobs")
+    # A stored public list (37) is read through the app's sessionmaker: the test's.
+    app.state.sessionmaker = worker_sessions(session)
 
     async def _session_override() -> AsyncIterator[AsyncSession]:
         # A request begins on a fresh session in production, with earlier work

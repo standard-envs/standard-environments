@@ -1,0 +1,151 @@
+"""A public provider list as one stored row (37): a sync writes it, a read takes it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from pydantic import TypeAdapter
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import PlatformCatalog
+from ge_api.services.live_changes import notify_platform_model_pages
+from ge_core.adapters.model_catalogs import ModelCatalogService, StoredCatalog
+from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    FreshnessRequirement,
+    ModelCatalog,
+)
+
+_MODELS = TypeAdapter(list[CatalogModel])
+
+
+class PlatformCatalogUnavailable(RuntimeError):
+    """A provider's live list could not be read; its stored row stands."""
+
+
+def _dump(models: Sequence[CatalogModel]) -> list[dict[str, Any]]:
+    """The models as JSON, each price without its own time: the row's time is theirs."""
+    rows: list[dict[str, Any]] = _MODELS.dump_python(list(models), mode="json")
+    for row in rows:
+        if row["price"] is not None:
+            del row["price"]["observed_at"]
+    return rows
+
+
+def _load(
+    rows: Sequence[dict[str, Any]], observed_at: datetime
+) -> tuple[CatalogModel, ...]:
+    """The models back from JSON, every price stamped with the row's time."""
+    stamp = observed_at.isoformat()
+    return tuple(
+        _MODELS.validate_python(
+            [
+                {
+                    **row,
+                    "price": None
+                    if row["price"] is None
+                    else {**row["price"], "observed_at": stamp},
+                }
+                for row in rows
+            ]
+        )
+    )
+
+
+class StoredPlatformCatalog:
+    """One provider's stored list, read through its own short session per call."""
+
+    def __init__(
+        self, sessions: async_sessionmaker[AsyncSession], provider_id: str
+    ) -> None:
+        """Read *provider_id*'s row through *sessions*."""
+        self._sessions = sessions
+        self._provider_id = provider_id
+
+    async def read(self) -> ModelCatalog | None:
+        """The stored list as a fresh catalog stamped with the row's time, or None."""
+        async with self._sessions() as session:
+            row = await session.get(PlatformCatalog, self._provider_id)
+        if row is None:
+            return None
+        models = _load(row.models, row.observed_at)
+        return ModelCatalog(
+            provider=MODEL_PROVIDERS[self._provider_id].credential_provider,
+            credential_id=None,
+            endpoint=row.endpoint,
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=row.observed_at,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(models),
+        )
+
+
+def stored_platform_catalogs(
+    sessions: async_sessionmaker[AsyncSession],
+) -> Callable[[ModelProvider], StoredCatalog]:
+    """The `stored` argument of `build_model_catalog_service`, over *sessions*."""
+    return lambda provider: StoredPlatformCatalog(sessions, provider.id)
+
+
+async def store_platform_catalog(
+    session: AsyncSession, provider_id: str, catalog: ModelCatalog
+) -> bool:
+    """Replace *provider_id*'s row with *catalog*; whether its models changed."""
+    assert catalog.observed_at is not None
+    models = _dump(catalog.models)
+    before = (
+        await session.execute(
+            sa.select(PlatformCatalog.endpoint, PlatformCatalog.models).where(
+                PlatformCatalog.provider_id == provider_id
+            )
+        )
+    ).one_or_none()
+    values = {
+        "endpoint": catalog.endpoint,
+        "models": models,
+        "observed_at": catalog.observed_at,
+    }
+    await session.execute(
+        insert(PlatformCatalog)
+        .values(provider_id=provider_id, **values)
+        .on_conflict_do_update(index_elements=["provider_id"], set_=values)
+    )
+    return before is None or tuple(before) != (catalog.endpoint, models)
+
+
+async def refresh_platform_catalogs(
+    sessions: async_sessionmaker[AsyncSession],
+    catalogs: ModelCatalogService,
+    provider_id: str | None = None,
+) -> tuple[str, ...]:
+    """Fetch each stored provider's live list into its row, one commit each, and send
+    `platform_models` per change; a failed fetch keeps its row and fails the pass."""
+    changed: list[str] = []
+    failures: list[str] = []
+    for pid in catalogs.stored_provider_ids():
+        if provider_id not in (None, pid):
+            continue
+        live = await catalogs.catalog(
+            pid, freshness=FreshnessRequirement.ADMISSION_FRESH
+        )
+        if live.freshness is not CatalogFreshness.FRESH or not live.models:
+            failures.append(f"{pid}: {live.reason}")
+            continue
+        async with sessions() as session:
+            if await store_platform_catalog(session, pid, live):
+                changed.append(pid)
+                await notify_platform_model_pages(session)
+            await session.commit()
+    if failures:
+        raise PlatformCatalogUnavailable(
+            "platform catalog refresh failed -- " + "; ".join(failures)
+        )
+    return tuple(changed)

@@ -415,7 +415,9 @@ namespace, and on the control queue it starts the one `reconcile.<deployment>` w
 running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
 disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
-`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
+`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, the hourly `platform-catalog-sync`
+(each public provider list into its `platform_catalogs` row, also run once when the control worker starts),
+`GE_WORKER_PLATFORM_CATALOG_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
 which records complete community rounds under stored ids) and starts the dispatcher. The API
 starts each repository import's `RepoImportWorkflow` on the import queue, which reads the import's
 task folders one activity each (`okf/architectures/repo-imports.md`); the control worker only

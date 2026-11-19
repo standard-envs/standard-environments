@@ -146,6 +146,7 @@ from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
     schedule_platform_catalog_warm,
 )
+from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
@@ -313,6 +314,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
             secret_store=app.state.services.secrets,
             catalog_refresh_seconds=api_settings.catalog_refresh_seconds,
             catalog_keys=resolved_catalog_keys(api_settings),
+            stored=stored_platform_catalogs(app.state.sessionmaker),
         )
         # 191: best-effort, non-blocking -- a broken platform key must not delay
         # boot, and the TTL cache already covers every read that follows.

@@ -234,10 +234,12 @@ A provider row opts in through `catalog_credential_kinds` (`model_providers.py`)
 credential-path fallback (previously `settings.credential_model_catalogs`,
 now empty by default) resolves them by `(credential_provider, kind)` instead.
 Each source is TTL-cached for `MODEL_LIST_REFRESH_SECONDS` (300 s,
-`GE_API_CATALOG_REFRESH_SECONDS`; the OpenRouter list uses the same window since
-2026-09-30; the CLI lists are stored rows, not cached) in
+`GE_API_CATALOG_REFRESH_SECONDS`; the CLI lists and, since 37, the public OpenRouter
+list are stored rows, not cached) in
 `ge_core.adapters.provider_http_catalogs`, with a `POST
-/settings/credentials/catalogs/refresh` action to clear the cache early. Since
+/settings/credentials/catalogs/refresh` action to clear the cache early (for a
+provider whose list is a stored row it also fetches that list and stores it, answering
+502 when the provider does not answer). Since
 2026-10-07 the same router serves the caller's own profile (`GET`/`PUT
 /settings/profile`), which touches no harness or catalog rule; its `/settings/spend-limit`
 routes were removed on 2026-11-06. A
@@ -294,8 +296,8 @@ OpenRouter's full catalog is too large to embed in every roster response, so
 the API serves it as a bounded, searchable page instead. It is the only provider
 with a search route, so it is the only list the roster pages. Every other
 provider's list is embedded whole. `single_provider_catalog`
-(`services/api/src/ge_api/services/model_catalogs.py`) fetches one caller's
-OpenRouter catalog on demand, and the router applies `rank_and_filter_models`
+(`services/api/src/ge_api/services/model_catalogs.py`) reads one provider's catalog,
+which for OpenRouter is the stored public row (37), and the router applies `rank_and_filter_models`
 to page and search that retained snapshot without re-hitting the provider per
 keystroke.
 
@@ -712,7 +714,7 @@ its historical bare selection ids; CheaperInference selections retain the
 `cheaperinference/` prefix. This does not upgrade any unproven harness row.
 The roster fetches operator-funded registrations only when both the gateway
 lifecycle and LiteLLM client are configured. A LiteLLM catalog error is logged
-and degrades to the fresh OpenRouter catalog or the retained smoke model; it
+and degrades to the stored OpenRouter catalog or the retained smoke model; it
 does not make the roster endpoint unavailable.
 
 ## Launch options projected from Harbor declarations — 2026-09-14 (layer 1)

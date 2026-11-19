@@ -33,6 +33,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/model.py"
   - resource: "services/api/src/ge_api/services/gateway_login_models.py"
   - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
+  - resource: "services/api/src/ge_api/services/platform_catalogs.py"
+  - resource: "services/api/src/ge_api/db/tables/platform_catalogs.py"
   - resource: "services/api/src/ge_api/db/gateway_routes_sql.py"
   - resource: "services/api/migrations/versions/20260922_460_deepseek_provider.py"
   - resource: "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
@@ -435,6 +438,24 @@ it sets one, and the provider cache stays capped at 256 entries.
 A user-funded route also records the key it was admitted on
 (`job_gateway_routes.credential_secret_ref`, migration 466). The worker's
 `resolve_gateway_api_key` refuses to launch once an edit has replaced that key.
+
+The public OpenRouter list is one stored row, not a list each API process holds
+(37). `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
+`models` JSONB, `observed_at`; migration `20261119_platform_catalogs`). A display
+read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
+`StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's
+`observed_at`; before the first sync it answers `provider_unavailable`. Admission
+(`ADMISSION_FRESH`) and a credential's own list still fetch live, and the gateway
+holds nothing for a keyless list. The worker's `platform-catalog-sync` row (hourly,
+`platform_catalog_sync_interval_seconds`, plus a start pass) and the admin refresh
+(`POST /settings/credentials/catalogs/refresh`) fetch live and store through
+`refresh_platform_catalogs`; the `platform_models` event goes out only when the
+stored models differ, and a failed fetch leaves the row for the next pass (the
+admin route answers 502). Two fetchers stay: the manual Cloud Run
+`openrouter_sync.py` writes gateway rows, the worker writes the app row. A
+credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
+`build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
+
 A duplicate submission after the edit re-admits the new key and refuses a job
 whose route has not activated as `gateway_key`-incompatible, rather than returning
 a run that cannot launch; an activated route runs on the key it registered. Routes from before the column carry None and are not checked.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from typing import Protocol
 
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.provider_http_catalogs import (
@@ -41,10 +42,19 @@ __all__ = [
     "FrozenProviderCatalog",
     "GatewayCatalogSource",
     "ModelCatalogService",
+    "StoredCatalog",
     "build_model_catalog_service",
     "rank_and_filter_models",
     "unavailable_catalog",
 ]
+
+
+class StoredCatalog(Protocol):
+    """A public catalog a database row owns (37): a display read takes it, no fetch."""
+
+    async def read(self) -> ModelCatalog | None:
+        """The stored snapshot, or None before the first sync wrote it."""
+        ...
 
 
 def unavailable_catalog(
@@ -139,13 +149,24 @@ class GatewayCatalogSource:
     """A ``ModelGateway`` served as a catalog source, credential-scoped unless
     the row's own ``catalog_public`` fact says the list endpoint needs none (193)."""
 
-    def __init__(self, provider: ModelProvider, gateway: ModelGateway) -> None:
+    def __init__(
+        self,
+        provider: ModelProvider,
+        gateway: ModelGateway,
+        stored: StoredCatalog | None = None,
+    ) -> None:
         self._provider = provider
         self._gateway = gateway
+        self._stored = stored
 
     @property
     def has_platform_key(self) -> bool:
         return self._provider.catalog_public
+
+    @property
+    def has_stored_list(self) -> bool:
+        """Whether this row's display reads take a stored snapshot (37)."""
+        return self._stored is not None
 
     def clear_cache(self) -> None:
         clear = getattr(self._gateway, "clear_cache", None)
@@ -159,6 +180,16 @@ class GatewayCatalogSource:
     ) -> ModelCatalog:
         if self._provider.catalog_public:
             # 193: one shared anonymous catalog; a caller's key adds nothing.
+            if (
+                self._stored is not None
+                and freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+            ):
+                # 37: display reads take the stored row; admission stays live.
+                return await self._stored.read() or unavailable_catalog(
+                    self._provider,
+                    self._provider.harbor_model_prefix,
+                    CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+                )
             return await self._gateway.list_models(None, freshness)
         if credential is None:
             return unavailable_catalog(
@@ -215,6 +246,14 @@ class ModelCatalogService:
     def platform_keyed_provider_ids(self) -> tuple[str, ...]:
         """191: providers whose live catalog the operator's key enumerates."""
         return tuple(pid for pid in self._sources if self.has_platform_key(pid))
+
+    def stored_provider_ids(self) -> tuple[str, ...]:
+        """The providers whose public list is a stored row, which a sync keeps (37)."""
+        return tuple(
+            pid
+            for pid, source in self._sources.items()
+            if getattr(source, "has_stored_list", False)
+        )
 
     def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
         """ "Refresh now" (191): drop cached catalogs and return the provider ids
@@ -375,6 +414,7 @@ def build_model_catalog_service(
     ),
     catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
     catalog_keys: Mapping[CredentialProvider, str] | None = None,
+    stored: Callable[[ModelProvider], StoredCatalog] | None = None,
 ) -> ModelCatalogService:
     """One adapter per row (provider-key fetch, gateway, frozen enumeration); none
     for a `USER_LISTED` row or an `http_adapters` row with no `secret_store`."""
@@ -394,7 +434,12 @@ def build_model_catalog_service(
         elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)
         elif provider.access_mode is AccessMode.API_KEY:
-            sources[provider.id] = GatewayCatalogSource(provider, model_gateway)
+            # 37: a public gateway row reads its display list from `stored(row)`.
+            sources[provider.id] = GatewayCatalogSource(
+                provider,
+                model_gateway,
+                stored(provider) if stored and provider.catalog_public else None,
+            )
     return ModelCatalogService(sources, providers)
 
 

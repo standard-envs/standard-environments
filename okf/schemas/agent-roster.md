@@ -85,7 +85,10 @@ The shared vocabulary in `ge_core.models.agent_roster` includes:
 
 The API schema adds caller-specific credential identifiers, bounded live model
 metadata, and retained proof fields. A `gateway_proven` row's `model_catalog`
-and `gateway_models` merge the platform's public live OpenRouter catalog with
+and `gateway_models` merge the platform's public OpenRouter catalog, read from its
+stored `platform_catalogs` row and never fetched by the roster read (37; the worker
+syncs it hourly, so a new OpenRouter model reaches pickers within the hour, and before
+the first sync the list is `provider_unavailable`), with
 provider-tagged operator registrations read from LiteLLM's control-plane
 `/model/info`. CheaperInference rows keep ids such as
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. **460:**

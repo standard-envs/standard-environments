@@ -543,6 +543,12 @@ class DirectOpenRouterGateway(ModelGateway):
             key = (self._endpoint(), _credential_key(credential))
         except _Failure as exc:
             return self._unavailable(credential, exc.reason)
+        if credential is None:
+            # The public list is a stored row (37): this live read holds nothing.
+            try:
+                return (await self._refresh(key, None, self._generation))[0]
+            except _Failure as exc:
+                return self._unavailable(None, exc.reason)
         now = self._clock()
         # A search that pauses between keystrokes must not re-download and
         # re-validate the whole catalog every call (ticket 169, review).
@@ -787,7 +793,8 @@ class DirectOpenRouterGateway(ModelGateway):
                     ).total_seconds()
                 except (TypeError, ValueError):
                     delay = 0
-            if generation == self._generation:  # a cleared flight leaves no deadline
+            # A cleared flight leaves no deadline, and a keyless read holds none (37).
+            if credential is not None and generation == self._generation:
                 now = self._clock()
                 # Every edited key is a new cache key; drop the lapsed deadlines.
                 for lapsed in [k for k, at in self._retry_at.items() if at <= now]:
