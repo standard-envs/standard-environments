@@ -85,8 +85,8 @@ class Viewer(NamedTuple):
 
 
 async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
-    """The keys *principal* holds and the live-checked runs it reads beyond them."""
-    keys = await viewer_run_keys(session, principal)
+    """The access keys *principal* holds and the live-checked runs beyond them."""
+    keys = await viewer_run_keys(session, principal, include_filter_keys=False)
     return Viewer(principal, keys, await viewer_run_extras(session, principal))
 
 

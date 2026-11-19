@@ -187,6 +187,45 @@ async def test_every_filter_sort_and_page_reads_as_rest_reads_it(
     assert not mismatches
 
 
+async def test_a_benchmark_filter_key_does_not_grant_rest_run_visibility(
+    session, client, users
+) -> None:
+    """A View grant on a benchmark filters its runs, but does not expose an
+    unrelated private-task run outside a shared evaluation group."""
+    benchmark_id, (task,) = await _benchmark_with_forks(session, client, 1)
+    await _grant(session, benchmark_id, False)
+    job = await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=OWNER)
+    own_job = await _run(
+        session, task, status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+    )
+    await stored.store_runs(session, [job.job_id, own_job.job_id])
+    await _asked(session)
+    await stored.record_built_shape(session)
+
+    principal = VIEWERS["benchmark grantee"]
+    assert f"cb:{benchmark_id}" in await run_list_reads.viewer_run_keys(
+        session, principal
+    )
+    filters = RunFilters(include_purged=True)
+    live, _ = await _live(session, principal, filters, limit=50, offset=0)
+    page, _ = await read_runs(session, principal, filters, limit=50, offset=0)
+    benchmark_filter = RunFilters(
+        include_purged=True, custom_benchmark_id=UUID(str(benchmark_id))
+    )
+    live_filtered, _ = await _live(
+        session, principal, benchmark_filter, limit=50, offset=0
+    )
+    page_filtered, _ = await read_runs(
+        session, principal, benchmark_filter, limit=50, offset=0
+    )
+
+    assert str(job.job_id) not in {row["job_id"] for row in live}
+    assert {row["job_id"] for row in live} == {str(own_job.job_id)}
+    assert _dump(page) == live
+    assert _dump(page_filtered) == live_filtered
+    assert {row["job_id"] for row in _dump(page_filtered)} == {str(own_job.job_id)}
+
+
 async def test_by_tasks_reads_the_runs_rest_reads_for_every_requested_task(
     session, users
 ) -> None:

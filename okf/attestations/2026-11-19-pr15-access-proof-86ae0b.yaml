@@ -159,3 +159,10 @@
   status: unknown
   method: "Dependency-only: Searched for viewer_keys, run_list_holds, run_list_keys, viewer_run_keys, Runs queries and custom-benchmark member access. Read only matching snippets; they describe campaign, leaderboard and builder behavior without a claim about the new run-key/hold path. The rest of each note was not read."
   details: "The changed Zero and custom-benchmark notes depend on these artifacts, but none describes ticket 15 run-key or hold behavior, so no direct text change was needed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-15-access-proof"
+  at: "2026-11-19T11:51:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revised REST key-selection text against run_list_reads._viewer, viewer_run_keys(include_filter_keys=False), the REST cb: predicate and Zero visibleRuns/scopedRuns."
+  details: "Clarified that cb: narrows benchmark filters but does not grant REST or Zero run visibility."

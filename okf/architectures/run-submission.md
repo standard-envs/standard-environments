@@ -3412,7 +3412,9 @@ filtering reader may publish per key), not what the replica holds.
 The 2026-11-19 run-access migration `5a1c0e15b7d2` adds `viewer_keys` and
 `run_list_holds`. `viewer_keys` stores each account's `viewer_run_keys`; Zero joins
 those rows to a run's `run_list_keys` when it answers `runs.list`, `runs.active` and
-`runs.byIds`. The migration backfills existing accounts, and identity, role, task,
+`runs.byIds`, excluding `cb:` filter keys from visibility. The REST reader also omits
+`cb:` from its access keys, so a benchmark filter selects rows without granting run access.
+The migration backfills existing accounts, and identity, role, task,
 benchmark-share, publication and membership writes refresh affected viewer keys in
 their transaction. Triggers on access-narrowing writes acquire the worker's advisory
 lock, add each reached run to `run_list_holds`, and delete its `run_list_keys` in that
@@ -3515,11 +3517,12 @@ parent, not from the asked runs.
 `GET /runs`, `GET /runs/active` and `POST /runs/by-tasks` answer from these tables through
 `services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
 `services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
-`run_filters` builds it. A reader's keys come from `viewer_run_keys`
-(none for a visitor, two statements for a signed-in account, none for an operator) and its
-live shares from `viewer_run_extras` (one statement for a signed-in account); the page is the
-runs that hold a key or are a live share, filtered and sorted on the stored columns and
-`run_list_keys`, and one statement lays each run's unlocked parts over its row
+`run_filters` builds it. A reader's access keys come from `viewer_run_keys` with
+`include_filter_keys=False` (none for a visitor, two statements for a signed-in account,
+none for an operator); its live shares come from `viewer_run_extras` (one statement for a
+signed-in account). The page is the runs that hold an access key or are a live share,
+filtered and sorted on the stored columns and `run_list_keys`; `cb:` selects a benchmark's
+rows but never grants visibility. One statement lays each run's unlocked parts over its row
 (`assemble_run`). The owner part is laid over the reader's own runs and, for an operator,
 every run. `can_retry_agent` is computed per request for the reader's own runs
 (`retry_access`, one statement), so a grant downgrade needs no rewrite. A signed-out page
