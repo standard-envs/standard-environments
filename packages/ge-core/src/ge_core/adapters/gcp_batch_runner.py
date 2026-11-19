@@ -52,7 +52,7 @@ from ge_core.gcp_batch.client import (
     event_times,
 )
 from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
-from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
+from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of, gpu_requests
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
@@ -2822,6 +2822,13 @@ class GcpBatchRunner:
         rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
         s = self._settings
         machine_type, requested, gpu_shapes = self._shapes(kwargs)
+        # The type the agent asks for first, a regrade's grader-only child having none.
+        own_type = gpu_shapes.get("agent", [machine_type])[0] if agent_runs else None
+        # A GPU job that names its shape keeps it whatever CPU type its group decides.
+        named = kwargs.get("machine_type")
+        named_gpu = str(named) if named and own_type and "agent" in gpu_shapes else None
+        agent_gpu = gpu_requests(kwargs).get("agent") if agent_runs else None
+        own_gpu_types = None if agent_gpu is None else ",".join(agent_gpu.types)
         dataset = kwargs.get("dataset")
         provisioning_model = str(
             kwargs.get("provisioning_model") or s.provisioning_model
@@ -2854,7 +2861,13 @@ class GcpBatchRunner:
             provisioning_model=provisioning_model,
             gpu_shapes=gpu_shapes,
             run_seconds=derived.run_seconds,
-            need=replace(derived.agent_need, boot_disk_gb=boot_disk_gb),
+            need=replace(
+                derived.agent_need,
+                boot_disk_gb=boot_disk_gb,
+                own_type=own_type,
+                own_gpu_types=own_gpu_types,
+                floor=named_gpu or derived.agent_need.floor,
+            ),
             need_read=derived.read,
         )
 

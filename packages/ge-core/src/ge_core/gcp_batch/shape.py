@@ -452,14 +452,20 @@ class LaunchNeed:
     trials: int = 1
     declared: bool = False
     reserve: bool = False
-    #: The CPU type the job named, which its need never sizes below; None sizes it on
-    #: each type its group places on.
+    #: The type the job named, which its need never sizes below, or keeps for a GPU
+    #: shape; None sizes it on each type its group places on.
     floor: str | None = None
     #: None until derived: a fit then counts the placement's own disk.
     boot_disk_gb: int | None = None
     #: The group's type this job launched on, once it has; its follow then fits the
     #: type it derived there to each new one.
     submitted_on: str | None = None
+    #: Where its agent starts: a GPU phase's first shape, else the CPU base. A group of
+    #: the other kind counts it here, a GPU host resized to the group's vCPUs.
+    own_type: str | None = None
+    #: The GPU types its request allows, comma-joined in order ("" for any), so a host
+    #: resized to a group picks the first type with one; None for a CPU job or old row.
+    own_gpu_types: str | None = None
 
     def sized(self, machine_type: str) -> str | None:
         """The type in *machine_type*'s family holding this need; None when nothing is

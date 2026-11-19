@@ -574,7 +574,35 @@ resized there follows the group by fitting its own derived type (the runner's
 `_SizedSiblingObserver`), so it counts as `fit_to(candidate, derived)` rather than its
 need sized anew; one that launched on the group's type unresized follows each type the
 group settles on unchanged, so it counts as the candidate type. A GPU shape keeps its
-size. Before any count, both the pick (`group_eligible_candidates`) and the waiting
+size. Since 2026-11-19 (#2129) a sibling of the other kind of shape than the candidate
+counts on its own type: a GPU sibling of a CPU candidate, or a CPU sibling of a GPU one.
+The runner's follow keeps it there (`_SizedSiblingObserver`), so it draws its own quota
+rows: the GPU row and `GPUS_ALL_REGIONS` for a GPU sibling, the CPU family row and
+`CPUS_ALL_REGIONS` for a CPU one. That type starts from `LaunchNeed.own_type`, stored in
+the `own_type` column by the same ADMIT step: the first shape a GPU agent asks for, else
+the CPU base (the type the job names, or the configured one), sized as on any candidate
+type. A GPU sibling also keeps the GPU types its request allows, in order, in
+`own_gpu_types`. One that names no shape counts on the first host `gpu_shapes` finds
+for those types at the CPU group's vCPUs, as `phase_shapes` does at submit, so an `L4`,
+`T4` pair on a 32-vCPU group counts as the T4 host. When no allowed type has a host that
+size `submit` refuses it there, so it is left out of the fit and `hosting` drops that
+candidate; a need kept before `own_gpu_types` cannot say and counts at its stored shape.
+A named shape (kept as the need's `floor`) and a launch already on a GPU shape stay as
+they are. A CPU sibling that launched in a CPU group keeps that group's family
+(`submitted_on`, or the resized handle's type recorded as `floor`). A need kept before
+the columns, and a regrade child, which launches no agent, have neither `own_type` nor
+`own_gpu_types`; both count at the candidate's type as before. The project-wide check
+that runs before the per-region one now fits every sibling, so a spent
+`CPUS_ALL_REGIONS` or `GPUS_ALL_REGIONS` refuses a group only when no sibling fits.
+Left out: a GPU sibling against a GPU candidate of another shape counts at the
+candidate, only a GPU sibling's first shape is priced, and a GPU grader is not. An
+unnamed CPU sibling of a GPU group counts on the configured `machine_type`, although the
+runner tries the candidate's own `machine_types` list; the group fit of a GPU-led group
+receives the GPU-shapes settings (`phase_placement`), so that list is not visible to it.
+The zone offer check below reads the same launch types, so a zone must also offer each
+such sibling's own type.
+
+Before any count, both the pick (`group_eligible_candidates`) and the waiting
 verdict (`binding_metric`) keep each candidate's try list to the types that hold every
 sibling some configured type holds (`machine_types.hosting`, through `_group_shapes`):
 a family that can never launch one of them is not eligible, even with more room, since

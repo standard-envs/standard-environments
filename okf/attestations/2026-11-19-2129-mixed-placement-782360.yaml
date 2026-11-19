@@ -1,0 +1,91 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:21:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types.launched_on and launches, ge_worker/launch_needs.py (KEPT_NEED_FIELDS), service.py's ADMIT call to record_launch_needs and the runner's _SizedSiblingObserver._fitted; the rest of the note was not re-read."
+  details: "A sibling of the other kind of shape than the candidate now counts on its own type (LaunchNeed.own_type, job_launch_needs.own_type), and the left-out cases are named."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:22:00Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a GPU group and a CPU sibling following the candidate only, against _SizedSiblingObserver._fitted and machine_types.launched_on; the rest of the note was not re-read."
+  details: "The paragraph now points to the worker runbook for the group's quota fit, which counts that sibling on its own type."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:22:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launched_on, launch_need, job_launch_needs, LaunchNeed, own_type, sibling, submitted_on and mixed; none names the group's quota fit or the kept launch need; the body was not read."
+  details: "This change types a group sibling's launch by its own kind (a GPU or CPU shape) in machine_types.launched_on and adds the nullable job_launch_needs.own_type column."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:22:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launched_on, launch_need, job_launch_needs, LaunchNeed, own_type, sibling, submitted_on and mixed; none names the group's quota fit or the kept launch need; the body was not read."
+  details: "This change types a group sibling's launch by its own kind (a GPU or CPU shape) in machine_types.launched_on and adds the nullable job_launch_needs.own_type column."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:22:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launched_on, launch_need, job_launch_needs, LaunchNeed, own_type, sibling, submitted_on and mixed; none names the group's quota fit or the kept launch need; the body was not read."
+  details: "This change types a group sibling's launch by its own kind (a GPU or CPU shape) in machine_types.launched_on and adds the nullable job_launch_needs.own_type column."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:22:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launched_on, launch_need, job_launch_needs, LaunchNeed, own_type, sibling, submitted_on and mixed; none names the group's quota fit or the kept launch need; the body was not read."
+  details: "This change types a group sibling's launch by its own kind (a GPU or CPU shape) in machine_types.launched_on and adds the nullable job_launch_needs.own_type column."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T08:55:44Z"
+  kind: reread
+  status: pass
+  method: "Read the left-out sentences and the zone-offer paragraph of Run-group placement waves against placement._zone_offer_checks, machine_types.launches and launched_on after merging #2290; the rest of the note was not re-read."
+  details: "The zone offer check reads the same launch types, so it now covers a sibling's own type; the earlier left-out saying the fit reads quota only is replaced."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:22:09Z"
+  kind: reread
+  status: pass
+  method: "Reread the #2129 paragraph of Run-group placement waves after ce-noslop split its sentences, against machine_types.launched_on, LaunchNeed.own_type and the runner's _submit_shape; the rest of the note was not re-read."
+  details: "Wording only: the paragraph states the same rule, the same source of own_type, the same left-outs and the zone offer check as before."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:43:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch, launched_on and launches, placement.eligible_candidates' project-quota fit, gcp_batch_runner._submit_shape (own_type, floor) and ge_worker/launch_needs.py; the rest of the note was not re-read."
+  details: "A sibling of the other kind of shape counts on its own type: an unnamed GPU sibling on the host sized to the CPU group's vCPUs, a named shape and a GPU launch as they are, a launched CPU sibling in its own family; the project-wide quota fit now covers every sibling."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:48:22Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (the floor and submitted_on cases) and service.py's lost-note branch that records a resized handle's type as floor; the rest of the note was not re-read."
+  details: "A CPU sibling in a GPU group keeps the family it launched in, from submitted_on or from the resized handle's type recorded as floor."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:53:07Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (the GpuUnavailable fallback to the stored shape) and gpus.gpu_shapes; the rest of the note was not re-read."
+  details: "A GPU sibling whose first GPU type has no host sized to the CPU group counts at its stored shape, and submit decides."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:59:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch, LaunchNeed.own_gpu_types, gcp_batch_runner._submit_shape's own_gpu_types and the 20261119 migration; the rest of the note was not re-read."
+  details: "A GPU sibling keeps the GPU types its request allows, so a group resizes its host to the first allowed type with one; a need kept before the columns has neither."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T10:09:24Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (kept types with no host return None), hosting, and service._group_eligible_from's use of phase_placement for a GPU-led group; the rest of the note was not re-read."
+  details: "A GPU sibling whose kept types have no host sized to the CPU group is left out and its candidate dropped; an unnamed CPU sibling's candidate try list is a named left-out."

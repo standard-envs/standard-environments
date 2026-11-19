@@ -6,9 +6,15 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from ge_core.gcp_batch.gpus import gpu_of, machine_of
+from ge_core.gcp_batch.gpus import (
+    GpuRequest,
+    GpuUnavailable,
+    gpu_of,
+    gpu_shapes,
+    machine_of,
+)
 from ge_core.gcp_batch.shape import MEMORY_MIB_PER_VCPU, LaunchNeed, sized_like, sizes
 
 
@@ -153,9 +159,41 @@ def launch_type(need: LaunchNeed, base: str) -> str | None:
     return sized or base
 
 
+def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
+    """The type a sibling launches when its group is of the other kind of shape than
+    it is; None when no type of its CPU family holds it."""
+    launched = need.submitted_on
+    gpu = gpu_of(own)
+    if gpu is None:
+        # It keeps the family it launched in (`submitted_on`, else a resized `floor`).
+        if launched is not None and gpu_of(launched) is None:
+            return launched_on(replace(need, own_type=None), launched)
+        return launched_on(
+            replace(need, own_type=None, submitted_on=None), need.floor or own
+        )
+    if need.floor is not None or (launched is not None and gpu_of(launched)):
+        return own  # a named shape, or one it launched on, stays as it is
+    # An unnamed GPU job takes the host `phase_shapes` sizes to its CPU group's vCPUs.
+    kept = need.own_gpu_types
+    types = (gpu.gpu_type,) if kept is None else tuple(filter(None, kept.split(",")))
+    try:
+        return gpu_shapes(
+            GpuRequest(count=gpu.gpus, types=types),
+            vcpus=machine_vcpus(launched or machine_type),
+        )[0]
+    except GpuUnavailable:
+        # Kept types with no such host mean `submit` refuses it; an old row cannot say.
+        return own if kept is None else None
+
+
 def launched_on(need: LaunchNeed, machine_type: str) -> str | None:
     """The type *need* launches when its group places on *machine_type*, as `submit`
     and the group's follow size it; None when no type there holds it."""
+    own = need.own_type
+    if own is not None and (gpu_of(own) is None) != (gpu_of(machine_type) is None):
+        # The runner follows a group of the other kind of shape as a candidate only
+        # (`_fitted`), so this sibling keeps its own type, not the group's.
+        return _own_launch(need, own, machine_type)
     # A GPU shape keeps its own size, as the runner never sizes one.
     if gpu_of(machine_type) is not None:
         return machine_type
