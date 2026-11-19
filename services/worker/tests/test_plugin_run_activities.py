@@ -25,6 +25,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    DeletedAnalysisRun,
     GatewayLoginModel,
     Identity,
     IdentityDeletion,
@@ -3092,6 +3093,44 @@ async def test_the_release_step_leaves_another_stacks_run_alone(
         route = await session.get(PluginRunGatewayRoute, (theirs, DEFAULT_ROLE))
     assert gateway.released == []
     assert route is not None and route.ended_at is None
+
+
+@pytest.mark.parametrize(("owner", "revoked"), [("prod", False), ("local-djb", True)])
+async def test_the_release_step_follows_a_deleted_runs_record_to_its_stack(
+    sessions, store, tmp_path, owner, revoked
+) -> None:
+    """A run deleted while its key is live is owned by the stack its deleted-run record
+    names: another stack's keeps the key, this stack's revokes it."""
+    run_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, run_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, (run_id, DEFAULT_ROLE))
+        route.minted_at = datetime.now(UTC)
+        row = await session.get(Analysis, run_id)
+        session.add(
+            DeletedAnalysisRun(
+                analysis_id=run_id,
+                deleted_by=LAUNCHER,
+                deployment=owner,
+                status="cancelled",
+            )
+        )
+        await session.delete(row)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    await PluginRunActivities(deps, deployment="local-djb").release_gateway(str(run_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (run_id, DEFAULT_ROLE))
+    assert route is not None
+    assert (len(gateway.released), route.released_at is not None) == (
+        (1, True) if revoked else (0, False)
+    )
 
 
 async def test_the_release_step_passes_for_a_run_that_minted_no_key_when_no_gateway(
