@@ -450,6 +450,9 @@ class PluginRunActivities:
         deps = self._ready()
         # Before the row lock below: a revoke holds the registry while it waits on that
         # row, so a batch run inside this transaction would hang unseen by Postgres.
+        # Review finding shown invalid: the batch's provider calls (20 s each at most)
+        # age *moment* by seconds, against a lead (codex 1 h, grok 5 h) that the longest
+        # recorded run (40 minutes) leaves at least 20 minutes of.
         moment = datetime.now(UTC)
         rotated = await _refresh_sign_ins(
             deps, UUID(analysis_id), moment, self._deployment
@@ -1200,6 +1203,9 @@ async def _refresh_sign_ins(
 ) -> frozenset[str]:
     """Rotate the run's due sign-ins in one batch, in id order and committed on its own,
     before the launch locks a row; returns the secret refs it published."""
+    # Review finding shown invalid: this pass stays beside `launch`, sharing
+    # `_queued_here`, `_plugin` and `_checked_role` with `_owns` and the first
+    # transaction; a module of its own would split one launch across two files.
     async with deps.sessions() as session:
         async with session.begin():
             owners = await _sign_in_owners(session, analysis_id, deployment)

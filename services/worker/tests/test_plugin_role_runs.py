@@ -540,6 +540,75 @@ async def test_a_launch_of_a_cancelled_run_refreshes_no_sign_in(
     assert (launched.execution, jobs.runs, asked) == ("", [], [])
 
 
+async def test_a_launch_on_another_deployment_refreshes_no_sign_in(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """A worker on this laptop launching a run the VM queued starts nothing, asks no
+    provider to rotate the run's due sign-in and leaves its stored token as it was."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    async with sessions() as session, session.begin():
+        analysis = await session.get_one(Analysis, analysis_id)
+        analysis.deployment = "prod"
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record each refresh token presented."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        return _tokens("rt-reader-new")
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets()), deployment="local-djb"
+    )
+
+    launched = await activities.launch(str(analysis_id), SKILL)
+
+    async with sessions() as session:
+        reader = await session.get_one(UserCredential, reader_id)
+        stored = json.loads(await store.get(reader.secret_ref))
+    assert (launched.execution, jobs.runs, asked) == ("", [], [])
+    assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
+
+
+async def test_two_roles_on_one_due_sign_in_rotate_it_once_and_both_get_it(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """Both roles pick the reader's due sign-in: its provider is asked once, and each
+    role is handed the access token that one refresh returned."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    async with sessions() as session, session.begin():
+        for row in (
+            await session.get_one(AnalysisRolePick, (analysis_id, "writer")),
+            await session.get_one(PluginRoleSettings, ("run-analysis", "writer")),
+        ):
+            row.credential_id = reader_id
+    await _due(sessions, store, reader_id, "acct-reader")
+    asked: list[str] = []
+    returned: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record each refresh token presented and the access token answered."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        response = _tokens("rt-reader-new")
+        returned.append(response.json()["access_token"])
+        return response
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), SKILL)
+
+    handed = [
+        json.loads(secrets.versions[secret_id][0])["tokens"]["access_token"]
+        for secret_id in (f"ge-plugin-{analysis_id}", f"ge-plugin-{analysis_id}-writer")
+    ]
+    assert asked == ["rt-acct-reader"]
+    assert handed == returned * 2
+
+
 async def test_a_due_replacement_committed_after_the_batch_refuses_the_launch(
     sessions, store, tmp_path, role_plugin, monkeypatch
 ) -> None:
