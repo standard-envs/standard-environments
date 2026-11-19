@@ -361,3 +361,10 @@
   status: pass
   method: "Read decision 1's migration sentences against the migration's _grouped (the new filter that keeps no refusal for a kind holding a non-refusal failure at another release) and model_catalogs.user_listed_catalog's fallback to the newest entry; decision 3's lease paragraph against user_cli_models._holds, record_listing (the stale-claim return and the drop of the held request only), renew_listing_lease, claim_listings (attempts and the max_attempts failed branch) and the worker's _end_lease; and the timeout logging sentence against claim_listings. The other decisions were not re-read this round."
   details: "Review round 5 (2026-11-18): renew, end and record act only on the request the claim took, named by requested_at and the claim's attempts; a stale run stores nothing, losing its good list when the re-claim also fails, and nothing relists the group until Refresh models, a key of that kind added or replaced, or a newer baked CLI; a discarded run's attempt counts, as on main; the migration keeps no refusal for a kind with a non-refusal failure at another release; a request whose two claims stored nothing times out."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/agent4"
+  at: "2026-11-19T02:17:35Z"
+  kind: reread
+  status: pass
+  method: "Read Decision and Enforcement and recovery against credentials.reresolve_for_retry, the retry replacement caller, and the credentials.py diff for registration, replacement and revocation."
+  details: "The model-list change updates listing requests and cached sign-in state. A retry still reads the original owned credential ID for each role it executes and validates its health before creating the replacement."
