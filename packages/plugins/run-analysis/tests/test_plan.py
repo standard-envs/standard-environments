@@ -352,9 +352,10 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     text = Path(plan(out, capsys)["briefs"][0]).read_text()
     for heading in (
         "What the agent did",
+        "Strengths",
+        "Weaknesses",
         "Failure analysis",
         "Grader analysis",
-        "Setup and infrastructure",
         "Error and failure mode",
         "What the task asks",
         "The attempts",
@@ -370,6 +371,22 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
         assert f"`{key}`" in text
     assert "{{" not in text
     assert not [name for name in ("sonnet", "opus", "haiku", "fable") if name in text.lower()]
+
+
+def test_task_qa_scores_are_prose_in_the_existing_attempt_file(api, out, capsys):
+    """The rendered brief puts both analyses before the typed block and limits score arithmetic to prose."""
+    fetch(out, EARLY, RERUN)
+    text = Path(plan(out, capsys)["briefs"][0]).read_text()
+    attempt, summary = text.split("**One summary per entry**", 1)
+    assert attempt.count("```json") == 1
+    assert attempt.index("`## Failure analysis`") < attempt.index("`## Grader analysis`") < attempt.index("```json")
+    assert "`## Setup and infrastructure`" not in attempt
+    assert "Output Score, restate it as Suggested Score, and give the gap in Score Comparison" in summary
+    assert "Never write `reward`, `outcome`, `passed`" in summary
+    assert "a count whose every item you list with its file" in summary
+    assert "an output at or below it has failed" in summary
+    assert "| **Great** | Up to 0.05 |" in summary
+    assert "Author note, remove before shipping" not in text
 
 
 def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):

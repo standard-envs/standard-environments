@@ -172,6 +172,19 @@ def test_analyze_and_trial_guides_explain_byok_model_labels():
     assert "grading record keeps the full route" in trial
 
 
+def test_analyze_guide_describes_attempt_analyses_without_changing_reward():
+    """The guide covers both analyses and distinguishes the recorded reward."""
+    prefix = "analyze-se-analyze-attempt"
+    attempt, failure, grader, result = (
+        _inline(_block("analyze", f"{prefix}-{suffix}")["content"])
+        for suffix in ("p", "failure", "grader", "p-2")
+    )
+    assert "one page with a failure analysis and a grader analysis" in attempt
+    assert "0.00 to 1.00" in failure and "At 0.60 or below" in failure
+    assert "Great through 0.05" in grader and "Poor above 0.15" in grader
+    assert "recorded reward still determines the run result" in result
+
+
 # Like test_product_name.py, these tests read web sources
 # to pin the labels a guide quotes.
 ROOT = Path(__file__).resolve().parents[3]

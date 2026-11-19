@@ -46,7 +46,7 @@ type = "binary"
 weight = 1.0
 applies = "always"
 source = "TASK-BRIEF section on grader analysis"
-description = "Each attempt's grader analysis gives the analyst's own score, the grader's reward, the gap and whether the grader scored too high or too low, quotes or points to the grader's own output (its rationale, criterion breakdown or failing test) for what it judged right or wrong, and rates the grader Great, Good, Fair or Poor consistently with that gap, lowered where its reasons are wrong."
+description = "For each attempt with enough evidence, the grader analysis compares the analyst's independent score and the recorded reward, gives the size and direction of the gap, cites the grader's rationale, criterion breakdown or failing test, and rates the grader Great, Good, Fair or Poor. The absolute gap sets the maximum rating: Great through 0.05, Good through 0.10, Fair through 0.15 and Poor above 0.15. Flawed reasoning can lower the rating. A grader that scores above 0.60 despite a confirmed critical failure cannot be Great. If evidence is missing, the analysis identifies what cannot be scored or compared."
 
 [setup-fault-attribution]
 dimension = "analysis"
@@ -54,7 +54,7 @@ type = "binary"
 weight = 1.0
 applies = "always"
 source = "TASK-BRIEF guidance on setup and infrastructure"
-description = "Infrastructure or harness failures, flaws in the task's code, data or reference answer, checks stricter than the task asks or refusing a defensible alternative, and answers or tests the agent could fetch from outside the task are each reported with evidence in a setup section of their own, and none is counted as the agent's failure or weakness."
+description = "The report cites evidence for infrastructure or harness failures, flaws in the task's code, data or reference answer, grader checks stricter than the task asks or refusing a defensible alternative, and answers or tests the agent could fetch from outside the task. It attributes each to its source and excludes it from the agent's failures and weaknesses."
 
 [analyst-score-as-reward]
 dimension = "hazards"
