@@ -17,8 +17,14 @@ const DISCONNECT_MS = 10_000;
 function joinByTask(rows: readonly StoredPart[], measure: string): PublicByTaskPart | null {
   const chunks = rows.filter(row => row.part.startsWith(`bytask:${measure}:`)).map(row => row.content as PublicByTaskPart);
   if (chunks.length) {
-    /** Code-point order, as the writer's Python sort compares. */
-    const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    /** Code-point order, as the writer's Python sort compares: UTF-16 units would put a supplementary name before a private-use one. */
+    const order = (a: string, b: string): number => {
+      const ap = Array.from(a, char => char.codePointAt(0)!);
+      const bp = Array.from(b, char => char.codePointAt(0)!);
+      const n = Math.min(ap.length, bp.length);
+      for (let i = 0; i < n; i++) if (ap[i] !== bp[i]) return ap[i] - bp[i];
+      return ap.length - bp.length;
+    };
     return { groups: chunks[0].groups, tasks: chunks.flatMap(part => part.tasks).sort((a, b) => order(a.org, b.org) || order(a.name, b.name)) };
   }
   return (rows.find(row => row.part === `bytask:${measure}`)?.content as PublicByTaskPart | undefined) ?? null;

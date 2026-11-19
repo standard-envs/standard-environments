@@ -830,6 +830,16 @@ test("when a page holds a measure's unchunked row and its chunks, the chunks win
   assert.equal(asked().length, 0);
 });
 
+test("a measure's chunks sort their tasks by code point, so a private-use name precedes a supplementary one as the writer sorts", /** Fails if the page's UTF-16 order puts the supplementary name first. */ async () => {
+  const supplementary = task("acme", "😀");
+  const privateUse = task("acme", "\uE000");
+  const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens", 0, [supplementary]), byTaskRow("input_tokens", 1, [privateUse])]);
+  held.ask("input_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [privateUse, supplementary] } },
+    "code point order, not UTF-16 code units");
+  assert.equal(asked().length, 0);
+});
+
 test("a new Zero, whose complete page holds measures and no bytask part, is sent the bytask query once per picked measure", /** Fails if the query is not sent, or sent twice for one measure. */ async () => {
   const { held, asked } = await byTaskPage([MEASURES]);
   held.ask("input_tokens");
