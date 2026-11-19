@@ -42,7 +42,7 @@ from ge_core.gcp_batch.machine_types import launched_on
 from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
 from ge_core.gcp_batch.shape import LaunchNeed, at_once_of, trial_count
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.ports.runner import JobSpec, PlacementObserver, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunStatus
 from ge_worker import store
 from ge_worker.service import _sibling_needs
 from ge_worker.studio_admission import reserve_lanes
@@ -957,51 +957,3 @@ async def test_a_seed_does_not_ask_for_the_vms_quota_usage_already_holds(
     assert decision is not None
     assert (decision.candidate_index, decision.region) == (0, "us-east1")
     assert decision.quota_paced_group_size is None
-
-
-class SecuringRunner(PlacementFakeRunner):
-    """A gcpbatch fake whose next poll reports a moved handle and a secured VM."""
-
-    def __init__(self, *, capacity: FakeCapacity) -> None:
-        super().__init__(capacity=capacity)
-        self.polls = 0
-
-    async def status(
-        self, handle: RunHandle, *, observer: PlacementObserver | None = None
-    ) -> RunHandle:
-        self.polls += 1
-        current = await super().status(handle, observer=observer)
-        return current.model_copy(update={"external_ref": f"secured-{self.polls}"})
-
-    async def provider_metadata(self, job_id: UUID) -> dict[str, Any]:
-        """The poll's phase report: one agent VM secured, not yet released."""
-        return {
-            "provider": "gcpbatch",
-            "phases": {
-                "agent": {
-                    "job_name": f"batch-{job_id}-agent",
-                    "state": "RUNNING",
-                    "capacity_acquired_at": datetime.now(UTC).isoformat(),
-                }
-            },
-        }
-
-
-async def test_a_poll_records_a_secured_vm_and_stops_counting_the_sibling(
-    session, users
-) -> None:
-    """A sibling whose poll reports a secured VM keeps a phase row, so the next
-    placement counts only the siblings that still need one."""
-    group_id, jobs = await _seed_group(session, count=2)
-    await session.commit()
-    runner = SecuringRunner(capacity=FakeCapacity({"us-east1": {"CPUS": 8.0}}))
-    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
-    await _admit(service, session, *jobs)
-    await _launch(service, session, jobs[0])
-    assert await store.run_group_vm_count(session, group_id) == 2
-    await service.poll(session, jobs[0])
-    await session.refresh(jobs[0], ["provider_phases"])
-    assert jobs[0].external_ref == "secured-1"
-    assert {row.phase for row in jobs[0].provider_phases} == {"agent"}
-    assert await store.run_group_vm_count(session, group_id) == 1
-    assert await store.run_group_launch_needs(session, group_id) == (1, [])

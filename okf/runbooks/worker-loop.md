@@ -637,15 +637,14 @@ missing from its bundle or not parsing, an image size the registry did not answe
 (the read raised, or `compressed_bytes_for` returned None after a timeout or a
 non-200), or no task store to read from gives `launch_need` no need to keep, though
 `submit` still launches the default.
-Before, the seed counted every sibling at the seeding job's derived disk
-(`launch_boot_disk`, 2026-11-14, #1890) and the re-pick every sibling at the deciding
-job's handle disk (`handle_boot_disk`), both on the group's machine type. Since
-2026-11-18 (#2099) the sibling set, `siblings_needing_vms` in `ge_worker.launch_needs`,
-is the pending siblings and the running ones with no provider phase whose VM is secured
-and not yet released (`capacity_acquired_at` set, `ended_at` null). Quota usage already
-holds that VM, so counting it too asked headroom for it twice. Each poll persists the
-phase rows when the handle moves, so a VM secured or released within the last poll is
-still read as it was before.
+The seed prices every sibling at the seeding job's derived disk (`launch_boot_disk`)
+and the re-pick every sibling at the deciding job's handle disk (`handle_boot_disk`),
+both on the group's machine type. The sibling set, `siblings_needing_vms` in
+`ge_worker.launch_needs`, is the pending siblings and the running ones with no provider
+phase whose VM is secured and not yet released (`capacity_acquired_at` set, `ended_at`
+null); quota usage already holds that VM, so counting it too asks headroom for it twice.
+Each launch, preparation checkpoint and handle move persists the phase rows, so a VM
+secured or released within the last poll is still read as it was before.
 
 The pick and the waiting verdict require each eligible zone to offer every
 distinct type the siblings would launch there (#2157). The quota wave estimates
