@@ -31,6 +31,94 @@ from ge_api.performance import (
 from ge_api.testing import as_user
 
 
+@pytest.mark.parametrize("retry", [False, True])
+async def test_pool_timeout_records_wait_once_and_preserves_failure(
+    database_url, monkeypatch, caplog, retry
+):
+    """A real exhausted pool records failed wait and a retry's acquisition once each."""
+    from ge_api import performance
+    from ge_api.db import session as database
+    from ge_api.settings import ApiSettings
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    create_engine = database.create_async_engine
+    clock_seconds = 0.0
+    measured_failures = []
+
+    def create(url, **kwargs):
+        """Use production engine wiring with a short test-only pool deadline."""
+        return create_engine(url, pool_timeout=0.02, **kwargs)
+
+    monkeypatch.setattr(database, "_engine", None)
+    monkeypatch.setattr(database, "_cloud_sql", None)
+    monkeypatch.setattr(database, "create_async_engine", create)
+    engine = database.get_engine(
+        ApiSettings(
+            _env_file=None,
+            database_url=database_url,
+            database_pool_size=1,
+            database_max_overflow=0,
+            cloud_sql_instance="",
+        )
+    )
+    try:
+        async with engine.connect() as held:
+            acquire = engine.sync_engine.pool._do_get
+
+            def checkout():
+                """Advance a deterministic clock around real pool acquisition."""
+                nonlocal clock_seconds
+                try:
+                    result = acquire()
+                except sa.exc.TimeoutError:
+                    clock_seconds += 0.25
+                    raise
+                clock_seconds += 0.125
+                return result
+
+            monkeypatch.setattr(performance, "perf_counter", lambda: clock_seconds)
+            monkeypatch.setattr(engine.sync_engine.pool, "_do_get", checkout)
+
+            async def app(scope, receive, send):
+                """Let timeout escape, or release the slot and retry this session."""
+                async with AsyncSession(engine) as session:
+                    try:
+                        await session.execute(sa.text("SELECT 1"))
+                    except sa.exc.TimeoutError:
+                        measured_failures.append(
+                            performance._timings.get().db_connect_ms
+                        )
+                        if not retry:
+                            raise
+                        await held.close()
+                        assert await session.scalar(sa.text("SELECT 1")) == 1
+                await send(
+                    {"type": "http.response.start", "status": 200, "headers": []}
+                )
+                await send({"type": "http.response.body", "body": b"ok"})
+
+            async def receive():
+                """Supply an empty body."""
+                return {"type": "http.request", "body": b""}
+
+            async def send(message):
+                """Discard responses; the request log is the metric contract."""
+
+            middleware = RequestTimingMiddleware(app)
+            if retry:
+                await middleware({"type": "http", "method": "GET"}, receive, send)
+            else:
+                with pytest.raises(sa.exc.TimeoutError, match="QueuePool limit"):
+                    await middleware({"type": "http", "method": "GET"}, receive, send)
+        line = _request_line(caplog)
+        assert measured_failures == [250.0]
+        assert line["db_connect_ms"] == (375.0 if retry else 250.0)
+        assert line["status"] == (200 if retry else 500)
+        assert line["db_queries"] == (1 if retry else 0)
+    finally:
+        await engine.dispose()
+
+
 def test_timing_logs_are_emitted_with_default_uvicorn_configuration():
     """The deployment's default server logging must retain timing records."""
     result = subprocess.run(

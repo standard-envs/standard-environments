@@ -215,6 +215,15 @@ manual acceptance checks.
 
 ## User and request flow
 
+An ordinary WorkOS request for an existing account resolves its principal in one database
+transaction when profile recovery needs no WorkOS call. See the
+[identity lifecycle runbook](workos-identity-lifecycle.md#deletion-reconciliation) for
+lock order and the first-sign-in and profile-recovery paths.
+
+One `signing_key_refresh_failed` warning records each failed signing-key fetch. It carries
+the exception class, fetch time in milliseconds and whether another request was waiting.
+Ordinary requests still receive 401 when signing-key discovery is unavailable.
+
 Protected app layouts load account identity from `/identity/current` through a
 server-held access token. That identity carries GE's stored `display_name`, populated
 by a profile save or recovery of missing WorkOS names when configured. The web layout

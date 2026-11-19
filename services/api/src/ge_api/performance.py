@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import AsyncAdaptedQueuePool, PoolProxiedConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("uvicorn.error.ge_api.performance")
@@ -114,17 +115,34 @@ def _record_query(context: Any) -> None:
         context._ge_query_started = None
 
 
+class TimedAsyncAdaptedQueuePool(AsyncAdaptedQueuePool):
+    """Measure connection acquisition, including failed waits and pre-ping."""
+
+    def connect(self) -> PoolProxiedConnection:
+        """Record every checkout attempt exactly once without handling its error."""
+        timings = _timings.get()
+        if timings is None:
+            return super().connect()
+        started = perf_counter()
+        try:
+            return super().connect()
+        finally:
+            timings.db_connect_ms += (perf_counter() - started) * 1000
+
+
 @event.listens_for(Session, "after_transaction_create")
 def _start_connection(session: Session, transaction: Any) -> None:
-    """Measure initial transaction connection acquisition, including pool checkout."""
+    """Start the fallback session timer for pools without checkout instrumentation."""
     if transaction.parent is None and _timings.get() is not None:
         session.info["_ge_connect_started"] = perf_counter()
 
 
 @event.listens_for(Session, "after_begin")
 def _finish_connection(session: Session, transaction: Any, connection: Any) -> None:
-    """Record acquisition and transaction setup separately from SQL execution."""
+    """Record acquisition and transaction setup for an uninstrumented pool."""
     started = session.info.pop("_ge_connect_started", None)
+    if isinstance(connection.engine.pool, TimedAsyncAdaptedQueuePool):
+        return
     timings = _timings.get()
     if started is not None and timings is not None:
         timings.db_connect_ms += (perf_counter() - started) * 1000

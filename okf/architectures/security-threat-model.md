@@ -544,6 +544,9 @@ not evidence that the threat is controlled.
   separate surfaces.
 - Background work rehydrates the submitter's server-side principal and does not
   trust a role, tenant, or credential ID copied from client input.
+- A linked WorkOS account's ordinary authentication checks activity, role, capabilities
+  and tombstones from the database after acquiring its shared identity locks. A deletion
+  committed while the request waited for a lock denies authorization.
 - GE, LiteLLM, development, and production use separate database instances and
   service identities; a runtime identity cannot run schema migrations.
 

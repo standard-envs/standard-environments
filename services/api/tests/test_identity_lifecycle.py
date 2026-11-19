@@ -388,24 +388,27 @@ async def assert_waiting_for_identity_lock(sessions, pending):
 async def test_principal_reads_wait_for_inflight_deletion(
     isolated_engine, lookup, linked
 ):
+    """Wait for deletion while taking linked locks in Python string order."""
     from ge_api.services.identity_lifecycle import identity_lock
 
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     repository = DatabasePrincipalRepository(sessions)
     principal = await repository.resolve(PROVIDER, "user_alice")
     deleted_provider = PROVIDER + "linked" if linked else PROVIDER
-    deleted_subject = "user_linked" if linked else "user_alice"
+    deleted_subject = "user_Z" if linked else "user_alice"
+    earlier_provider = PROVIDER + "Z"
     if linked:
         async with sessions() as session, session.begin():
-            session.add(
-                Identity(
-                    provider=deleted_provider,
-                    subject=deleted_subject,
-                    user_id=principal.user_id,
+            session.add_all(
+                Identity(provider=provider, subject=subject, user_id=principal.user_id)
+                for provider, subject in (
+                    (deleted_provider, "user_a"),
+                    (deleted_provider, deleted_subject),
+                    (earlier_provider, "user_alice"),
                 )
             )
-    async with sessions() as session:
-        async with session.begin():
+    async with asyncio.TaskGroup() as tasks:
+        async with sessions.begin() as session:
             await identity_lock(session, f"{deleted_provider}\n{deleted_subject}")
             session.add(
                 IdentityDeletion(
@@ -416,16 +419,32 @@ async def test_principal_reads_wait_for_inflight_deletion(
                 )
             )
             await session.flush()
-            pending = asyncio.create_task(
+            pending = tasks.create_task(
                 repository.resolve(PROVIDER, "user_alice")
                 if lookup == "resolve"
                 else repository.principal_for(principal.user_id)
             )
             await assert_waiting_for_identity_lock(sessions, pending)
+            if linked:
+                async with sessions() as probe, probe.begin():
+                    try_lock = sa.text(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"
+                    )
+                    assert not await probe.scalar(
+                        try_lock, {"key": f"{PROVIDER}\nuser_alice"}
+                    )
+                    assert not await probe.scalar(
+                        try_lock, {"key": f"{earlier_provider}\nuser_alice"}
+                    )
+                    assert await probe.scalar(
+                        try_lock, {"key": f"{deleted_provider}\nuser_a"}
+                    )
         assert await asyncio.wait_for(pending, timeout=5) is None
 
 
-async def test_status_is_read_after_waiting_for_identity_lock(isolated_engine):
+@pytest.mark.parametrize("lookup", ["resolve", "principal_for"])
+async def test_status_is_read_after_waiting_for_identity_lock(isolated_engine, lookup):
+    """An account suspended during the advisory lock wait is refused."""
     from ge_api.services.identity_lifecycle import identity_lock
 
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -434,7 +453,11 @@ async def test_status_is_read_after_waiting_for_identity_lock(isolated_engine):
     async with sessions() as blocker:
         transaction = await blocker.begin()
         await identity_lock(blocker, f"{PROVIDER}\nuser_alice")
-        pending = asyncio.create_task(repository.principal_for(principal.user_id))
+        pending = asyncio.create_task(
+            repository.resolve(PROVIDER, "user_alice")
+            if lookup == "resolve"
+            else repository.principal_for(principal.user_id)
+        )
         await assert_waiting_for_identity_lock(sessions, pending)
         async with sessions() as writer, writer.begin():
             await writer.execute(

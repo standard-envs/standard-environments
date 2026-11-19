@@ -107,8 +107,19 @@ work.
 A tombstone prevents first-login account creation and denies later principal lookup,
 including worker lookup. Final principal reads take shared identity locks, so an
 in-flight deletion holding the exclusive identity lock must commit before authorization
-can proceed. Reads stabilize the owner's mapping set with a key-share row lock;
-first-login insertion commits before final principal validation to preserve lock order.
+can proceed. Reads stabilize the owner's mapping set with a key-share row lock and take
+all linked shared locks in one statement. The query sorts provider and subject with
+`COLLATE "C"` to match the writers' Python string order.
+
+For an existing account, an ordinary WorkOS request reads the identity and its tombstone,
+takes the locks, and reads current account status, role and capabilities in one transaction
+on one checkout. This uses four SQL statements plus the commit hook for a complete profile
+with unchanged email. A committed deletion of any linked identity denies the request,
+including a deletion that committed while the request waited for its lock. A changed
+signed email and a missing profile field can add writes. First-login insertion commits
+before final principal validation to preserve lock order. A WorkOS profile lookup runs
+after the claim commits, and any returned profile is stored before principal validation.
+
 Only an ordinary request runs first-login creation (`OidcIdentity.authenticate`); a live
 stream's re-check (`authenticate_for_stream`) reads the existing identity and refuses a
 missing one without writing. It reads the identity and its account in one transaction
