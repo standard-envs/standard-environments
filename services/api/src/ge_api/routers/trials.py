@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import suppress
@@ -29,7 +30,7 @@ from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
-from watchfiles import awatch
+from watchfiles import Change, awatch
 from watchfiles.main import FileChange
 
 from ge_api.db.session import get_sessionmaker
@@ -543,7 +544,7 @@ async def stream_trial(
         nonlocal cursor
         degraded_announced = False
         stop_watch = asyncio.Event()
-        watcher = awatch(trial_dir, debounce=50, step=10, stop_event=stop_watch)
+        watcher = _trial_folder_watch(trial_dir, resolved.run_folder, stop_watch)
         next_change = asyncio.create_task(anext(watcher))
 
         try:
@@ -685,6 +686,30 @@ async def stream_trial(
 
 
 # Review (PR 1834): kept as one helper over three arguments, not a wrapper type. The
+def _trial_folder_watch(
+    trial_dir: Path, run_folder: Path | None, stop: asyncio.Event
+) -> AsyncGenerator[set[FileChange], None]:
+    """2304: the trial folder's own files, and the run folder's removal after the ship,
+    which a watch of the trial folder never reports on macOS."""
+    trial = os.path.realpath(trial_dir)
+    shipped = None if run_folder is None else os.path.realpath(run_folder)
+
+    def kept(_change: Change, path: str) -> bool:
+        """A file directly in the trial folder, or the run folder itself."""
+        real = os.path.realpath(path)
+        return os.path.dirname(real) == trial or real == shipped
+
+    folders = (trial_dir,) if run_folder is None else (trial_dir, run_folder.parent)
+    return awatch(
+        *folders,
+        watch_filter=kept,
+        recursive=False,
+        debounce=50,
+        step=10,
+        stop_event=stop,
+    )
+
+
 # stop event, the watch built on it and the task reading the watch are made together
 # and closed together here, so a type would only repackage them.
 async def _close_watch(

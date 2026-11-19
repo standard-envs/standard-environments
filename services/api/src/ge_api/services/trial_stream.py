@@ -201,6 +201,8 @@ class ResolvedTrialStream:
     trial_name: str | None = None
     #: UUID references authorize the trial submitter; stream refs use the job owner.
     authorization_trial_id: UUID | None = None
+    #: 457: the local lane's run folder, which the worker removes once it has shipped.
+    run_folder: Path | None = None
 
     async def aclose(self) -> None:
         """Everything this reference holds: the bucket client of a relay stream."""
@@ -696,6 +698,7 @@ async def resolve_trial_stream(
         task_id=task_id,
         authorization_trial_id=requested_trial_id,
         attempt_failure=_attempt_failure(trial, principal),
+        run_folder=local_run_folder(job),
     )
 
 

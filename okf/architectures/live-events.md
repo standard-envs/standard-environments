@@ -65,6 +65,7 @@ covers:
   - "services/worker/src/ge_worker/batch_events.py"
   - "infra/gcpbatch/relay_events.tf"
   - "services/api/tests/test_trial_stream_invalidation.py"
+  - "services/api/tests/test_trial_stream_close.py"
   - "services/api/tests/test_authorization_hint_triggers.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
@@ -512,7 +513,12 @@ security approval) is caught by the check before the next delivery: an idle stre
 a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
 is refused with 503 before any read. The local-lane stream waits on the native file watcher and
-`job:<id>`; it asks the watcher for no timeout, and clears its data notice just before each re-read,
+`job:<id>`. The watcher is one flat (`recursive=False`) watch over the trial folder's own files
+(`meta.json`, `steps.jsonl`) and over the run folder's parent, filtered to the run folder itself
+(`local_run_folder`). The worker removes the run folder after the ship and commits nothing after
+that, and on macOS a watch of the trial folder never reports an ancestor's removal (issue 2304).
+Writes in the trial's subfolders wake nothing. It asks the watcher for no timeout, and clears its
+data notice just before each re-read,
 so a `job:<id>` notice landing after the open read is not lost. It closes the watch through awatch's
 `stop_event` and waits for it with `asyncio.wait`, so the repeated cancels a closing response sends
 never reach the watcher, whose task group would swallow each one and keep watching (issue 1794).
