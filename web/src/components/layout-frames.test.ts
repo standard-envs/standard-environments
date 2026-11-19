@@ -40,7 +40,10 @@ function cnSelfConflictFaults(source: string): number[] {
       if (ts.isParenthesizedExpression(node)) add(node.expression);
       else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) unconditional.push(node);
       else if (ts.isArrayLiteralExpression(node)) {
-        for (const el of node.elements) if (!ts.isOmittedExpression(el) && !ts.isSpreadElement(el)) add(el);
+        for (const el of node.elements) {
+          if (ts.isSpreadElement(el)) faults.push(ast.getLineAndCharacterOfPosition(el.getStart(ast)).line + 1);
+          else if (!ts.isOmittedExpression(el)) add(el);
+        }
       } else if (ts.isObjectLiteralExpression(node)) {
         for (const prop of node.properties) {
           if (ts.isPropertyAssignment(prop) && (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name))) {
@@ -49,6 +52,8 @@ function cnSelfConflictFaults(source: string): number[] {
           }
         }
       } else if (ts.isConditionalExpression(node)) {
+        // Conditional branches run in their own scope: overriding an earlier default class with
+        // a conditional one (e.g. py-3 with compact && py-1.5) is what tailwind-merge is for.
         checkScope([node.whenTrue]);
         checkScope([node.whenFalse]);
       } else if (ts.isBinaryExpression(node)) {
@@ -57,7 +62,10 @@ function cnSelfConflictFaults(source: string): number[] {
         if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) checkScope([node.right]);
       } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") {
         inlined.add(node);
-        for (const arg of node.arguments) if (!ts.isSpreadElement(arg)) add(arg);
+        for (const arg of node.arguments) {
+          if (ts.isSpreadElement(arg)) faults.push(ast.getLineAndCharacterOfPosition(arg.getStart(ast)).line + 1);
+          else add(arg);
+        }
       }
     };
     for (const expr of exprs) add(expr);
@@ -77,9 +85,10 @@ function cnSelfConflictFaults(source: string): number[] {
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn" && !inlined.has(node)) {
       const args: ts.Expression[] = [];
-      // No cn() call in web/src uses spread syntax, and clsx flattens plain array arguments
-      // directly, which add() already inspects, so spread elements are intentionally skipped.
-      for (const arg of node.arguments) if (!ts.isSpreadElement(arg)) args.push(arg);
+      for (const arg of node.arguments) {
+        if (ts.isSpreadElement(arg)) faults.push(ast.getLineAndCharacterOfPosition(arg.getStart(ast)).line + 1);
+        else args.push(arg);
+      }
       checkScope(args);
     }
     ts.forEachChild(node, visit);
@@ -167,6 +176,9 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className={cn({ "px-4 p-2": compact })} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn("basis-[230px]", cn("flex-1"))} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn(compact ? "px-4 p-2" : "px-2")} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn(...extraClasses)} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn([...extraClasses])} />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className={cn("min-w-0", cn(...extraClasses))} />')).toEqual([1]);
     expect(tsxFrameFaults('<div className={cn("min-w-0 flex-[1_1_230px]", compact && "flex")} />')).toEqual([]);
     expect(tsxFrameFaults('<div className={cn(["min-w-0", "flex-[1_1_230px]"])} />')).toEqual([]);
     expect(tsxFrameFaults('<div className={cn("py-3", { "py-1.5": compact, "px-4": true })} />')).toEqual([]);
