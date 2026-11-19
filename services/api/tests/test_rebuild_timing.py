@@ -407,6 +407,23 @@ async def test_the_seeding_helper_writes_what_the_app_writes(session, users) -> 
     assert (len(page["items"]), len(tasks)) == (2, 3)
 
 
+async def test_the_seeding_helper_analyses_the_tables_the_projection_reads(
+    session, users
+) -> None:
+    """After a seed, pg_stats has rows for the five tables the projection reads whole.
+    A test database clears statistics (#2275), so the helper analyzes them."""
+    await seed_board_evidence(session, 2, 3)
+    names = ["job_submissions", "jobs", "tasks", "trial_rewards", "trials"]
+    analysed = await session.scalars(
+        sa.text(
+            "SELECT DISTINCT tablename::text FROM pg_stats "
+            "WHERE schemaname = current_schema() AND tablename::text = ANY(:names)"
+        ),
+        {"names": names},
+    )
+    assert sorted(analysed) == names
+
+
 async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
     session, users, caplog, monkeypatch
 ) -> None:

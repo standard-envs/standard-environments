@@ -75,6 +75,11 @@ def _model_name(index):
     return f"model-{string.ascii_lowercase[index]}" if index < 26 else f"model-{index}"
 
 
+#: Tables the score projection reads whole. A test database clears their statistics
+#: (#2275); seeding 14,850 runs took 354 s, against 109 s after an ANALYZE (2026-11-19).
+EVIDENCE_TABLES = ("job_submissions", "trials", "jobs", "trial_rewards", "tasks")
+
+
 async def seed_board_evidence(session, configurations, tasks, attempts=1):
     """Score *attempts* trials of each of *configurations* models on each of *tasks* in
     one launch and drain the queue, leaving the boards marked for a rebuild."""
@@ -92,6 +97,9 @@ async def seed_board_evidence(session, configurations, tasks, attempts=1):
                     finished_at=FINISHED + timedelta(minutes=index, seconds=attempt),
                 )
     await session.flush()
+    # A test database has no planner statistics (#2275); ANALYZE gives the drain
+    # the row counts it plans from.
+    await session.execute(sa.text("ANALYZE " + ", ".join(EVIDENCE_TABLES)))
     await drain_score_queue(session, rebuild=False)
     return benchmark, rows, group
 

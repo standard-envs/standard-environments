@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-m4-seed-slowdown"
+  at: "2026-11-19T15:50:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md (131 lines), ignoring case, for seed_board_evidence, ANALYZE, planner, statistics, time_board_rebuild, test_rebuild_timing and leaderboard_groups_support. The only hits are the Analyze board's name (lines 12 and 49) and a link to ge-analyze-implementation.md (line 92); none is about seeding or planner statistics. Read the header and the text around those three hits, not the rest of the body."
+  details: "analyze-board.md gained one sentence saying the timing script's seed analyzes the five tables the projection reads; the search found nothing in campaigns.md that sentence changes."

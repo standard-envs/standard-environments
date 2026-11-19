@@ -1360,7 +1360,10 @@ implementation of a lap, and the score drain's `_lap` (`score_projection.py`) ca
 its own clock. A step that raises is still lapped, and a failed group or setup step is still
 swallowed and logged as before, so the pass's line shows the time the failed step spent.
 `scripts/time_board_rebuild.py` times a build of a 10 by 330 benchmark on a temporary local
-database and prints each case's line fields. It refuses any database URL that is not a local
+database and prints each case's line fields. It seeds with `seed_board_evidence`, which
+runs `ANALYZE` on its `EVIDENCE_TABLES`, the five tables the projection reads, before it
+drains the score queue (2026-11-19), so they carry planner statistics when its timed
+passes run. It refuses any database URL that is not a local
 `ge_test*` one that names an async driver (`postgresql+asyncpg` or `postgresql+psycopg`, the
 two `create_async_engine` can open). `local_dsn` makes that check through
 `is_local_test_database` in `scripts/local_test_database.py`, the same function the Zero
