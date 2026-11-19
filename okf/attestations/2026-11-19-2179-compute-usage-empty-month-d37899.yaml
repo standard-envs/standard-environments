@@ -1,0 +1,7 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/2179-compute-usage-empty-month"
+  at: "2026-11-19T05:08:40Z"
+  kind: reread
+  status: pass
+  method: "Read 'The month close and the owner's page' in okf/architectures/compute-usage-metering.md against web/src/app/(app)/settings/compute-usage.tsx (useDrill, ComputeUsage, MonthPicker, MonthBooks, Attempts) and web/src/app/(app)/settings/compute-usage.test.tsx; did not re-read untouched database, worker and BigQuery export sections."
+  details: "Normalized empty month, user and feature URL query parameters in useDrill to null so ?month= selects the first listed month's books and marks page_load."

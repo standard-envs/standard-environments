@@ -44,9 +44,9 @@ function useDrill() {
   const pathname = usePathname();
   const sort = params.get("sort");
   return {
-    month: params.get("month"),
-    user: params.get("user"),
-    feature: params.get("feature"),
+    month: params.get("month") || null,
+    user: params.get("user") || null,
+    feature: params.get("feature") || null,
     sort: (ATTEMPT_SORTS as readonly string[]).includes(sort ?? "") ? (sort as AttemptSort) : "started",
     page: Math.max(1, Number(params.get("page")) || 1),
     /** Set or clear (null) the given query parameters, keeping the rest of the drill-down. */

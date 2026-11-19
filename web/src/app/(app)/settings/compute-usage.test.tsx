@@ -215,6 +215,34 @@ describe("ComputeUsage", () => {
     await waitFor(() => expect(loads()).toHaveLength(1));
   });
 
+  it("treats an empty ?month= in the URL as absent, showing the first month's books and logging page_load", async () => {
+    visitFresh("/settings?section=compute-usage&month=");
+    url.search = new URLSearchParams("section=compute-usage&month=&user=user_amy&feature=");
+    serve(
+      base({
+        "GET /months/2026-09/users/user_amy/features": () => response([]),
+        "GET /months/2026-09/users/user_amy/attempts": () =>
+          response({ attempts: [attempt("ge-a-agent")], page: 1, page_size: 50, total: 1, sort: "started" }),
+      }),
+    );
+    const { ui, client } = open();
+    render(ui);
+
+    expect(await screen.findByText("Lines for 2026-09")).toBeInTheDocument();
+    expect(screen.getByLabelText("Month")).toHaveValue("2026-09");
+    expect(await screen.findByText("ge-a-agent")).toBeInTheDocument();
+    expect(
+      client.getQueryData([
+        ...computeUsageKeys.month("2026-09"),
+        "user",
+        "user_amy",
+        "attempts",
+        { month: "2026-09", userId: "user_amy", feature: null, sort: "started", page: 1 },
+      ]),
+    ).toBeDefined();
+    await waitFor(() => expect(loads()).toHaveLength(1));
+  });
+
   it("counts a person's unmatched bills beside the sum, so a $0.00 is never read as known", async () => {
     serve({
       ...base(),
