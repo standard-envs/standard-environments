@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent4"
+  at: "2026-11-19T22:28:48Z"
+  kind: reread
+  status: pass
+  method: "Read the chunk exit paragraph against bounded_suite.run, guard, exit_code and _meaning, plus the raw SIGKILL regression. Only that paragraph was re-read."
+  details: "The raw signal diagnostic reports an unknown cause. Verified share exits retain their existing handling."
