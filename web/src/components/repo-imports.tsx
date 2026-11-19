@@ -177,6 +177,26 @@ function useWatchedImports(
   return { imports, start, newest, running };
 }
 
+/** Error alert with a visibly styled Retry button when a repository or import read fails. */
+function ReadRetryAlert({
+  message = "The import history could not be read.",
+  className = "text-err",
+  onRetry,
+}: {
+  readonly message?: string;
+  readonly className?: string;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <p role="alert" className={className}>
+      {message}{" "}
+      <Button type="button" size="sm" onClick={onRetry}>
+        Retry
+      </Button>
+    </p>
+  );
+}
+
 /** One eval set's newest import in one line, with Import evals for a contributor: the
  *  path to one-off tasks. */
 export function RepoImportCell({
@@ -207,14 +227,8 @@ export function RepoImportCell({
         </span>
       ) : imports.data ? (
         <span className="text-faint">not imported yet</span>
-      ) : imports.error ? (
-        <span role="alert" className="text-warn">
-          The import history could not be read.{" "}
-          <button type="button" className="underline" onClick={() => void imports.refetch()}>
-            Retry
-          </button>
-        </span>
       ) : null}
+      {imports.error ? <ReadRetryAlert onRetry={() => void imports.refetch()} /> : null}
       {canWrite ? (
         <div>
           <Button
@@ -228,7 +242,7 @@ export function RepoImportCell({
         </div>
       ) : null}
       {start.error ? (
-        <p role="alert" className="text-[11px] text-warn">
+        <p role="alert" className="text-[11px] text-err">
           {start.error.message}
         </p>
       ) : null}
@@ -248,26 +262,25 @@ export function RepoBenchmarkPanel({
   readonly onMembersMoved: () => void;
 }) {
   const sources = useRepoSources();
-  if (sources.error && !sources.data) {
-    // The read failed: say so, without claiming this benchmark has a repository.
-    return (
-      <p role="alert" className="border-b border-border-soft px-4 py-3 text-[11.5px] text-warn">
-        Could not check whether a repository keeps this benchmark.{" "}
-        <button type="button" className="underline" onClick={() => void sources.refetch()}>
-          Retry
-        </button>
-      </p>
-    );
-  }
   const kept = repoSetOf(sources.data, benchmarkId);
-  if (!kept) return null;
-  return (
-    <RepoBenchmarkSource
-      source={kept.source}
-      link={kept.link}
-      canWrite={canWrite}
-      onMembersMoved={onMembersMoved}
+  const readError = sources.error ? (
+    <ReadRetryAlert
+      message="Could not check whether a repository keeps this benchmark."
+      className="border-b border-border-soft px-4 py-3 text-[11.5px] text-err"
+      onRetry={() => void sources.refetch()}
     />
+  ) : null;
+  if (!kept) return readError;
+  return (
+    <>
+      {readError}
+      <RepoBenchmarkSource
+        source={kept.source}
+        link={kept.link}
+        canWrite={canWrite}
+        onMembersMoved={onMembersMoved}
+      />
+    </>
   );
 }
 
@@ -335,12 +348,12 @@ function RepoBenchmarkSource({
         ) : null}
       </div>
       {start.error ? (
-        <p role="alert" className="text-[11px] text-warn">
+        <p role="alert" className="text-[11px] text-err">
           {start.error.message}
         </p>
       ) : null}
       {current.error ? (
-        <p role="alert" className="text-[11px] text-warn">
+        <p role="alert" className="text-[11px] text-err">
           {current.error.message}
         </p>
       ) : null}
@@ -396,14 +409,8 @@ function RepoBenchmarkSource({
         </div>
       ) : imports.data ? (
         <p className="text-faint">Not imported yet.</p>
-      ) : imports.error ? (
-        <p role="alert" className="text-warn">
-          The import history could not be read.{" "}
-          <button type="button" className="underline" onClick={() => void imports.refetch()}>
-            Retry
-          </button>
-        </p>
       ) : null}
+      {imports.error ? <ReadRetryAlert onRetry={() => void imports.refetch()} /> : null}
     </section>
   );
 }

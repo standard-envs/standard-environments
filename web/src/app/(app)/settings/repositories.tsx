@@ -15,6 +15,7 @@ import {
   parseGithubConnection,
   removeRepoSource,
   type GithubConnection,
+  type RepoManifestStatus,
   type RepoSet,
   type RepoSource,
 } from "@/data/repo-sources-client";
@@ -55,6 +56,24 @@ function SetStatus({ set, source }: { readonly set: RepoSet; readonly source: Re
       ) : null}
     </span>
   );
+}
+
+/** One eval set's manifest, fallback repository status, or loading placeholder. */
+function ManifestStatus({
+  set,
+  source,
+  data,
+  error,
+}: {
+  readonly set: RepoSet | null;
+  readonly source: RepoSource;
+  readonly data: RepoManifestStatus | undefined;
+  readonly error: Error | null;
+}) {
+  if (set) return <SetStatus set={set} source={source} />;
+  if (data) return <span title={data.reason ?? undefined}>{MANIFEST_TEXT[data.status]}</span>;
+  if (!error) return <span className="text-faint">reading…</span>;
+  return null;
 }
 
 /** One connected repository, a row per eval set at the default branch. */
@@ -111,17 +130,17 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
             </>
           ) : null}
           <td className="px-3 py-1.5 text-[11.5px]">
-            {set ? (
-              <SetStatus set={set} source={source} />
-            ) : manifest.data ? (
-              <span title={manifest.data.reason ?? undefined}>
-                {MANIFEST_TEXT[manifest.data.status]}
-              </span>
-            ) : manifest.error ? (
-              <span className="text-warn">{manifest.error.message}</span>
-            ) : (
-              <span className="text-faint">reading…</span>
-            )}
+            <ManifestStatus
+              set={set}
+              source={source}
+              data={manifest.data}
+              error={manifest.error}
+            />
+            {index === 0 && manifest.error ? (
+              <p role="alert" className="text-[11px] text-err">
+                {manifest.error.message}
+              </p>
+            ) : null}
           </td>
           <td className="px-3 py-1.5">
             {set ? (
@@ -144,7 +163,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
                 Remove
               </Button>
               {remove.error ? (
-                <p role="alert" className="text-[11px] text-warn">
+                <p role="alert" className="text-[11px] text-err">
                   {remove.error.message}
                 </p>
               ) : null}
@@ -278,7 +297,7 @@ export function Repositories() {
         <Button onClick={() => void connect()}>Connect GitHub</Button>
       </div>
       {error ? (
-        <p role="alert" className="text-[12px] text-warn">
+        <p role="alert" className="text-[12px] text-err">
           {error}
         </p>
       ) : null}
@@ -322,12 +341,15 @@ export function Repositories() {
             {`Showing the newest ${MAX_REPO_SOURCES} repositories; remove some to see older ones.`}
           </p>
         ) : null}
-        {sources.data && sources.data.length > 0 ? null : sources.data ? (
+        {sources.data && sources.data.length === 0 ? (
           <p className="font-mono text-[11px] text-faint">
             No repositories connected yet.
           </p>
-        ) : sources.error ? (
-          <p role="alert" className="text-[12px] text-warn">
+        ) : null}
+        {/* Review finding shown invalid: docs_seed Settings guides omit generic transient
+            refresh-error alerts, so this alert stays beside cached rows with no guide edit. */}
+        {sources.error ? (
+          <p role="alert" className="text-[12px] text-err">
             {sources.error.message}
           </p>
         ) : null}

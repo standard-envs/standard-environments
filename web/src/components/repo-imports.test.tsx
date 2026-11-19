@@ -303,4 +303,32 @@ describe("RepoBenchmarkPanel", () => {
       maxHeight: "140px",
     });
   });
+
+  it("keeps cached repository and imports beside alerts when refreshes fail", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources")
+      .mockResolvedValueOnce([source(BENCHMARK)])
+      .mockRejectedValue(new Error("Service Unavailable"));
+    vi.spyOn(repoSources, "fetchRepoImports")
+      .mockResolvedValueOnce([finished(NEWER, "b")])
+      .mockRejectedValue(new Error("Service Unavailable"));
+    const client = newClient();
+    mount(vi.fn(), client);
+
+    expect(await screen.findByRole("table", { name: "Imports" })).toBeInTheDocument();
+
+    await act(async () => {
+      await client.refetchQueries();
+    });
+
+    expect(screen.getByRole("table", { name: "Imports" })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts.map((node) => node.textContent)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("Could not check whether a repository keeps this benchmark."),
+          expect.stringContaining("The import history could not be read."),
+        ]),
+      );
+    });
+  });
 });

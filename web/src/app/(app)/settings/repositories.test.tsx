@@ -1,8 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { githubCallbackQuery } from "@/lib/github-callback";
 import { act } from "@testing-library/react";
 import * as identityStore from "@/lib/identity-store";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,86 +10,17 @@ import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { apiUrl } from "@/data/test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
-import { queryErrored, queryMarkStates, type ReadMode } from "@/test/query-mark-states";
+import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
-import { Repositories } from "./repositories";
-
-const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
-
-/** A fetch Response with this JSON payload and status. */
-function response(payload: unknown, status = 200): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-  } as Response;
-}
-
-/** `RepoSourceRead` as `routers/repo_sources.py` returns it. */
-const sourceWire = {
-  source_id: SOURCE,
-  installation_id: 169715718,
-  github_repo_id: 747019986,
-  full_name: "davidbzyk/Ollama",
-  default_branch: "main",
-  manifest_path: "se.toml",
-  created_at: "2026-10-09T18:00:00Z",
-  benchmarks: [],
-};
-
-/** `RepoImportRead` as `routers/repo_sources.py` returns it. */
-function importWire(state: "running" | "done", read: number, manifest_path = "se.toml") {
-  return {
-    import_id: "5d1e2f3a-0b4c-4d5e-8f60-718293a4b5c6",
-    source_id: SOURCE,
-    manifest_path,
-    commit_sha: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
-    state,
-    reason: null,
-    created_at: "2026-10-10T18:00:00Z",
-    finished_at: state === "done" ? "2026-10-10T18:01:00Z" : null,
-    tasks: ["alpha", "beta"].map((name, index) => ({
-      path: `evals/tasks/${name}`,
-      state: index < read ? "done" : "pending",
-      task_id: index < read ? `0000000${index}-0000-4000-8000-000000000000` : null,
-      trusted: index === 0 && index < read,
-      reason: index === 1 && index < read ? "the local validity gate did not pass: nop did not score 0.0" : null,
-    })),
-  };
-}
-
-/** A fetch that answers by URL, recording every call. */
-function routes(table: Record<string, () => Response>) {
-  // Each row reads its imports; a test that is not about them sees none yet.
-  const planned: Record<string, () => Response> = {
-    [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
-    ...table,
-  };
-  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const key = `${init?.method ?? "GET"} ${url}`;
-    // An import cell asks for its own set; the route answers whatever set is asked.
-    const answer = planned[key] ?? planned[key.replace(/\?manifest_path=[^&]*$/, "")];
-    if (!answer) throw new Error(`unplanned ${key}`);
-    return answer();
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
-}
-
-/** Repositories under a fresh QueryClient, ready to render. */
-function open() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  return { ui: <QueryClientProvider client={client}><Repositories /></QueryClientProvider>, client };
-}
-
-/** Render Repositories under a fresh QueryClient, returning it. */
-function mount() {
-  const { ui, client } = open();
-  render(ui);
-  return client;
-}
+import {
+  importWire,
+  mount,
+  open,
+  response,
+  routes,
+  SOURCE,
+  sourceWire,
+} from "./repositories.test-support";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -1168,7 +1098,7 @@ describe("Repositories", () => {
   });
 });
 
-/** Answer the sources read as *mode* says; the page draws an alert for a failure only when nothing is cached (#2176). */
+/** Answer the sources read as *mode* says; the page keeps cached rows beside a failure alert. */
 function serveRead(mode: ReadMode) {
   if (mode === "pending") {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
@@ -1181,7 +1111,7 @@ function serveRead(mode: ReadMode) {
       answered = true;
       return fail ? response({ detail: "Server error" }, 500) : response([sourceWire]);
     },
-    [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () => response({ status: "ok", commit: null, reason: null, manifest: null, sets: [], full_name: "davidbzyk/Ollama", default_branch: "main" }),
+    [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () => response({ status: "found", commit: null, reason: null, manifest: null, sets: [], full_name: "davidbzyk/Ollama", default_branch: "main" }),
   });
 }
 
@@ -1192,7 +1122,7 @@ const MARK_STATES = queryMarkStates({
   key: repoImportKeys.sources(identityStore.PRESETS.contributor.userId),
   url: "/settings?section=repositories",
   loaded: () => screen.findByText("davidbzyk/Ollama"),
-  failed: queryErrored(repoImportKeys.sources(identityStore.PRESETS.contributor.userId)),
+  failed: () => screen.findByText("Server error"),
 });
 
 it("has an arrangement for every settings-repositories row of the mark table", () => {

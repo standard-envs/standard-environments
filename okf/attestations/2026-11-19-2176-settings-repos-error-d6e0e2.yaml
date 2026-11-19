@@ -1,0 +1,26 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "gemini/2176-settings-repos-error"
+  at: "2026-11-19T04:54:28Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Sources and Where it shows paragraphs against settings/repositories.tsx (sources, SourceRow manifest, remove and connect errors), components/repo-imports.tsx (RepoImportCell, RepoBenchmarkPanel, RepoBenchmarkSource), repositories.test.tsx and repo-imports.test.tsx. Did not re-read the backend or worker sections."
+  details: "Failed refreshes of connected repositories, manifests, and import histories keep cached data on screen beside an error alert."
+- note: "okf/architectures/repo-imports.md"
+  by: "gemini/2176-settings-repos-error"
+  at: "2026-11-19T04:54:28Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Sources and Where it shows paragraphs against settings/repositories.tsx (sources, SourceRow manifest, remove and connect errors), components/repo-imports.tsx (RepoImportCell, RepoBenchmarkPanel, RepoBenchmarkSource), repositories.test.tsx and repo-imports.test.tsx. Did not re-read the backend or worker sections."
+  details: "Failed refreshes of connected repositories, manifests, and import histories keep cached data on screen beside an error alert."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/2176-settings-repos-error"
+  at: "2026-11-19T04:54:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because settings/compute-usage.tsx (CloudRunDays empty-cache error guard) and settings/plugins.tsx (HarborChecksPickForm and opened-plugin error rendering) changed. Searched compute-usage-metering.md for Cloud Run, compute-usage and error, and task-qa.md for Harbor checks, harbor-checks and plugins.tsx: neither note describes UI error rendering for those views. Did not read the rest of either note."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/2176-settings-repos-error"
+  at: "2026-11-19T04:54:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because settings/compute-usage.tsx (CloudRunDays empty-cache error guard) and settings/plugins.tsx (HarborChecksPickForm and opened-plugin error rendering) changed. Searched compute-usage-metering.md for Cloud Run, compute-usage and error, and task-qa.md for Harbor checks, harbor-checks and plugins.tsx: neither note describes UI error rendering for those views. Did not read the rest of either note."
