@@ -45,7 +45,6 @@ SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_f
 TREE_PAGE = 500
 #: #2281: the run-folder phase that serves a regraded trial's agent-tree folder, and its build logs.
 AGENT_PHASE = "agent"
-BUILD_LOG_PATH = re.compile(r"[^/]+/(?:steps/[^/]+/)?image-build-[^/]+")
 
 
 def uid(value: Any, what: str) -> str:
@@ -543,16 +542,22 @@ def fetch_trial(
     dest: Path,
     archive_suffixes: tuple[str, ...],
     system_state: re.Pattern[str] | None = None,
+    agent_phase_paths: re.Pattern[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Download one trial's files into its folder; returns the files record and how many were fetched now."""
     rows, omitted, unrecorded = list_files(api, trial_id)
     try:
-        agent_rows, _, _ = list_files(api, trial_id, phase=AGENT_PHASE)
+        # Review (PR 2334, Gitar), shown invalid: main catches HTTPError (an OSError) on
+        # fetch_trial to retry; swallowing 5xx here would mark the trial complete without the log.
+        agent_rows, agent_cut, _ = list_files(api, trial_id, phase=AGENT_PHASE)
+        omitted += agent_cut
     except NotFound:
         agent_rows = []
     seen = {row["path"] for row in rows}
     planned = [(None, row) for row in rows] + [
-        (AGENT_PHASE, row) for row in agent_rows if BUILD_LOG_PATH.fullmatch(row["path"]) and row["path"] not in seen
+        (AGENT_PHASE, row)
+        for row in agent_rows
+        if agent_phase_paths is not None and agent_phase_paths.fullmatch(row["path"]) and row["path"] not in seen
     ]
     count = size = 0
     missing: list[tuple[str | None, str]] = []
@@ -645,6 +650,7 @@ def main(argv: list[str] | None = None) -> int:
     rules = load_config("fetch-rules.toml")
     archive_suffixes = tuple(rules["archive_suffixes"])
     system_state = re.compile(rules["system_state_paths"])
+    agent_phase_paths = re.compile(rules["agent_phase_paths"])
     fetched = 0
     incomplete: list[str] = []
     for execution in index["executions"]:
@@ -652,7 +658,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             record, now = fetch_trial(
-                api, execution["trial_id"], args.out / execution["files"]["dir"], archive_suffixes, system_state
+                api,
+                execution["trial_id"],
+                args.out / execution["files"]["dir"],
+                archive_suffixes,
+                system_state,
+                agent_phase_paths,
             )
         except NotFound:
             # Another contributor's round member, or a run whose files were purged: its facts still count.

@@ -8,3 +8,6 @@ archive_suffixes = [
 # A container state record's package trees: 2.33 GiB of a 250-trial selection beside 12 MB of
 # the agent's own output. `/etc` and `/var/www` stay evidence.
 system_state_paths = '[^/]+/(?:steps/[^/]+/)?state/files/(?:usr|var/cache|var/lib|var/log)/'
+
+# Regraded split-phase trials keep their source environment build logs in the `phase=agent` tree (#2281).
+agent_phase_paths = '[^/]+/(?:steps/[^/]+/)?image-build-[^/]+'

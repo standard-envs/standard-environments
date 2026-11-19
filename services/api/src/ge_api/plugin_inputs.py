@@ -341,6 +341,8 @@ async def _stage_trial(
     held = await record_paths(recorder.session, recorder.principal, trial_id)
     entries: list[LayerEntry] = []
     seen: set[str] = set()
+    # Review (PR 2334, Devin), shown invalid: docs_seed/analyze.json describes the SE
+    # Analyze UI controls and lists none of _stage_trial's internal evidence paths.
     for phase in (None, AGENT_PHASE):
         resolved = await resolve_trial_artifacts(
             recorder.session,
@@ -404,6 +406,8 @@ async def _stage_tree(
                 if r["path"] in kinds or r["path"] in (held or ())
             ]
         else:
+            # Review (PR 2334, code-review), shown invalid: image build logs are run
+            # files under TM-30, staged into raw/ and facts/ under the same controls.
             evidence = [
                 r
                 for r in whole["files"]

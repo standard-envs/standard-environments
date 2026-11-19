@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Grepped task-qa.md for plugin_inputs, _stage_trial, image-build, and phase=agent; only frontmatter covers line 125 matched; did not read the rest of task-qa.md."
   details: "plugin_inputs._stage_trial change for regraded trial agent-phase build logs does not alter Task QA conversation or skill refinement behavior."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T15:51:02Z"
+  kind: reread
+  status: pass
+  method: "Read run-analysis-plugin.md against fetch-rules.toml, ra_fetch.py, and plugin_inputs.py after moving agent_phase_paths into fetch-rules.toml; did not re-read unrelated sections."
+  details: "Moved agent_phase_paths build-log pattern into src/config/fetch-rules.toml and added Git rule 8 review notes."
