@@ -934,8 +934,10 @@ both trees. Only the run folder's readers (`trial_artifacts.owned_run_folder_tri
 the same scrubber, which masks the run's exact credentials and then token shapes.
 
 `TrialDetail.agent_phase_folder` is true when the viewer owns the trial, it may be analyzed
-and `agent_phase_source` finds the folder; the trial page then shows an **agent phase folder**
-below the run folder. `GET /trials/{id}/files/build-logs` lists, for the same readers, every
+and `agent_phase_source` finds the folder; the trial page and the task workbench's **Outputs**
+tab (`run-folder.tsx` `shouldOfferAgentPhaseFolder`; the draft workbench has no run folder)
+then show an **agent phase folder** below the run folder. `GET /trials/{id}/files/build-logs`
+lists, for the same readers, every
 file named `image-build-*` (`trial_artifacts.IMAGE_BUILD_LOG`, which `RECORDED_PATHS` also
 uses) directly in the trial's folder and in its agent phase folder, each with the `phase` that
 serves it. When either tree's lane storage is unreachable or its credentials cannot be masked,

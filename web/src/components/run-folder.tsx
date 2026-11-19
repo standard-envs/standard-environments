@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import type { Transcript } from "@/contracts";
 import {
   fetchRunFolderDownload,
   fetchTrialFile,
@@ -14,6 +15,23 @@ import {
 } from "@/data/trial-stream";
 import { Button } from "@/components/ui/button";
 import { saveBlob } from "@/lib/download";
+
+/** The run folder is the submitter's and an admin's only: a redacted viewer's
+ *  request is a deliberate 404, which must not read as "no files" (PR 445 C5). */
+export function shouldOfferRunFolder(
+  apiTrial: boolean,
+  transcript: Pick<Transcript, "canAnalyze"> | undefined,
+): boolean {
+  return apiTrial && transcript !== undefined && transcript.canAnalyze !== false;
+}
+
+/** #2281: the agent-tree folder a regraded trial came from, where its build log sits. */
+export function shouldOfferAgentPhaseFolder(
+  apiTrial: boolean,
+  transcript: Pick<Transcript, "canAnalyze" | "agentPhaseFolder"> | undefined,
+): boolean {
+  return shouldOfferRunFolder(apiTrial, transcript) && transcript?.agentPhaseFolder === true;
+}
 
 /** The tree a run-folder cache key names: *phase*, or `run` for the trial's own folder. */
 function treeKey(phase?: RunFolderPhase): string {
@@ -425,8 +443,16 @@ export function RunFolder({
         <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
           Failed to load the {title}: {(listing.error as Error).message}
         </p>
+      ) : root?.unavailable && phase ? (
+        <p role="alert" className="p-3 font-mono text-[11.5px] text-warn">
+          This trial&apos;s {title} is unavailable in storage.
+        </p>
       ) : !populated && !root?.truncated ? (
-        <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>
+        <p className="p-3 text-[12px] text-faint">
+          {phase
+            ? `This trial's ${title} left no retained files.`
+            : "This run left no retained files."}
+        </p>
       ) : null}
       {root?.truncated ? (
         <p className="px-3 pb-2 font-mono text-[10.5px] text-warn">

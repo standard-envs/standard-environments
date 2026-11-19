@@ -998,6 +998,8 @@ export interface TrialFileListing {
   readonly truncated: boolean;
   /** 452: direct child directories, when one directory was listed. */
   readonly directories: readonly string[];
+  /** True when the listing route answered 404 (folder missing or no longer stored). */
+  readonly unavailable?: boolean;
 }
 
 const trialFileListingSchema = z.object({
@@ -1006,7 +1008,12 @@ const trialFileListingSchema = z.object({
   directories: z.array(z.string()).default([]),
 });
 
-const EMPTY_LISTING: TrialFileListing = { files: [], truncated: false, directories: [] };
+const UNAVAILABLE_LISTING: TrialFileListing = {
+  files: [],
+  truncated: false,
+  directories: [],
+  unavailable: true,
+};
 
 /** One directory of the run folder: its own files and its child directories. */
 export async function fetchTrialFiles(
@@ -1018,7 +1025,7 @@ export async function fetchTrialFiles(
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/files?${query}`,
   );
-  if (payload === null) return EMPTY_LISTING;
+  if (payload === null) return UNAVAILABLE_LISTING;
   const wire = trialFileListingSchema.parse(payload);
   return {
     files: wire.files.map(toTrialFile),
