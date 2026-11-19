@@ -134,7 +134,7 @@ def test_a_name_main_removed_fails_the_merge_result(
     _land_on_main(clone, RENAMED)
     _open_pr(clone, 7, base, files)
 
-    assert merge_check.check(7, "origin") == 1
+    assert merge_check.check(7, "origin", "main") == 1
     out = capsys.readouterr().out
     assert f"merge-check: {tier} failed" in out
     assert "cannot import name 'X'" in out
@@ -181,24 +181,22 @@ def test_a_changed_test_that_fails_only_merged_fails_tier_two(
 
     monkeypatch.setattr(gate, "execute", execute)
 
-    assert merge_check.check(8, "origin") == 1
+    assert merge_check.check(8, "origin", "main") == 1
     assert ran == [[added]]
     assert "merge-check: changed tests failed" in capsys.readouterr().out
 
 
-def test_a_head_that_already_holds_main_is_not_checked_again(
-    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_a_head_that_already_holds_main_is_still_checked(
+    clone: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A head built on the current main was tested on its merge result by its push."""
+    """A `--no-verify` push skips the gate, so a head on the current main is checked."""
     main = _land_on_main(clone, RENAMED)
     _open_pr(
-        clone, 9, main, {"services/demo/tests/test_c.py": "def test_c():\n    pass\n"}
+        clone, 9, main, {"services/demo/main.py": "from services.demo.a import X\n"}
     )
-    monkeypatch.setattr(merge_check, "PYTHON", ("false",))
-    monkeypatch.setattr(gate, "execute", pytest.fail)
 
-    assert merge_check.check(9, "origin") == 0
-    assert "already contains main" in capsys.readouterr().out
+    assert merge_check.check(9, "origin", "main") == 1
+    assert "merge-check: import failed" in capsys.readouterr().out
 
 
 def test_a_clean_merge_result_passes_and_names_the_checked_head(
@@ -217,7 +215,7 @@ def test_a_clean_merge_result_passes_and_names_the_checked_head(
     )
     monkeypatch.setattr(gate, "execute", _pytest)
 
-    assert merge_check.check(10, "origin") == 0
+    assert merge_check.check(10, "origin", "main") == 0
     assert f"--match-head-commit {head}" in capsys.readouterr().out
 
 
@@ -246,7 +244,7 @@ def test_main_moving_during_the_check_asks_for_one_more_run(
 
     monkeypatch.setattr(gate, "execute", execute)
 
-    assert merge_check.check(11, "origin") == 3
+    assert merge_check.check(11, "origin", "main") == 3
     assert len(calls) == 1
     assert "main moved" in capsys.readouterr().out
 
@@ -261,5 +259,49 @@ def test_a_textual_conflict_is_reported_without_running_anything(
     monkeypatch.setattr(merge_check, "PYTHON", ("false",))
     monkeypatch.setattr(gate, "execute", pytest.fail)
 
-    assert merge_check.check(12, "origin") == 1
+    assert merge_check.check(12, "origin", "main") == 1
     assert "conflict" in capsys.readouterr().out
+
+
+def test_an_unknown_pr_exits_2_naming_the_git_command(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A check that could not run is not a failed PR, so it gets its own exit code."""
+    monkeypatch.setattr(merge_check, "_base_branch", lambda pr: "main")
+    monkeypatch.setattr(sys, "argv", ["merge_check.py", "99"])
+
+    assert merge_check.main() == 2
+    assert "refs/pull/99/head" in capsys.readouterr().out
+
+
+def test_a_merge_tree_error_is_not_reported_as_a_conflict(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only `git merge-tree` exit 1 is a conflict; history it cannot merge exits 2."""
+    _git(clone, "checkout", "-q", "--orphan", "stray")
+    _commit(clone, {"services/demo/stray.py": "S = 1\n"})
+    _git(clone, "push", "-q", "origin", "HEAD:refs/pull/13/head")
+    monkeypatch.setattr(merge_check, "_base_branch", lambda pr: "main")
+    monkeypatch.setattr(sys, "argv", ["merge_check.py", "13"])
+
+    assert merge_check.main() == 2
+    out = capsys.readouterr().out
+    assert "conflict" not in out
+    assert "merge-tree" in out
+
+
+def test_a_pr_into_another_branch_is_checked_on_that_branch(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A stacked PR merges into its own base, so the check builds on that branch."""
+    feature = _commit(clone, {"services/demo/b.py": "B = 1\n"})
+    _git(clone, "push", "-q", "origin", "HEAD:refs/heads/feature")
+    _land_on_main(clone, {"services/demo/b.py": "B = 2\n"})
+    test_f = _test_file("b import B", "test_f", "B == 1")
+    _open_pr(clone, 14, feature, {"services/demo/tests/test_f.py": test_f})
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(14, "origin", "feature") == 0
+    assert "passes on feature" in capsys.readouterr().out
+    assert merge_check.check(14, "origin", "main") == 1
+    assert "conflict with main" in capsys.readouterr().out

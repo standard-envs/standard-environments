@@ -397,28 +397,31 @@ gate invocation reuses its completion path.
 ## Merge-result check
 
 Just before a merge, the merger runs `uv run python scripts/merge_check.py <pr>`
-from a checkout of this repository, which tests the PR on the main it will land on.
-The hook tests a branch head against that branch's own merge base, so two PRs that
-each pass can still break main once both are squashed onto it (#2272 and #2273,
-2026-11-19). The check fetches main and the PR's `refs/pull/<pr>/head`, and exits 0
-at once when the head already contains main, because the push gate then ran on that
-exact tree.
+from a checkout of this repository, which tests the PR on the branch it will land
+on. The hook tests a branch head against that branch's own merge base, so two PRs
+that each pass can still break main once both are squashed onto it (#2272 and
+#2273, 2026-11-19). The check asks `gh pr view` for the PR's base branch, which is
+main for all but stacked PRs, and fetches that branch and the PR's
+`refs/pull/<pr>/head`. A head that already contains the branch is checked too,
+because a `--no-verify` push skips the gate.
 
-Otherwise it builds the squash result with `git merge-tree` and checks it out
-detached in the gate's temp folder. A conflict exits 1 before anything runs.
-Tier 1 imports the entry points named on the import line of
-`images/control-plane/Dockerfile`, then runs `pytest --collect-only` on each
+It builds the squash result with `git merge-tree` and checks it out detached in
+the gate's temp folder. A conflict (`git merge-tree` exit 1) exits 1 before
+anything runs. Any other git or `gh` failure, such as an unknown PR number, exits
+2 and names the command. Tier 1 imports the entry points named on the import line
+of `images/control-plane/Dockerfile`, then runs `pytest --collect-only` on each
 `testpaths` suite in its own run, because the api and worker suites both hold a
-`test_human_reviews.py` and one run cannot collect both. Tier 2 runs the test files the PR added or changed since its merge base
-through the gate's runner (`run_touched_tests.execute`), on one lane slot and that
-slot's worker database, without the lint the push already ran. A test that only
-main changed is not run again.
+`test_human_reviews.py` and one run cannot collect both. Collection needs no
+database and no `GE_` setting. Tier 2 runs the test files the PR added or changed
+since its merge base through the gate's runner (`run_touched_tests.execute`), on
+one lane slot and that slot's worker database, without the lint the push already
+ran. A test that only the base branch changed is not run again.
 
-After both tiers it fetches main once more. If main moved during the check it exits
-3 and asks for another run; it does not loop. A pass prints the head it checked and
-`gh pr merge <pr> --squash --match-head-commit <head>`, so the merge lands on that
-head. The check holds no lock, so another merge can still land in the moment
-between a pass and the merge it guards.
+After both tiers it fetches the branch once more. If the branch moved during the
+check it exits 3 and asks for another run; it does not loop. A pass prints the
+head it checked and `gh pr merge <pr> --squash --match-head-commit <head>`, so the
+merge lands on that head. The check holds no lock, so another merge can still land
+in the moment between a pass and the merge it guards.
 
 ## Quiet Codex PR watcher
 

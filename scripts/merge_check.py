@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Test a PR on the main it will merge onto, once, just before the merge.
-Exit 0 passed or nothing to check, 1 failed or conflicted, 3 main moved meanwhile."""
+"""Test a PR on the branch it merges into, once, just before the merge.
+Exit 0 passed, 1 failed or conflicted, 2 git failed, 3 its base moved meanwhile."""
 
 from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import subprocess
 import tomllib
 from pathlib import Path
@@ -31,10 +32,27 @@ def _git(*args: str) -> str:
     return done.stdout.strip()
 
 
-def _main_tip(remote: str) -> str:
-    """Fetch *remote*'s main and return its commit."""
-    _git("fetch", "-q", remote, "main")
-    return _git("rev-parse", f"refs/remotes/{remote}/main")
+def _tip(remote: str, branch: str) -> str:
+    """Fetch *remote*'s *branch* and return its commit."""
+    _git("fetch", "-q", remote, branch)
+    return _git("rev-parse", f"refs/remotes/{remote}/{branch}")
+
+
+def _base_branch(pr: int) -> str:
+    """Ask GitHub which branch PR *pr* merges into."""
+    view = [
+        "gh",
+        "pr",
+        "view",
+        str(pr),
+        "--json",
+        "baseRefName",
+        "--jq",
+        ".baseRefName",
+    ]
+    return subprocess.run(
+        view, check=True, capture_output=True, text=True
+    ).stdout.strip()
 
 
 def _report(stage: str, done: subprocess.CompletedProcess[str]) -> int:
@@ -54,6 +72,8 @@ def _tier_one() -> int:
     )
     if done.returncode:
         return _report("import", done)
+    # Review finding (T35): collection needs no database or `GE_` setting; replaying
+    # #2272 with no `GE_` variable and no `.env` in the tree collected every suite.
     pytest = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]
     # One run per suite: api and worker both hold `test_human_reviews.py`, and one run
     # collecting both fails.
@@ -72,32 +92,31 @@ def _tier_one() -> int:
     return 0
 
 
-def check(pr: int, remote: str) -> int:
-    """Build PR *pr*'s squash result on *remote*'s main and run both tiers on it."""
+def check(pr: int, remote: str, branch: str) -> int:
+    """Build PR *pr*'s squash result on *remote*'s *branch* and run both tiers on it."""
     _git("fetch", "-q", remote, f"refs/pull/{pr}/head")
     head = _git("rev-parse", "FETCH_HEAD")
-    main = _main_tip(remote)
+    tip = _tip(remote, branch)
     merge = f"gh pr merge {pr} --squash --match-head-commit {head}"
-    contains = subprocess.run(["git", "merge-base", "--is-ancestor", main, head])
-    if contains.returncode == 0:
-        print(f"merge-check: {head} already contains main {main}; merge with: {merge}")
-        return 0
-    base = _git("merge-base", head, main)
+    # A head holding the tip already is checked too: `--no-verify` pushes skip the gate.
     merged = subprocess.run(
-        ["git", "merge-tree", "--write-tree", main, head],
-        capture_output=True,
-        text=True,
+        ["git", "merge-tree", "--write-tree", tip, head], capture_output=True, text=True
     )
-    if merged.returncode:
-        print(f"merge-check: PR {pr} has a conflict with main {main}; rebase it")
+    if merged.returncode == 1:
+        print(f"merge-check: PR {pr} has a conflict with {branch} {tip}; rebase it")
         print(merged.stdout, flush=True)
         return 1
+    merged.check_returncode()
     tree = merged.stdout.split()[0]
-    commit = _git(*AUTHOR, "commit-tree", tree, "-p", main, "-m", f"check of {pr}")
+    commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
+    base = _git("merge-base", head, tip)
     changed = _git("diff", "--name-only", "--diff-filter=AMR", base, head).splitlines()
     with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
         if code := _tier_one():
             return code
+        # Review finding (T35): a test only the base branch changed is not rerun. The
+        # orchestrator chose the PR's side (8 files for #2272, 25 with both sides),
+        # tier 1 still collects every suite, and the runbook states this gap.
         tests = gate.existing([path for path in changed if gate.test_kind(path)])
         if tests:
             try:
@@ -105,15 +124,13 @@ def check(pr: int, remote: str) -> int:
             except subprocess.CalledProcessError:
                 print("merge-check: changed tests failed", flush=True)
                 return 1
-    # Read main once more, never in a loop: a merge that landed meanwhile exits 3.
-    if (now := _main_tip(remote)) != main:
+    # Read the branch once more, never in a loop: a merge that landed meanwhile exits 3.
+    if (now := _tip(remote, branch)) != tip:
         print(
-            f"merge-check: main moved from {main} to {now} during the check; run again"
+            f"merge-check: {branch} moved from {tip} to {now} during the check; rerun"
         )
         return 3
-    print(
-        f"merge-check: PR {pr} head {head} passes on main {main}; merge with: {merge}"
-    )
+    print(f"merge-check: PR {pr} head {head} passes on {branch} {tip}; run: {merge}")
     return 0
 
 
@@ -123,7 +140,12 @@ def main() -> int:
     parser.add_argument("pr", type=int)
     parser.add_argument("--remote", default="origin")
     args = parser.parse_args()
-    return check(args.pr, args.remote)
+    try:
+        return check(args.pr, args.remote, _base_branch(args.pr))
+    except subprocess.CalledProcessError as error:
+        print(f"merge-check: {shlex.join(error.cmd)} exited {error.returncode}")
+        print(error.stderr or "", flush=True)
+        return 2
 
 
 if __name__ == "__main__":
