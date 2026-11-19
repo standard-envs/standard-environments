@@ -18,6 +18,11 @@ CREDENTIALS = [
     {"credential_id": AGY, "label": "agy subscription"},
     {"credential_id": CODEX, "label": "codex login"},
 ]
+#: What a refresh that queued nothing prints, naming each reason it can have.
+NOTHING_QUEUED = (
+    "nothing queued: you hold no sign-in, these sign-ins are revoked, or no CLI with "
+    "a cataloged release lists their models\n"
+)
 
 
 def _platform(request: httpx.Request) -> httpx.Response:
@@ -61,6 +66,28 @@ def test_refresh_names_one_credential(login, monkeypatch) -> None:  # noqa: F811
     assert [(r.method, r.url.path.removeprefix(PREFIX)) for r in seen] == [
         ("POST", f"/settings/credentials/{AGY}/models/refresh")
     ]
+
+
+def test_refresh_with_nothing_queued_says_why(login, monkeypatch) -> None:  # noqa: F811
+    """2026-11-17: a launcher read no longer lists anything, so an empty refresh says
+    what is missing instead of sending the caller to the launcher."""
+    mock_platform(monkeypatch, _platform)
+
+    result = runner.invoke(app, ["models", "refresh", "--credential", CODEX])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == NOTHING_QUEUED
+
+
+def test_refresh_with_no_sign_in_names_that_case(login, monkeypatch) -> None:  # noqa: F811
+    """Review (2026-11-18): a caller who holds no sign-in queues nothing, and the
+    message names that case among its reasons."""
+    mock_platform(monkeypatch, lambda request: httpx.Response(200, json=[]))
+
+    result = runner.invoke(app, ["models", "refresh"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output == NOTHING_QUEUED
 
 
 def test_refresh_reports_a_refusal(login, monkeypatch) -> None:  # noqa: F811

@@ -6,7 +6,9 @@ one, with declared order only as the tie-break.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import pytest
 
@@ -21,7 +23,9 @@ from ge_core.gcp_batch.placement import (
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
     UNKNOWN_METRIC,
+    CapacityClient,
     EligibleCandidate,
+    GoogleCapacityClient,
     PlacementCandidate,
     PlacementConfigError,
     QuotaPacing,
@@ -33,11 +37,12 @@ from ge_core.gcp_batch.placement import (
     offered_anywhere,
     quota_metric_for,
 )
+from ge_core.gcp_batch.shape import LaunchNeed
 
 SUBNET = "ge-batch-subnet"
 
 
-class FakeCapacity:
+class FakeCapacity(CapacityClient):
     """Quota rows keyed by (region, metric); offered types keyed by zone."""
 
     def __init__(
@@ -557,8 +562,6 @@ async def test_google_capacity_client_reads_quotas_and_not_found(
     from google.api_core.exceptions import NotFound
     from google.cloud import compute_v1
 
-    from ge_core.gcp_batch.placement import GoogleCapacityClient
-
     class Regions:
         def __init__(self, **_: object) -> None: ...
 
@@ -588,6 +591,92 @@ async def test_google_capacity_client_reads_quotas_and_not_found(
     assert await client.region_quota("us-east1", "N2_CPUS") is None
     assert await client.machine_type_offered("us-east1-b", "e2-standard-4") is True
     assert await client.machine_type_offered("us-east1-d", "e2-standard-4") is False
+
+
+@pytest.mark.parametrize("list_status", [200, 403, 404, 503])
+async def test_google_batches_distinct_sibling_offers_per_zone(
+    monkeypatch: pytest.MonkeyPatch,
+    list_status: int,
+) -> None:
+    """List once per zone and distinguish absence, denial, and service failure."""
+    from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import compute_v1
+
+    reads: list[tuple[str, str]] = []
+    offerings = {
+        "us-east1-b": ("e2-standard-4", "e2-standard-8"),
+        "us-east1-c": ("e2-standard-4",),
+    }
+    list_error = {
+        403: Forbidden("Required compute.machineTypes.list permission"),
+        404: NotFound("us-east1-b"),
+        503: ServiceUnavailable("Compute service unavailable"),
+    }.get(list_status)
+
+    class Machines:
+        """Serve the same offers through both Compute methods and count reads."""
+
+        def __init__(self, **_: object) -> None:
+            """Accept the real client's initialization arguments."""
+
+        def get(self, *, project: str, zone: str, machine_type: str) -> object:
+            """Return one type or its conclusive absence."""
+            reads.append(("get", zone))
+            if machine_type not in offerings[zone]:
+                raise NotFound(machine_type)
+            return object()
+
+        def list(
+            self, *, request: compute_v1.ListMachineTypesRequest
+        ) -> list[compute_v1.MachineType]:
+            """Return only the requested, available types."""
+            reads.append(("list", request.zone))
+            assert request.project == "proj"
+            assert (
+                request.filter == '(name = "e2-standard-4") OR (name = "e2-standard-8")'
+            )
+            if list_error is not None and request.zone == "us-east1-b":
+                raise list_error
+            return [
+                compute_v1.MachineType(name=shape) for shape in offerings[request.zone]
+            ]
+
+    monkeypatch.setattr(compute_v1, "MachineTypesClient", Machines)
+    client = GoogleCapacityClient(project="proj", credentials=AnonymousCredentials())
+    capacity = FakeCapacity(_quotas("us-east1"), {})
+    monkeypatch.setattr(client, "project_quotas", capacity.project_quotas)
+    monkeypatch.setattr(client, "region_quotas", capacity.region_quotas)
+    settings = _settings(zones=list(offerings))
+    needs = Counter(
+        [LaunchNeed(), LaunchNeed(cpus=8, memory_mib=16_384, declared=True)]
+    )
+    pick = partial(
+        group_eligible_candidates,
+        settings,
+        client,
+        requested_machine_type=None,
+        vm_count=2,
+        needs=needs,
+    )
+    check = partial(
+        binding_metric, settings, client, requested_machine_type=None, needs=needs
+    )
+    if list_status == 403:
+        with pytest.raises(PlacementConfigError, match=r"compute\.machineTypes\.list"):
+            await pick()
+        with pytest.raises(PlacementConfigError, match=r"compute\.machineTypes\.list"):
+            await check()
+    else:
+        found = await pick()
+        picked = [
+            (candidate.zones, candidate.available_vm_count) for candidate in found
+        ]
+        verdict = await check()
+        assert picked == ([(["us-east1-b"], 2)] if list_status == 200 else [])
+        assert verdict.metric == (UNKNOWN_METRIC if list_status == 503 else None)
+        assert verdict.eligible_now == (list_status == 200)
+    assert Counter(reads) == {("list", "us-east1-b"): 2, ("list", "us-east1-c"): 2}
 
 
 async def test_spot_jobs_are_sized_against_preemptible_quota():

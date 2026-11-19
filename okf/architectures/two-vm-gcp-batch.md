@@ -180,7 +180,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    that shape; before
    2026-10-30 none did). A resized sibling reads each shape its group's observer answers fitted
    to its own type, the rule its fallbacks follow, so following the group neither grows nor
-   shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
+   shrinks it. A group placement zone must offer every type the siblings would launch there
+   (#2157, [run-group placement waves](../runbooks/worker-loop.md#run-group-placement-waves-ticket-180)).
+   Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
    read in MB the way Harbor converts them. A task graded in place adds its verifier timeout to the
    agent phase. A regrade-only submit sizes its grader the same way. A configured family
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.

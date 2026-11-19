@@ -44,6 +44,7 @@ from ge_core.gcp_batch.placement import (
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
     STOCKOUT_TTL_SECONDS,
+    CapacityClient,
     PlacementCandidate,
     eligible_candidates,
     is_zero_wave,
@@ -65,7 +66,7 @@ def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
 
-class FakeCapacity:
+class FakeCapacity(CapacityClient):
     """Regional headroom by metric; every zone offers every machine type."""
 
     def __init__(

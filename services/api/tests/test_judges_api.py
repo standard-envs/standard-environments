@@ -171,9 +171,6 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
 ) -> None:
     """The API key is the path's pick; its listing failed (an unscoped
     organization key), and the judge credential picked still shows its own list."""
-    from uuid import UUID
-
-    from ge_api.services.user_cli_models import record_listing
     from ge_api.testing import seed_cli_listing
 
     key = await _register(
@@ -192,15 +189,13 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
         label="claude_subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
-    await record_listing(
+    await seed_cli_listing(
         session,
-        user_id=users["contributor"],
+        key,
         harness="claude-code",
-        credential_id=UUID(key),
         version="*",
-        models=[],
+        slugs=[],
         reason="credential_unusable",
-        reported_version=None,
     )
     await seed_cli_listing(
         session,

@@ -313,7 +313,11 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
-from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
+from ge_worker.cli_model_listing import (
+    ListingDeps,
+    request_stale_listings,
+    run_listing_sweep,
+)
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -6824,7 +6828,7 @@ class JobService:
         return synced.deleted + synced.filled
 
     async def list_cli_models(self) -> int:
-        """One `cli-model-listing` pass: run requested listings with users' own
+        """One lane's `cli-model-listing` pass: list one request with its user's own
         sign-ins; claims nothing unless this deployment lists (the main VM)."""
         settings = self._services.settings
         if not settings.cli_model_listing_enabled:
@@ -6837,8 +6841,21 @@ class JobService:
                     home_root=settings.cli_home_root,
                     http=http,
                 ),
-                limit=self._settings.cli_model_listing_concurrency,
+                # Review (2026-11-18), shown invalid: no new cap. Main's sweep claimed
+                # `cli_model_listing_concurrency` requests at once and waited for all;
+                # that many lanes now run side by side, one claim each (`main.py`).
+                limit=1,
             )
+
+    async def request_stale_cli_lists(self) -> int:
+        """The listing consumer's start pass: queue each group this host's baked CLI
+        has not listed; queues nothing unless this deployment lists (the main VM)."""
+        settings = self._services.settings
+        if not settings.cli_model_listing_enabled:
+            return 0
+        return await request_stale_listings(
+            self._sessionmaker, home_root=settings.cli_home_root
+        )
 
     async def close_usage_attempts(self) -> int:
         """One `usage-close` pass: close finished jobs' open attempts, which the

@@ -1272,14 +1272,15 @@ async def seed_cli_listing(
     harness: str,
     version: str,
     slugs: Sequence[str | tuple[str, Sequence[str]] | tuple[str, Sequence[str], str]],
+    reason: str | None = None,
 ) -> None:
-    """Record a sign-in's list as the sweep does and catalog its release; `credential`
-    is the row or its id, an entry a slug or `(slug, efforts[, default_effort])`."""
+    """Record a sign-in's listing of its group as the sweep does (failed with `reason`)
+    and catalog its release; entries are slugs or `(slug, efforts[, default])`."""
     from datetime import UTC, datetime
     from uuid import UUID
 
     from ge_api.db.tables import HarnessReleaseRow, UserCredential
-    from ge_api.services.user_cli_models import record_listing
+    from ge_api.services.user_cli_models import read_listing, record_listing
     from ge_core.cli_listing import listing_row, model_to_json
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
@@ -1319,15 +1320,30 @@ async def seed_cli_listing(
         )
         for slug, efforts, default in entries
     ]
+    # Review (2026-11-18), shown invalid: this stands for the sweep's claim of the
+    # group's one waiting request and the record that drops it (given no claim,
+    # `record_listing` drops none). Keeping unleased ones leaves registration's request
+    # queued, which no finished sweep does; 7 of this fixture's 40 callers then fail.
+    held = await read_listing(session, user_id=credential.user_id, harness=harness)
+    if held is not None:
+        held.requested = [
+            pending
+            for pending in held.requested
+            if pending.get("kind") != credential.kind.value
+        ]
+        # Flushed, since the locked re-read below overwrites unflushed attributes.
+        await session.flush()
     await record_listing(
         session,
         user_id=credential.user_id,
         harness=harness,
-        credential_id=credential.credential_id,
+        kind=credential.kind,
         version=version,
         models=[model_to_json(model) for model in models],
-        reason=None,
+        reason=reason,
         reported_version=version if row.per_version else None,
+        listed_with=None if reason else credential.credential_id,
+        refused=[credential.credential_id] if reason == "credential_unusable" else [],
     )
 
 

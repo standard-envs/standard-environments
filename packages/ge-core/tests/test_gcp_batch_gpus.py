@@ -33,6 +33,7 @@ from ge_core.gcp_batch.gpus import (
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import (
+    CapacityClient,
     PlacementConfigError,
     binding_metric,
     eligible_candidates,
@@ -325,7 +326,7 @@ def test_a_recovered_t4_hold_named_by_url_keeps_its_bare_accelerator() -> None:
 # --- placement: quota and zones ---------------------------------------------------
 
 
-class _GpuCapacity:
+class _GpuCapacity(CapacityClient):
     """Production-shaped quota rows: one GPU per region, `GPUS_ALL_REGIONS` set."""
 
     def __init__(self, *, global_gpus: float = 8.0) -> None:
