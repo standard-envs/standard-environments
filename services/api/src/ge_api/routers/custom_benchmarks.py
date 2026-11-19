@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission
-from ge_api.db.tables import CustomBenchmark
+from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -96,7 +96,10 @@ from ge_api.services.custom_benchmark_leaderboard import (
     read_leaderboard,
 )
 from ge_api.services.custom_benchmark_reads import benchmark_read
-from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
+from ge_api.services.custom_benchmark_run_scores import (
+    custom_benchmark_rounds,
+    stored_rounds_page,
+)
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -133,7 +136,11 @@ from ge_api.services.round_completion import (
     require_launchable,
 )
 from ge_api.services.run_groups import RunGroupRefused
-from ge_api.services.stored_leaderboard import stored_groups_summary
+from ge_api.services.stored_leaderboard import (
+    StoredCoverage,
+    stored_groups_summary,
+    viewer_may_read_stored_page,
+)
 from ge_api.services.task_reads import task_reads
 from ge_api.services.watched_groups import benchmark_group, is_watched, set_watched
 from ge_core.ports.identity import Principal
@@ -600,6 +607,11 @@ async def behind_forks_summary(
         raise http_error(exc) from exc
 
 
+def _serve_stored(covered: bool) -> bool:
+    """Whether this read serves the stored rounds; option B adds `and not marked`."""
+    return covered
+
+
 @router.get(
     "/{benchmark_id}/rounds",
     response_model=CustomBenchmarkRoundsPage,
@@ -621,9 +633,34 @@ async def list_benchmark_rounds(
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    rounds = await custom_benchmark_rounds(
-        session, row.benchmark, principal, limit=limit, offset=offset, group_id=group_id
-    )
+    header = await session.get(StoredBenchmarkRounds, benchmark_id)
+    covered = False
+    if header is not None:
+        covered = await viewer_may_read_stored_page(
+            session,
+            principal,
+            row.benchmark,
+            StoredCoverage(
+                header.trial_ids,
+                header.run_group_ids,
+                header.named_run_group_ids,
+                header.task_ids,
+                header.page_trial_ids,
+            ),
+        )
+    if header is not None and _serve_stored(covered):
+        rounds = await stored_rounds_page(
+            session, header, limit=limit, offset=offset, group_id=group_id
+        )
+    else:
+        rounds = await custom_benchmark_rounds(
+            session,
+            row.benchmark,
+            principal,
+            limit=limit,
+            offset=offset,
+            group_id=group_id,
+        )
     return CustomBenchmarkRoundsPage(
         items=rounds.rows,
         total=rounds.total,

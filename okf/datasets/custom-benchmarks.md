@@ -966,8 +966,11 @@ The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu 
 
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
 scores the owner's run groups per target configuration. A round is one run group, one
-evaluation-config digest and one attempt number; nothing is stored, so it writes no
-`completed_rounds` or `round_analyses` rows. It reuses the public leaderboard's
+evaluation-config digest and one attempt number. After a pass, a covered reader
+(`viewer_may_read_stored_page`) is served the rows stored at the end of
+`rebuild_benchmark`; with no header, or when that coverage excludes the reader, the
+read is still the live build. The read writes no `completed_rounds` or `round_analyses`
+rows. A dataset's rounds are not this route. It reuses the public leaderboard's
 `eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root

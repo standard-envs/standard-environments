@@ -40,6 +40,8 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
+    StoredBenchmarkRoundRow,
+    StoredBenchmarkRounds,
     Task,
     TaskRunReturn,
     Trial,
@@ -93,7 +95,10 @@ from ge_api.services.analyze_statistics import (
     mean_interval,
 )
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
-from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.custom_benchmark_run_scores import (
+    private_group_scope,
+    rounds_for_store,
+)
 from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
@@ -2172,11 +2177,78 @@ async def _refresh_benchmark_group(
     await _refresh_group(session, current, owner, group)
 
 
+async def _store_benchmark_rounds(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> RebuildPass:
+    """Write the benchmark's rounds in one commit; a failure keeps the previous
+    rows."""
+    try:
+        async with sessions() as session, session.begin():
+            await _write_stored_rounds(session, benchmark_id)
+    except Exception as exc:
+        logger.warning(
+            "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
+            "benchmark",
+            benchmark_id,
+            "rounds",
+            type(exc).__name__,
+            exc,
+        )
+        return RebuildPass(failed=True)
+    return RebuildPass()
+
+
+async def _write_stored_rounds(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Replace the benchmark's stored rounds; a missing owner raises before the
+    delete."""
+    benchmark = await session.get(CustomBenchmark, benchmark_id)
+    if benchmark is None:
+        return
+    owner = await DatabasePrincipalRepository.read_principal(
+        session, benchmark.owner_id
+    )
+    if owner is None:
+        raise AnalyzeStatsUnavailable("the benchmark's owner is gone")
+    written = await rounds_for_store(session, benchmark, owner)
+    await session.execute(
+        sa.delete(StoredBenchmarkRounds).where(
+            StoredBenchmarkRounds.benchmark_id == benchmark_id
+        )
+    )
+    await session.flush()
+    session.add(
+        StoredBenchmarkRounds(
+            benchmark_id=benchmark_id,
+            unattributed_failures=written.unattributed,
+            trial_ids=written.trial_ids,
+            run_group_ids=written.run_group_ids,
+            named_run_group_ids=written.named_run_group_ids,
+            task_ids=written.task_ids,
+            page_trial_ids=written.page_trial_ids,
+        )
+    )
+    await session.flush()
+    session.add_all(
+        StoredBenchmarkRoundRow(
+            benchmark_id=benchmark_id,
+            config_digest=source.config_digest,
+            round_pool=source.round_pool,
+            round_number=source.read.round_number,
+            group_id=source.read.group_id,
+            complete=source.read.complete,
+            score=source.read.score,
+            completed_at=source.read.completed_at,
+            payload=source.read.model_dump(mode="json"),
+        )
+        for source in written.sources
+    )
+
+
 async def rebuild_benchmark(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
 ) -> RebuildPass:
-    """Rebuild a custom benchmark's model setups, then its marked or missing group
-    boards, each in its own commit, then its judge pairing; a listing reads a setup."""
+    """Rebuild a custom benchmark's setups, marked boards and judge pairing, then store
+    its rounds; each step commits alone, and a listing reads a setup."""
 
     async def read_saved(session: AsyncSession) -> list[Any]:
         """The benchmark's saved groups by id, none once it is gone."""
@@ -2220,7 +2292,9 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
-    return remarked | setups
+    with pass_lap("rounds"):
+        stored = await _store_benchmark_rounds(sessions, benchmark_id)
+    return remarked | setups | stored
 
 
 async def _refresh_dataset_group_locked(

@@ -40,7 +40,8 @@ from ge_api.testing import drain_score_queue, worker_sessions
 REBUILD_LINE = re.compile(
     r"analyze rebuild kind=(\w+) owner=([0-9a-f-]{36}) again=(\d+) groups=(\d+)"
     r" partitions=(\d+) held=(\d+) setups=(\d+) groups_ms=\d+ judge_ms=\d+"
-    r" setups_ms=\d+ watched_ms=\d+ listing_ms=\d+ other_ms=\d+ total_ms=\d+"
+    r" setups_ms=\d+ watched_ms=\d+ listing_ms=\d+ rounds_ms=\d+ other_ms=\d+"
+    r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
     r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"
     r" inputs_ms=\d+ setup_wait_ms=\d+"

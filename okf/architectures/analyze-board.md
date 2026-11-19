@@ -125,6 +125,13 @@ never-built setup itself and asked for the rebuild. One whose build stored nothi
 owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
+A custom benchmark's rounds are stored once, in the owner's principal, at the end of
+`rebuild_benchmark` (a definition change is that same function). Header presence is the
+stored signal: no header means the read is still live, and a covered reader
+(`viewer_may_read_stored_page`) is served the stored rows while anyone else gets the live
+build. Dataset rounds are not this route. The rounds phase is that store; a dataset pass
+does not lap it and logs `rounds_ms=0`.
+
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
 permission endpoint grants a `{settingsId, owner}` page by the REST read's rule
@@ -1308,16 +1315,17 @@ does or writes.
 
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held` and `setups`, then `groups_ms`, `judge_ms`,
-`setups_ms`, `watched_ms`, `listing_ms`, `other_ms` and `total_ms`, then `lock_ms`,
+`setups_ms`, `watched_ms`, `listing_ms`, `rounds_ms`, `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms` and `setup_wait_ms`, each as `name=value`.
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`, the watched-group check (only in the worker activity) and
-the public listing refresh, which only a `kind=listing` pass has, and `other_ms`, the pass's time less
-the five phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
+`rebuild_model_group_settings`, the watched-group check (only in the worker activity),
+the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
+which only `rebuild_benchmark` runs, at its end, and `other_ms`, the pass's time less
+the six phases. The listing refresh is one phase and is not split further. Each field is
+rounded to a millisecond on its own, so `total_ms` is logged as the sum of the six logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
 by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
 and a model setup run the same code, so a step is summed across both. Before rounding, the

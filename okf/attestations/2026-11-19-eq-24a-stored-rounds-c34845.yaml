@@ -1,0 +1,12 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-19T21:08:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the stored-rounds paragraph after the 409 sentence and the pass-timing phase paragraph (rounds_ms in the field list; six phases; the rounds store only rebuild_benchmark laps, at its end) against analyze_stats.rebuild_benchmark, which laps rounds only around _store_benchmark_rounds, BOARD_OWNERS mapping benchmark solely to rebuild_benchmark and dataset to rebuild_dataset, rebuild_dataset having no rounds lap, and pass_timing.Phase plus the total summed over REBUILD_PHASES so an unlapped phase logs rounds_ms=0. Re-read only the Run scores sentences against list_benchmark_rounds: a header plus viewer_may_read_stored_page serves stored rows, otherwise the live build, and that GET writes no completed_rounds or round_analyses. Spec tests on ge_test_eq_24a were 7 passed in 12.71s. Stop 2 measurement was not run. The rest of both notes was not re-read. Lines 218-219 and the incidental Phase mention were not changed. temporal-orchestration.md was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-19T21:08:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the stored-rounds paragraph after the 409 sentence and the pass-timing phase paragraph (rounds_ms in the field list; six phases; the rounds store only rebuild_benchmark laps, at its end) against analyze_stats.rebuild_benchmark, which laps rounds only around _store_benchmark_rounds, BOARD_OWNERS mapping benchmark solely to rebuild_benchmark and dataset to rebuild_dataset, rebuild_dataset having no rounds lap, and pass_timing.Phase plus the total summed over REBUILD_PHASES so an unlapped phase logs rounds_ms=0. Re-read only the Run scores sentences against list_benchmark_rounds: a header plus viewer_may_read_stored_page serves stored rows, otherwise the live build, and that GET writes no completed_rounds or round_analyses. Spec tests on ge_test_eq_24a were 7 passed in 12.71s. Stop 2 measurement was not run. The rest of both notes was not re-read. Lines 218-219 and the incidental Phase mention were not changed. temporal-orchestration.md was not read."

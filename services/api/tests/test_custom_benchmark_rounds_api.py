@@ -39,11 +39,15 @@ from ge_api.db.tables import (
     RunGroupTask,
     RunGroupTaskRevision,
     ScoreRefreshQueue,
+    StoredBenchmarkRoundRow,
+    StoredBenchmarkRounds,
     Task,
     TaskDraft,
     Trial,
     TrialReward,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.services.analyze_stats import rebuild_benchmark
 from ge_api.services.completed_rounds import round_members
 from ge_api.services.custom_benchmark_run_scores import (
     custom_benchmark_rounds,
@@ -55,6 +59,7 @@ from ge_api.testing import (
     drain_score_queue,
     statement_log,
     status_read_first,
+    worker_sessions,
 )
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.market import CredentialSource
@@ -65,6 +70,8 @@ from ge_core.ports.runner import RunStatus
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
 ADMIN = "dev-admin"
+READ_SHARE = "dev-lab"
+PAGE = {"limit": 500}
 FINISHED = datetime(2026, 10, 1, 12, 0, tzinfo=UTC)
 
 
@@ -1175,3 +1182,219 @@ async def test_benchmark_helper_names_never_collide_under_shared_uuid_prefixes(
         *second_draft_tasks,
     ]
     assert len({task.name for task in all_tasks}) == len(all_tasks)
+
+
+def _uses_private_round_scores(statements: list[str]) -> bool:
+    """Whether a logged statement built the live rounds CTE."""
+    return any("private_round_scores" in statement for statement in statements)
+
+
+async def test_stored_rounds_read_runs_no_private_round_scores(
+    client, session, users
+) -> None:
+    """After the owner's pass, a covered rounds read returns the seeded row and runs
+    no private_round_scores statement."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    with statement_log(session) as statements:
+        response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 1
+    assert page["items"][0]["score"] == 1.0
+    assert not _uses_private_round_scores(statements)
+
+
+async def test_rounds_with_no_pass_are_built_live(client, session, users) -> None:
+    """A benchmark the pass has not stored is still built live."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    # Project the graded trial. A rebuild would store rounds and this read would
+    # no longer be the live build.
+    await drain_score_queue(session, rebuild=False)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    with statement_log(session) as statements:
+        response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 1
+    assert _uses_private_round_scores(statements)
+
+
+def _round_rows(page: dict) -> dict:
+    """The rows a stored read must match: items, total and unattributed failures."""
+    return {
+        "items": page["items"],
+        "total": page["total"],
+        "unattributed_failures": page["unattributed_failures"],
+    }
+
+
+async def _share(session, benchmark, user: str, *, can_edit: bool) -> None:
+    """Grant `user` a benchmark share."""
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=user,
+            granted_by=OWNER,
+            can_edit=can_edit,
+        )
+    )
+    await session.flush()
+
+
+async def _store(session, benchmark) -> None:
+    """Project grades without storing, then store once through the owner's pass."""
+    await drain_score_queue(session, rebuild=False)
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+
+
+async def _deny_stored(*_args, **_kwargs) -> bool:
+    """Force the route onto the live build."""
+    return False
+
+
+async def _assert_stored_matches_live(client, session, benchmark, monkeypatch) -> None:
+    """Each covered reader is served stored rows equal to that reader's live build."""
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    stored = {}
+    for user in (OWNER, STRANGER, READ_SHARE, ADMIN):
+        with statement_log(session) as statements:
+            response = await _rounds(client, benchmark, user=user, **PAGE)
+        assert response.status_code == 200, response.text
+        assert not _uses_private_round_scores(statements)
+        stored[user] = _round_rows(response.json())
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.viewer_may_read_stored_page",
+        _deny_stored,
+    )
+    for user in (OWNER, STRANGER, READ_SHARE, ADMIN):
+        with statement_log(session) as statements:
+            response = await _rounds(client, benchmark, user=user, **PAGE)
+        assert response.status_code == 200, response.text
+        assert _uses_private_round_scores(statements)
+        assert _round_rows(response.json()) == stored[user]
+
+
+async def _stored_counts(session, benchmark_id: UUID) -> tuple[int, int]:
+    """How many stored headers and rows this benchmark has."""
+    header = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(StoredBenchmarkRounds)
+        .where(StoredBenchmarkRounds.benchmark_id == benchmark_id)
+    )
+    rows = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(StoredBenchmarkRoundRow)
+        .where(StoredBenchmarkRoundRow.benchmark_id == benchmark_id)
+    )
+    return int(header or 0), int(rows or 0)
+
+
+async def test_stored_rounds_match_the_live_build_for_every_covered_reader(
+    client, session, users, monkeypatch
+) -> None:
+    """The owner, an edit share, a read share and an admin match the live rows."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _trial(session, group, tasks[0], failed=True, configured=False)
+    await _share(session, benchmark, STRANGER, can_edit=True)
+    await _share(session, benchmark, READ_SHARE, can_edit=False)
+    await _store(session, benchmark)
+    await _assert_stored_matches_live(client, session, benchmark, monkeypatch)
+
+
+async def test_stored_rounds_match_live_with_a_retry_and_an_incomplete_round(
+    client, session, users, monkeypatch
+) -> None:
+    """A retried slot and an incomplete round store the same rows the live build
+    returns."""
+    benchmark, tasks = await _benchmark(session)
+    group = await _group(session, benchmark, tasks, targets=2)
+    await _replaced_slot(session, group, tasks[0], model="model-a", reward=0.4)
+    for task in tasks[1:]:
+        await _trial(session, group, task, model="model-a", reward=0.4)
+    await _trial(session, group, tasks[0], model="model-b", reward=1.0)
+    await _share(session, benchmark, STRANGER, can_edit=True)
+    await _share(session, benchmark, READ_SHARE, can_edit=False)
+    await _store(session, benchmark)
+    await _assert_stored_matches_live(client, session, benchmark, monkeypatch)
+
+
+async def test_a_reader_the_coverage_excludes_is_built_live(
+    client, session, users
+) -> None:
+    """An admin who owns a private run on the benchmark is built live; the owner
+    stays on the stored rows and never sees that run."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    owned = await _group(session, benchmark, tasks)
+    await _trial(session, owned, tasks[0], reward=1.0)
+    private = await _group(session, benchmark, tasks, submitted_by=ADMIN)
+    private.owner_only = True
+    await session.flush()
+    await _trial(session, private, tasks[0], reward=0.0, submitted_by=ADMIN)
+    await drain_score_queue(session, rebuild=False)
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    with statement_log(session) as statements:
+        owner = await _rounds(client, benchmark)
+    assert owner.status_code == 200, owner.text
+    assert not _uses_private_round_scores(statements)
+    assert {row["group_id"] for row in owner.json()["items"]} == {str(owned.group_id)}
+    with statement_log(session) as statements:
+        admin = await _rounds(client, benchmark, user=ADMIN)
+    assert admin.status_code == 200, admin.text
+    assert _uses_private_round_scores(statements)
+    assert {row["group_id"] for row in admin.json()["items"]} == {
+        str(owned.group_id),
+        str(private.group_id),
+    }
+
+
+async def test_run_end_stores_rounds_once_and_a_mid_run_trial_stores_none(
+    session, users
+) -> None:
+    """A graded trial mid-run writes no stored rounds; the owner's pass writes one
+    header, and a second pass keeps that one header."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    with statement_log(session) as statements:
+        await drain_score_queue(session, rebuild=False)
+    assert not any("stored_benchmark_round" in statement for statement in statements)
+    assert await _stored_counts(session, benchmark.benchmark_id) == (0, 0)
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    assert await _stored_counts(session, benchmark.benchmark_id) == (1, 1)
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    assert await _stored_counts(session, benchmark.benchmark_id) == (1, 1)
+
+
+async def test_group_filter_matches_stored_rows_to_the_live_build(
+    client, session, users, monkeypatch
+) -> None:
+    """A group filter on stored rows equals that group's live page."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    first = await _group(session, benchmark, tasks)
+    second = await _group(session, benchmark, tasks)
+    await _trial(session, first, tasks[0], reward=1.0)
+    await _trial(session, second, tasks[0], reward=0.0)
+    await _store(session, benchmark)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    with statement_log(session) as statements:
+        stored = await _rounds(client, benchmark, group_id=str(second.group_id), **PAGE)
+    assert stored.status_code == 200, stored.text
+    assert not _uses_private_round_scores(statements)
+    assert [row["group_id"] for row in stored.json()["items"]] == [str(second.group_id)]
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.viewer_may_read_stored_page",
+        _deny_stored,
+    )
+    with statement_log(session) as statements:
+        live = await _rounds(client, benchmark, group_id=str(second.group_id), **PAGE)
+    assert live.status_code == 200, live.text
+    assert _uses_private_round_scores(statements)
+    assert _round_rows(live.json()) == _round_rows(stored.json())
