@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     RepoBenchmark,
     Task,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.services.analyze_rebuild import LISTING, request_rebuilds
 from ge_api.services.benchmark_access import (
@@ -32,7 +33,7 @@ from ge_api.services.benchmark_access import (
     may_launch,
 )
 from ge_api.services.run_admission import run_readiness
-from ge_api.services.run_visibility import graded_counts
+from ge_api.services.run_visibility import graded_counts, store_viewer_keys
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
@@ -182,10 +183,33 @@ async def create_custom_benchmark(
             await _append_members(session, benchmark, tasks)
         # Even with no members: the legacy group exists, and its board says it is empty.
         await _mark_member_boards(session, benchmark)
-        from ge_api.services.run_visibility import store_viewer_keys
-
         await store_viewer_keys(session, [principal.user_id])
     return benchmark
+
+
+async def _refresh_member_viewer_keys(
+    session: AsyncSession, benchmark_ids: Collection[UUID]
+) -> None:
+    """Refresh benchmark readers after its members change."""
+    benchmarks = list(
+        await session.scalars(
+            sa.select(CustomBenchmark).where(
+                CustomBenchmark.benchmark_id.in_(benchmark_ids)
+            )
+        )
+    )
+    if any(benchmark.visibility == "public" for benchmark in benchmarks):
+        await store_viewer_keys(session)
+        return
+    viewers = {benchmark.owner_id for benchmark in benchmarks}
+    viewers.update(
+        await session.scalars(
+            sa.select(CustomBenchmarkShare.user_id).where(
+                CustomBenchmarkShare.benchmark_id.in_(benchmark_ids)
+            )
+        )
+    )
+    await store_viewer_keys(session, viewers)
 
 
 async def load_owned(
@@ -673,6 +697,8 @@ async def set_member_order(
     dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    if dropped:
+        await _refresh_member_viewer_keys(session, [benchmark_id])
     await _mark_member_boards(session, benchmark, dropped)
     return benchmark
 
@@ -689,6 +715,7 @@ async def append_forks(
             )
     await _append_members(session, benchmark, forks)
     if forks:
+        await _refresh_member_viewer_keys(session, [benchmark.benchmark_id])
         await _mark_member_boards(session, benchmark)
 
 
@@ -811,6 +838,7 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    await _refresh_member_viewer_keys(session, moved)
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
     # Review finding shown invalid: no cycle with a job's tile-then-recount order. This
@@ -932,6 +960,7 @@ async def append_owned_tasks(
     boards when any was added."""
     benchmark, added = await _append_owned(session, principal, benchmark_id, references)
     if added:
+        await _refresh_member_viewer_keys(session, [benchmark_id])
         await _mark_member_boards(session, benchmark, added)
     return benchmark
 
@@ -986,5 +1015,7 @@ async def replace_owned_tasks(
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
+    if added or dropped:
+        await _refresh_member_viewer_keys(session, [benchmark_id])
     await _mark_member_boards(session, benchmark, {*added, *dropped})
     return benchmark

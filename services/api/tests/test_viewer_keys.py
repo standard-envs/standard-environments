@@ -8,15 +8,29 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmarks_api import OWNER, STRANGER, _benchmark_with_forks
 from test_identity_lifecycle import PROVIDER, event
 from test_run_audience_keys import _corpus
+from test_run_withheld import _answer_asks
+from test_shared_job_walk_up import _lineage
 
-from ge_api.db.tables import JobSubmission, User, ViewerKey
-from ge_api.db.tables.custom_benchmarks import CustomBenchmark
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunListHold,
+    RunListKey,
+    User,
+    ViewerKey,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
 from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.benchmark_publishing import set_published
+from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
 from ge_api.services.run_list_rows import store_runs
-from ge_api.services.run_visibility import viewer_run_extras, viewer_run_keys
+from ge_api.services.run_visibility import (
+    run_live_checks,
+    viewer_run_extras,
+    viewer_run_keys,
+)
 from ge_api.services.user_roles import set_role
 from ge_api.services.visibility import grant_share, revoke_share, set_visibility
 from ge_api.testing import as_user
@@ -175,6 +189,68 @@ async def test_task_share_and_visibility_writers_update_live_keys(
     assert not await viewer_run_extras(session, grantee)
     assert not any(key.startswith("live:") for key in await _rows(session, STRANGER))
     assert await _rows(session, STRANGER) == await _rule(session, STRANGER)
+
+
+async def test_removing_benchmark_member_removes_persisted_live_run_access(
+    session, users
+) -> None:
+    """A member deletion removes a grantee's stored live key in the same write."""
+    jobs, _benchmark, successor = await _lineage(session)
+    successor_benchmark = await session.scalar(
+        sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == successor.task_id
+        )
+    )
+    assert successor_benchmark is not None
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=successor_benchmark,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+
+    grantee = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    job_ids = [job.job_id for job in jobs.values()]
+    target_id = jobs["changed version"].job_id
+    await store_runs(session, job_ids)
+    live_key = f"live:{target_id}"
+    assert target_id in set(await session.scalars(run_live_checks()))
+    assert live_key in await _rows(session, STRANGER)
+    assert target_id in await viewer_run_extras(session, grantee)
+    live_pair = (
+        sa.select(RunListKey.job_id)
+        .join(ViewerKey, ViewerKey.key == RunListKey.key)
+        .where(
+            RunListKey.job_id == target_id,
+            RunListKey.key == live_key,
+            ViewerKey.viewer == STRANGER,
+        )
+    )
+    assert await session.scalar(live_pair) == target_id
+
+    await set_member_order(
+        session,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        successor_benchmark,
+        [],
+        [successor.task_id],
+    )
+    assert target_id in set(await session.scalars(run_live_checks()))
+    assert target_id not in await viewer_run_extras(session, grantee)
+    assert target_id in set(await session.scalars(sa.select(RunListHold.job_id)))
+    assert not set(
+        await session.scalars(
+            sa.select(RunListKey.key).where(RunListKey.job_id == target_id)
+        )
+    )
+    assert live_key not in await _rows(session, STRANGER)
+
+    await _answer_asks(session)
+    assert target_id not in set(await session.scalars(sa.select(RunListHold.job_id)))
+    assert await session.scalar(live_pair) is None
 
 
 def test_the_migration_backfills_keys_for_existing_accounts(database_url: str) -> None:

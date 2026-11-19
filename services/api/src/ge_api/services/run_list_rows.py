@@ -461,6 +461,7 @@ def _walk(seeds: str) -> str:
 #: Per `ASK_TABLES` table, the events and updated columns that can narrow who reads a
 #: run or what its row shows; each holds every run its ask asks for (`hold_sql`).
 NARROWING: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "custom_benchmark_tasks": (("DELETE", "UPDATE"), ("task_id",)),
     "tasks": (("UPDATE", "DELETE"), ("visibility", "state")),
     "task_run_returns": (("DELETE",), ()),
     "trials": (("UPDATE",), ("owner_only",)),
