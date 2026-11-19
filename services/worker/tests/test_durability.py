@@ -54,7 +54,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     request_job_cancellation,
 )
-from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
+from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes, worker_wakes
 from ge_api.testing import SuiteSession, local_trial_dir, ship_local_run
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
@@ -6016,3 +6016,205 @@ async def test_notice_during_failed_retirement_rechecks_a_requeued_job(
         observed.cancel()
         wait.cancel()
         await asyncio.gather(observed, wait, return_exceptions=True)
+
+
+# Preview-wait tests stay beside the other preview and retirement tests here, since
+# they share this module's RecordingTrialWatcher, make_service and
+# _drain_live_previews helpers; moving only some would split that suite (2279 review).
+async def test_preview_retirement_recovers_when_terminal_read_fails_once(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A row read that fails after the terminal notice does not strand the watcher."""
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    parked = asyncio.Event()
+    read_row = service._job_is_live
+    reads = 0
+
+    async def fail_terminal_read_once(job_id):
+        """Fail the first read after the live row has been observed."""
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise OSError("transient database failure")
+        live = await read_row(job_id)
+        if live:
+            parked.set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", fail_terminal_read_once)
+    monkeypatch.setattr("ge_worker.service._PREVIEW_RETIRE_RETRY_SECONDS", 0.01)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+    job.status = RunStatus.FAILED
+    await session.flush()
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    try:
+        await asyncio.wait({wait}, timeout=0.5)
+        assert wait.done()
+        assert watcher.retired == [Path(job.output_dir)]
+    finally:
+        wait.cancel()
+        await asyncio.gather(wait, return_exceptions=True)
+
+
+async def test_preview_read_backoff_starts_over_once_the_row_reads_live(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A read that finds the row live ends a failure streak, so the next failed read
+    waits the first backoff again."""
+    from ge_worker.service import _notice_or_backoff as backoff
+
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    parked = asyncio.Event()
+    relived = asyncio.Event()
+    read_row = service._job_is_live
+    reads = 0
+
+    async def flaky_read(job_id):
+        """Fail reads 2, 3 and 5; the others read the row."""
+        nonlocal reads
+        reads += 1
+        if reads in (2, 3, 5):
+            raise OSError("transient database failure")
+        live = await read_row(job_id)
+        if reads == 1:
+            parked.set()
+        elif reads == 4:
+            relived.set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", flaky_read)
+    monkeypatch.setattr("ge_worker.service._PREVIEW_RETIRE_RETRY_SECONDS", 0.01)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+    delays = []
+
+    async def record(changed, retry):
+        """Record each failure backoff and wait it out for real."""
+        delays.append(retry)
+        return await backoff(changed, retry)
+
+    monkeypatch.setattr("ge_worker.service._notice_or_backoff", record)
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    live_again = asyncio.create_task(relived.wait())
+    try:
+        await asyncio.wait({live_again}, timeout=10)
+        assert live_again.done()
+        job.status = RunStatus.FAILED
+        await session.flush()
+        worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+        await asyncio.wait({wait}, timeout=5)
+        assert wait.done()
+        assert delays == [0.01, 0.02, 0.01]
+        assert watcher.retired == [Path(job.output_dir)]
+    finally:
+        live_again.cancel()
+        wait.cancel()
+        await asyncio.gather(live_again, wait, return_exceptions=True)
+
+
+async def test_a_notice_on_a_row_still_not_live_keeps_the_retirement_backoff(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """When a notice finds the row still not live, retirement retries on the streak's
+    backoff, since that read does not end the retirement failures."""
+    from ge_worker.service import _notice_or_backoff as backoff
+
+    class FlakyWatcher(RecordingTrialWatcher):
+        """Fail three retirements before succeeding."""
+
+        attempts = 0
+
+        def retire_job(self, output_dir) -> None:
+            """Raise three times, then retire."""
+            self.attempts += 1
+            if self.attempts <= 3:
+                raise OSError("transient")
+            super().retire_job(output_dir)
+
+    watcher = FlakyWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    parked = _spy_first_read(service, monkeypatch)
+    monkeypatch.setattr("ge_worker.service._PREVIEW_RETIRE_RETRY_SECONDS", 0.01)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+    retries = []
+
+    async def record(changed, retry):
+        """Record each retirement backoff, with a row notice during the second."""
+        retries.append(retry)
+        if len(retries) == 2:
+            worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+        return await backoff(changed, retry)
+
+    monkeypatch.setattr("ge_worker.service._notice_or_backoff", record)
+    job.status = RunStatus.FAILED
+    await session.flush()
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    await asyncio.wait({wait}, timeout=5)
+    assert wait.done()
+    assert watcher.attempts == 4
+    assert retries == [0.01, 0.02, 0.02]
+
+
+async def test_a_reconnect_rereads_a_row_that_stopped_being_live_while_disconnected(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A row that turned terminal while the listener was down sends no notice, so the
+    reconnect's resync is what wakes the wait to read it again and retire."""
+    wakes = WorkerWakes()
+    monkeypatch.setattr("ge_worker.service.worker_wakes", wakes)
+    wakes.resync()
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    reads: list[bool] = []
+    read_done = [asyncio.Event(), asyncio.Event(), asyncio.Event()]
+    read_row = service._job_is_live
+
+    async def spy(job_id):
+        """Read the row as the worker does, signalling each read."""
+        live = await read_row(job_id)
+        reads.append(live)
+        read_done[min(len(reads), 3) - 1].set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", spy)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    try:
+        await asyncio.wait_for(read_done[0].wait(), timeout=10)
+        wakes.disconnect()
+        await asyncio.wait_for(read_done[1].wait(), timeout=10)
+        job.status = RunStatus.FAILED
+        await session.flush()
+        await asyncio.wait({wait}, timeout=0.2)
+        assert not wait.done()
+        wakes.resync()
+        await asyncio.wait({wait}, timeout=5)
+        assert wait.done()
+        assert reads == [True, True, False]
+        assert watcher.retired == [Path(job.output_dir)]
+    finally:
+        wait.cancel()
+        await asyncio.gather(wait, return_exceptions=True)

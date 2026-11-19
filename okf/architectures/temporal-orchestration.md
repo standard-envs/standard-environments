@@ -618,10 +618,13 @@ released. The worker runbook gives an on-demand query for undecided sources. The
 sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
 (`docker`, `gke`; `gcpbatch` ships its output to its bucket, so its worker keeps no entry, task or
 wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status
-triggers send that subject on `ge_live_changes`; each notice, and each listener reconnect, reads
-the row, and a row that is no longer running with no terminal status, or is gone, retires the
-watcher. A failed retirement retries after backoff up to the existing job-step retry interval;
-it reads the row again only on a new notice. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+triggers send that subject on `ge_live_changes`; each notice, and each listener drop or reconnect,
+reads the row, and a row that is no longer running with no terminal status, or is gone, retires the
+watcher. After a failed read of the row, the wait reads it again on the next notice, listener drop
+or reconnect, or after backoff, whichever comes first. A failed retirement retries after backoff
+without reading the row. A new notice, listener drop or reconnect ends that backoff, and the wait
+reads the row again before the next try. Both use one backoff, which doubles up to the existing job-step retry interval and
+starts over only when a read finds the row live again. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`

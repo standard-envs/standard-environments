@@ -437,6 +437,20 @@ def wake_gateway_at_launch(base_url: str) -> None:
     task.add_done_callback(lambda _done: _GATEWAY_WAKES.pop(base_url, None))
 
 
+async def _notice_or_backoff(
+    changed: asyncio.Event, retry: float
+) -> tuple[bool, float]:
+    """After a failure, wait up to *retry* s for the next notice; return whether it came
+    and the next wait, doubled on a timeout up to the job step's retry maximum."""
+    assert STEP_RETRY.maximum_interval is not None
+    # polling-allowed: retry _notice_or_backoff failure-only backoff
+    try:
+        await asyncio.wait_for(changed.wait(), timeout=retry)
+    except TimeoutError:
+        return False, min(retry * 2, STEP_RETRY.maximum_interval.total_seconds())
+    return True, retry
+
+
 def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
 
@@ -5298,8 +5312,7 @@ class JobService:
 
     async def _retire_when_not_live(self, job_id: UUID) -> None:
         """Retire this worker's preview of a job once its row stops being live; each
-        notice on the row, and a reconnected listener, reads it again."""
-        assert STEP_RETRY.maximum_interval is not None
+        notice or listener reconnect reads it again, and a failed read retries."""
         retry = _PREVIEW_RETIRE_RETRY_SECONDS
         # Not `wait_until`: it raises while the listener is down, which would end this
         # best-effort wait; a reconnect wakes this one to read the row again.
@@ -5314,9 +5327,11 @@ class JobService:
                         job_id,
                         type(exc).__name__,
                     )
-                    await changed.wait()
+                    _, retry = await _notice_or_backoff(changed, retry)
                     continue
                 if live:
+                    # A live row ends the failure streak; one still not live keeps it.
+                    retry = _PREVIEW_RETIRE_RETRY_SECONDS
                     await changed.wait()
                     continue
                 while (output_dir := self._preview_outputs.get(job_id)) is not None:
@@ -5325,15 +5340,12 @@ class JobService:
                         await asyncio.wait({retirement})
                     if job_id not in self._preview_outputs:
                         return
-                    # polling-allowed: retry JobService._retire_when_not_live failure
-                    try:
-                        await asyncio.wait_for(changed.wait(), timeout=retry)
-                    except TimeoutError:
-                        retry = min(
-                            retry * 2, STEP_RETRY.maximum_interval.total_seconds()
-                        )
-                        continue
-                    break
+                    # A timeout retries with no re-read: a notice, or a listener drop
+                    # or resync (`worker_wakes._wake_all`), ends this wait first, and a
+                    # re-read just before retiring would race that commit (2279 review).
+                    notified, retry = await _notice_or_backoff(changed, retry)
+                    if notified:
+                        break
 
     async def _job_is_live(self, job_id: UUID) -> bool:
         """Whether the row is still running with no terminal status; a deleted row is
