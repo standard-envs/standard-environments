@@ -12,6 +12,8 @@ import shutil
 import signal
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
@@ -34,7 +36,11 @@ from ge_core.pinned_clis import (
     pinned_cli,
     plain_file,
 )
-from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogModel,
+    CatalogUnavailableReason,
+    ModelPrice,
+)
 from ge_core.ports.secrets import SecretStore
 
 __all__ = [
@@ -225,6 +231,22 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 per_version=False,
                 **pinned_signin(pinned_cli("cursor")),
             ),
+            # Direct API-key groups; openrouter uses platform_catalogs (ticket 37).
+            *(
+                ListingRow(
+                    harness=provider_id,
+                    provider_id=provider_id,
+                    kind=ListingKind.MODELS_API,
+                    per_version=False,
+                )
+                for provider_id in (
+                    "openai",
+                    "anthropic",
+                    "google",
+                    "deepseek",
+                    "cheaperinference",
+                )
+            ),
         )
     }
 )
@@ -253,10 +275,58 @@ class ListingResult:
 
 # -- stored models ----------------------------------------------------------
 
+_OPTIONAL_PRICE_CHARGES = (
+    "request_usd",
+    "image_usd",
+    "web_search_usd",
+    "internal_reasoning_usd",
+    "input_cache_read_usd_per_token",
+    "input_cache_write_usd_per_token",
+)
+
+
+def _price_to_json(price: ModelPrice) -> dict[str, Any]:
+    """`price` as JSON strings so JSONB round-trips all 18 fractional digits."""
+    row: dict[str, Any] = {
+        "input_usd_per_token": str(price.input_usd_per_token),
+        "output_usd_per_token": str(price.output_usd_per_token),
+        "observed_at": price.observed_at.isoformat(),
+    }
+    for name in _OPTIONAL_PRICE_CHARGES:
+        if (value := getattr(price, name)) is not None:
+            row[name] = str(value)
+    return row
+
+
+def _optional_decimal(stored: Mapping[str, Any], key: str) -> Decimal | None:
+    """The optional `Decimal` stored at `key`, or `None` when absent."""
+    value = stored.get(key)
+    return None if value is None else Decimal(str(value))
+
+
+def _price_from_json(stored: Mapping[str, Any]) -> ModelPrice:
+    """A stored price dict back as a `ModelPrice`."""
+    return ModelPrice(
+        input_usd_per_token=Decimal(str(stored["input_usd_per_token"])),
+        output_usd_per_token=Decimal(str(stored["output_usd_per_token"])),
+        observed_at=datetime.fromisoformat(str(stored["observed_at"])),
+        request_usd=_optional_decimal(stored, "request_usd"),
+        image_usd=_optional_decimal(stored, "image_usd"),
+        web_search_usd=_optional_decimal(stored, "web_search_usd"),
+        internal_reasoning_usd=_optional_decimal(stored, "internal_reasoning_usd"),
+        input_cache_read_usd_per_token=_optional_decimal(
+            stored, "input_cache_read_usd_per_token"
+        ),
+        input_cache_write_usd_per_token=_optional_decimal(
+            stored, "input_cache_write_usd_per_token"
+        ),
+    )
+
 
 def model_to_json(model: CatalogModel) -> dict[str, Any]:
-    """`model` as stored in `user_cli_models.versions`."""
-    return {
+    """`model` as stored in `user_cli_models.versions`; optional API fields appear only
+    when set so CLI entries keep their six-key shape."""
+    row: dict[str, Any] = {
         "id": model.provider_model_id,
         "harbor_model_name": model.harbor_model_name,
         "display_name": model.display_name,
@@ -265,10 +335,24 @@ def model_to_json(model: CatalogModel) -> dict[str, Any]:
         "context_length": model.context_length,
         "context_windows": list(model.context_windows),
     }
+    for name in ("input_modalities", "output_modalities", "supported_parameters"):
+        if values := getattr(model, name):
+            row[name] = list(values)
+    if model.price is not None:
+        row["price"] = _price_to_json(model.price)
+    if model.availability_reason is not None:
+        row["availability_reason"] = model.availability_reason.value
+    if model.provider is not None:
+        row["provider"] = model.provider
+    if model.vendor is not None:
+        row["vendor"] = model.vendor
+    return row
 
 
 def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
     """A stored model back as the catalog shape every reader uses."""
+    reason = stored.get("availability_reason")
+    price = stored.get("price")
     return CatalogModel(
         provider_model_id=str(stored["id"]),
         harbor_model_name=str(stored["harbor_model_name"]),
@@ -277,6 +361,17 @@ def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
         default_effort=stored.get("default_effort"),
         context_length=stored.get("context_length"),
         context_windows=normalize_context_windows(stored.get("context_windows", ())),
+        input_modalities=tuple(str(m) for m in stored.get("input_modalities", ())),
+        output_modalities=tuple(str(m) for m in stored.get("output_modalities", ())),
+        supported_parameters=tuple(
+            str(p) for p in stored.get("supported_parameters", ())
+        ),
+        price=None if price is None else _price_from_json(price),
+        availability_reason=(
+            None if reason is None else CatalogUnavailableReason(str(reason))
+        ),
+        provider=stored.get("provider"),
+        vendor=stored.get("vendor"),
     )
 
 

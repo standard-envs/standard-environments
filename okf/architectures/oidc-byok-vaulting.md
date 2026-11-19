@@ -165,7 +165,9 @@ credential out of its model-list groups (`forget_sign_in` on `user_cli_models`,
 [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)), and revoking a kind's last live
 sign-in drops that group's lists. A replaced secret, like a new credential, then queues a
 listing of each group it joins, tried with it first, since a different login may be refused
-or see other models (2026-11-17). The PATCH handler commits and then deletes
+or see other models (2026-11-17), except for a gateway-only key (`cheaperinference`,
+`deepseek`), whose mandatory registration or replacement catalog check stores its `*`
+group list directly instead of queueing a second listing (2026-11-19). The PATCH handler commits and then deletes
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
 `resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's

@@ -927,7 +927,8 @@ from ge_core.cli_listing import LISTING_ROWS
 for harness, listing in LISTING_ROWS.items():
     pinned = pinned_cli(harness)
     assert pinned is pinned_cli(listing.provider_id)
-    assert pinned.name == (listing.name or listing.provider_id)
+    if pinned is not None:
+        assert pinned.name == (listing.name or listing.provider_id)
 """
     result = subprocess.run(
         [sys.executable, "-c", probe, str(listing_first)],

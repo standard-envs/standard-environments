@@ -422,10 +422,65 @@ def test_each_row_names_its_provider_row_and_a_listable_release() -> None:
 
     for harness, row in LISTING_ROWS.items():
         assert row.harness == harness
-        assert MODEL_PROVIDERS[row.provider_id].harness == harness
+        provider = MODEL_PROVIDERS[row.provider_id]
+        assert (provider.harness or provider.id) == harness
         release = harness_release(harness)
         if row.per_version and release is not None:
             assert release.artifact is not None
+    for api_id in ("openai", "anthropic", "google", "deepseek", "cheaperinference"):
+        api_row = listing_row(api_id)
+        assert api_row is not None
+        assert api_row.kind is ListingKind.MODELS_API
+        assert api_row.per_version is False
+    assert listing_row("openrouter") is None
+
+
+def test_a_stored_model_round_trips_price_modalities_and_today_shape() -> None:
+    """Priced API models round-trip whole while today's stored shape still loads."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+    priced = CatalogModel(
+        provider_model_id="claude-fable-5.1",
+        harbor_model_name="cheaperinference/claude-fable-5.1",
+        display_name="claude-fable-5.1",
+        context_length=1_000_000,
+        input_modalities=("text", "image"),
+        output_modalities=("text",),
+        supported_parameters=("reasoning_effort",),
+        efforts=("low", "high"),
+        default_effort="high",
+        availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+        provider="cheaperinference",
+        vendor="Anthropic",
+        price=ModelPrice(
+            input_usd_per_token=Decimal("0.000007"),
+            output_usd_per_token=Decimal("0.000035"),
+            observed_at=datetime(2026, 11, 18, 12, 0, tzinfo=UTC),
+            request_usd=Decimal("0.0001"),
+            image_usd=Decimal("0.002"),
+            web_search_usd=Decimal("0.01"),
+            internal_reasoning_usd=Decimal("0.00001"),
+            input_cache_read_usd_per_token=Decimal("0.000000175"),
+            input_cache_write_usd_per_token=Decimal("0.0000085"),
+        ),
+    )
+    today_shape = {
+        "id": "gpt-6.1-sol",
+        "harbor_model_name": "openai/gpt-6.1-sol",
+        "display_name": "GPT-6.1-Sol",
+        "efforts": ["low", "high"],
+        "default_effort": "low",
+        "context_length": 400_000,
+    }
+
+    assert model_from_json(json.loads(json.dumps(model_to_json(priced)))) == priced
+    loaded = model_from_json(today_shape)
+    assert loaded.provider_model_id == "gpt-6.1-sol"
+    assert loaded.price is None
+    assert loaded.input_modalities == ()
 
 
 def test_agy_lists_with_the_sign_in_its_pinned_row_states() -> None:

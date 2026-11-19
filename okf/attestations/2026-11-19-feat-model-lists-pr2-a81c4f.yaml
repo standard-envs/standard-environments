@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:00Z"
+  kind: reread
+  status: pass
+  method: "Read Decisions 3 and 4 against packages/ge-core/src/ge_core/cli_listing.py (LISTING_ROWS, model_to_json, model_from_json), services/api/src/ge_api/services/user_cli_models.py (listing_groups, listing_key, request_sign_in_listings, forget_sign_in, record_listing), services/api/src/ge_api/services/credentials.py (validate_credential_material, _store_or_request_listings), services/api/src/ge_api/routers/settings.py (_validate_registration_material), and services/worker/src/ge_worker/cli_model_listing.py (request_stale_listings); other sections were not re-read."
+  details: "PR 2a adds the five direct API-key LISTING_ROWS entries (openai, anthropic, google, deepseek, cheaperinference; openrouter stays on platform_catalogs), serializes optional price/modality/parameter/vendor fields in model_to_json and model_from_json, gates stored-list group lookups on listing_row(row.harness or row.id), and stores a gateway-only key's validated catalog at registration/replacement instead of listing twice."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:01Z"
+  kind: reread
+  status: pass
+  method: "Read Editing in place (lines 155-186) against services/api/src/ge_api/services/credentials.py (validate_credential_material, _store_or_request_listings, register_credential, replace_credential_secret) and services/api/src/ge_api/routers/settings.py (_validate_registration_material, create_user_credential, update_user_credential); other sections were not re-read."
+  details: "Updated Editing in place to record that registering or replacing a gateway-only key (cheaperinference, deepseek) stores the catalog its validation check listed at version * instead of queueing a second listing."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:02Z"
+  kind: reread
+  status: pass
+  method: "Read Stored CLI lists (lines 250-283) against packages/ge-core/src/ge_core/cli_listing.py, services/api/src/ge_api/services/user_cli_models.py, and services/api/src/ge_api/services/model_catalogs.py; other sections were not re-read."
+  details: "Updated Stored CLI lists to note the five unversioned (*) direct API-key LISTING_ROWS entries (openai, anthropic, google, deepseek, cheaperinference; openrouter uses platform_catalogs) and registration's stored listing for gateway-only keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/settings-credentials.json changed (updating settings-credentials-model-lists-p for direct API-key stored lists and last-listing prices). Searched body lines 24-146 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/routers/settings.py changed (_validate_registration_material returns the validated catalog to register_credential and replace_credential_secret). Searched body lines 57-139 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/routers/settings.py changed. Searched body lines 179-1519 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/credentials.py changed (validate_credential_material returns the listed catalog and _store_or_request_listings records it). Searched body lines 38-183 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/credentials.py changed. Searched body lines 42-250 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/credentials.py changed. Searched body lines 53-661 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/credentials.py changed. Searched body lines 33-119 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/credentials.py changed. Searched body lines 33-319 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/agent8"
+  at: "2026-11-19T20:26:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/services/credentials.py changed. Searched body lines 440-4409 for listing_groups, validate_credential_material, user_cli_models, LISTING_ROWS, model_to_json, request_sign_in_listings, Refresh models and settings-credentials (0 matches); the rest was not read."
+  details: "No text change."

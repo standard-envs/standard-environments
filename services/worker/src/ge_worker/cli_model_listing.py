@@ -55,11 +55,7 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshUnavailable,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    CatalogSource,
-    ModelProvider,
-)
+from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.pinned_clis import sweep_homes
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretNotFound, SecretStore
@@ -238,20 +234,21 @@ async def request_stale_listings(
     # (one each for codex, claude-code, antigravity-cli, grok-build and cursor-cli); if
     # two did, the start pass would only probe that CLI twice at worker start.
     for provider in MODEL_PROVIDERS.values():
-        row = listing_row(provider.harness or "")
-        if provider.catalog_source is not CatalogSource.USER_LISTED or row is None:
+        harness = provider.harness or provider.id
+        row = listing_row(harness)
+        if row is None:
             continue
         if not row.per_version:
-            baked[provider.harness or ""] = UNVERSIONED
+            baked[harness] = UNVERSIONED
             continue
         binary = binary_for(row)
         if binary is None:
             continue
         version = await baked_version(row, binary=binary, home_root=home_root)
         if version is None:
-            unprobed.append(provider.harness or "")
+            unprobed.append(harness)
         else:
-            baked[provider.harness or ""] = version
+            baked[harness] = version
     async with sessions() as session, session.begin():
         queued = await request_unlisted_groups(session, baked=baked)
     logger.info("cli listing start pass queued %d groups", queued)

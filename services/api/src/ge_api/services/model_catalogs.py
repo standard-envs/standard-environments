@@ -130,7 +130,7 @@ async def user_listed_catalog(
 ) -> ModelCatalog:
     """The list of `credential`'s group (its user, CLI and kind) at `version`, default
     the newest release, else the group's newest list; no read asks for a listing."""
-    harness = provider.harness or ""
+    harness = provider.harness or provider.id
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
 
