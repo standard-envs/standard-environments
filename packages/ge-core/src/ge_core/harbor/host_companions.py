@@ -35,6 +35,11 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         ),
         # cargo's registry: 105 x CONNECT 403 on index.crates.io in job 83ae9856.
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
+        # Playwright 1.49 browsers 307 to Microsoft's host: 403 in job 552a20aa.
+        "playwright.azureedge.net": ("playwright.download.prss.microsoft.com",),
+        # Newer Playwright's FFmpeg 307s there too (job 552a20aa); its Chrome for
+        # Testing zips go to GCS, which a task lists itself.
+        "cdn.playwright.dev": ("playwright.download.prss.microsoft.com",),
         # Go's module proxy: 403 in job 37f0ec2b. Its zips 302 to GCS, which serves
         # every bucket, so a task that needs GCS lists storage.googleapis.com itself.
         "go.dev": ("proxy.golang.org", "sum.golang.org"),
