@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ge_core.harbor.harness_hosts import INSTALLER_HOSTS
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, REVIEWED_HOSTS
 from ge_core.harbor.host_companions import (
     BUILD_PLATFORM_HOSTS,
     COMPANIONS,
@@ -73,6 +73,23 @@ def test_playwright_dev_cdn_carries_microsoft_download_host():
         "cdn.playwright.dev",
         "playwright.download.prss.microsoft.com",
     )
+
+
+@pytest.mark.parametrize(
+    ("installer", "harness"),
+    [
+        ("antigravity.google", "antigravity-cli"),
+        ("claude.ai", "claude-code"),
+        ("cursor.com", "cursor-cli"),
+    ],
+)
+def test_agent_installer_carries_only_its_reviewed_download_host(installer, harness):
+    """Job 08cdb18a: a task image's agy install was refused its manifest host. Each row
+    holds only hosts its harness's reviewed setup reaches, so no agent list widens."""
+    companions = with_companions([installer])[1:]
+    assert companions
+    assert set(companions) <= set(REVIEWED_HOSTS[harness].setup)
+    assert "storage.googleapis.com" not in companions
 
 
 @pytest.mark.parametrize("parent", ["cdn.playwright.dev", "go.dev", "proxy.golang.org"])

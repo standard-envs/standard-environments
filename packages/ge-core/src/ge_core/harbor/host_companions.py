@@ -40,6 +40,13 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         # Every newer Playwright install fetches FFmpeg there first (job 552a20aa); its
         # Chrome for Testing zips go to GCS, which a task lists itself.
         "cdn.playwright.dev": ("playwright.download.prss.microsoft.com",),
+        # Agent CLI installers fetch the binary from a second host: agy's manifest was
+        # refused in job 08cdb18a; the other two are what their install scripts name.
+        "antigravity.google": (
+            "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+        ),
+        "claude.ai": ("downloads.claude.ai",),
+        "cursor.com": ("downloads.cursor.com",),
         # Go's module proxy: 403 in job 37f0ec2b. Its zips 302 to GCS, which serves
         # every bucket, so a task that needs GCS lists storage.googleapis.com itself.
         "go.dev": ("proxy.golang.org", "sum.golang.org"),
