@@ -825,9 +825,12 @@ async def model_group_page(
         harness = config["harness"].astext
         version = config["harness_version"].astext
         allowed = definitions.c.harness_versions
-        # Review 4432851321: current evidence admission and public rows require
-        # string reasoning; null identities remain future empty placeholders.
-        # Retain exact nullable matching if that shared contract later expands.
+        # Review 4432851321: current evidence admission requires string reasoning;
+        # retain nullable matching so null identities remain empty placeholders.
+        # Review (#2315, move these predicates into `leaderboard_groups._exclusion`)
+        # does not hold: `_exclusion` builds per-group exclusion reason strings with
+        # `selected_runs` and `harness_models`, whereas `model_group_page` joins one
+        # `model_group_definitions` relation across N groups with neither field.
         samples = (
             sa.select(selected, definitions.c.config_key)
             .select_from(selected)
@@ -913,6 +916,13 @@ async def store_model_group_settings(
     with no viewer or no available revision keeps no row."""
     from ge_api.services.analyze_stats import store_model_setup
 
+    table = SETUP_KINDS[setup_kind(settings_row)].table
+    before_stamps = (
+        settings_row.computed_at,
+        await session.scalar(
+            sa.select(table.computed_at).where(table.settings_id == settings_row.id)
+        ),
+    )
     principal: Principal | None = None
     benchmark = None
     available = True
@@ -977,4 +987,5 @@ async def store_model_group_settings(
         compared,
         windows=windows,
         definition_digest=definition_digest,
+        before_stamps=before_stamps,
     )

@@ -115,6 +115,7 @@ from ge_api.services.leaderboard_groups import (
     read_groups as read_saved_groups,
 )
 from ge_api.services.leaderboard_model_refresh import (
+    lock_and_verify_setup,
     mark_model_group_settings,
     mark_setups,
     marked_model_group_owners,
@@ -1519,11 +1520,10 @@ async def store_model_setup(
     *,
     windows: Mapping[UUID, tuple[int, int]],
     definition_digest: str | None = None,
+    before_stamps: tuple[datetime | None, datetime | None] | None = None,
 ) -> bool:
     """Compute a setup's board lock-free, then lock and store if its definition digest
     still matches; no page drops the row and its parts by trigger."""
-    from ge_api.services.leaderboard_model_refresh import lock_and_verify_setup
-
     kind = setup_kind(settings)
     table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
@@ -1535,8 +1535,6 @@ async def store_model_setup(
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
         table, settings.id, options=undeferred_page(table)
     )
-    before_computed_at = settings.computed_at
-    before_board_computed_at = kept.computed_at if kept is not None else None
     if page is not None:
         if kind == "benchmark":
             assert viewer is not None
@@ -1574,8 +1572,12 @@ async def store_model_setup(
         )
         covered, named = _carried(trials, page.items)
         tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
+    # Review (#2315, a save committing after `lock_and_verify_setup` lets the build
+    # store a stale page) does not hold: saves take no `lock_setup` by design (PR 09)
+    # and mark the board `definition` (`serves_stored_page` refuses it) while moving
+    # `updated_at`, so `_stamp_built` leaves `dirty=True` for the next pass.
     if not await lock_and_verify_setup(
-        session, settings.id, definition_digest, before_computed_at
+        session, settings.id, definition_digest, before_stamps
     ):
         return False
     kept = await session.get(
@@ -1584,11 +1586,6 @@ async def store_model_setup(
         options=undeferred_page(table),
         populate_existing=True,
     )
-    if (
-        definition_digest is not None
-        and (kept.computed_at if kept is not None else None) != before_board_computed_at
-    ):
-        return False
     if page is None:
         if kept is not None:
             await session.delete(kept)

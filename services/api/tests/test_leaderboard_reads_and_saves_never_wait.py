@@ -624,3 +624,86 @@ async def test_a_stale_empty_rebuild_does_not_delete_a_stored_page_after_a_save(
         )
         assert page is not None
         assert [item["model_group_name"] for item in page["items"]] == ["Restored 0"]
+
+
+@pytest.mark.parametrize("window", ["after_stamp", "before_stamp"])
+async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
+    isolated_engine: AsyncEngine, monkeypatch, window: str
+) -> None:
+    """When two rebuilds of the same definition overlap, the older build discards its
+    stale output under `lock_setup` before or after the newer build's `_stamp_built`."""
+    from ge_api.services import leaderboard_model_refresh as refresh
+
+    factory, _principal, row = await _built_setup(isolated_engine, "benchmark")
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    table = analyze_stats.SETUP_KINDS[kind].table
+    async with factory() as seed:
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+    a_started, release_a = asyncio.Event(), asyncio.Event()
+    b_stored, release_b = asyncio.Event(), asyncio.Event()
+    calls = 0
+    real_page = groups.model_group_page
+    real_stamp = refresh._stamp_built
+
+    async def tagged_page(session, context, **kwargs):
+        """Tag build A's and build B's pages so an out-of-order write is observable."""
+        nonlocal calls
+        calls += 1
+        call_no = calls
+        page = await real_page(session, context, **kwargs)
+        label = "Stale build A" if call_no == 1 else "Fresh build B"
+        page.items[0].model_group_name = label
+        if call_no == 1:
+            a_started.set()
+            await release_a.wait()
+        return page
+
+    async def pause_before_stamp(sessions, settings_id, stamp, left):
+        """Optionally hold build B after its board commit and before `_stamp_built`."""
+        if window == "before_stamp" and not b_stored.is_set():
+            b_stored.set()
+            await release_b.wait()
+        await real_stamp(sessions, settings_id, stamp, left)
+
+    monkeypatch.setattr(groups, "model_group_page", tagged_page)
+    monkeypatch.setattr(refresh, "_stamp_built", pause_before_stamp)
+    build_a = asyncio.create_task(rebuild_model_group_settings(factory, kind, owner_id))
+    build_b: asyncio.Task[RebuildPass] | None = None
+    try:
+        await asyncio.wait_for(a_started.wait(), timeout=5)
+        if window == "after_stamp":
+            assert (
+                await rebuild_model_group_settings(factory, kind, owner_id)
+                == RebuildPass()
+            )
+            release_a.set()
+            res_a = await build_a
+        else:
+            build_b = asyncio.create_task(
+                rebuild_model_group_settings(factory, kind, owner_id)
+            )
+            await asyncio.wait_for(b_stored.wait(), timeout=5)
+            release_a.set()
+            res_a = await build_a
+            release_b.set()
+            res_b = await build_b
+    finally:
+        release_a.set()
+        release_b.set()
+        if not build_a.done():
+            await asyncio.gather(build_a, return_exceptions=True)
+        if build_b is not None and not build_b.done():
+            await asyncio.gather(build_b, return_exceptions=True)
+    async with factory() as after:
+        page = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert page is not None
+        assert [item["model_group_name"] for item in page["items"]] == ["Fresh build B"]
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and not stamped.dirty
+    if window == "after_stamp":
+        assert res_a == RebuildPass(again=False, failed=False)
+    else:
+        assert res_b == RebuildPass(again=False, failed=False)

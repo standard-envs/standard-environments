@@ -274,20 +274,27 @@ async def lock_and_verify_setup(
     session: AsyncSession,
     settings_id: UUID,
     definition_digest: str | None,
-    before_computed_at: datetime | None = None,
+    before_stamps: tuple[datetime | None, datetime | None] | None = None,
 ) -> bool:
-    """Take a setup's lock to store and check its definition and build stamp match."""
+    """Take a setup's lock to store and check its definition and build stamps match."""
     with pass_lap("setup_wait"):
         await lock_setup(session, settings_id)
     if definition_digest is None:
         return True
-    current_computed_at = await session.scalar(
-        sa.select(LeaderboardModelSettings.computed_at).where(
-            LeaderboardModelSettings.id == settings_id
+    if before_stamps is not None:
+        row = await session.get(
+            LeaderboardModelSettings, settings_id, populate_existing=True
         )
-    )
-    if current_computed_at != before_computed_at:
-        return False
+        if row is None:
+            return False
+        table = SETUP_KINDS[
+            "benchmark" if row.custom_benchmark_id is not None else "dataset"
+        ].table
+        board_computed_at = await session.scalar(
+            sa.select(table.computed_at).where(table.settings_id == settings_id)
+        )
+        if (row.computed_at, board_computed_at) != before_stamps:
+            return False
     return await setup_definition_digest(session, settings_id) == definition_digest
 
 
