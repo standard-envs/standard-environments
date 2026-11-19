@@ -448,12 +448,12 @@ class PluginRunActivities:
         """Write the admin's credential to the run's secret and start the execution;
         an empty `Launched` when the analysis was cancelled meanwhile."""
         deps = self._ready()
-        # Before the row lock below: a revoke holds the registry while it waits on that
-        # row, so a batch run inside this transaction would hang unseen by Postgres.
         # Review finding shown invalid: the batch's provider calls (20 s each at most)
         # age *moment* by seconds, against a lead (codex 1 h, grok 5 h) that the longest
         # recorded run (40 minutes) leaves at least 20 minutes of.
         moment = datetime.now(UTC)
+        # Before the row lock below: a revoke holds the registry while it waits on that
+        # row, so a batch run inside this transaction would hang unseen by Postgres.
         rotated = await _refresh_sign_ins(
             deps, UUID(analysis_id), moment, self._deployment
         )

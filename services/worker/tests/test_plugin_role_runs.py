@@ -573,6 +573,39 @@ async def test_a_launch_on_another_deployment_refreshes_no_sign_in(
     assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
 
 
+async def test_a_launch_of_a_stale_plugin_refreshes_no_sign_in(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """A run an older plugin version staged is refused before any provider is asked to
+    rotate its due sign-in, so the stored token stays as it was."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    async with sessions() as session, session.begin():
+        analysis = await session.get_one(Analysis, analysis_id)
+        analysis.producer = f"{analysis.producer.partition('@')[0]}@0.0.0-old"
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record each refresh token presented."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        return _tokens("rt-reader-new")
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    with pytest.raises(PluginRunUnavailable, match="staged this run"):
+        await activities.launch(str(analysis_id), SKILL)
+
+    async with sessions() as session:
+        reader = await session.get_one(UserCredential, reader_id)
+        stored = json.loads(await store.get(reader.secret_ref))
+    assert (jobs.runs, asked) == ([], [])
+    assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
+
+
 async def test_two_roles_on_one_due_sign_in_rotate_it_once_and_both_get_it(
     sessions, store, tmp_path, role_plugin, monkeypatch
 ) -> None:
