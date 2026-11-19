@@ -5328,9 +5328,9 @@ class JobService:
                     )
                     _, retry = await _notice_or_backoff(changed, retry)
                     continue
-                # A read that succeeds ends the failure streak.
-                retry = _PREVIEW_RETIRE_RETRY_SECONDS
                 if live:
+                    # A live row ends the failure streak; one still not live keeps it.
+                    retry = _PREVIEW_RETIRE_RETRY_SECONDS
                     await changed.wait()
                     continue
                 while (output_dir := self._preview_outputs.get(job_id)) is not None:
@@ -5339,6 +5339,9 @@ class JobService:
                         await asyncio.wait({retirement})
                     if job_id not in self._preview_outputs:
                         return
+                    # A timeout retries with no re-read: a notice, or a listener drop
+                    # or resync (`worker_wakes._wake_all`), ends this wait first, and a
+                    # re-read just before retiring would race that commit (2279 review).
                     notified, retry = await _notice_or_backoff(changed, retry)
                     if notified:
                         break
