@@ -216,8 +216,9 @@ describe("ComputeUsage", () => {
   });
 
   it("treats an empty ?month= in the URL as absent, showing the first month's books and logging page_load", async () => {
-    visitFresh("/settings?section=compute-usage&month=");
-    url.search = new URLSearchParams("section=compute-usage&month=&user=user_amy&feature=");
+    const query = "section=compute-usage&month=&user=user_amy&feature=";
+    visitFresh(`/settings?${query}`);
+    url.search = new URLSearchParams(query);
     serve(
       base({
         "GET /months/2026-09/users/user_amy/features": () => response([]),
@@ -231,6 +232,7 @@ describe("ComputeUsage", () => {
     expect(await screen.findByText("Lines for 2026-09")).toBeInTheDocument();
     expect(screen.getByLabelText("Month")).toHaveValue("2026-09");
     expect(await screen.findByText("ge-a-agent")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "All features" })).toBeNull();
     expect(
       client.getQueryData([
         ...computeUsageKeys.month("2026-09"),

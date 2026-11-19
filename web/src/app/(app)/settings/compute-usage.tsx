@@ -43,6 +43,8 @@ function useDrill() {
   const router = useRouter();
   const pathname = usePathname();
   const sort = params.get("sort");
+  // Review finding shown invalid: go() modifies only the keys in changes ("keeping the rest
+  // of the drill-down"), while useDrill reads any empty month, user or feature value as null.
   return {
     month: params.get("month") || null,
     user: params.get("user") || null,
