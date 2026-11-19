@@ -4412,7 +4412,8 @@ and 125-second response deadlines, and its existing authorization checks.
 
 ## BYOK judge labels (T66)
 
-Run Groups target metadata and the transcript viewer display judge backend and model
-through `displayModelName`. A `REWARDKIT_JUDGE` value shaped as
-`openai/byok/<provider>/<model>` loses only that prefix in the label; the stored
-judge snapshot and transcript retain the original fields.
+Across all run lanes, Run Groups target metadata, the transcript viewer, benchmark index,
+custom benchmark rounds, leaderboard tables and round-completion views display judge backend
+and model through `displayModelName` or `judgesText`. A `REWARDKIT_JUDGE` value shaped as
+`openai/byok/<provider>/<model>` loses only that prefix in the label; the stored judge
+snapshot and transcript retain the original fields.

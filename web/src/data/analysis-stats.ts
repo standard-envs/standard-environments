@@ -252,10 +252,15 @@ export function judgeLabel(e: ExecutionMetrics): string {
   return judgeName(e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined);
 }
 
+/** The judge fields recorded for this execution. */
+function recordedJudge(e: ExecutionMetrics): { backend?: unknown; model?: unknown; effort?: unknown } {
+  return (e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined) ?? {};
+}
+
 /** The aggregation key uses the recorded judge fields, not their display labels. */
 function judgeIdentityKey(e: ExecutionMetrics): string {
-  const judge = e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined;
-  return JSON.stringify([judge?.backend, judge?.model, judge?.effort]);
+  const judge = recordedJudge(e);
+  return JSON.stringify([judge.backend, judge.model, judge.effort]);
 }
 
 /** Every grading with a score: current slot trials and their regrades, and other judges' gradings. */
@@ -267,13 +272,20 @@ function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly 
 }
 
 /** One configuration's mean reward under one judge, over every output that judge scored. */
-export interface JudgeMean { configuration: string; judge: string; gradings: number; meanReward: number | null }
+export interface JudgeMean {
+  configuration: string; judge: string;
+  judgeBackend: unknown; judgeModel: unknown; judgeEffort: unknown;
+  gradings: number; meanReward: number | null;
+}
 
 /** Mean reward per configuration and judge: the launch judge's grades and every other judge's grades of the same runs. */
 export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[] = [], labels: ReadonlyMap<string, string> = new Map()): JudgeMean[] {
   const keyOf = gradedConfiguration(executions);
   const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeIdentityKey(e)}`);
-  return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));
+  return [...rows.values()].map((own) => {
+    const judge = recordedJudge(own[0]);
+    return { configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), judgeBackend: judge.backend, judgeModel: judge.model, judgeEffort: judge.effort, gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) };
+  });
 }
 
 /** One configuration's judge consistency over agent outputs judged two or more times (an original, its regrades, other judges' gradings). */

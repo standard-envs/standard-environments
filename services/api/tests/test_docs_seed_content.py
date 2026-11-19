@@ -160,6 +160,7 @@ def test_analyze_and_trial_guides_explain_byok_model_labels():
     assert "saved model record keeps the full route" in analyze
     judge = _inline(_block("analyze", "analyze-judge-p")["content"]).lower()
     assert "openai/byok/" in judge
+    assert "a byok judge label omits the openai/byok/ prefix" in judge
     assert "recorded backend, model and effort" in judge
     trial = _inline(_block("read-a-trial", "read-a-trial-grades-p")["content"]).lower()
     assert "openai/byok/" in trial

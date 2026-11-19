@@ -135,8 +135,10 @@ panel. Formulas:
 - By judge drops a replaced attempt but keeps the launch judge's grade of an output a
   current operator Regrade re-judged (`judgedRows`).
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
-  configuration's runs. Self-preference (`selfPreference`) was deleted on 2026-10-27 with the
-  per-run Metrics view that showed it.
+  configuration's runs. `judge_means.csv` exports the shortened label beside the recorded
+  `judge_backend`, `judge_model` and `judge_effort` fields, so routes with identical labels
+  remain distinguishable. Self-preference (`selfPreference`) was deleted on 2026-10-27 with
+  the per-run Metrics view that showed it.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 
