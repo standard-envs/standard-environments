@@ -61,8 +61,8 @@ or explicitly select a credential for a new run. In-place replacement now exists
 to that id runs on the replaced secret once its health is runnable. A user-funded
 gateway route records the key it was admitted on, so a run queued before an edit
 refuses to launch and a retry re-admits the new key. The login's gateway entry keeps
-the replaced key only while an unreleased run still names it; the sweep then deletes
-the entry. The login's next run on that model writes the entry with the new key, and
+the replaced key only while an unreleased run still names it; the gateway cleanup pass
+then deletes the entry. The login's next run on that model writes the entry with the new key, and
 a run still in flight then finishes on the new key. Approval receipts remain
 deferred: no other job records which secret version funded it, so a past trial's
 credential row shows the current key's hint. A generic retry does not

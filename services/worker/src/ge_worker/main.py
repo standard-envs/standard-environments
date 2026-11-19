@@ -37,6 +37,10 @@ from ge_api.db.session import (
 from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
 from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
+from ge_api.services.gateway_cleanup import (
+    ask_cleanup_beside,
+    set_gateway_cleanup_starter,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
@@ -74,6 +78,7 @@ from ge_worker.control_lease import (
     ControlLeaseLost,
     acquire_control_lease,
 )
+from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.plugin_triggers import build_trigger_consumer
@@ -95,6 +100,7 @@ from ge_worker.watchdog import LoopWatchdog
 from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
 from ge_worker.workflows.catalog_search import CatalogSearchIndexWorkflow
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
+from ge_worker.workflows.gateway_cleanup import GatewayCleanupWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
@@ -340,6 +346,9 @@ async def serve(settings: WorkerSettings) -> None:
         set_score_drain_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_score_drain
         )
+        set_gateway_cleanup_starter(
+            TemporalDatasetWorkflowClient(temporal, client=client).start_gateway_cleanup
+        )
         activities = JobActivities(
             service,
             client,
@@ -393,6 +402,10 @@ async def serve(settings: WorkerSettings) -> None:
             settings.task_qa_api_url,
             sessionmaker,
         )
+        # Review (test serve's registration of this activity) does not hold: serve
+        # needs a lease, a listener and Temporal, so a test would stub all of them to
+        # check one list; `_worker`'s test pins the control worker's workflows.
+        gateway_cleanup = GatewayCleanupActivities(service)
         workers = [
             _score_worker(client, queue, settings, sessionmaker)
             if scope == "scores"
@@ -408,6 +421,7 @@ async def serve(settings: WorkerSettings) -> None:
                     *task_qa.all(),
                     *analyze_rebuild.all(),
                     *catalog_search.all(),
+                    *gateway_cleanup.all(),
                 ],
             )
             for scope, queue in queues.items()
@@ -429,6 +443,7 @@ async def serve(settings: WorkerSettings) -> None:
     except BaseException:
         # A failed start holds neither the lease nor the flocks it took.
         set_score_drain_starter(None)
+        set_gateway_cleanup_starter(None)
         if listener is not None:
             await listener.close()
         if lease is not None:
@@ -576,6 +591,8 @@ async def serve(settings: WorkerSettings) -> None:
             # Review (PR 04a, no serve() test of this call): as for the pass above,
             # Tests rule 8 rules it out; the API and orchestrator startup tests hold it.
             ask_waiting_beside(sessionmaker, score_leftovers)
+            # Clean up if a dead process lost its ask after a revoke or a key release.
+            ask_cleanup_beside()
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
             # Drain undecided failed sources once at start, retrying failed batches.
@@ -679,6 +696,7 @@ async def serve(settings: WorkerSettings) -> None:
             raise fail_fast_causes[0]
     finally:
         set_score_drain_starter(None)
+        set_gateway_cleanup_starter(None)
         if not listener.closed:
             await listener.close()
         await service.close()
@@ -864,6 +882,7 @@ def _worker(
                 JobDispatcherWorkflow,
                 AnalyzeBoardRebuildWorkflow,
                 CatalogSearchIndexWorkflow,
+                GatewayCleanupWorkflow,
                 HousekeepingWorkflow,
                 ReconcileWorkflow,
                 PreparationAwaiterWorkflow,

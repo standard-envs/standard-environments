@@ -4,6 +4,7 @@ step order, without a Temporal server (`test_job_workflow.py` covers the wiring)
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
@@ -17,7 +18,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import JobService
+from ge_worker.service import GatewayCleanupRefused, JobService
 from ge_worker.workflows.payloads import Phase
 
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
@@ -69,8 +70,10 @@ async def _each(
 
 async def drive(service: JobService, *, concurrent_launches: bool = False) -> int:
     """One pass, in the order the retired tick ran its lanes; returns steps run."""
-    touched = await service.sweep_gateway_routes()
-    touched += await service.purge_log_contexts()
+    touched = 0
+    # A refused release is the cleanup workflow's wait to answer, not a failed drive.
+    with contextlib.suppress(GatewayCleanupRefused):
+        touched += await service.run_gateway_cleanup()
     touched += await service.refresh_credentials()
     touched += await service.recover_image_build_progress()
     owners = await bind_all(service)

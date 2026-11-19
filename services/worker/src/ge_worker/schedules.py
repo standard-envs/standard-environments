@@ -82,20 +82,6 @@ def housekeeping(
     reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
     rows = [
         Sweep(
-            "gateway-route-sweep",
-            timedelta(minutes=5),
-            "sweep_gateway_routes",
-            Kind.OWN_EVENT,
-            "A finish only marks a judge's key ended; this revokes it.",
-        ),
-        Sweep(
-            "log-context-purge",
-            timedelta(minutes=5),
-            "purge_log_contexts",
-            Kind.OWN_EVENT,
-            "A revoke leaves a job's log context to delete.",
-        ),
-        Sweep(
             "credential-refresh",
             reconcile,
             "refresh_credentials",

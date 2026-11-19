@@ -1,0 +1,168 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:08Z"
+  kind: reread
+  status: pass
+  method: "Read the escalation paragraph's closing sentence, the deployment-scope list, the schedules.housekeeping row list, the control-queue table row and the new Gateway cleanup section against GatewayCleanupWorkflow and GatewayCleanupActivities, JobService.run_gateway_cleanup with _release_job_routes and _release_plugin_routes, the after_commit and after_rollback hooks in db/session.py, and the callers of request_gateway_cleanup (finish, release_gateway, plugin_runs.release_route, the three credentials.py writers); test_gateway_cleanup_workflow.py and test_gateway_cleanup_ask.py pin the wait, the continue-as-new carry, the cancel and the ask rules. The rest of the note was not re-read."
+  details: "Removes the gateway-route sweep and log-context purge rows and the per-tick release budget from the note; adds the Gateway cleanup section and the control-queue table entry."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:09Z"
+  kind: reread
+  status: pass
+  method: "Read the terminal-release paragraph, the sweep_stale_login_models paragraph and the closing sentences of the plugin-runs bullet against run_gateway_cleanup's order (keys released before entries), sweep_stale_login_models's refused list, _release_plugin_routes and the revoked-login selection; test_a_finished_job_removes_the_entry_of_a_login_revoked_while_it_ran and its two siblings assert the ask plus the pass. The rest of the note was not re-read."
+  details: "Entry deletion and the plugin-route retry now belong to the gateway cleanup pass; the per-tick cap and budget sentences are gone."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:10Z"
+  kind: reread
+  status: pass
+  method: "Read the one sentence naming the worker's gateway reconcile and the login entry's deletion against plugin_runs.release_route (which asks for the cleanup pass) and _release_plugin_routes; the rest of the note was not read."
+  details: "The reconcile retry and entry deletion are attributed to the gateway cleanup pass."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:12Z"
+  kind: reread
+  status: pass
+  method: "Read the task_qa_release_gateway sentence against task_qa.py:406 (release_route, which asks for the cleanup pass) and sweep_stale_login_models; the rest of the note was not re-read. Also named by the main.py starter wiring: searched for gateway cleanup, sweep, per-tick and housekeeping; the only hit is that sentence."
+  details: "The stale login entry is deleted by the gateway cleanup pass after the key's release."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:13Z"
+  kind: reread
+  status: pass
+  method: "Read the replaced-key paragraph against replace_credential_secret (which now asks for the cleanup pass) and sweep_stale_login_models; searched the body for sweep, gateway cleanup and per-tick and found only that sentence outside earlier stamps. The rest of the ADR was not re-read."
+  details: "One phrase: the cleanup pass, not a sweep, deletes the replaced key's entry."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because temporal-orchestration.md and settings.py changed (the per-tick release cap max_gateway_releases_per_tick is removed; a gateway cleanup workflow is added on the control queue). Searched the note for gateway cleanup, max_gateway_releases, release cap, per-tick and sweep and found none. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py changed (the API start pass asks the gateway cleanup workflow once). Searched the note for gateway cleanup, gateway route, release, revoke and per-tick and found none; its sweep hit is the usage-close sweep. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py changed (the API start pass asks the gateway cleanup workflow once). Searched the note for gateway cleanup, gateway route, release, revoke and sweep; the only hit is HousekeepingWorkflow children at line 914, which this PR does not touch. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py and settings.py changed. Searched the note for gateway cleanup, gateway route, release, revoke and per-tick; the only gateway route hit is an earlier stamp about a different change. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because credentials.py changed: three credential writers (publish refresh, replace secret, revoke) now ask the gateway cleanup workflow after commit, and the stale-entry delete moves out of the writer's transaction into that pass. Searched the ADR for gateway cleanup, gateway entry, revoke, release and sweep; its sweep hits are the subscription-refresh and content-store sweeps, not the gateway cleanup. The rest of the ADR was not read."
+  details: "No note text changes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because credentials.py changed: three credential writers (publish refresh, replace secret, revoke) now ask the gateway cleanup workflow after commit, and the stale-entry delete moves out of the writer's transaction into that pass. Searched the spec for gateway cleanup, revoke, release, sweep and per-tick; the one related line (row 463, revoke gateway access on a disabled credential) states a requirement without a mechanism or a timing, so a revoke released by the cleanup pass after commit does not contradict it. The rest of the spec was not read."
+  details: "No note text changes."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because credentials.py changed: three credential writers (publish refresh, replace secret, revoke) now ask the gateway cleanup workflow after commit, and the stale-entry delete moves out of the writer's transaction into that pass. Searched the review for gateway cleanup, gateway route, revoke, release and per-tick and found none; its sweep hits are earlier stamps on the model-listing sweep. The rest of the review was not read."
+  details: "No note text changes."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because credentials.py changed: three credential writers (publish refresh, replace secret, revoke) now ask the gateway cleanup workflow after commit, and the stale-entry delete moves out of the writer's transaction into that pass. Searched the flows for gateway cleanup, gateway route, revoke key, release and per-tick and found none. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because credentials.py changed: three credential writers (publish refresh, replace secret, revoke) now ask the gateway cleanup workflow after commit, and the stale-entry delete moves out of the writer's transaction into that pass. Searched the note for gateway cleanup, released route, revoke, sweep and per-tick; its hits are the orphan-secret sweep and the vault-key migration passage (line 88), neither about when a revoked login's gateway key is released. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because credentials.py and job_log_redaction.py changed (the revoked-context purge now runs in the gateway cleanup pass, not a per-tick sweep). Searched the note for gateway cleanup, purge, redaction context, revoke, release and per-tick; its sweep hits are the content-store sweep and its gateway route hits concern pick validation. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:10:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because temporal_control.py changed (start_gateway_cleanup is added beside the other control-queue starters). Searched the note for gateway cleanup, revoke, release and housekeeping; its revoke hits (lines 468, 499, 505) concern user API keys, web cookie lifetime and the SE key, and its housekeeping hit is the repo-import slot note. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:11:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gateway_cleanup.py and settings.py changed (the worker starts the cleanup pass once at start and registers its activity). Searched the runbook for gateway cleanup, ask_cleanup, release, per-tick and max_gateway_releases and found none; its housekeeping hits describe schedules.housekeeping, which this PR does not touch. The rest of the runbook was not read."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:11:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because testing.py changed (drive now runs one gateway cleanup pass and tolerates a refusal). Searched the runbook for gateway cleanup, run_gateway_cleanup, drive(, sweep_gateway, per-tick and purge_log and found none. The rest of the runbook was not read."
+  details: "No note text changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:12:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed (one sentence now says the gateway cleanup pass, not the release step, deletes the stale login entry). Searched the note for gateway cleanup, login entry, release key or route, task_qa_release_gateway, sweep_stale, replaced key and revoke and found none. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T04:12:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed (one sentence now says the gateway cleanup pass, not the release step, deletes the stale login entry). Searched the note for gateway cleanup, login entry, release key or route, task_qa_release_gateway, sweep_stale, replaced key and revoke and found none. The rest of the note was not read."
+  details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T05:20:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway cleanup writers sentence and the new probe-rejection sentence against credentials._persist_revocation (start_gateway_cleanup after its own commit) and gateway_cleanup.start_gateway_cleanup; the rest of the section was read in the earlier stamp, not again."
+  details: "Names the live-probe rejection as a cleanup writer: it revokes on its own connection and starts the workflow directly."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T07:00:26Z"
+  kind: reread
+  status: pass
+  method: "Reread the terminal-release paragraph's sentences on the pass and a running run's key against _release_job_routes (finished jobs only, JobSubmission.status in SUCCEEDED/FAILED/CANCELLED), _release_plugin_routes (ended_at set) and sweep_stale_login_models's in_use hold; test_a_revoked_logins_running_job_keeps_its_key_and_entry_until_it_finishes and test_the_cleanup_pass_leaves_a_running_plugin_route_of_a_revoked_login assert the hold and the release after the run ends. The rest of the note was not re-read."
+  details: "The pass no longer releases a revoked login's live keys; a running run keeps its key and its login's entry until its own release asks for the pass."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T07:00:28Z"
+  kind: reread
+  status: pass
+  method: "Reread the Gateway cleanup section's pass-order sentence and its writers sentence against run_gateway_cleanup, _release_job_routes, _release_plugin_routes and JobService._ask_for_job_routes (finish and release_gateway ask only for a job with a key route or a judge route). The rest of the note was not re-read."
+  details: "Job and plugin keys are released only when finished or ended; finish and release_gateway ask only when the job holds a route."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T07:13:59Z"
+  kind: reread
+  status: pass
+  method: "Reread the terminal-release paragraph's revoke-cancel sentence against credentials.revoke_credential (judge_route_jobs: PluginRunGatewayRoute with role JUDGE_ROLE, this credential_id and released_at IS NULL, joined to the cancel set) and the Plugin runs (2026-11-07) bullet's cleanup-pass sentence against _release_plugin_routes (ended_at IS NOT NULL only). Did not reread the rest of the note."
+  details: "A revoke now asks a job to cancel when its live judge route spends the login; the plugin cleanup sentence says a live route keeps its key until it ends."

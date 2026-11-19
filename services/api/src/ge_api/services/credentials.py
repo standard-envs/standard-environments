@@ -55,6 +55,10 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.services.gateway_cleanup import (
+    request_gateway_cleanup,
+    start_gateway_cleanup,
+)
 from ge_api.services.last_used import stamp_last_used
 from ge_api.services.user_cli_models import forget_sign_in, request_sign_in_listings
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
@@ -111,6 +115,7 @@ from ge_core.ports.secrets import (
     SecretNotFound,
     SecretStore,
 )
+from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.scrubber import (
     CredentialTooShort,
     fingerprint,
@@ -600,6 +605,8 @@ async def _publish_credential_refresh(
     credential.expires_at = staged.refreshed.expires_at or _row_expiry(
         credential.provider, credential.kind, staged.refreshed.blob
     )
+    # The login's gateway entries name a replaced token; the cleanup pass drops them.
+    request_gateway_cleanup(session)
     await session.flush()
     return credential
 
@@ -1069,8 +1076,8 @@ async def preflight_probe(
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
-    """The refusal raised next rolls the request back; the revocation must not
-    go with it. A caller-owned transaction (tests) keeps the flushed row."""
+    """Commit the revocation on its own connection so the refusal's rollback keeps
+    it, then ask its cleanup; a caller-owned transaction (tests) keeps the row."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         return
@@ -1086,6 +1093,7 @@ async def _persist_revocation(
                 .values(revoked_at=moment)
             )
             await connection.commit()
+            start_gateway_cleanup()
         except sa.exc.DBAPIError as exc:
             await connection.rollback()
             logger.warning(
@@ -1741,6 +1749,8 @@ async def replace_credential_secret(
     credential.fingerprint = printed
     credential.hint = hint(secret)
     credential.expires_at = _row_expiry(credential.provider, credential.kind, secret)
+    # The login's gateway entries now name a replaced key; the cleanup pass drops them.
+    request_gateway_cleanup(session)
     try:
         await session.flush()
     except BaseException:
@@ -1890,11 +1900,20 @@ async def revoke_credential(
         JobGatewayRoute.credential_id == credential_id,
         JobGatewayRoute.released_at.is_(None),
     )
+    # A grader's live judge route spends the login too, so its job is asked to cancel.
+    judge_route_jobs = sa.select(PluginRunGatewayRoute.run_id).where(
+        PluginRunGatewayRoute.credential_id == credential_id,
+        PluginRunGatewayRoute.role == JUDGE_ROLE,
+        PluginRunGatewayRoute.released_at.is_(None),
+    )
     active_jobs = list(
         await session.scalars(
             sa.select(JobSubmission)
             .where(
-                JobSubmission.job_id.in_(active_route_jobs),
+                sa.or_(
+                    JobSubmission.job_id.in_(active_route_jobs),
+                    JobSubmission.job_id.in_(judge_route_jobs),
+                ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.job_id)
@@ -1933,6 +1952,8 @@ async def revoke_credential(
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
+    # The pass drops the login's entries no run holds, and its log contexts.
+    request_gateway_cleanup(session)
     # Flushed first, so `forget_sign_in`'s count of live sign-ins leaves it out.
     await session.flush()
     await forget_sign_in(
