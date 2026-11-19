@@ -128,6 +128,18 @@ async def test_a_cpu_candidate_paces_gpu_siblings_by_the_project_gpu_cap():
     )
 
 
+async def test_a_cpu_candidate_charges_an_attached_t4_sibling_to_the_cpu_row():
+    """A T4 sibling runs on an N1 host, so 6 free vCPUs hold one of two 4-vCPU ones."""
+    shape = "n1-standard-4+nvidia-tesla-t4:1"
+    quotas = _quotas("us-east1", cpus=6.0)
+    quotas[("us-east1", "NVIDIA_T4_GPUS")] = (4.0, 0.0)
+    capacity = FakeCapacity(quotas, {"us-east1-b": {"e2-standard-4", shape}})
+    t4 = LaunchNeed(boot_disk_gb=50, own_type=shape)
+    fitted = await _fit("e2-standard-4", capacity, Counter({t4: 2}))
+    assert fitted.available_vm_count == 1
+    assert fitted.pacing == QuotaPacing(metric="CPUS", headroom=6.0, limit=6.0)
+
+
 async def test_a_cpu_candidates_zone_must_offer_the_gpu_siblings_own_type():
     """A zone offering only the CPU candidate refuses a group with a g2 sibling."""
     capacity = _capacity("e2-standard-4", l4=2.0, offered={"e2-standard-4"})
@@ -223,10 +235,11 @@ def test_a_named_gpu_shape_keeps_its_host_on_any_cpu_group():
     assert launched_on(need, "e2-standard-32") == named
 
 
-def test_a_gpu_sibling_no_host_holds_is_left_out_of_a_large_cpu_group():
-    """No T4 host has 64 vCPUs, so `submit` refuses it there and the fit skips it."""
-    t4 = LaunchNeed(boot_disk_gb=50, own_type="n1-standard-4+nvidia-tesla-t4:1")
-    assert launched_on(t4, "e2-standard-64") is None
+def test_a_gpu_sibling_no_host_sizes_to_the_group_counts_at_its_stored_shape():
+    """A job allowing another GPU type may still launch there, so `submit` decides."""
+    stored = "g2-standard-24"
+    two_l4 = LaunchNeed(boot_disk_gb=50, own_type=stored)
+    assert launched_on(two_l4, "e2-standard-32") == stored
 
 
 def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():

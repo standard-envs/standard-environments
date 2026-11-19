@@ -582,8 +582,9 @@ rows: the GPU row and `GPUS_ALL_REGIONS` for a GPU sibling, the CPU family row a
 the `own_type` column by the same ADMIT step: the first shape a GPU agent asks for, else
 the CPU base (the type the job names, or the configured one), sized as on any candidate
 type. A GPU sibling that names no shape counts on the host `phase_shapes` sizes to the
-CPU group's vCPUs, and is left out when no host has that many, as `submit` refuses it
-there. A named shape (kept as the need's `floor`) and a launch already on a GPU shape
+CPU group's vCPUs. When its first GPU type has no host that size it counts at its
+stored shape, because a job allowing another GPU type may still launch and `submit`
+decides. A named shape (kept as the need's `floor`) and a launch already on a GPU shape
 stay as they are. A CPU sibling that launched in a CPU group keeps that group's family
 (`submitted_on`, or the resized handle's type recorded as `floor`). A need kept before
 the column has no `own_type`, and neither has a regrade child, which launches no agent;

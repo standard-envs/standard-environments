@@ -161,7 +161,7 @@ def launch_type(need: LaunchNeed, base: str) -> str | None:
 
 def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
     """The type a sibling launches when its group is of the other kind of shape than
-    it is; None when no GPU host has the CPU group's vCPUs, which `submit` refuses."""
+    it is; None when no type of its CPU family holds it."""
     launched = need.submitted_on
     gpu = gpu_of(own)
     if gpu is None:
@@ -178,7 +178,8 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
     try:
         return gpu_shapes(request, vcpus=machine_vcpus(launched or machine_type))[0]
     except GpuUnavailable:
-        return None
+        # Only its first GPU type is kept, so `submit` decides if another one fits.
+        return own
 
 
 def launched_on(need: LaunchNeed, machine_type: str) -> str | None:

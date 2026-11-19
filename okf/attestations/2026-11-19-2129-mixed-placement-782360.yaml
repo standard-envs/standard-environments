@@ -68,3 +68,10 @@
   status: pass
   method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (the floor and submitted_on cases) and service.py's lost-note branch that records a resized handle's type as floor; the rest of the note was not re-read."
   details: "A CPU sibling in a GPU group keeps the family it launched in, from submitted_on or from the resized handle's type recorded as floor."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:53:07Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (the GpuUnavailable fallback to the stored shape) and gpus.gpu_shapes; the rest of the note was not re-read."
+  details: "A GPU sibling whose first GPU type has no host sized to the CPU group counts at its stored shape, and submit decides."
