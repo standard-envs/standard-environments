@@ -901,6 +901,8 @@ async def test_every_asked_table_asks_from_a_real_write(
             origin = await _group_held_unapproved_origin(session, jobs)
             assert origin is not None
             found = (origin.task_id,)
+        elif table == "tasks":
+            found = (jobs["approved generated"].task_id,)
         else:
             found = (
                 await session.execute(
@@ -925,8 +927,9 @@ async def test_every_asked_table_asks_from_a_real_write(
         named = set(await session.scalars(names, values))
         if table == "skill2env_task_origins":
             assert jobs["unapproved group run"].job_id in named
-        # The task no-op is isolated in the focused approval-guard test above.
-        if columns and table != "tasks":
+        elif table == "tasks":
+            assert jobs["approved generated"].job_id in named
+        if columns:
             same = ", ".join(f"{c} = {c}" for c in columns)
             try:
                 async with session.begin_nested():
