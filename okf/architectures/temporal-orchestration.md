@@ -472,8 +472,8 @@ The control holder publishes `runner_preparation_policies` before serving activi
 `job_submissions.deployment` names the stack that owns a row, stamped from
 `Settings.deployment` (`GE_DEPLOYMENT_NAME`, else `environment_name`; revision
 `471a1b2c3d4e` backfills `local`). The start pass, cancellation delivery, orphan
-reconcile, admission claims, the host-lane running count, the gateway-route and
-retry sweeps and image-build recovery act only on their own deployment's rows,
+reconcile, admission claims, the host-lane running count, the gateway-route sweep,
+the start-time retry drain and image-build recovery act only on their own deployment's rows,
 so a localhost that shares the production database never starts, releases or
 claims a hosted row. A job workflow that reaches another deployment's worker
 ends `stale` at `bind` without acting. A retry or run-group replacement keeps
@@ -573,12 +573,10 @@ for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECOND
 a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
 status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), the held runner-image retry (`held-preparation-retry`, every
-30 s: `retry_held_preparation`), image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
-skipped it while a sibling held its run group; each
-job's `job_finish` evaluates its own retry), campaign reconcile (`campaign-reconcile`, every
+30 s: `retry_held_preparation`), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
 decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
-campaign in one statement and publishes the complete ones), live-preview sweep, orphan
+campaign in one statement and publishes the complete ones), orphan
 reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
 dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs
@@ -600,7 +598,28 @@ consumer keeps `gateway-sync-asks`, since its failure wait ignores ask notices o
 (2026-11-17): a start signals a running drain for one more pass, a failed start retries the
 process's start pass, each process asks once at start while a change waits, a failed
 pass waits and runs again, and the run continues as new when the server suggests it, since
-an ask adds history without a pass (`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+an ask adds history without a pass (`okf/runbooks/worker-loop.md`). The automatic-retry sweep
+has no row since ticket 35c1 (2026-11-18): each failed job's `job_finish` decides its own retry, and
+when a lock on its run group, its current-execution rows or its own row skipped the source
+(`AutomaticRetryBatchResult.held`) the step raises `RetryDecisionHeld` after the earlier steps and
+the decision's commit and before the trial copies and reviews. The activity's retry, which has no
+attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copies and reviews wait
+while the lock is held. A control worker drains failed sources no finish decided, from before
+the move or a workflow that ended first, at start. It excludes held sources while draining
+other eligible batches, then retries the held sources after failure-only backoff. A candidate
+decided concurrently still counts as processed. A supervisor restarts a failed drain, and a
+restart resumes unfinished work. The existing deployment orphan reconcile also checks failed
+retry-eligible jobs with undecided current slots: a workflow that is no longer running loses
+its owner, and the dispatcher starts a new one to finish it. The drain logs completion counts,
+progress past held sources and persistent failures; the reconcile logs terminal rows seen and
+released. The worker runbook gives an on-demand query for undecided sources. The live-preview
+sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
+(`docker`, `gke`; `gcpbatch` ships its output to its bucket, so its worker keeps no entry, task or
+wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status
+triggers send that subject on `ge_live_changes`; each notice, and each listener reconnect, reads
+the row, and a row that is no longer running with no terminal status, or is gone, retires the
+watcher. A failed retirement retries after backoff up to the existing job-step retry interval;
+it reads the row again only on a new notice. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
@@ -623,8 +642,11 @@ remains callable for existing housekeeping histories. The dispatcher's periodic 
 is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
 The `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
 pending display preparation in bounded batches; it does not change a job outcome.
-It takes only tasks with a job finished after their `review_prepared_at`, a retry
-decision the retry sweep settled after it, a launch joining a scope that already has a
+Since ticket 35c1 (2026-11-18) its kind is `OUTSIDE_SYSTEM`, not `OWN_EVENT`: an
+`artifacts_pending` round ends when the trial files land in storage or storage recovers, and
+neither sends a message, so the row keeps its clock (a failure-only backoff per collection is a
+later change). It takes only tasks with a job finished after their `review_prepared_at`, a retry
+decision settled after it, a launch joining a scope that already has a
 round, or a newest round whose outputs are still publishing. A running job is taken at
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.

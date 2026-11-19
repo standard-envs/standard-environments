@@ -1,0 +1,175 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed passages against ge_worker.service.finish and sweep_automatic_retries, main.serve's start pass, schedules.housekeeping (row removed), run_group_retries.schedule_automatic_run_group_retries (held, undecided-only count), and test_a_held_retry_decision_fails_the_finish_and_its_retry_repeats_only_it, test_the_finish_activity_retries_a_held_retry_decision_and_names_the_job and test_a_packed_source_with_one_decided_slot_is_decided_not_held. Searched each note for 'retry sweep', 'sweep_automatic', 'job_finish' and 'automatic-retry'; the other passages of each note were not re-read."
+  details: "35c1 retry decision: the retry sweep row is gone; a lock-held decision fails the finish (RetryDecisionHeld) and the activity retry runs it again; a control worker decides leftovers once at start; AutomaticRetryBatchResult.held; completeness counts undecided rows only."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T11:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for automatic retry, AutomaticRetryBatchResult, retry sweep, sweep_automatic_retries, job_finish, schedule_automatic_run_group_retries, skip_locked, held, RetryDecision and finish. The matches (a worker core held at 100 percent, ADR text that mentions the retry decision only as history, T09 on automatic retry opt-in) say nothing about how a skipped decision is reported or retried. The notes were not read in full."
+  details: "Named by the impact check because a governed source they depend on changed (run_group_retries.py, test_durability.py, temporal-orchestration.md); no text of theirs changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T12:07:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added live-preview paragraph and the removed row mention against ge_worker.service._schedule_live_preview, _retire_when_not_live, _job_is_live, the retire task's wait cancel, schedules.housekeeping (live-preview-sweep removed) and the live_change_job_submissions triggers on the migrated test database; did not read the docker and gke runner adapters beyond their lane names."
+  details: "35c1 live preview: the 30 s sweep row is gone; a worker holding a host-lane preview waits on the job's job:<id> notice (ge_live_changes) and retires the watcher when the row is not running or is gone; gcpbatch keeps no entry, task or wait."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c1-finish-repairs"
+  at: "2026-11-18T12:08:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added human-review-repair sentence against schedules.housekeeping (Kind.OUTSIDE_SYSTEM) and human_review_preparation's artifacts_pending handling (lines the spec names); did not run the preparation against a real storage outage."
+  details: "35c1: human-review-repair is reclassified from OWN_EVENT to OUTSIDE_SYSTEM; its wait ends on files landing in storage, which sends no message."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:00:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed retry and preview passages against main startup drain, service retry batches, held handling and preview retirement; other passages not re-read."
+  details: "Startup drains bounded batches, retries failures and held sources, and supervises the drain; preview retirement retries failures."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:00:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed retry and preview passages against main startup drain, service retry batches, held handling and preview retirement; other passages not re-read."
+  details: "Startup drains bounded batches, retries failures and held sources, and supervises the drain; preview retirement retries failures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:00:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed retry and preview passages against main startup drain, service retry batches, held handling and preview retirement; other passages not re-read."
+  details: "Startup drains bounded batches, retries failures and held sources, and supervises the drain; preview retirement retries failures."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:00:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed retry and preview passages against main startup drain, service retry batches, held handling and preview retirement; other passages not re-read."
+  details: "Startup drains bounded batches, retries failures and held sources, and supervises the drain; preview retirement retries failures."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:11:46Z"
+  kind: reread
+  status: pass
+  method: "Read the drain and observation passages against the retry drain, backoff escalation and SQL joins; other passages not re-read."
+  details: "Document completion counts, persistent-failure error logs and the on-demand undecided-source query."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-18T23:11:46Z"
+  kind: reread
+  status: pass
+  method: "Read the drain and observation passages against the retry drain, backoff escalation and SQL joins; other passages not re-read."
+  details: "Document completion counts, persistent-failure error logs and the on-demand undecided-source query."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:04:43Z"
+  kind: reread
+  status: pass
+  method: "Read the retry drain and preview retirement passages against the concurrently settled batch, failure-only retirement retry and job-event recheck; other passages not re-read."
+  details: "The drain continues after a concurrent decision; retirement retries without querying unchanged job state and uses the existing job-step retry interval."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:43:32Z"
+  kind: reread
+  status: pass
+  method: "Read retry recovery and orphan passages against shared eligibility, reconcile and dispatcher queries, and startup held-source exclusion; other passages not re-read."
+  details: "The deployment reconcile recovers retry-eligible terminal orphan workflows; the startup drain continues past held sources and logs its progress."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:43:32Z"
+  kind: reread
+  status: pass
+  method: "Read retry recovery and orphan passages against shared eligibility, reconcile and dispatcher queries, and startup held-source exclusion; other passages not re-read."
+  details: "The deployment reconcile recovers retry-eligible terminal orphan workflows; the startup drain continues past held sources and logs its progress."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:43:32Z"
+  kind: reread
+  status: pass
+  method: "Read retry recovery and orphan passages against shared eligibility, reconcile and dispatcher queries, and startup held-source exclusion; other passages not re-read."
+  details: "The deployment reconcile recovers retry-eligible terminal orphan workflows; the startup drain continues past held sources and logs its progress."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the retry drain and orphan reconciliation changes against the architectural and operational notes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the retry drain and orphan reconciliation changes against the architectural and operational notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:55:00Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the retry drain and orphan reconciliation changes against the architectural and operational notes."

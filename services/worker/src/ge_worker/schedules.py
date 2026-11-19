@@ -106,8 +106,8 @@ def housekeeping(
             "human-review-repair",
             timedelta(minutes=1),
             "prepare_human_reviews",
-            Kind.OWN_EVENT,
-            "A job's finish prepares its reviews; this repairs one it missed.",
+            Kind.OUTSIDE_SYSTEM,
+            "Files landing in storage send no message; this prepares waiting reviews.",
         ),
         Sweep(
             "round-registry",
@@ -138,20 +138,6 @@ def housekeeping(
             "recover_image_build_progress",
             Kind.OWN_EVENT,
             "A build's finish seals its progress stream; this seals a missed one.",
-        ),
-        Sweep(
-            "automatic-retry-sweep",
-            timedelta(minutes=1),
-            "sweep_automatic_retries",
-            Kind.OWN_EVENT,
-            "A job's finish decides its retry; this decides one it skipped.",
-        ),
-        Sweep(
-            "live-preview-sweep",
-            timedelta(seconds=30),
-            "sweep_live_previews",
-            Kind.OWN_EVENT,
-            "A job's end retires its preview watcher, on any worker.",
         ),
         # Failure-only retry for a held runner image: no event says a registry is back.
         Sweep(

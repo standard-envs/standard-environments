@@ -762,6 +762,8 @@ class AutomaticRetryBatchResult:
     refused: int
     #: Source jobs whose decision this batch wrote; reported, never compared.
     sources: tuple[UUID, ...] = field(default=(), compare=False)
+    #: Eligible sources a lock skipped and left undecided; `finish` raises for its own.
+    held: tuple[UUID, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2712,19 +2714,20 @@ async def retry_run_group_job(
     return created
 
 
-async def schedule_automatic_run_group_retries(
-    session: AsyncSession,
-    *,
-    now: datetime,
-    limit: int,
-    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    source_job_ids: Sequence[UUID] | None = None,
-    deployment: str | None = None,
-) -> AutomaticRetryBatchResult:
-    """Evaluate a bounded batch of failed sources atomically, narrowed to
-    `source_job_ids` (a job's workflow evaluates its own) and one `deployment`."""
-    if type(limit) is not int or limit < 1 or limit > 100:
-        raise ValueError("automatic retry batch limit must be between 1 and 100")
+def _automatic_retryable_source() -> sa.ColumnElement[bool]:
+    """Whether a job's failure is eligible for an automatic retry decision."""
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        JobSubmission.failure_retryable.is_(True),
+        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
+            tuple(_RETAINED_SYSTEM_FAILURES)
+        ),
+    )
+
+
+def automatic_retry_due() -> sa.ColumnElement[bool]:
+    """Whether this failed job has a current slot awaiting an automatic decision."""
     eligible_current = sa.exists(
         sa.select(sa.literal(1))
         .select_from(RunGroupAttemptCurrentExecution)
@@ -2744,6 +2747,23 @@ async def schedule_automatic_run_group_retries(
             RunGroupAttemptExecution.automatic_retry_decision.is_(None),
         )
     )
+    return sa.and_(_automatic_retryable_source(), eligible_current)
+
+
+async def schedule_automatic_run_group_retries(
+    session: AsyncSession,
+    *,
+    now: datetime,
+    limit: int,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    source_job_ids: Sequence[UUID] | None = None,
+    exclude_source_job_ids: Sequence[UUID] = (),
+    deployment: str | None = None,
+) -> AutomaticRetryBatchResult:
+    """Evaluate a bounded batch of failed sources atomically, narrowed to
+    `source_job_ids` (a job's workflow evaluates its own) and one `deployment`."""
+    if type(limit) is not int or limit < 1 or limit > 100:
+        raise ValueError("automatic retry batch limit must be between 1 and 100")
     scope: list[sa.ColumnElement[bool]] = (
         [JobSubmission.job_id.in_(list(source_job_ids))]
         if source_job_ids is not None
@@ -2751,18 +2771,14 @@ async def schedule_automatic_run_group_retries(
     )
     if deployment is not None:
         scope.append(JobSubmission.deployment == deployment)
+    if exclude_source_job_ids:
+        scope.append(JobSubmission.job_id.not_in(exclude_source_job_ids))
     source_job_ids = tuple(
         await session.scalars(
             sa.select(JobSubmission.job_id)
             .where(
                 *scope,
-                JobSubmission.status == RunStatus.FAILED,
-                JobSubmission.cancel_requested_at.is_(None),
-                JobSubmission.failure_retryable.is_(True),
-                sa.tuple_(
-                    JobSubmission.failure_reason, JobSubmission.failure_stage
-                ).in_(tuple(_RETAINED_SYSTEM_FAILURES)),
-                eligible_current,
+                automatic_retry_due(),
             )
             .order_by(JobSubmission.finished_at, JobSubmission.job_id)
             .limit(limit)
@@ -2770,6 +2786,7 @@ async def schedule_automatic_run_group_retries(
     )
     if not source_job_ids:
         return AutomaticRetryBatchResult(0, 0, 0, 0)
+    eligible = source_job_ids
     source_group_pairs = tuple(
         (
             await session.execute(
@@ -2808,7 +2825,8 @@ async def schedule_automatic_run_group_retries(
         and group_ids <= locked_group_ids
     )
     if not source_job_ids:
-        return AutomaticRetryBatchResult(0, 0, 0, 0)
+        return AutomaticRetryBatchResult(0, 0, 0, 0, held=eligible)
+    # Undecided rows only, so a slot an earlier refusal decided cannot hold a source.
     authoritative_counts = dict(
         (
             await session.execute(
@@ -2816,7 +2834,21 @@ async def schedule_automatic_run_group_retries(
                     RunGroupAttemptCurrentExecution.job_id,
                     sa.func.count(),
                 )
-                .where(RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids))
+                .join(
+                    RunGroupAttemptExecution,
+                    sa.and_(
+                        RunGroupAttemptExecution.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                        RunGroupAttemptExecution.attempt_number
+                        == RunGroupAttemptCurrentExecution.attempt_number,
+                        RunGroupAttemptExecution.job_id
+                        == RunGroupAttemptCurrentExecution.job_id,
+                    ),
+                )
+                .where(
+                    RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids),
+                    RunGroupAttemptExecution.automatic_retry_decision.is_(None),
+                )
                 .group_by(RunGroupAttemptCurrentExecution.job_id)
             )
         )
@@ -2918,12 +2950,7 @@ async def schedule_automatic_run_group_retries(
             sa.select(JobSubmission.job_id)
             .where(
                 JobSubmission.job_id.in_(complete_source_ids),
-                JobSubmission.status == RunStatus.FAILED,
-                JobSubmission.cancel_requested_at.is_(None),
-                JobSubmission.failure_retryable.is_(True),
-                sa.tuple_(
-                    JobSubmission.failure_reason, JobSubmission.failure_stage
-                ).in_(tuple(_RETAINED_SYSTEM_FAILURES)),
+                _automatic_retryable_source(),
             )
             .order_by(JobSubmission.job_id)
             .with_for_update(key_share=True, skip_locked=True)
@@ -3011,5 +3038,10 @@ async def schedule_automatic_run_group_retries(
 
     await ask_after_retry_decisions(session, settled)
     return AutomaticRetryBatchResult(
-        evaluated, created, exhausted, refused, sources=tuple(settled)
+        evaluated,
+        created,
+        exhausted,
+        refused,
+        sources=tuple(settled),
+        held=tuple(job_id for job_id in eligible if job_id not in settled),
     )

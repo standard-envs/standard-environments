@@ -107,7 +107,6 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
     for job_id in await _each(service, owners, Phase.POLL):
         await service.poll_once(job_id, owners[job_id])
         touched += 1
-    await service.sweep_live_previews()
     return touched
 
 

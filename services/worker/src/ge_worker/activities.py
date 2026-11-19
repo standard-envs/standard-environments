@@ -22,6 +22,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.pass_timing import pass_count, pass_lap, timed_row
+from ge_api.services.run_group_retries import automatic_retry_due
 from ge_core.config import TemporalSettings
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
@@ -289,7 +290,7 @@ class JobActivities:
             JobSubmission.deployment == self._service.deployment,
             JobSubmission.orchestration == "temporal",
             JobSubmission.workflow_run_id.is_(None),
-            JobSubmission.status.in_(_ACTIVE),
+            sa.or_(JobSubmission.status.in_(_ACTIVE), automatic_retry_due()),
         )
         if (allowed := self._service.allowed_lanes) is not None:
             query = query.where(JobSubmission.environment.in_(allowed))
@@ -573,18 +574,34 @@ class JobActivities:
     async def reconcile_orphans(self) -> int:
         """Release this deployment's rows whose workflow is gone, a page at a time;
         another deployment's workflows live on a server this one cannot see."""
-        released = 0
+        released = terminal_seen = terminal_released = 0
         after: UUID | None = None
+
+        async def release(row: sa.Row[tuple[UUID, str | None, RunStatus]]) -> bool:
+            """Count terminal retry rows separately from other orphan releases."""
+            nonlocal terminal_released
+            job_id, run_id, status = row
+            found = await self._release_orphan((job_id, run_id))
+            if found and status is RunStatus.FAILED:
+                terminal_released += 1
+            return found
+
         while True:
             async with self._service.sessionmaker() as session:
                 owned = (
                     await session.execute(
-                        sa.select(JobSubmission.job_id, JobSubmission.workflow_run_id)
+                        sa.select(
+                            JobSubmission.job_id,
+                            JobSubmission.workflow_run_id,
+                            JobSubmission.status,
+                        )
                         .where(
                             JobSubmission.deployment == self._service.deployment,
                             JobSubmission.orchestration == "temporal",
                             JobSubmission.workflow_run_id.is_not(None),
-                            JobSubmission.status.in_(_ACTIVE),
+                            sa.or_(
+                                JobSubmission.status.in_(_ACTIVE), automatic_retry_due()
+                            ),
                             *(() if after is None else (JobSubmission.job_id > after,)),
                         )
                         .order_by(JobSubmission.job_id)
@@ -592,11 +609,21 @@ class JobActivities:
                     )
                 ).all()
             if not owned:
+                logger.info(
+                    "orphan reconcile complete deployment=%s released=%s "
+                    "terminal_retry_seen=%s terminal_retry_released=%s",
+                    self._service.deployment,
+                    released,
+                    terminal_seen,
+                    terminal_released,
+                )
                 return released
-            released += await _fan_out(owned, self._release_orphan)
+            terminal_seen += sum(row.status is RunStatus.FAILED for row in owned)
+            released += await _fan_out(owned, release)
             after = owned[-1][0]
 
-    async def _release_orphan(self, row: sa.Row[tuple[UUID, str | None]]) -> bool:
+    async def _release_orphan(self, row: tuple[UUID, str | None]) -> bool:
+        """Release a row only if its observed workflow is no longer running."""
         job_id, run_id = row
         if await self._workflow_running(job_id):
             return False

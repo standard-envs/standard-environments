@@ -97,10 +97,10 @@ against the source execution. Credential failures use the stable machine prefix
 `credential_unavailable:` followed by a single space in the existing error column,
 independent of the human message. Retry diagnostics include the role, health and recovery guidance but omit
 credential labels, because administrators can retry another owner's group and
-read persisted refusal details. Subsequent sweeps do not rescan that execution or
-create blocked jobs. Each stack's sweep considers only its own deployment's rows
-(`job_submissions.deployment`), so a localhost sharing the database never
-schedules a hosted run's retry.
+read persisted refusal details. A recorded decision is not scanned again and creates
+no blocked jobs. Each stack's startup drain decides its own deployment's stranded
+rows (`job_submissions.deployment`),
+so a localhost sharing the database never schedules a hosted run's retry.
 Until ticket 445 the manual retry endpoint and eligibility reads recognized only
 this credential subtype in addition to ordinary budget/count exhaustion. Ticket 445
 (principal: "everything should be retryable") opens manual retry to any failed,

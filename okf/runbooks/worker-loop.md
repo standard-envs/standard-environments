@@ -703,9 +703,12 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   Other `WorkerFailFast` faults still exit 1. This applies to local and hosted workers;
   an immutable hosted image needs deployment replacement if its schema is stale.
   Recovery never applies migrations or bypasses the schema check.
-- A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. A
-  terminated or lost workflow is found by the `orphan-reconcile` row, which
-  clears `workflow_run_id` so the dispatcher starts a fresh one from the row.
+- A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. The
+  `orphan-reconcile` row releases a lost active workflow, or a temporal job in this
+  deployment that failed without cancellation, has a registered retryable failure and
+  an undecided current slot. The dispatcher can then start its fresh workflow. It does
+  not recover finish follow-ups for succeeded, cancelled, non-retryable, already-decided
+  or external terminal jobs: their rows have no durable finish-completion marker.
 - Missing task bytes or incompatible schema require fixing the authoritative
   artifact or migration state before retrying.
 - Capacity, credential, agent, and verifier failures must retain their structured
@@ -1379,11 +1382,11 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 The worker's `human-review-repair` housekeeping sweep calls
 `prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks:
 one that a job finished on after the task's `review_prepared_at`; one with a slot whose
-automatic retry decision the retry sweep settled after it (`automatic_retry_evaluated_at`);
+automatic retry decision settled after it (`automatic_retry_evaluated_at`);
 one whose group was never prepared while its scope already has a round, which is a
 launch joining that round; or one whose newest round still has `artifacts_pending`.
-Running jobs are never polled. Their own finish event prepares them, the retry sweep
-prepares each source it settles once its decisions commit, and a joining launch is
+Running jobs are never polled. Their own finish event prepares them, the start-time retry
+drain prepares each source it settles once its decisions commit, and a joining launch is
 taken once because preparing stamps its scope. The stamp skips a never-prepared group
 the pass did not see, so a launch that joined mid-pass stays due. The pass orders by `review_last_attempted_at`, falling back to group
 creation time, then locks the rows with `SKIP LOCKED` and commits the attempt stamps
@@ -1706,3 +1709,38 @@ A library or settings module a workflow's package imports at module level, such 
 The `TMPRL1101` lines of 2026-11-07 to 2026-11-14 came from replays rather than imports: 414 in 7 days, every workflow type, and 412 of them with no workflow frame on the stack, meaning the run was not executing when its 2 s ran out. The worker process sat near one full core in those minutes. Each release restarts the worker and empties its workflow cache (189 starts in those 7 days), and the waiting jobs are woken within minutes of a start, so every queued `JobWorkflow` replayed its whole history at once on one interpreter: on a laptop, a cold replay of that 1,053-event production history took 0.26 s, and 50 of them took 10.5 s. Workflow tasks then outlived their 10 s timeout and were redone. `JobWorkflow` now continues as new when a wait ends ([temporal-orchestration](../architectures/temporal-orchestration.md)), so a replay covers one wait. `test_job_workflow_continue_as_new.py` checks that after 40 wakes no run in the chain is longer than after one, that a run open at deploy continues at its next wake, and replays `tests/data/job_workflow_continue_after_wait_history.json`, recorded across that upgrade.
 
 The `child exception was never retrieved` ERROR line from `temporalio.worker._workflow_instance` (about 100 lines from 2026-11-08 to 2026-11-15) came from `ReconcileWorkflow` dropping each housekeeping child's handle, so a failed child's result was never read. Each handle now gets a done callback that reads its exception and logs a failure delivered while the parent run is open at WARNING, without another asyncio task. It ignores both asyncio task cancellation and Temporal child cancellation (`ChildWorkflowError` caused by `CancelledError`), so an expected cancellation logs no failure warning. An abandoned child that fails after the parent continues as new does not deliver that failure to the closed run or carry into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)), so the old parent logs no warning for it. The local-server regression in `test_reconcile_workflow.py` checks that boundary and that fast rows continue; it characterizes existing Temporal behavior and passes without the callback too. This does not claim the alert's other lines are gone; their effect on production is judged from the alert and worker logs after the change ships.
+
+### Startup retry drain observation
+
+A control worker logs `automatic retry startup drain complete` with source decisions,
+held retry observations, batch count and elapsed seconds when its start drain finishes.
+`automatic retry startup progress_past_held` counts sources processed while others are held.
+`orphan reconcile complete` reports each deployment's total released and terminal retry
+candidates seen and released. Batch failures and held sources wait on the existing worker
+backoff. Once the waits for an unresolved source or a failing batch reach the job step's
+maximum retry interval, the next failure logs ERROR; repeated unexpected drain-task deaths escalate likewise.
+Those logs require a failure to recur; a task stuck inside an operation produces no new
+log until that operation returns. ERROR log severity is visible in Cloud Logging; Error
+Reporting grouping for a held-source message without an exception is not verified.
+
+During the first 24 hours after release, inspect these logs and run this read-only query
+on the deployment's database, replacing `:deployment` with the deployment name:
+
+```sql
+SELECT DISTINCT j.job_id, j.finished_at, j.failure_reason, j.failure_stage
+FROM job_submissions AS j
+JOIN run_group_attempt_current_executions AS c ON c.job_id = j.job_id
+JOIN run_group_attempt_executions AS e
+  ON e.slot_id = c.slot_id AND e.attempt_number = c.attempt_number AND e.job_id = c.job_id
+WHERE j.deployment = :deployment AND j.status = 'failed'
+  AND j.cancel_requested_at IS NULL AND j.failure_retryable IS TRUE
+  AND e.automatic_retry_decision IS NULL
+  AND j.finished_at < now() - interval '5 minutes'
+ORDER BY j.finished_at, j.job_id;
+```
+
+This is a diagnostic superset: compare each reason and stage with
+`_RETAINED_SYSTEM_FAILURES` in `run_group_retries.py` before treating it as due.
+Rows without `finished_at` are omitted, and a held live finish can still be retrying;
+check its workflow before concluding the startup drain is stalled. The query is an
+operator-initiated snapshot, not an automatic alert.

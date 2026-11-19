@@ -989,6 +989,16 @@ since in production they were mostly quotas that reset hours later.
   `provider_unavailable`, because Docker classifies no agent record, but a multi-step Docker run
   does through its steps (`classify_step_failures`), and then retries like any other.
 
+- **A decision a lock skipped is reported, never dropped.** The scheduler takes a source's run
+  group, current-execution rows and own row with `skip_locked`, and a source any of them skipped
+  comes back in `AutomaticRetryBatchResult.held` and stays undecided. A job's `finish` raises
+  `RetryDecisionHeld` for its own held source and runs again (`temporal-orchestration.md`). A slot
+  whose decision is already recorded no longer counts toward a source's completeness (since
+  2026-11-18), so a packed job with one decided slot gets its other slots decided, not held.
+  The startup drain skips held sources while deciding later eligible sources, then retries
+  the held ones on failure backoff. The deployment orphan reconcile recovers a failed job
+  with an undecided retry if its workflow ended before `finish` could decide it.
+
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
   with the registry's decision for `(failure_reason, failure_stage)`, so an

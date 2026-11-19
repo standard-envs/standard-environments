@@ -421,6 +421,129 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         await asyncio.gather(running, return_exceptions=True)
 
 
+async def test_control_start_drains_persisted_retries_and_cancels_on_shutdown(
+    lifecycle, api_app, isolated_engine, monkeypatch
+):
+    """Control startup recovers persisted retries and stops its drain on shutdown."""
+    from functools import partial
+    from uuid import UUID
+
+    import httpx
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, User
+    from ge_api.deps import get_session
+    from ge_api.testing import as_user
+    from ge_core.ports.identity import Role
+    from ge_core.ports.runner import RunStatus
+    from ge_worker.service import JobService
+    from services.api.tests.run_groups_api_support import (
+        USER,
+        _benchmark,
+        _request_with_retry,
+    )
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.require_local_docker", AsyncMock()
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        """Commit the production request before the worker reads its rows."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api_app), base_url="http://testserver"
+        ) as client:
+            created = await client.post(
+                "/run-groups",
+                json=_request_with_retry(
+                    dataset_id,
+                    tasks,
+                    key="worker-startup-drain",
+                    max_retries=0,
+                    spend_ceiling="0",
+                ),
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+        deployment = source.deployment
+
+    worker = SimpleNamespace(
+        _sessionmaker=factory,
+        _settings=WorkerSettings(_env_file=None),
+        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        deployment=deployment,
+        prepare_human_reviews=AsyncMock(),
+    )
+    worker._schedule_automatic_retries = partial(
+        JobService._schedule_automatic_retries, worker
+    )
+    batch = partial(JobService.automatic_retry_batch, worker)
+    processed, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def tracked_batch(**kwargs):
+        """Run the real batch, then hold its task until worker shutdown."""
+        result = await batch(**kwargs)
+        if result.evaluated:
+            processed.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        return result
+
+    lifecycle.service.automatic_retry_batch = tracked_batch
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(processed.wait(), 15)
+        async with factory() as check:
+            decisions = list(
+                await check.scalars(
+                    sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                        RunGroupAttemptExecution.job_id == source_id
+                    )
+                )
+            )
+        assert decisions and all(decision is not None for decision in decisions)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 5)
+        assert cancelled.is_set()
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 async def test_the_control_worker_gives_the_record_refresh_the_secret_store(
     lifecycle, monkeypatch
 ):

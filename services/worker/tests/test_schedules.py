@@ -420,12 +420,12 @@ async def test_orphan_reconcile_releases_only_rows_whose_workflow_is_gone(
     assert live.workflow_run_id == run_id_for(live.job_id)
 
 
-def test_a_retry_skipped_under_its_groups_lock_waits_at_most_a_minute() -> None:
-    """Siblings of one run group finish together; `finish` skips a group another
-    finish holds (`skip_locked`), and the sweep is what evaluates those sources."""
+def test_a_retry_skipped_under_its_groups_lock_is_left_to_no_sweep() -> None:
+    """Siblings of one run group finish together; a `finish` that finds its group held
+    fails and runs again, so no housekeeping row decides those sources."""
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
 
-    assert rows["automatic-retry-sweep"].every <= timedelta(minutes=1)
+    assert "automatic-retry-sweep" not in rows
 
 
 def test_a_sub_second_poll_interval_stays_at_temporals_schedule_floor() -> None:
@@ -574,14 +574,11 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 #: to the registry fails the test below until someone lists it here on purpose.
 OWN_EVENT_ROWS = frozenset(
     {
-        "automatic-retry-sweep",
         "batch-status-sweep",
         "campaign-reconcile",
         "gateway-route-sweep",
         "gateway-sync-asks",
-        "human-review-repair",
         "image-build-progress",
-        "live-preview-sweep",
         "log-context-purge",
         "round-registry",
         "usage-close",
@@ -641,6 +638,13 @@ def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> N
         "sends a message for every event, so a clock over it needs a decision: see "
         "okf/architectures/temporal-orchestration.md, the paragraph on row kinds."
     )
+
+
+def test_the_human_review_repair_row_waits_on_storage_not_on_our_own_event() -> None:
+    """Files landing in storage send no message, and the row's wait ends on them."""
+    rows = {row.schedule_id: row for row in _every_row()}
+
+    assert rows["human-review-repair"].kind == Kind.OUTSIDE_SYSTEM
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
