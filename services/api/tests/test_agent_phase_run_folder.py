@@ -233,6 +233,8 @@ async def test_a_missing_agent_tree_never_falls_back_to_the_jobs_own_folder(
     local = tmp_path / "local-output"
     _file(local / "harbor.log", "grader phase\n")
     _file(local / SOURCE / "stray.txt", "a same-named folder in another tree\n")
+    # A build log in that folder, so a build-logs fallback to it would list a row.
+    _file(local / SOURCE / "image-build-environment.jsonl", BUILD_LOG)
     job.output_dir = str(local)
     # A real tree digest the lane bucket does not hold: the agent tree is gone.
     gone = await LocalFileStorage(tmp_path / "elsewhere").put_dir_layered(local)
