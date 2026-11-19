@@ -33,6 +33,7 @@ from ge_core.gcp_batch.machine_types import (
     SHARED_CORE_VCPUS,
     PlacementConfigError,
     hosting,
+    launch_resolver,
     launches,
     machine_family,
     machine_memory_mb,
@@ -51,7 +52,7 @@ from ge_core.gcp_batch.transport import compute_rest_transport
 
 if TYPE_CHECKING:
     from ge_core.config import GcpBatchSettings
-    from ge_core.gcp_batch.machine_types import Launches
+    from ge_core.gcp_batch.machine_types import Launches, LaunchResolver
 
 logger = logging.getLogger(__name__)
 
@@ -539,13 +540,14 @@ def _group_shapes(
     settings: GcpBatchSettings,
     requested: str | None,
     needs: Mapping[LaunchNeed, int] | None,
+    resolve: LaunchResolver,
 ) -> tuple[list[list[str]], Mapping[LaunchNeed, int] | None]:
     """Each candidate's try list kept to the types `hosting` names, and *needs*, or
     None when no type holds any (`placeable`)."""
     lists = [try_list(c, requested) for c in settings.placements]
     types = list(dict.fromkeys(m for tl in lists for m in tl))
-    needs = placeable(needs, types)
-    hosts = set(hosting(needs, types))
+    needs = placeable(needs, types, resolve=resolve)
+    hosts = set(hosting(needs, types, resolve=resolve))
     return [[m for m in tl if m in hosts] for tl in lists], needs
 
 
@@ -604,7 +606,8 @@ async def group_eligible_candidates(
 ) -> list[EligibleCandidate]:
     """Ranked by available_vm_count descending (183) among unmarked candidates;
     stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
-    lists, needs = _group_shapes(settings, requested_machine_type, needs)
+    resolve = launch_resolver()
+    lists, needs = _group_shapes(settings, requested_machine_type, needs, resolve)
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
         found = await eligible_candidates(
@@ -615,6 +618,7 @@ async def group_eligible_candidates(
             provisioning_model=provisioning_model,
             boot_disk_gb=boot_disk_gb,
             needs=needs,
+            _resolve=resolve,
         )
         by_type[machine_type] = {
             e.index: _with_stockouts(e, stockouts or {}) for e in found
@@ -714,6 +718,7 @@ async def eligible_candidates(
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
     needs: Mapping[LaunchNeed, int] | None = None,
+    _resolve: LaunchResolver | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by capacity (183), with room for at least one VM (180) and zones
     offering every sibling launch type."""
@@ -722,7 +727,11 @@ async def eligible_candidates(
     machine_vcpus(machine_type)
     _gpu_of(machine_type)
     siblings = launches(
-        machine_type, boot_disk_gb or settings.boot_disk_gb, vm_count, needs
+        machine_type,
+        boot_disk_gb or settings.boot_disk_gb,
+        vm_count,
+        needs,
+        resolve=_resolve,
     )
     if not siblings:
         return []  # no type of this family holds any sibling's need
@@ -908,13 +917,18 @@ async def binding_metric(
     headroom_confirmed = False
     eligible_now = False
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
-    tried, needs = _group_shapes(settings, requested_machine_type, needs)
+    resolve = launch_resolver()
+    tried, needs = _group_shapes(settings, requested_machine_type, needs, resolve)
 
     for candidate, shapes in zip(settings.placements, tried, strict=True):
         for machine_type in shapes:
             # Zero means no sibling fits alone: the row refusing the smallest binds.
             siblings = launches(
-                machine_type, boot_disk_gb or settings.boot_disk_gb, 1, needs
+                machine_type,
+                boot_disk_gb or settings.boot_disk_gb,
+                1,
+                needs,
+                resolve=resolve,
             )
             if not siblings:
                 continue  # no type of this family holds a sibling: no row binds it
