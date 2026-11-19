@@ -258,6 +258,21 @@ async def test_single_chain_sql_resolution_precedence(
     assert archived.status_code == 200, archived.text
     assert await fork_mode(bench_a_uuid) == "auto"
 
+    bench_b_manual = await client.put(
+        f"/custom-benchmarks/{bench_b_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert bench_b_manual.status_code == 200, bench_b_manual.text
+    assert await fork_mode(bench_b_uuid) == "manual"
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == bench_b_uuid)
+        .values(deletion_started_at=sa.func.now())
+    )
+    await session.flush()
+    assert await fork_mode(bench_b_uuid) == "auto"
+
 
 async def test_put_routes_execute_without_advisory_or_row_locks(
     session, client, users, bundle_storage, tmp_path: Path
@@ -685,7 +700,7 @@ async def _exercise_concurrent_put(
                     await release_first.wait()
                     await real_commit()
 
-                db.commit = _gated_commit  # type: ignore[method-assign]
+                db.commit = _gated_commit
             elif mine == 2:
 
                 def _on_exec(_state) -> None:
