@@ -1447,12 +1447,28 @@ describe("TasksPage", () => {
 
   /** Drafts uses a 4-row grid viewport so many drafts scroll cleanly instead of stretching the page. */
   it("scrolls Drafts after four visual rows", async () => {
+    const originalComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element: Element, pseudo?: string | null) => {
+      const style = originalComputedStyle(element, pseudo);
+      if (element.tagName === "UL" && element.closest('section[aria-label="Drafts"]')) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "rowGap") return "8px";
+            if (prop === "paddingTop" || prop === "paddingBottom") return "12px";
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return style;
+    });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute("data-draft-row")) {
         const index = Math.max(0, Array.from(this.parentElement?.children ?? []).indexOf(this));
+        const row = Math.floor(index / 3);
         return {
-          height: 44,
-          top: 12 + Math.floor(index / 3) * 52,
+          height: row === 0 ? 80 : 40,
+          top: row === 0 ? 12 : 100 + (row - 1) * 48,
           left: 12 + (index % 3) * 200,
         } as DOMRect;
       }
@@ -1474,10 +1490,55 @@ describe("TasksPage", () => {
     const viewport = await screen.findByRole("region", { name: "Draft cards" });
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(within(viewport).getAllByRole("listitem")).toHaveLength(15);
-    expect(viewport.style.maxHeight).not.toBe("");
-    const px = Number.parseFloat(viewport.style.maxHeight);
-    expect(px).toBeGreaterThanOrEqual(176);
-    expect(px).toBeLessThan(260);
+    // 12 padTop + (80 + 40 + 40 + 40) rows + 3 * 8 gaps = 236 (without grid, 4 cards sum to 304).
+    expect(viewport).toHaveStyle({ maxHeight: "236px" });
+  });
+
+  /** Collapsing Tasks disconnects its IntersectionObserver and pauses paging until expanded again. */
+  it("pauses and disconnects the task intersection observer while collapsed and re-observes on expand", async () => {
+    let notify!: IntersectionObserverCallback;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal("IntersectionObserver", class {
+      /** Retain the latest observer callback so the test controls intersection timing. */
+      constructor(callback: IntersectionObserverCallback) {
+        notify = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    });
+    const rows = manyTasks(120);
+    const fetch = mockTaskLists((offset) => ({
+      items: rows.slice(offset, offset + 50),
+      total: rows.length,
+      limit: 50,
+      offset,
+    }));
+    const user = userEvent.setup();
+
+    renderPage();
+
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
+    const sentinel = viewport.querySelector('[aria-hidden="true"]') as HTMLElement;
+    expect(sentinel).not.toBeNull();
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(observe).toHaveBeenCalledWith(sentinel);
+    expect(disconnect).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Collapse tasks" }));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
+
+    await user.click(screen.getByRole("button", { name: "Expand tasks" }));
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenLastCalledWith(sentinel);
+    act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+
+    expect(await within(viewport).findByText("Task 99")).toBeInTheDocument();
+    expect(within(viewport).getByText("Task 0")).toBeInTheDocument();
+    expect(within(viewport).getAllByRole("row")).toHaveLength(101);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50]);
   });
 
   /** Operators can collapse and expand Drafts, Forks, and Tasks sections without persisting across reloads. */

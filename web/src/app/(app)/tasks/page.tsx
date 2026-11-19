@@ -162,11 +162,15 @@ function IdentityTasksPage({
       }
       return;
     }
+    let active = true;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) void fetchNextPage({ cancelRefetch: false });
+      if (active && entry.isIntersecting) void fetchNextPage({ cancelRefetch: false });
     }, { root: taskViewport.current, rootMargin: "0px 0px 100px 0px" });
     observer.observe(taskSentinel.current);
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
   }, [collapsedTasks, fetchNextPage, hasNextPage, isFetching, isError]);
 
   /* Drafts are private authoring state, never Task rows -- the task listing
