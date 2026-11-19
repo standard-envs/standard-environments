@@ -272,6 +272,8 @@ class CapacityClient(Protocol):
 
 
 class GoogleCapacityClient(CapacityClient):
+    """Compute Engine implementation of the placement capacity interface."""
+
     def __init__(self, *, project: str, credentials: Any) -> None:
         """Regional quota and machine-type reads in `project`, as the worker."""
         from google.cloud import compute_v1
