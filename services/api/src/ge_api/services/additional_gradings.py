@@ -157,8 +157,12 @@ async def add_judge_to_run_group(
         build_job_env(with_default_judge_effort(env))
     except JobEnvRefused as exc:
         raise RunGroupRefused(str(exc)) from exc
+    # Lock group FOR KEY SHARE before slots: matches the FK insert, shares across
+    # presses, and serializes with group-first FOR UPDATE lockers before slot locks.
     group = await session.scalar(
-        sa.select(RunGroup).where(RunGroup.group_id == group_id)
+        sa.select(RunGroup)
+        .where(RunGroup.group_id == group_id)
+        .with_for_update(read=True, key_share=True)
     )
     # Anyone who can see the group adds a judge to it (principal, 2026-10-23).
     if group is None or not await can_see_run_group(session, group, principal):

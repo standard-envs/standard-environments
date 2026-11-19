@@ -2846,10 +2846,8 @@ async def schedule_automatic_run_group_retries(
         .all()
     )
     candidate_group_ids = sorted({group_id for _, group_id in source_group_pairs})
-    # Review: the source lock below is FOR NO KEY UPDATE, so it also waits on status
-    # writes, and no job-row writer then locks a group or slot. Adding a judge locks
-    # slots before their group, so it can deadlock with this call as with replacement
-    # and operator retry, and Postgres fails one side (additional-grading-lock-order).
+    # Review: source lock is FOR NO KEY UPDATE (no job writer then locks group/slot);
+    # Add Judge locks the group FOR KEY SHARE first, so the slot crossing cannot form.
     locked_group_ids = set(
         await session.scalars(
             sa.select(RunGroup.group_id)
