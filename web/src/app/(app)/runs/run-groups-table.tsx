@@ -658,6 +658,9 @@ function GroupRow({
                   {group.rootError}
                 </p>
               )}
+              {/* Review (2026-11-18), shown invalid: any failure with a trial gets the button, since
+                  matching "buildx" in the error text would be a special case; its logs are listed
+                  only when pressed, so an unrelated failure costs no tree read until someone asks. */}
               {group.rootError != null && group.rootErrorTrialId != null && mayControl ? (
                 <RunGroupBuildLogs trialId={group.rootErrorTrialId} devUserId={devUserId} />
               ) : null}

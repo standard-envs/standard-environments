@@ -1046,7 +1046,8 @@ export function fetchTrialFileDownload(
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
   return attachment(
     trialFilePath(trialId, "download", path, phase),
-    traceDownloadName(trialId, path),
+    // Job-level files such as `harbor.log` sit at the same path in both trees.
+    traceDownloadName(trialId, phase ? `${phase}-phase/${path}` : path),
   );
 }
 

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   retryTrialGrading,
   fetchTrialAnalysis,
+  fetchTrialFileDownload,
   TrialStreamError,
   fetchRecordedTrajectory,
   fetchTrialOutput,
@@ -1152,6 +1153,16 @@ describe("trial traces", () => {
       `${TRIAL}-app-report-final.md`,
     );
     expect(traceDownloadName(TRIAL, "\n/")).toBe(`${TRIAL}-artifact`);
+  });
+
+  it("names the agent phase in a download, so a job-level file in both trees does not collide", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("log\n")));
+
+    const run = await fetchTrialFileDownload(TRIAL, "harbor.log");
+    const agent = await fetchTrialFileDownload(TRIAL, "harbor.log", "agent");
+
+    expect(run.filename).toBe(`${TRIAL}-harbor.log`);
+    expect(agent.filename).toBe(`${TRIAL}-agent-phase-harbor.log`);
   });
 
   it("surfaces a refused download rather than saving an error page", async () => {

@@ -262,6 +262,8 @@ async def load_trial_detail(
         and source_job.output_dir is not None
         and source_job.purged_at is None
     )
+    # Review (2026-11-18), shown invalid: `agent_phase_source` returns before its
+    # query when `regraded_source(trial)` finds none, so an unregraded trial costs none.
     detail.agent_phase_folder = (
         detail.can_analyze
         and viewer_owns(trial, principal)

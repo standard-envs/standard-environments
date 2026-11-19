@@ -924,8 +924,10 @@ The four run folder routes therefore take `phase=agent`, which reads the agent t
 the trial the grader regraded. That folder's name is the basename of Harbor's own
 `config.source_trial.path` in the trial's `harbor_payload` (`trial_artifacts.regraded_source`),
 and the routes resolve it with `phases=("agent",)`. The choice answers 404 when the trial names
-no source trial or the job shipped no agent tree (`agent_phase_source`), and any other `phase`
-value is a 404 too. Only the run folder's readers (`viewer_owns`) may use it, and its files pass
+no source trial or the job shipped no agent tree (`agent_phase_source`). Any other `phase` value
+is a 422, from the routes' `RunFolderPhase` pattern built on `AGENT_PHASE`. A downloaded file's
+name carries `agent-phase`, because job-level files such as `harbor.log` sit at the same path in
+both trees. Only the run folder's readers (`viewer_owns`) may use it, and its files pass
 the same scrubber, which masks the run's exact credentials and then token shapes.
 
 `TrialDetail.agent_phase_folder` is true when the viewer owns the trial, it may be analyzed

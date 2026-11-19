@@ -198,3 +198,28 @@ async def test_the_agent_folder_is_the_submitters_and_an_admins_only(
     assert (stranger.status_code, logs.status_code) == (404, 404)
     assert admin.status_code == 200, admin.text
     assert json.dumps(admin.json()).count("image-build-environment.jsonl") == 1
+
+
+async def test_a_phase_other_than_agent_is_refused_as_a_bad_parameter(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """Review (2026-11-18): `?phase=grader` is a bad parameter, not a missing trial."""
+    trial = await _regraded_trial(session, tmp_path, api_app)
+    base = f"/trials/{trial.trial_id}/files"
+    path = {"path": f"{SOURCE}/image-build-environment.jsonl"}
+    try:
+        refused = [
+            await client.get(
+                url, params={"phase": "grader", **extra}, headers=as_user(RUNNER)
+            )
+            for url, extra in (
+                (base, {}),
+                (f"{base}/content", path),
+                (f"{base}/download", path),
+                (f"{base}/archive", {}),
+            )
+        ]
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert [response.status_code for response in refused] == [422] * 4

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import suppress
 from pathlib import Path
@@ -182,6 +183,9 @@ from ge_core.ports.secrets import SecretStore
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
+
+#: #2281: the run folder routes' tree choice; any value but `agent` is a 422.
+RunFolderPhase = Annotated[str | None, Query(pattern=f"^{re.escape(AGENT_PHASE)}$")]
 
 
 async def _analysis_read(
@@ -1840,7 +1844,7 @@ async def list_trial_files(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     directory: str | None = None,
-    phase: str | None = None,
+    phase: RunFolderPhase = None,
 ) -> TrialFileListing:
     """Harbor's job folder for this trial, for its submitter or an admin; with
     *directory*, one directory's files and children (452), from the manifest."""
@@ -1871,7 +1875,7 @@ async def get_trial_file(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     path: str,
-    phase: str | None = None,
+    phase: RunFolderPhase = None,
 ) -> TrialFileContent:
     """One run-folder file's content, for preview."""
     resolved = await _run_folder_of(
@@ -1907,7 +1911,7 @@ async def download_trial_file(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     path: str,
-    phase: str | None = None,
+    phase: RunFolderPhase = None,
 ) -> StreamingResponse:
     """One run-folder file, as an attachment."""
     resolved = await _run_folder_of(
@@ -1948,6 +1952,9 @@ async def list_trial_build_logs(
     folder, with the `phase` that serves it, for its submitter or an admin."""
     await _owned_run_folder_trial(principal, session, trial_id)
     logs: list[TrialBuildLogRead] = []
+    # Review (2026-11-18), shown invalid: either tree failing to read is a 503 for the
+    # list, because a partial list would look complete and could hide the grader tree's
+    # `image-build-tests.jsonl`; the error box shows the failure instead.
     for phase in (None, AGENT_PHASE):
         resolved = await _resolve_trial_artifacts(
             session,
@@ -1977,7 +1984,7 @@ async def download_trial_run_folder(
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
     trial_id: UUID,
-    phase: str | None = None,
+    phase: RunFolderPhase = None,
 ) -> StreamingResponse:
     """The whole run folder as one scrubbed tar.gz."""
     resolved = await _run_folder_of(
