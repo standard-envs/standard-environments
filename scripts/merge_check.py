@@ -33,9 +33,18 @@ def _git(*args: str) -> str:
 
 
 def _tip(remote: str, branch: str) -> str:
-    """Fetch *remote*'s *branch* and return its commit."""
+    """Fetch *remote*'s *branch* and return its commit from FETCH_HEAD, which a clone
+    whose fetch refspec names only main still writes."""
     _git("fetch", "-q", remote, branch)
-    return _git("rev-parse", f"refs/remotes/{remote}/{branch}")
+    return _git("rev-parse", "FETCH_HEAD")
+
+
+def _renames(base: str, tip: str) -> dict[str, str]:
+    """Each file the target branch renamed since *base*, old path to new: `git
+    merge-tree` carries the PR's edits to the new path."""
+    fields = _git("diff", "-z", "--name-status", "-M", "--diff-filter=R", base, tip)
+    parts = fields.split("\0")
+    return dict(zip(parts[1::3], parts[2::3], strict=False))
 
 
 def _base_branch(pr: int) -> str:
@@ -92,8 +101,10 @@ def _tier_one() -> int:
     return 0
 
 
-def check(pr: int, remote: str, branch: str) -> int:
-    """Build PR *pr*'s squash result on *remote*'s *branch* and run both tiers on it."""
+def check(pr: int, remote: str) -> int:
+    """Build PR *pr*'s squash result on the *remote* branch it merges into and run both
+    tiers on it."""
+    branch = _base_branch(pr)
     _git("fetch", "-q", remote, f"refs/pull/{pr}/head")
     head = _git("rev-parse", "FETCH_HEAD")
     tip = _tip(remote, branch)
@@ -111,19 +122,28 @@ def check(pr: int, remote: str, branch: str) -> int:
     commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
     base = _git("merge-base", head, tip)
     changed = _git("diff", "--name-only", "--diff-filter=AMR", base, head).splitlines()
+    renamed = _renames(base, tip)
+    paths = [renamed.get(path, path) for path in changed]
     with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
         if code := _tier_one():
             return code
         # Review finding (T35): a test only the base branch changed is not rerun. The
         # orchestrator chose the PR's side (8 files for #2272, 25 with both sides),
         # tier 1 still collects every suite, and the runbook states this gap.
-        tests = gate.existing([path for path in changed if gate.test_kind(path)])
-        if tests:
-            try:
+        tests = gate.existing([path for path in paths if gate.test_kind(path)])
+        try:
+            if tests:
                 gate.execute(tests, lint_python=False, lint_web=False)
-            except subprocess.CalledProcessError:
-                print("merge-check: changed tests failed", flush=True)
-                return 1
+            # As in the gate, a touched package outside `execute` (Zero, motion) runs
+            # its own suite.
+            gate.run_node_packages(paths)
+        except subprocess.CalledProcessError:
+            print("merge-check: changed tests failed", flush=True)
+            return 1
+    # `--match-head-commit` pins the head only, so a retarget meanwhile also exits 3.
+    if (target := _base_branch(pr)) != branch:
+        print(f"merge-check: PR {pr} now merges into {target}, not {branch}; rerun")
+        return 3
     # Read the branch once more, never in a loop: a merge that landed meanwhile exits 3.
     if (now := _tip(remote, branch)) != tip:
         print(
@@ -141,7 +161,7 @@ def main() -> int:
     parser.add_argument("--remote", default="origin")
     args = parser.parse_args()
     try:
-        return check(args.pr, args.remote, _base_branch(args.pr))
+        return check(args.pr, args.remote)
     except subprocess.CalledProcessError as error:
         print(f"merge-check: {shlex.join(error.cmd)} exited {error.returncode}")
         print(error.stderr or "", flush=True)

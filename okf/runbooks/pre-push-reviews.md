@@ -402,8 +402,9 @@ on. The hook tests a branch head against that branch's own merge base, so two PR
 that each pass can still break main once both are squashed onto it (#2272 and
 #2273, 2026-11-19). The check asks `gh pr view` for the PR's base branch, which is
 main for all but stacked PRs, and fetches that branch and the PR's
-`refs/pull/<pr>/head`. A head that already contains the branch is checked too,
-because a `--no-verify` push skips the gate.
+`refs/pull/<pr>/head`. It reads both commits from `FETCH_HEAD`, so a clone whose
+fetch refspec names only main can still check a stacked PR. A head that already
+contains the branch is checked too, because a `--no-verify` push skips the gate.
 
 It builds the squash result with `git merge-tree` and checks it out detached in
 the gate's temp folder. A conflict (`git merge-tree` exit 1) exits 1 before
@@ -413,12 +414,18 @@ of `images/control-plane/Dockerfile`, then runs `pytest --collect-only` on each
 `testpaths` suite in its own run, because the api and worker suites both hold a
 `test_human_reviews.py` and one run cannot collect both. Collection needs no
 database and no `GE_` setting. Tier 2 runs the test files the PR added or changed
-since its merge base through the gate's runner (`run_touched_tests.execute`), on
-one lane slot and that slot's worker database, without the lint the push already
-ran. A test that only the base branch changed is not run again.
+since its merge base through the gate's runner (`run_touched_tests.execute`),
+without the lint the push already ran. That runner takes one lane per 25 test
+files, up to four, and `GE_TEST_MAX_LANES` lowers that limit. A test file the base
+branch renamed is run at its new path, where `git merge-tree` put the PR's edits.
+A package outside that runner (`services/zero/`, `motion/`, `landing/`) runs its
+own suite when the PR touches it, through `run_touched_tests.run_node_packages`
+as in the gate. A test that only the base branch changed is not run again.
 
-After both tiers it fetches the branch once more. If the branch moved during the
-check it exits 3 and asks for another run; it does not loop. A pass prints the
+After both tiers it asks `gh pr view` for the base branch again and fetches that
+branch once more. If the PR was retargeted or its branch moved during the check,
+the check exits 3 and asks for another run, because `--match-head-commit` pins the
+head and not the base; it does not loop. A pass prints the
 head it checked and `gh pr merge <pr> --squash --match-head-commit <head>`, so the
 merge lands on that head. The check holds no lock, so another merge can still land
 in the moment between a pass and the merge it guards.
