@@ -1,0 +1,51 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:51Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-19 section against harbor-patches 7f93db4f (src/harbor/agents/installed/antigravity_cli.py _stream_usage_totals and _apply_stream_usage, git diff 3aa7ede39..7f93db4f and empty 3aa7ede39..ddd94ddb), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, and uv.lock; earlier pin sections not re-read."
+  details: "Pin moved 3aa7ede39 -> 7f93db4f (harbor-patches#102, agy-reasoning-tokens)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:53Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Harbor 0.25 pin paragraph (lines 436-455) against the updated pin lines in pyproject.toml and the 2026-11-16..2026-11-19 sections of harbor-fork-chain.md; the rest of the note was not re-read."
+  details: "Updated pinned Harbor 0.25 commit to 7f93db4f and added #101, cursor-auth-file and #102 to the 0.25 patch summary."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:54Z"
+  kind: reread
+  status: pass
+  method: "Read the reasoning_tokens bullet (lines 1656-1671) against services/api/src/ge_api/services/trace_metrics.py (sealed_total, FINAL_TOKEN_EXTRAS) and harbor-patches 7f93db4f (antigravity_cli.py _stream_usage_totals and _apply_stream_usage); the rest of the note was not re-read."
+  details: "Updated antigravity_cli sealed reasoning note for harbor-patches#102 (pin 7f93db4f)."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (3aa7ede39 -> 7f93db4f, same versions), plus google_cloud_compute 1.51.0 sdist entry added by uv lock. Searched all five notes for harbor, rewardkit, 3aa7ede3, 7f93db4f and pin; none records the Harbor commit; none was re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (3aa7ede39 -> 7f93db4f, same versions), plus google_cloud_compute 1.51.0 sdist entry added by uv lock. Searched all five notes for harbor, rewardkit, 3aa7ede3, 7f93db4f and pin; none records the Harbor commit; none was re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (3aa7ede39 -> 7f93db4f, same versions), plus google_cloud_compute 1.51.0 sdist entry added by uv lock. Searched all five notes for harbor, rewardkit, 3aa7ede3, 7f93db4f and pin; none records the Harbor commit; none was re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (3aa7ede39 -> 7f93db4f, same versions), plus google_cloud_compute 1.51.0 sdist entry added by uv lock. Searched all five notes for harbor, rewardkit, 3aa7ede3, 7f93db4f and pin; none records the Harbor commit; none was re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T17:40:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (3aa7ede39 -> 7f93db4f, same versions), plus google_cloud_compute 1.51.0 sdist entry added by uv lock. Searched all five notes for harbor, rewardkit, 3aa7ede3, 7f93db4f and pin; none records the Harbor commit; none was re-read."

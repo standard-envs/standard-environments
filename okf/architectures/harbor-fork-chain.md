@@ -818,3 +818,20 @@ tip of `patched/v0.25.0`). Upstream's base did not move. The diff is
 `cursor_cli.py` and `test_cursor_cli_auth.py`: a trial with `CURSOR_AUTH_JSON_PATH` and
 no `CURSOR_API_KEY` seeds `~/.config/cursor/auth.json`; a key still wins when both are
 set. `packages/rewardkit` is unchanged at the two commits.
+
+## 2026-11-19 pin move for antigravity-cli reasoning tokens
+
+The pin moved from `3aa7ede39` to `7f93db4f`, the head of `patched/v0.25.0` after
+harbor-patches#102 (`Patch: agy-reasoning-tokens`). Between them, `3aa7ede39` (`fix/safety-stop-every-agent`)
+has an identical tree to `ddd94ddb`, the merge of harbor-patches#101 onto `patched/v0.25.0`. Upstream's
+base did not move, `git diff 3aa7ede39..7f93db4f` touches only
+`src/harbor/agents/installed/antigravity_cli.py` and `tests/unit/agents/installed/test_antigravity_cli.py`,
+and `packages/rewardkit` is identical at both commits.
+
+- `#102`, `antigravity_cli`: `_stream_usage_totals()` returns a 4-tuple adding optional
+  `thinking: int | None` from each usage event's `thinking_tokens` (none when absent, summed when
+  any event reports it, merged across repeated steps via max). Because `thinking_tokens` is
+  already inside `output_tokens`, `_apply_stream_usage()` does not add it to completion tokens;
+  when `thinking is not None`, it merges `"total_reasoning_tokens": thinking` into
+  `trajectory.final_metrics.extra` (so `FINAL_TOKEN_EXTRAS["reasoning_tokens"]` / `sealed_total()`
+  in GE reads it on sealed single-step and multi-step traces).

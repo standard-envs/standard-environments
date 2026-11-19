@@ -433,7 +433,7 @@ build does not constitute a cloud rollout.
 This section is dated by the first 0.25 pin; each later move is dated in
 [harbor-fork-chain.md](harbor-fork-chain.md).
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `d81a1977` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `7f93db4f` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
 (harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
@@ -445,8 +445,12 @@ link swapped into the agent's bind mount (harbor-patches#96), and a judge that g
 provider refused as too large in halves, a Codex home the agent can enter and a task preload Claude
 Code can start under (harbor-patches#98), and a refusal, a Claude Code soft refusal included, that
 scores 0 without the verifier (harbor-patches#99), and every Claude Code safety stop scoring 0,
-with or without a fallback model (harbor-patches#100)). The first 0.25 pin was `9aa40e3f`, then
-`526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`, `5c21e3b6` and `efd01db7`. What moved in GE:
+with or without a fallback model (harbor-patches#100), provider safety stops on every harness
+(harbor-patches#101) and Cursor login/lab installs (`cursor-auth-file`), and `antigravity-cli`
+sealing `thinking_tokens` as `final_metrics.extra["total_reasoning_tokens"]`
+(harbor-patches#102)). The first 0.25 pin was `9aa40e3f`, then
+`526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`, `5c21e3b6`, `efd01db7`,
+`d81a1977`, `01f41f181`, `5f779de2d` and `3aa7ede39`. What moved in GE:
 
 - **Where Harbor resolves credentials.** Upstream deleted `harbor.agents.model_connection`.
   GE reads `harbor.agents.agent_auth_resolution` (`PROVIDERS`, `ModelConnectionSpec`,

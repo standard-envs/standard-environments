@@ -1664,9 +1664,10 @@ to drop. Each one's source is a data row, so the next harness is a row:
   OpenCode, `thoughts`) and no input, output or cache word as the step's
   `metrics.extra.reasoning_tokens`, beside the completion and never added to it (antigravity-cli
   and pi report it inside their output tokens); a sealed trace of one step, or none, reads it
-  from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
-  reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
-  totals keep input, output and cache reads only).
+  from there. A sealed multi-step trace is read as Harbor wrote it; since harbor-patches#102
+  (pin `7f93db4f`), Harbor's `antigravity_cli` stream conversion carries optional `thinking_tokens`
+  and seals `final_metrics.extra["total_reasoning_tokens"]` when present, so `sealed_total()`
+  reports it alongside single-step traces.
 - **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage on an
   agent step of its own, with an empty message and `llm_call_count` 1, when no content
   (message, reasoning, call or result) is pending at flush, for every harness in
