@@ -96,7 +96,7 @@ it("abandons an in-flight fallback on reconnect and takes the live part", async 
   expect(screen.getAllByText("0.2750")).toHaveLength(2);
 });
 
-it.each(["page", "selection", "offset", "identity", "count", "configuration"])("drops the in-flight answer when the %s changes", async (change) => {
+it.each(["page", "selection", "offset", "sort", "identity", "count", "configuration", "digest"])("drops the in-flight answer when the %s changes", async (change) => {
   const {row, boardId} = disconnected();
   let resolve: (value: unknown) => void = () => undefined;
   fakes.read.mockReturnValue(new Promise((done) => {resolve = done;}));
@@ -109,11 +109,14 @@ it.each(["page", "selection", "offset", "identity", "count", "configuration"])("
   if (change === "identity") disconnected();
   const next = change === "page" ? {...row, evidence_ref: {...row.evidence_ref!, pageId: "00000000-0000-4000-8000-0000000000cc"}}
     : change === "selection" ? {...row, evidence_ref: {...row.evidence_ref!, page: {benchmarkId: boardId, groupId: boardId, partitionId: null}}}
-      : change === "count" ? {...row, evidence_count: 9} : change === "configuration" ? {...row, configuration_id: "changed"} : row;
-  rerender(<Evidence row={next} benchmarkId={boardId} offset={change === "offset" ? 50 : 0} />);
+      : change === "count" ? {...row, evidence_count: 9} : change === "configuration" ? {...row, configuration_id: "changed"}
+        : change === "digest" ? {...row, evidence_digest: "new-digest"} : row;
+  rerender(<Evidence row={next} benchmarkId={boardId} offset={change === "offset" ? 50 : 0} sort={change === "sort" ? ["mean_score:desc"] : []} />);
   expect(signal.aborted).toBe(true);
   await act(async () => resolve(fixture));
   expect(screen.queryAllByText("0.2750")).toHaveLength(0);
+  expect(screen.getByText("Task grades are unavailable.")).toBeInTheDocument();
+  expect(screen.queryByText("Loading task grades…")).toBeNull();
   expect(fakes.read).toHaveBeenCalledTimes(1);
 });
 
@@ -126,6 +129,22 @@ it("does not start REST when a panel opened connected later disconnects", () => 
   fireEvent(details, new Event("toggle"));
   act(disconnect);
   expect(fakes.read).not.toHaveBeenCalled();
+});
+
+it("shows unavailable after an open connected panel changes identity offline, then follows Zero on reconnect", () => {
+  const {row, boardId, reconnect, disconnect, publish} = disconnected();
+  reconnect();
+  const {container, rerender} = render(<Evidence row={row} benchmarkId={boardId} />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  act(disconnect);
+  rerender(<Evidence row={row} benchmarkId={boardId} sort={["mean_score:desc"]} />);
+  expect(screen.getByText("Task grades are unavailable.")).toBeInTheDocument();
+  expect(fakes.read).not.toHaveBeenCalled();
+  act(reconnect);
+  act(() => publish([{digest, content: fixture.items[0].evidence}]));
+  expect(screen.getAllByText("0.2750")).toHaveLength(2);
 });
 
 it("uses the dataset model audience, offset and sort on its one-shot read", async () => {

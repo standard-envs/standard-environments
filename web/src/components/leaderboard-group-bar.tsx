@@ -17,8 +17,8 @@ import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owne
 import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-// Review: Analyze is this hook's only consumer; its page read shares the selection,
-// viewer and reconnect lifecycle, so extracting the one-use path splits those invariants.
+// Review: only Analyze requests complete evidence; that read shares the selection,
+// viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
 export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [], completeEvidence = false }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;

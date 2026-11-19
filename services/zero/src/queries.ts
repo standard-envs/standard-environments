@@ -15,8 +15,12 @@ export const datasetPageArgs = z.object({
 /** A model setup's page, which `leaderboards.modelPage` or `leaderboards.datasetModelPage` reads by its owner kind's table. */
 export const modelPageArgs = z.object({settingsId: z.uuid()}).strict();
 /** Every stored page the permission endpoint answers: a Standard or dataset group's, or a model setup's with the owner kind storing it. */
-export const pageSelection = z.union([leaderboardPageArgs, datasetPageArgs,
-  z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset'])}).strict()]);
+const modelSelection = z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset'])}).strict();
+export const pageSelection = z.union([leaderboardPageArgs, datasetPageArgs, modelSelection]);
+/** An authorization selection may also request the readable page's board id. */
+const authorizationFields = {includeBoard: z.boolean().optional()};
+export const authorizationPageSelection = z.union([leaderboardPageArgs.extend(authorizationFields),
+  datasetPageArgs.extend(authorizationFields), modelSelection.extend(authorizationFields)]);
 const PAGE_EVIDENCE = 'pageEvidence';
 /** One row's evidence, named by the page version and its authorized board. */
 export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()

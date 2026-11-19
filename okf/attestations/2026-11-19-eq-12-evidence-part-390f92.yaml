@@ -82,3 +82,10 @@
   status: pass
   method: "Re-read the leaderboard evidence part and stored-page sections against split_evidence, restore_evidence, answer_from_store, Evidence and the Zero page schema; did not re-read other sections."
   details: "The page carries the part digest, a stored REST read selects its page and parts in one snapshot, and Details rejects a different digest while preserving older pages without one."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T12:07:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-page, evidence authorization and offline Details paragraphs against the Zero query schema, web authorization route and Evidence component; did not re-read other sections."
+  details: "The bridge accepts the optional board request while query selection stays strict; an open Details panel whose identity changes offline shows unavailable until reconnect."

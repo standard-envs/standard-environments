@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
-import { groupListSelection, pageSelection, runListSelection } from "../../../../../../services/zero/src/queries";
+import { authorizationPageSelection, groupListSelection, runListSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
 import { readBoundedBody } from "@/lib/request-limits";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const requestSchema = z.object({
   // The kinds a query names, from the registry the Zero handler fills its lists by.
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),
-  pages: z.array(pageSelection).max(8).optional(),
+  pages: z.array(authorizationPageSelection).max(8).optional(),
   // A source's run group list, answered by the REST list's rule; Zero names at most 100 queries.
   group_lists: z.array(groupListSelection).max(100).optional(),
   // A runs query's custom benchmark scope, if any.

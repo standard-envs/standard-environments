@@ -70,8 +70,8 @@ export function modelLabel(configuration: BenchmarkLeaderboardRow["configuration
   return `${configuration.modelName}${quantization}${frozenSuffix(configuration)}`;
 }
 
-// Review: this sole consumer keeps the live and offline reads with their shared identity,
-// cancellation and reconnect cleanup; splitting them would scatter those invariants.
+// Review: Standard and the shared table both render Evidence; it owns the live and
+// offline reads' shared identity, cancellation and reconnect cleanup.
 /** Inspect the exact settings and task grades behind one ranked configuration. */
 export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, offset = 0, sort = [] }: {
   row: LeaderboardTableRow; benchmarkId: string; ownerKind?: "custom" | "dataset"; audience?: ModelGroupAudience; offset?: number; sort?: readonly string[];
@@ -84,31 +84,41 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
   const key = argsKey ? JSON.stringify([argsKey, benchmarkId, ownerKind, audience, offset, sortKey,
     row.configuration_id, row.model_group_id, row.evidence_count, row.evidence_digest]) : "";
   const [answer, setAnswer] = useState<{key: string; zero: typeof zero; evidence: BenchmarkLeaderboardRow["evidence"] | null}>();
-  const [offline, setOffline] = useState<{key: string; zero: typeof zero}>();
-  const fallback = !!open && !!zero && offline?.key === key && offline.zero === zero;
-  useEffect(() => {
-    if (!open || !zero || !key || fallback) return;
+  const [opened, setOpened] = useState<{key: string; zero: typeof zero; offline: boolean}>();
+  let offlineState: "live" | "changed" | "read" = "live";
+  if (open && zero && opened && zero.connection.state.current.name !== "connected") {
+    if (opened.key !== key || opened.zero !== zero) offlineState = "changed";
+    else if (opened.offline) offlineState = "read";
+  }
+  const fallback = offlineState === "read";
+  useEffect(/** Subscribe only to the part matching this open row. */ () => {
+    if (!open || !zero || !key || offlineState !== "live") return;
     let active = true;
     const view = zero.materialize(zeroReadQueries.leaderboards.evidence(JSON.parse(argsKey)), {ttl: 0});
-    const unsubscribe = view.addListener((rows, resultType) => {
+    const unsubscribe = view.addListener(/** Accept only the part named by this page. */ (rows, resultType) => {
       if (!active) return;
       const parsed = evidenceSchema.safeParse(rows[0]?.content);
       if (parsed.success && (row.evidence_digest == null || rows[0]?.digest === row.evidence_digest) && parsed.data.length === row.evidence_count) setAnswer({key, zero, evidence: parsed.data});
       else if (resultType === "complete") setAnswer({key, zero, evidence: null});
     });
-    return () => {active = false; unsubscribe(); view.destroy();};
-  }, [open, zero, key, argsKey, fallback, row.evidence_count, row.evidence_digest]);
-  useEffect(() => {
-    if (!fallback || !zero) return;
+    return /** Withdraw the part when the open row changes. */ () => {active = false; unsubscribe(); view.destroy();};
+  }, [open, zero, key, argsKey, offlineState, row.evidence_count, row.evidence_digest]);
+  useEffect(/** Follow reconnection for both an offline read and a changed identity. */ () => {
+    if (!open || !zero) return;
     const state = zero.connection.state;
+    let wasOffline = state.current.name !== "connected";
     const resume = /** Hand the open panel back to its live part on reconnect. */ (next: {name: string}) => {
-      if (next.name === "connected") {setOffline(undefined); setAnswer(undefined);}
+      if (next.name === "connected") {
+        setOpened(/** Track the identity that the connected replica can now answer. */ previous => previous?.key === key && previous.zero === zero && !previous.offline ? previous : {key, zero, offline: false});
+        if (wasOffline) setAnswer(undefined);
+      }
+      wasOffline = next.name !== "connected";
     };
     const unsubscribe = state.subscribe(resume);
     resume(state.current);
     return unsubscribe;
-  }, [fallback, zero]);
-  useEffect(() => {
+  }, [open, zero, key]);
+  useEffect(/** Read the authorized page once when the panel opens disconnected. */ () => {
     if (!fallback || !zero || zero.connection.state.current.name === "connected") return;
     let active = true;
     const controller = new AbortController();
@@ -120,24 +130,24 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
         ? await fetchModelGroupPage(ownerKind, benchmarkId, audience ?? "custom", offset, order, controller.signal)
         : await GROUP_OWNERS[ownerKind].page(benchmarkId, {revision: null, offset, signal: controller.signal,
           groupId: selection.groupId, partitionId: selection.partitionId, sort: order});
-      const match = [...page.items, ...page.incomplete].find(item => row.model_group_id
+      const match = [...page.items, ...page.incomplete].find(/** Match the requested configuration or model group. */ item => row.model_group_id
         ? "model_group_id" in item && item.model_group_id === row.model_group_id : item.configuration_id === row.configuration_id);
       return match && (row.evidence_digest == null || match.evidence_digest === row.evidence_digest) && match.evidence.length === row.evidence_count ? match.evidence : null;
     };
-    void read().then(evidence => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence});},
-      () => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence: null});});
-    return () => {active = false; controller.abort();};
+    void read().then(/** Retain an answer only while this disconnected read is current. */ evidence => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence});},
+      /** Report a failed read without retrying it. */ () => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence: null});});
+    return /** Discard this read when its identity or connection changes. */ () => {active = false; controller.abort();};
   }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, row.model_group_id, row.configuration_id, row.evidence_count, row.evidence_digest]);
   let evidence: BenchmarkLeaderboardRow["evidence"] | null | undefined = row.evidence;
   if (key && !zero) evidence = null;
-  else if (key) evidence = answer?.key === key && answer.zero === zero && open ? answer.evidence : undefined;
+  else if (key) evidence = answer?.key === key && answer.zero === zero && open ? answer.evidence : offlineState === "changed" ? null : undefined;
   else if (row.evidence_part && row.evidence_count !== row.evidence.length) evidence = null;
   return (
     <details onToggle={/** Use REST only when this panel opens while its replica is down. */ (event) => {
       const next = event.currentTarget.open;
       setOpen(next);
-      if (!next) {setOffline(undefined); setAnswer(undefined);}
-      else if (key && zero?.connection?.state.current && zero.connection.state.current.name !== "connected") setOffline({key, zero});
+      if (!next) {setOpened(undefined); setAnswer(undefined);}
+      else if (key && zero?.connection?.state.current) setOpened({key, zero, offline: zero.connection.state.current.name !== "connected"});
     }}>
       <summary className="inline-flex cursor-pointer rounded border border-border px-2 py-1 text-accent hover:bg-elev">Details</summary>
       <p className="my-2 whitespace-normal">
@@ -152,6 +162,7 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
+      {/* Review: the app uses green for status, amber for notices and accent for actions. */}
       {evidence === undefined && <p role="status" className="text-ok">Loading task grades…</p>}
       {evidence === null && <p role="status" className="text-warn">Task grades are unavailable.</p>}
       <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>

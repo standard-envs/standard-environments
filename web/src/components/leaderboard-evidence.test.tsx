@@ -5,6 +5,7 @@ import { rowSchema } from "@/data/custom-benchmark-leaderboard";
 import { Evidence } from "./leaderboard-table";
 
 const replica = vi.hoisted(() => ({ client: undefined as unknown }));
+const connected = {state: {current: {name: "connected"}, subscribe: () => () => undefined}};
 vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => replica.client,
   zeroReadQueries: {leaderboards: {evidence: (args: unknown) => args}},
@@ -24,7 +25,7 @@ it.each([undefined, "saved-evidence"])("subscribes and withdraws a revoked part 
     addListener(listener: typeof publish) {publish = listener; return () => undefined;},
     destroy,
   }));
-  replica.client = {materialize};
+  replica.client = {materialize, connection: connected};
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
   expect(materialize).not.toHaveBeenCalled();
   const details = container.querySelector("details")!;
@@ -50,7 +51,7 @@ it("does not pair a newer part with an older replicated page", () => {
   const row = rowSchema.parse({...fixture.items[0], evidence: [], evidence_count: 1, evidence_part: part,
     evidence_digest: "old-digest", evidence_ref: {page: {benchmarkId: boardId, groupId: null, partitionId: null}, pageId, boardId}});
   let publish: (rows: unknown[], state: string) => void = () => undefined;
-  replica.client = {materialize: () => ({addListener(listener: typeof publish) {publish = listener; return () => undefined;}, destroy() {}})};
+  replica.client = {connection: connected, materialize: () => ({addListener(listener: typeof publish) {publish = listener; return () => undefined;}, destroy() {}})};
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
   const details = container.querySelector("details")!;
   details.open = true;

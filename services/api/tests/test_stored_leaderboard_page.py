@@ -16,9 +16,11 @@ from leaderboard_groups_support import (
     seed_comparison_evidence,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
+from test_dataset_reads_api import _publication
 from test_leaderboard_groups import _save, _settings
 from test_score_projection import _sessions
 from test_sync_reads import _token, sync_enabled  # noqa: F401 -- replica identity
@@ -26,9 +28,13 @@ from test_sync_reads import _token, sync_enabled  # noqa: F401 -- replica identi
 from ge_api import leaderboard_admission
 from ge_api.db.tables import (
     AnalyzeBoardPart,
+    AnalyzeDatasetModelStats,
+    AnalyzeDatasetStats,
     AnalyzeGroupStats,
+    AnalyzeModelStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    LeaderboardModelSettings,
     RunGroup,
     RunGroupJob,
     ScoreRefreshQueue,
@@ -37,6 +43,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
+from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_parts, analyze_stats, custom_benchmark_leaderboard
 from ge_api.services.analyze_parts import marks_of
@@ -49,7 +56,11 @@ from ge_api.services.leaderboard_evidence_parts import (
 )
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
-from ge_api.services.stored_leaderboard import answer_from_store, stored_columns
+from ge_api.services.stored_leaderboard import (
+    answer_from_store,
+    page_id_for,
+    stored_columns,
+)
 from ge_api.services.sync_reads import SyncAuthorizationRequest
 from ge_api.services.sync_reads import authorize as sync_authorize
 from ge_api.testing import (
@@ -557,6 +568,173 @@ async def test_stored_page_and_parts_share_a_snapshot(
     assert result is not None
     assert result.items[0].mean_score == pytest.approx(next_mean)
     assert [e.score for e in result.items[0].evidence] == pytest.approx(scores)
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["legacy-inline", "split"])
+async def test_changed_coverage_does_not_reuse_authorization(
+    client, session, users, isolated_engine, split
+):
+    """A new page's coverage cannot use an earlier authorized page, for any owner."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    source = next(
+        row for row in await _rows(session, benchmark) if row.group_id == UUID(group_id)
+    )
+    base = deepcopy(source.page)
+    assert await restore_evidence(session, source.board_id, base, source.page_id)
+    base["items"], base["incomplete"], base["total"] = [base["items"][0]], [], 1
+    base.pop("evidence_board_id", None)
+    for item in base["items"]:
+        for field in (
+            "evidence_digest",
+            "evidence_count",
+            "evidence_part",
+            "next_round_score",
+        ):
+            item.pop(field, None)
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    target, group, benchmark_setup, dataset_setup = uuid4(), uuid4(), uuid4(), uuid4()
+    async with sessions.begin() as writer:
+        writer.add_all(
+            [
+                User(user_id=OWNER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await writer.flush()
+        writer.add(
+            CustomBenchmark(
+                benchmark_id=target,
+                owner_id=OWNER,
+                name="coverage race",
+                domain_keys=[],
+                capability_keys=[],
+                taxonomy_version="v1",
+            )
+        )
+        dataset = await _publication(
+            writer, name="coverage-race", seed="coverage-race", task_count=0
+        )
+        await writer.flush()
+        writer.add_all(
+            [
+                LeaderboardModelSettings(
+                    id=benchmark_setup,
+                    custom_benchmark_id=target,
+                    kind="benchmark",
+                    definition={},
+                ),
+                LeaderboardModelSettings(
+                    id=dataset_setup, dataset_id=dataset, kind="public", definition={}
+                ),
+            ]
+        )
+        await writer.flush()
+
+    owners = [
+        (
+            AnalyzeGroupStats,
+            {"benchmark_id": target, "group_id": group, "partition_id": ""},
+            target,
+            False,
+        ),
+        (
+            AnalyzeDatasetStats,
+            {"dataset_id": dataset, "group_id": group, "partition_id": ""},
+            dataset,
+            False,
+        ),
+        (
+            AnalyzeModelStats,
+            {"settings_id": benchmark_setup, "benchmark_id": target},
+            target,
+            True,
+        ),
+        (
+            AnalyzeDatasetModelStats,
+            {"settings_id": dataset_setup, "dataset_id": dataset},
+            dataset,
+            True,
+        ),
+    ]
+    for table, identity, owner_id, model_group in owners:
+        board, page_group = uuid4(), uuid4()
+        old_page = deepcopy(base)
+        old_page["benchmark_id"] = str(owner_id)
+        if model_group:
+            old_page["items"][0].update(
+                model_group_id=str(page_group), model_group_name="Model A"
+            )
+        model = LeaderboardModelPage if model_group else BenchmarkLeaderboardPage
+        model.model_validate(old_page)
+        evidence = old_page["items"][0]["evidence"]
+        trials = {UUID(item["trial_id"]) for item in evidence}
+        runs = {UUID(item["group_id"]) for item in evidence}
+        tasks = {UUID(item["task_id"]) for item in evidence}
+        old_id = page_id_for(owner_id, group, "", trials, runs, runs, tasks)
+        added_trial, added_run = uuid4(), uuid4()
+        new_page = deepcopy(old_page)
+        sample = deepcopy(new_page["items"][0]["evidence"][0])
+        sample.update(
+            trial_id=str(added_trial), group_id=str(added_run), round_number=2
+        )
+        new_page["items"][0]["evidence"].append(sample)
+        model.model_validate(new_page)
+        new_trials, new_runs = trials | {added_trial}, runs | {added_run}
+        new_id = page_id_for(owner_id, group, "", new_trials, new_runs, new_runs, tasks)
+        assert new_id != old_id
+        old_parts = split_evidence(old_page, old_id) if split else []
+        new_parts = split_evidence(new_page, new_id) if split else []
+        async with isolated_engine.begin() as writer:
+            await writer.execute(
+                sa.insert(table).values(
+                    **identity,
+                    board_id=board,
+                    page_id=old_id,
+                    page=old_page,
+                    trial_ids=sorted(trials),
+                    page_trial_ids=sorted(trials),
+                    run_group_ids=sorted(runs),
+                    named_run_group_ids=sorted(runs),
+                    task_ids=sorted(tasks),
+                )
+            )
+            await store_evidence(writer, board, old_parts)
+        async with isolated_engine.connect() as reader:
+            old = (
+                await reader.execute(
+                    sa.select(*stored_columns(table)).where(table.board_id == board)
+                )
+            ).one()
+            async with isolated_engine.begin() as writer:
+                await writer.execute(
+                    sa.update(table)
+                    .where(table.board_id == board)
+                    .values(
+                        page=new_page,
+                        page_id=new_id,
+                        trial_ids=sorted(new_trials),
+                        page_trial_ids=sorted(new_trials),
+                        run_group_ids=sorted(new_runs),
+                        named_run_group_ids=sorted(new_runs),
+                    )
+                )
+                await store_evidence(writer, board, new_parts)
+            assert (
+                await answer_from_store(
+                    reader,
+                    old,
+                    True,
+                    model,
+                    ("benchmark", owner_id),
+                    (False, False),
+                    sort=[],
+                    offset=0,
+                    limit=50,
+                    table=table,
+                )
+                is None
+            )
 
 
 @pytest.mark.parametrize("score", [0.0, 0.5])
