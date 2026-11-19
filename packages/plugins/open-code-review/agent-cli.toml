@@ -1,6 +1,9 @@
 # One headless session command per CLI the card offers. The workflow fills {effort} from the
 # card; Open Code Review fills {model} and {prompt} itself, each as one quoted shell word.
 
+# `traces`: where the CLI writes its turns under HOME, for keep-traces.sh. The review tool carries
+# no ge-core, so these copy pinned_clis.toml's `run.traces`, and a test holds them equal.
+
 # The code-review `codex-ci` row's flags: no account apps, no network for the session's commands.
 [codex]
 command = """codex exec --skip-git-repo-check \
@@ -8,14 +11,17 @@ command = """codex exec --skip-git-repo-check \
 --disable computer_use --disable browser_use --disable browser_use_external \
 --disable memories --disable image_generation -s workspace-write -m {model} \
 -c model_reasoning_effort={effort} {prompt} </dev/null"""
+traces = [".codex/sessions/**/*.jsonl"]
 
 # As the `claude-ci` row starts it: the session must write its answer file without asking.
 [claude-code]
 command = """DISABLE_AUTOUPDATER=1 claude --print --permission-mode bypassPermissions --model {model} \
 --effort {effort} -- {prompt} </dev/null"""
+traces = [".claude/projects/**/*.jsonl"]
 
 # As the `agy-ci` row and Harbor's adapter start it (probed 2026-11-12 on agy 1.4.2).
 [antigravity-cli]
 command = """GEMINI_CLI_TRUST_WORKSPACE=true AGY_CLI_DISABLE_AUTO_UPDATE=true \
 agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json \
 --add-dir "$PWD" --model {model} --effort {effort} --prompt={prompt} </dev/null"""
+traces = [".gemini/antigravity-cli/brain/**/transcript_full.jsonl", ".gemini/antigravity-cli/stream.jsonl"]

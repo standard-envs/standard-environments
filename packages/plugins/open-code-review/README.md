@@ -11,7 +11,10 @@ It never launches a run. The workflow asks at the start of every review: its `Re
 runs `read-card.sh`, which calls the code-review tool's order client, installs the CLI the pick's
 runner row names, and builds the session command from `agent-cli.toml`, one command per CLI the
 card offers (`agent_cli.py` fills in the card's effort). After the review, `report-unreviewed.sh`
-names each file the review left unreviewed and warns on the run.
+names each file the review left unreviewed and warns on the run, and `keep-traces.sh` copies each
+session's trace (its turns, tool calls and token counts) from the files each `agent-cli.toml` row
+names in `traces`, with this job's credentials blanked, for the
+`open-code-review-traces-<run id>-<attempt>` artifact.
 
 `action.yml` runs the same steps for another repository on the review runners. GitHub lets
 another repository download this private action only while general-environments' Actions access
@@ -32,7 +35,8 @@ steps:
 ```
 
 Call it once per job. The pinned fork writes its result to fixed `/tmp` paths and uploads one
-`ocr-review-result-<run id>-<attempt>` artifact, so a second call in the same job would find the
-first call's files and clash on that artifact's name.
+`ocr-review-result-<run id>-<attempt>` artifact, and the traces go up as one
+`open-code-review-traces-<run id>-<attempt>` artifact, so a second call in the same job would find
+the first call's files and clash on those names.
 
 `okf/architectures/code-review-plugin.md` has the rest.
