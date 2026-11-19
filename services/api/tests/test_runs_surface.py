@@ -2440,6 +2440,42 @@ async def test_asking_for_several_versions_reads_the_family_once(
         assert {row["job_id"] for row in page["items"]} <= family
 
 
+async def test_by_tasks_limits_run_families_before_joining_jobs(
+    session: AsyncSession, corpus
+) -> None:
+    """Unrelated task families do not enter the live page's job join."""
+    first = corpus["private_task"]
+    second = await _version(session, first, owner=RUNNER)
+    other = await _task(
+        session, name="unrelated-family", visibility=TaskVisibility.PRIVATE
+    )
+    await _graded(session, first, by=RUNNER)
+    await _graded(session, other, by=RUNNER)
+    statement = runs_service._graded_runs_by_tasks_statement(
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        task_ids=[first.task_id, second.task_id],
+        limit=20,
+    )
+    sql = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    typed = re.sub(r"\('([0-9a-f-]{36})'\)", r"('\1'::uuid)", str(sql))
+    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {typed}"))
+
+    def family_rows(node: dict) -> list[int]:
+        """Find the number of rows read from requested run families."""
+        own = (
+            [node["Actual Rows"]]
+            if node.get("Subplan Name") == "CTE requested_run_families"
+            else []
+        )
+        return own + [
+            rows for child in node.get("Plans", []) for rows in family_rows(child)
+        ]
+
+    assert family_rows(plan[0]["Plan"]) == [2]
+
+
 async def test_run_cost_falls_back_to_retained_trial_total(client, corpus, session):
     """A missing job total does not hide a measured trial cost."""
     from ge_core.models.trial import CostMeasurementSource

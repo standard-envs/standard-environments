@@ -1012,7 +1012,19 @@ def _graded_runs_by_tasks_statement(
     )
     # One family's runs are read once, however many of its versions were asked for.
     families = sa.select(seeds.c.org, seeds.c.name).distinct().subquery()
-    ran = run_family("ran")
+    all_families = run_family("ran")
+    ran = (
+        sa.select(all_families.c.task_id, all_families.c.org, all_families.c.name)
+        .join(
+            families,
+            sa.and_(
+                families.c.org == all_families.c.org,
+                families.c.name == all_families.c.name,
+            ),
+        )
+        .cte("requested_run_families")
+        .prefix_with("MATERIALIZED")
+    )
     eligible_runs = (
         sa.select(
             JobSubmission.job_id.label("job_id"),
@@ -1022,10 +1034,6 @@ def _graded_runs_by_tasks_statement(
         )
         .select_from(JobSubmission)
         .join(ran, ran.c.task_id == JobSubmission.task_id)
-        .join(
-            families,
-            sa.and_(families.c.org == ran.c.org, families.c.name == ran.c.name),
-        )
         .where(graded_run_conditions(principal))
         .cte("eligible_runs")
         .prefix_with("MATERIALIZED")
