@@ -209,6 +209,30 @@ for a REST read. The effort backfill marks every stored page and board that show
 (`mark_default_effort_pages`), the owner's rebuild writes the level, and the public listing's
 `leaderboard` part, rebuilt by `refresh_listed` after it, follows.
 
+## Wire size
+
+The launcher turns on WebSocket compression in zero-cache (2026-11-19). Zero leaves it off, and `transportEnvironment` (`services/zero/src/config.ts`), which the launcher's `zeroEnvironment` includes, gives zero-cache `ZERO_WEBSOCKET_COMPRESSION=true` and `ZERO_WEBSOCKET_COMPRESSION_OPTIONS={"zlibDeflateOptions":{"level":3}}` unless the operator's environment already sets either. Every Zero read gets it, whatever its page.
+
+The measurements below were taken on 2026-11-18 on a local fixture shaped like the largest stored Analyze board reported in #1596 (1,749 parts, 10.83 MB, 6.2 KB per part). The repo's own seeding and rebuild made it, with each cells part widened by rows of the same schema. A cold client read of `analyzeBoards.parts` put 10.12 MB on the wire uncompressed and 0.67 MB compressed, with the same 1,749 rows and 9,673,341 content bytes. Time to the complete answer, in three runs each:
+
+| Link | Uncompressed | Compressed |
+|---|---|---|
+| no cap | 0.33 to 0.37 s (first run 0.5 to 0.7 s) | 0.35 to 0.37 s (first run 0.6 s) |
+| 100 Mbps | 1.2 to 1.3 s | 0.37 to 0.44 s |
+| 50 Mbps | 2.0 s | 0.43 to 0.48 s |
+| 25 Mbps | 3.5 to 3.6 s | 0.51 to 0.59 s |
+
+zero-cache hydrated the query in 66 to 291 ms. In the page, assembling the board took 5 to 8 ms, its schema parse 19 to 69 ms and building the model 24 to 40 ms. A part rewritten in Postgres reached a compressed client in 175 ms.
+
+Cells parts are 87% of a board's bytes. Loading them only when a tab draws them, and dropping the `task` and `config` keys repeated in each stored row, are separate changes.
+
+Not verified until released:
+
+- Page paint. The measuring Mac had no browser bridge.
+- Zero VM CPU per cold load. The VM is an e2-standard-2, and the fixture ran on a laptop where compression added about 30 ms.
+- Whether Cloudflare's edge and tunnel pass the compression on to browsers. Check `Sec-WebSocket-Extensions` on the 101 response.
+- The ratio on real boards, which repeat less than the fixture's 15 to 1.
+
 ## Signed-out reads
 
 The public site's Benchmarks page (`landing/src/pages/benchmarks/`, 2026-11-06) connects with no `auth` and no `userID`, on `kvStore: "mem"`, so zero-cache posts its transforms with no bearer. `handleRequest` sends such a request to `handlePublicRequest` before any token check. That branch accepts only `publicBenchmark.cards`, `publicBenchmark.page`, `publicBenchmark.runs` and `publicBenchmark.bytask` from `public-schema.ts` and answers with no call to Python; the last three name a listing by id, and `publicArgs` in `handler.ts` holds each query's argument shape (`bytask`'s `measure` is any lowercase metric key, `[a-z0-9_]+`, so a key the API adds needs no handler edit). It refuses anything else with 401, and one private name refuses the whole batch. The answer passes `userID: null`, because zero-cache compares it with the connection's user, and any other value is refused with "Connection userID does not match validated server userID." `public-schema.ts` names one table, `public_benchmark_parts`, with `listing_id`, `part`, `digest` and `value`; `public_benchmarks`, which holds each part's build hash, is not published, because a write to any column of a published row re-sends the whole row: a hash-only update cost a visitor 3,098 bytes on `leaderboard` and 12,138 on `tasks:0` and redrew nothing (measured 2026-11-06). What the documents hold and hide is in "The public site's listing" in `okf/datasets/custom-benchmarks.md`.

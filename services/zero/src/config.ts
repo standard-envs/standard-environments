@@ -1,4 +1,6 @@
 import {dirname} from 'node:path';
+import {AUTH_RECHECK_SECONDS} from './auth-recheck.ts';
+import {PUBLICATION_NAME} from './publication.ts';
 
 /** The instance address to dial: private only when the environment says so. */
 export function cloudSqlIpType(env: NodeJS.ProcessEnv): 'PUBLIC' | 'PRIVATE' {
@@ -30,6 +32,28 @@ export function queryServerPort(environment: NodeJS.ProcessEnv = process.env): n
 export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): string {
   if (!environment.ZERO_REPLICA_FILE) throw new Error('ZERO_REPLICA_FILE is required');
   return dirname(environment.ZERO_REPLICA_FILE);
+}
+
+/** Deflate zero-cache's WebSocket frames unless the operator set the flag or its options. A cold 1,749-part board went
+ *  from 10.1 MB to 0.67 MB on the wire at level 3 (okf/architectures/zero-display-sync.md, "Wire size"). */
+export function transportEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  // An empty operator value is still the operator's, as for every other ZERO_* variable the launcher passes through.
+  return {
+    ZERO_WEBSOCKET_COMPRESSION: environment.ZERO_WEBSOCKET_COMPRESSION ?? 'true',
+    ZERO_WEBSOCKET_COMPRESSION_OPTIONS: environment.ZERO_WEBSOCKET_COMPRESSION_OPTIONS ?? '{"zlibDeflateOptions":{"level":3}}',
+  };
+}
+
+/** Build the environment both Zero children start with: the operator's values, then the launcher's fixed settings. */
+export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirectory: string, queryPort: number): NodeJS.ProcessEnv {
+  // Both auth timers stay until a server-side invalidation hook replaces them (Code rule 11).
+  // polling-allowed: security ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS Zero's allow-list re-check
+  // polling-allowed: security ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS Zero's query re-transform
+  return {...environment, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
+    ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
+    ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
+    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',
+    ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
 }
 
 /** Keep SQLite spill files and operator databases on the replica disk. */
