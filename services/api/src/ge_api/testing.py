@@ -529,13 +529,19 @@ def _release_anyio_root_tasks() -> None:
 
 
 def _release_module_sessionmakers() -> bool:
-    """Drop module-level sessionmakers left on `ge_api.services.*` by start passes."""
+    """Drop non-process module sessionmakers left on `ge_api.services.*` by tests."""
+    # Review (hook-mem): keep a sessionmaker bound to `db.session._engine` so a wider
+    # lifespan fixture stays wired; per-test `worker_sessions` and isolated engines go.
+    db_mod = sys.modules.get("ge_api.db.session")
+    process_engine = getattr(db_mod, "_engine", None)
     released = False
     for name, module in list(sys.modules.items()):
         if module is None or not name.startswith("ge_api.services."):
             continue
         for attr, value in list(vars(module).items()):
-            if isinstance(value, async_sessionmaker):
+            if isinstance(value, async_sessionmaker) and (
+                process_engine is None or value.kw.get("bind") is not process_engine
+            ):
                 setattr(module, attr, None)
                 released = True
     return released

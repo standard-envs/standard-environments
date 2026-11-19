@@ -416,6 +416,7 @@ def test_loading_launch_options_selects_local_cost_map_and_frees_caller_frame(
         seen_local_map.append(os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP"))
         return real_get(cls, name)
 
+    had_fabric = "harbor.agents.installed.fabric" in sys.modules
     monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
     monkeypatch.setitem(sys.modules, "nemo_fabric", None)
     monkeypatch.setattr(AgentFactory, "get_agent_class", classmethod(record_env))
@@ -435,4 +436,6 @@ def test_loading_launch_options_selects_local_cost_map_and_frees_caller_frame(
             for note in getattr(fabric._FABRIC_IMPORT_ERROR, "__notes__", ())
         )
     finally:
+        if not had_fabric:
+            sys.modules.pop("harbor.agents.installed.fabric", None)
         launch_options_for.cache_clear()
