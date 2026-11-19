@@ -1,0 +1,14 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-keep-session-traces"
+  at: "2026-11-19T02:58:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Its traces bullet and the Other repositories step list against .github/workflows/open-code-review.yml, packages/plugins/open-code-review/{action.yml,read-card.sh,keep-traces.sh}, review_core.ci.github.credentials, and the two new keep-traces tests (they fail on main, which has no keep-traces.sh). Checked that a --print Claude Code session is saved unless --no-session-persistence is passed (claude --help) and that agent-cli.toml's claude-code row does not pass it, and that a local transcript's assistant turns carry message.usage. The 0-token claim is from run 44332290479's ocr-result.json and agentCLIResponse in the pinned fork's internal/llm/agent_cli_client.go. Did not re-read the review-team, evals or Settings-card sections."
+  details: "New Its traces bullet: a Keep the session traces step copies each CLI's session files with the job's credentials blanked and uploads them; the shared action's step list names it."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-keep-session-traces"
+  at: "2026-11-19T02:58:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read The CI path paragraph only, against .github/workflows/open-code-review.yml and packages/plugins/open-code-review/action.yml: the two new steps keep traces from the job and touch no eval file, so the paragraph's claim that the evals use neither the workflow nor the action still holds. The eval sections were not re-read."
+  details: "No change: the workflow gained two steps that keep session traces; the evals still use neither it nor the action."

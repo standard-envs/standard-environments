@@ -59,3 +59,15 @@ runs:
       if: ${{ !cancelled() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
       shell: bash
       run: bash "$RUNNER_TEMP/review-tool/open-code-review/report-unreviewed.sh"
+    - name: Keep the session traces
+      if: ${{ always() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: bash "$RUNNER_TEMP/review-tool/open-code-review/keep-traces.sh" "$RUNNER_TEMP/open-code-review-traces"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ always() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
+      with:
+        name: open-code-review-traces-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/open-code-review-traces
+        if-no-files-found: warn

@@ -104,7 +104,7 @@ def test_the_workflow_reads_the_card_and_no_repository_variable():
 
     text = (REPO / ".github/workflows/open-code-review.yml").read_text()
     job = yaml.safe_load(text)["jobs"]["review"]
-    card, _, review, report = job["steps"][1:]
+    card, _, review, report, *_ = job["steps"][1:]
     script = (REPO / "packages/plugins/open-code-review/read-card.sh").read_text()
 
     assert "vars." not in text and "CODEX_AUTH_JSON_B64" not in text
@@ -131,9 +131,9 @@ def test_the_shared_action_runs_the_workflows_steps():
     import yaml
 
     job = yaml.safe_load((REPO / ".github/workflows/open-code-review.yml").read_text())
-    _, card, sandbox, review, report = job["jobs"]["review"]["steps"]
+    _, card, sandbox, review, report, keep, upload = job["jobs"]["review"]["steps"]
     action = yaml.safe_load((PLUGINS / "open-code-review/action.yml").read_text())
-    shared_card, shared_sandbox, shared_review, shared_report = action["runs"]["steps"]
+    shared_card, shared_sandbox, shared_review, shared_report, shared_keep, shared_upload = action["runs"]["steps"]
 
     assert action["runs"]["using"] == "composite"
     assert shared_card["id"] == "card"
@@ -148,6 +148,16 @@ def test_the_shared_action_runs_the_workflows_steps():
     assert shared_report["run"] == report["run"] and shared_report["if"] == report["if"]
     for step in (shared_sandbox, shared_review):
         assert step["if"] == "steps.card.outputs.off != 'true'"
+    assert shared_keep["run"] == keep["run"] and shared_upload == upload
+    # The job's GitHub token is blanked in the traces too.
+    assert keep["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
+    assert shared_keep["env"] == {"GITHUB_TOKEN": "${{ inputs.github-token }}"}
+    # The traces matter most when the job is cancelled at its time limit, so they run then too.
+    for step in (keep, upload):
+        assert step["if"].startswith("${{ always() && steps.card.outcome == 'success'")
+        assert step["if"] == shared_keep["if"]
+    assert upload["with"]["path"] == "${{ runner.temp }}/open-code-review-traces"
+    assert keep["run"].endswith('"$RUNNER_TEMP/open-code-review-traces"')
 
 
 def _report(result_path: Path) -> str:
@@ -404,7 +414,78 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
         assert "xhigh" in variables["OCR_AGENT_CLI_COMMAND"]
         assert "claude-code" in (tmp_path / "npm.log").read_text()
         assert (temp / "review-tool/open-code-review/report-unreviewed.sh").is_file()
+        # Names only: keep-traces.sh reads the values from the job's environment.
+        names = (temp / "open-code-review-order/env-names").read_text().split()
+        assert sorted(names) == sorted([*_ON["env"], "ANTHROPIC_API_KEY"])
+        assert "ge-sk-test.secret" not in (temp / "open-code-review-order/env-names").read_text()
     else:
         assert output.read_text() == "off=true\n"
         assert variables == {} and not (tmp_path / "npm.log").exists()
     assert not (workspace / ".review-tool").exists()
+
+
+def _keep_traces(tmp_path: Path, files: list[str], env: dict[str, str]):  # noqa: ANN202
+    """Run keep-traces.sh as the job runs it: (completed process, the folder it fills)."""
+    import json
+    import os
+    import subprocess
+
+    temp, home = tmp_path / "temp", tmp_path / "home"
+    (temp / "review-tool/code-review").mkdir(parents=True)
+    (temp / "review-tool/code-review/src").symlink_to(PLUGINS / "code-review/src")
+    order = temp / "open-code-review-order"
+    order.mkdir()
+    (order / "order.json").write_text(json.dumps({"status": "ok", "files": files}))
+    (order / "env-names").write_text("".join(f"{name}\n" for name in env))
+    out = temp / "open-code-review-traces"
+    done = subprocess.run(
+        ["bash", str(REPO / "packages/plugins/open-code-review/keep-traces.sh"), str(out)],
+        env={"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp), **env},
+        capture_output=True,
+        text=True,
+    )
+    return done, out
+
+
+def test_the_kept_traces_hold_every_turn_with_this_jobs_credentials_blanked(tmp_path):
+    """Every session file of each CLI is copied with the key, the login's token and the GitHub
+    token blanked, and its token counts kept; a link out of the folder is not followed."""
+    import json
+
+    key, token = "ge-sk-" + "k" * 30, "ghs_" + "t" * 36
+    refresh = "rt_" + "r" * 40
+    home = tmp_path / "home"
+    claude = home / ".claude/projects/-ws/s1.jsonl"
+    claude.parent.mkdir(parents=True)
+    turn = {"message": {"usage": {"input_tokens": 1200, "output_tokens": 340}}, "tool": f"env: {key} {token}"}
+    claude.write_text(json.dumps(turn) + "\n")
+    login = home / ".codex/auth.json"
+    (home / ".codex/sessions/2026").mkdir(parents=True)
+    login.write_text(json.dumps({"tokens": {"refresh_token": refresh}}))
+    (home / ".codex/sessions/2026/rollout.jsonl").write_text(f"cat auth.json -> {refresh}\n")
+    (home / ".codex/sessions/2026/login").symlink_to(login)
+
+    done, out = _keep_traces(tmp_path, [".codex/auth.json"], {"ANTHROPIC_API_KEY": key, "GITHUB_TOKEN": token})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "claude-code/-ws/s1.jsonl").read_text()
+    assert key not in kept and token not in kept
+    assert json.loads(kept)["message"]["usage"] == {"input_tokens": 1200, "output_tokens": 340}
+    rollout = (out / "codex/2026/rollout.jsonl").read_text()
+    assert refresh not in rollout and "[credential removed]" in rollout
+    assert not (out / "codex/2026/login").exists()
+    assert "traces kept: claude-code 1 file(s), codex 1 file(s)" in done.stdout
+
+
+def test_no_trace_is_kept_when_a_login_cannot_be_checked_against(tmp_path):
+    """A login the order wrote but the step cannot read means the traces go unchecked, so none
+    is kept; the step warns and the job goes on."""
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("{}\n")
+
+    done, out = _keep_traces(tmp_path, [".codex/auth.json"], {"ANTHROPIC_API_KEY": "x" * 20})
+
+    assert done.returncode == 0, done.stderr
+    assert not out.exists()
+    assert "::warning title=Open Code Review traces::no traces kept" in done.stdout
