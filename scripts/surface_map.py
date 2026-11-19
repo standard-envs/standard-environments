@@ -406,6 +406,9 @@ class SurfaceMap:
         """Each test's `AIM` rarest links (scaffolding left out unless named for the
         test), plus every source the test is named after on top of `AIM`."""
         counts = uses if uses is not None else self.uses()
+        # Named links stay in the `[:AIM]` ranking so a test whose named file is
+        # already among its three rarest links keeps three aimed files, not four;
+        # the union only adds a named file that rarer imports would have displaced.
         return {
             test: frozenset(
                 {source for source, kind in links.items() if kind == "named"}
