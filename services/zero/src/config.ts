@@ -32,6 +32,15 @@ export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): 
   return dirname(environment.ZERO_REPLICA_FILE);
 }
 
+/** Deflate zero-cache's WebSocket frames unless the operator set the flag or its options: a cold 1,749-part board went
+ *  10.1 MB to 0.67 MB on the wire at level 3 (okf/architectures/zero-display-sync.md, "Wire size"). */
+export function transportEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ZERO_WEBSOCKET_COMPRESSION: environment.ZERO_WEBSOCKET_COMPRESSION ?? 'true',
+    ZERO_WEBSOCKET_COMPRESSION_OPTIONS: environment.ZERO_WEBSOCKET_COMPRESSION_OPTIONS ?? '{"zlibDeflateOptions":{"level":3}}',
+  };
+}
+
 /** Keep SQLite spill files and operator databases on the replica disk. */
 export function storageEnvironment(directory: string): NodeJS.ProcessEnv {
   return {ZERO_STORAGE_DB_TMP_DIR: directory, SQLITE_TMPDIR: directory, TMPDIR: directory};
