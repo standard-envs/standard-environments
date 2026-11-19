@@ -1,0 +1,51 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-19 judge-cache section against harbor-patches git diff 64d7feea..ac78d9da (rewardkit judges.py _arun_llm_individual first-request ordering and closing block, reward.py shared_llm_call and _guard_files, runner.py grouping), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock; ran test_harbor_pin_judge_cache.py red on 64d7feea (2 and 4 requests) and green on ac78d9da; GE readers of per-reward usage searched in services/, packages/ and web/src. Earlier pin sections not re-read."
+  details: "Pin moved 64d7feea -> ac78d9da (harbor-patches#105, prompt-cache-writes)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:13Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor 0.25 pin paragraph (lines 436-457) against the updated pin lines in both pyproject files and uv.lock and the new harbor-fork-chain.md section; the rest of the note was not re-read."
+  details: "Pinned commit is now ac78d9da; added #105 to the 0.25 patch summary."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:14Z"
+  kind: reread
+  status: pass
+  method: "Read the new Grading guide sentence against docs_seed/grading.json block grading-judged-criteria-p-4 and RewardKit ac78d9da reward.py shared_llm_call (LLMJudge frozen equality, same system_prompt, distinct names, guard files) and LLMJudge.mode default batched in models.py; the rest of the note was not re-read."
+  details: "Added the Grading guide's paragraph on rubric files graded together (harbor-patches#105 pin)."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."

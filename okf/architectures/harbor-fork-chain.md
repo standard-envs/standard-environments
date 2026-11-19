@@ -883,3 +883,37 @@ tests, and `packages/rewardkit` is identical at both commits.
   `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` takes a whole
   number of tokens and needs a picked model. A later pin move that changes a harness's options
   updates that table.
+
+## 2026-11-19 pin move for judge requests that share a cached prefix
+
+The pin moved from `64d7feea` to `ac78d9da`, the head of `patched/v0.25.0` after
+harbor-patches#105 (`Patch: prompt-cache-writes`, two commits, merged by rebase). Upstream's base
+did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`, `reward.py`,
+`runner.py` and their tests.
+
+- Individual mode: every request to one LLM judge sends the same system prompt (the template plus
+  the rubric of every part that shares the judge, marked for Claude's cache), then the evidence with
+  a marker on its last block, then a closing block naming the one criterion to score. Requests are
+  byte-identical through the evidence, so after the first one each reads it from cache; the first
+  request of each evidence and score schema runs before the rest, since Anthropic serves an entry
+  only once its writer's response has begun. The judge now reads all rubrics, the evidence, then
+  the criterion to score, where it read its one rubric before the evidence.
+- Batched mode: rubric parts that send one judge the same evidence under distinct criterion names
+  go out as one request, and each part keeps its own criteria's scores. Two or more criteria that
+  share a score format answer in one name-free array, `{"scores": [{"criterion", "score",
+  "reasoning"}]}`. The shared request's usage is recorded on the first part; GE reads no per-reward
+  judge usage (searched `services/`, `packages/` and `web/src`; GE reads Harbor's trial usage,
+  `attempt_outcome.py:151`).
+- A guarded judge shares a request across parts only when each part's guard reads the same files,
+  so a file aimed at the evaluator in one part cannot zero another, and an agent judge's reply
+  example has the shape its schema requires.
+- Expected effect, from a cost model over the 316 RewardKit judge requests recorded 2026-11-12 to
+  2026-11-19 (148 individual, 168 batched), not a measurement: 3.41M token-units at the old pin to
+  2.20M (-35.5%), counting uncached input at 1, cache writes at 1.25 and reads at 0.1. Scores were not replayed on the new
+  layout (principal, 2026-11-19).
+- `test_the_pin_grades_parts_that_share_a_judge_in_one_request` and
+  `test_the_pin_sends_individual_criteria_one_cached_prefix` in
+  `packages/ge-core/tests/test_harbor_pin_judge_cache.py` run RewardKit's `run` on two parts of
+  two criteria on one Claude judge against a fake model. They fail on `64d7feea`, which sends two
+  batched requests and four individual requests with four different prefixes, and pass on
+  `ac78d9da`.

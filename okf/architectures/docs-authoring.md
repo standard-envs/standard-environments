@@ -85,7 +85,11 @@ lists each pinned harness's other user-facing options and values as `user_facing
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
-harnesses offer `disable web search`, with the values and default it states. The
+harnesses offer `disable web search`, with the values and default it states. The Grading guide's Judged criteria section
+(harbor-patches#105 pin) says rubric files with identical `[judge]` tables and the same template are graded together
+when every criterion has its own name: one request in `batched` mode, and in `individual` mode each request shows every
+criterion, the evidence, then the one to score; a guarded judge groups files only when their guards read the same files
+(RewardKit's `shared_llm_call` in `reward.py`). The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
