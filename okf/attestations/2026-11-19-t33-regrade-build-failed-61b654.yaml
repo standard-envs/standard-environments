@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Dependency-only (T33, 2026-11-19): named because run-outcome-classification.md, which it depends on, gained one sentence linking the gcpbatch case of the task_image_build_failed rule to two-vm-gcp-batch.md. Searched this note for run-outcome-classification, task_image_build, build fail, RegradeError and agent phase: its one link cites the reward contract (a mean from 0 to 1), which did not change. The rest was not read."
   details: "Dependency-only: run-outcome-classification.md gained a cross-link on gcpbatch build failures; the reward contract this note cites is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/t33-regrade-build-failed"
+  at: "2026-11-19T17:20:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (T33, 2026-11-19): named because docs_seed/runs.json changed. Searched the note for the runs guide, its Build log paragraph, remote graders and regrades and found none; the authoring rules and the other guides it describes were not reread."
+  details: "The runs guide's Build log paragraph now says a remote run with no agent output ends at its agent phase with no grader; this note describes no runs-guide text."
