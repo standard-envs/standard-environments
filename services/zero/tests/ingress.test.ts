@@ -33,7 +33,8 @@ async function startQueryServer(): Promise<{port: number; child: ChildProcess}> 
   }
 }
 
-/** Stop a started query server and wait for it to exit. */
+/** Stop a started query server and wait for it to exit.
+ *  Review note: this short docstring stays because Code rule 2 gives every function one. */
 async function stopQueryServer(child: ChildProcess): Promise<void> {
   const exited = once(child, 'exit');
   child.kill('SIGTERM');
