@@ -634,13 +634,15 @@ def test_a_credential_named_by_a_short_variable_is_blanked_in_every_base64_form(
     import base64
     import json
 
-    short = "pw-8chrs"
+    # Its base64 holds `+` and `/`, so each alphabet gives its own run. Binary neighbours keep a
+    # run from decoding to text, so only the secret's own base64 forms can blank it.
+    short = "~~~?~~>?"
     raw = short.encode()
-    printed = [
-        base64.b64encode(raw).decode(),
-        base64.b64encode(b"." + raw).decode(),
-        base64.urlsafe_b64encode(b".." + raw).decode(),
-    ]
+    windows = [(0, 8), (4, 12), (4, 12)]
+    alphabets = (base64.b64encode, base64.urlsafe_b64encode)
+    printed = [encode(b"\xff" * k + raw + b"\xff").decode() for k in range(3) for encode in alphabets]
+    runs = [text[slice(*windows[i // 2])] for i, text in enumerate(printed)]
+    assert len(set(runs)) == 6
     sessions = tmp_path / "home/.opencodereview/sessions"
     sessions.mkdir(parents=True)
     (sessions / "s1.jsonl").write_text(json.dumps({"seen": printed}) + "\n")
@@ -650,8 +652,28 @@ def test_a_credential_named_by_a_short_variable_is_blanked_in_every_base64_form(
     assert done.returncode == 0, done.stderr
     kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text()
     # Eight characters of each run carry nothing but the secret, whatever its neighbours are.
-    assert printed[0][:8] not in kept and printed[1][4:12] not in kept and printed[2][4:12] not in kept
-    assert kept.count("[credential removed]") == 3
+    assert not [run for run in runs if run in kept]
+    assert kept.count("[credential removed]") == 6
+
+
+def test_a_short_credential_base64_encoded_with_its_neighbours_is_blanked(tmp_path):
+    """A 4-character password in a `Basic` header gives no base64 run of its own, so the header's
+    whole run goes; a run that decodes to text without a credential stays."""
+    import base64
+    import json
+
+    header = "Authorization: Basic " + base64.b64encode(b"bot:1234").decode()
+    other = base64.b64encode(b"hello world").decode()
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1.jsonl").write_text(json.dumps({"seen": [header, other]}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"DEPLOY_PASSWORD": "1234"})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text()
+    assert "Ym90OjEyMzQ" not in kept and "Basic [credential removed]" in kept
+    assert other in kept
 
 
 def test_a_short_sign_in_variable_is_blanked_as_order_py_masks_it(tmp_path):

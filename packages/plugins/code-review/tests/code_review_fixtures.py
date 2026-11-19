@@ -1,6 +1,5 @@
-"""Constants and helpers the tests import by name. They live outside conftest.py: a test that
-imports `conftest` gets whichever folder's conftest pytest loaded last, which in a gate chunk
-shared with services/api/tests is that folder's (2026-11-19)."""
+"""Names the tests import, kept out of conftest.py: in a gate chunk shared with services/api/tests,
+`from conftest import` got that folder's conftest (2026-11-19)."""
 
 import os
 import subprocess

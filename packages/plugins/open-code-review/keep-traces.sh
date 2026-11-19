@@ -20,6 +20,7 @@ fi
 rm -rf -- "$1"
 PYTHONPATH="$RUNNER_TEMP/review-tool/code-review/src" python3 -P - "$1" "$HOME" "$order" \
   "$(dirname "$0")/agent-cli.toml" <<'EOF' ||
+import base64
 import json
 import os
 import re
@@ -77,6 +78,21 @@ def written_as(text):
 encoded = {e for s in secrets for e in _encodings(s, floor=1)}
 needles = sorted((f.encode() for e in encoded for f in written_as(e)), key=len, reverse=True)
 checked = [e for e in encoded if len(e) >= MIN_CREDENTIAL]
+B64_RUN = re.compile(rb"[A-Za-z0-9+/_-]{8,}={0,2}")
+RAW = [s.encode() for s in secrets]
+
+
+def holds_secret(run):
+    """Whether `run`, read as base64 from its start, decodes to text that holds a credential."""
+    body = run.rstrip(b"=").translate(bytes.maketrans(b"-_", b"+/"))
+    body = body[: len(body) - (len(body) % 4 == 1)]
+    try:
+        text = base64.b64decode(body + b"=" * (-len(body) % 4)).decode("utf-8")
+    except ValueError:
+        return False
+    return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
+
+
 # Review (PR 2287), shown not to apply: forms beyond the poster's and the JSON ones (percent
 # encoding, upper-case hex) need a session that re-encodes a credential on purpose, and it has
 # the network anyway (the principal's 2026-11-19 ruling: sessions run with no sandbox).
@@ -97,6 +113,9 @@ for label, patterns in sources.items():
             # inside the replacement text.
             for needle in needles:
                 data = data.replace(needle, b"\0")
+            # A short credential base64-encoded with its neighbours (`Basic` + `user:pw`) gives no
+            # run of its own, so a run that decodes to text holding one goes whole.
+            data = B64_RUN.sub(lambda m: b"\0" if holds_secret(m.group()) else m.group(), data)
             # The poster also checks a text with backslashes and whitespace removed, but only for
             # credentials of its 16-character floor, as shorter runs match by chance once joined.
             text = data.replace(b"\0", b"").decode("utf-8", errors="replace")
