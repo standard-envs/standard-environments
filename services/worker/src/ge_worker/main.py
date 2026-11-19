@@ -209,7 +209,7 @@ async def _drain_automatic_retries(
             continue
         held_waits.clear()
         attempt = failed_wait = 0
-        if not result.evaluated:
+        if not result.evaluated and not result.sources:
             logger.info(
                 "automatic retry startup drain complete decided=%s held_retried=%s "
                 "batches=%s elapsed_seconds=%.3f",

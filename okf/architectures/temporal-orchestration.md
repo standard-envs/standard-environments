@@ -587,7 +587,9 @@ attempt cap and waits 2 s doubling to 1 min, runs the step again, so those copie
 while the lock is held. A control worker drains failed sources no finish decided, from before
 the move or a workflow that ended first, at start. It commits batches until empty; held sources
 and failed batches retry after failure-only backoff, and a supervisor restarts a failed drain.
-A restart resumes any unfinished work. The drain logs its completion counts and escalates
+A candidate decided concurrently still counts as a processed source, so the drain
+continues to the next batch. A restart resumes unfinished work. The drain logs completion
+counts and escalates
 repeated batch failures or a held source after the job step retry interval; the worker
 runbook gives an on-demand query for undecided sources. The live-preview
 sweep has no row since ticket 35c1 either: a worker that starts a preview watcher for a host-lane job
@@ -595,7 +597,8 @@ sweep has no row since ticket 35c1 either: a worker that starts a preview watche
 wait) also starts one wait on that job's `job:<id>` subject. The job row's own insert, delete and status
 triggers send that subject on `ge_live_changes`; each notice, and each listener reconnect, reads
 the row, and a row that is no longer running with no terminal status, or is gone, retires the
-watcher. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+watcher. A failed retirement retries after backoff up to the existing job-step retry interval;
+it reads the row again only on a new notice. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`

@@ -351,6 +351,7 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.task_qa import session_revoked
+from ge_worker.workflows.job_workflow import _STEP_RETRY
 from ge_worker.workflows.payloads import JobLook, Phase
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
@@ -5285,6 +5286,7 @@ class JobService:
     async def _retire_when_not_live(self, job_id: UUID) -> None:
         """Retire this worker's preview of a job once its row stops being live; each
         notice on the row, and a reconnected listener, reads it again."""
+        assert _STEP_RETRY.maximum_interval is not None
         retry = _PREVIEW_RETIRE_RETRY_SECONDS
         # Not `wait_until`: it raises while the listener is down, which would end this
         # best-effort wait; a reconnect wakes this one to read the row again.
@@ -5304,16 +5306,21 @@ class JobService:
                 if live:
                     await changed.wait()
                     continue
-                if (output_dir := self._preview_outputs.get(job_id)) is None:
-                    return
-                self._schedule_live_retirement_for(job_id, output_dir)
-                if (retirement := self._preview_tasks.get(job_id)) is not None:
-                    await asyncio.wait({retirement})
-                if job_id not in self._preview_outputs:
-                    return
-                # polling-allowed: retry JobService._retire_when_not_live failed retire
-                await asyncio.sleep(retry)
-                retry *= 2
+                while (output_dir := self._preview_outputs.get(job_id)) is not None:
+                    self._schedule_live_retirement_for(job_id, output_dir)
+                    if (retirement := self._preview_tasks.get(job_id)) is not None:
+                        await asyncio.wait({retirement})
+                    if job_id not in self._preview_outputs:
+                        return
+                    # polling-allowed: retry JobService._retire_when_not_live failure
+                    try:
+                        await asyncio.wait_for(changed.wait(), timeout=retry)
+                    except TimeoutError:
+                        retry = min(
+                            retry * 2, _STEP_RETRY.maximum_interval.total_seconds()
+                        )
+                        continue
+                    break
 
     async def _job_is_live(self, job_id: UUID) -> bool:
         """Whether the row is still running with no terminal status; a deleted row is

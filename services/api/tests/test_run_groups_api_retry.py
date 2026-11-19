@@ -2438,3 +2438,125 @@ async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
         )
     assert decisions and all(decision is not None for decision in decisions)
     assert delays
+
+
+async def test_startup_drain_continues_after_another_finish_decides_its_batch(
+    api_app, isolated_engine
+) -> None:
+    """A stale candidate decided after selection must not strand the next source."""
+    from functools import partial
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_worker.main import _drain_automatic_retries
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=2)
+
+    async def independent_session():
+        """Commit the real API request on its own connection."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api_app), base_url="http://testserver"
+        ) as client:
+            created = await client.post(
+                "/run-groups",
+                json=_request_with_retry(
+                    dataset_id,
+                    tasks,
+                    key="drain-race",
+                    max_retries=0,
+                    spend_ceiling="0",
+                ),
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    assert len(source_ids) == 2
+    async with factory.begin() as seed:
+        for index, source_id in enumerate(source_ids):
+            source = await seed.get(JobSubmission, source_id)
+            assert source is not None
+            source.status = RunStatus.FAILED
+            source.failure_stage = "agent"
+            source.failure_reason = "runner_transport"
+            source.failure_retryable = True
+            source.finished_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(
+                seconds=index
+            )
+        deployment = source.deployment
+
+    race_happened = False
+
+    class RacingSession(AsyncSession):
+        """Let another finish commit its decision after the candidate query."""
+
+        async def scalars(self, statement, *args, **kwargs):
+            """Commit the first source decision before the scheduler locks its group."""
+            nonlocal race_happened
+            result = await super().scalars(statement, *args, **kwargs)
+            sql = str(statement)
+            if not race_happened and "job_submissions.job_id" in sql and "LIMIT" in sql:
+                race_happened = True
+                async with factory.begin() as other:
+                    await other.execute(
+                        sa.update(RunGroupAttemptExecution)
+                        .where(RunGroupAttemptExecution.job_id == source_ids[0])
+                        .values(
+                            automatic_retry_decision="retry_count_exhausted",
+                            automatic_retry_evaluated_at=datetime.now(UTC),
+                        )
+                    )
+            return result
+
+    racing_factory = async_sessionmaker(
+        isolated_engine, class_=RacingSession, expire_on_commit=False
+    )
+    worker = SimpleNamespace(
+        _sessionmaker=racing_factory,
+        _settings=WorkerSettings(
+            _env_file=None, max_run_group_retry_sources_per_tick=1
+        ),
+        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        deployment=deployment,
+        prepare_human_reviews=AsyncMock(),
+    )
+    worker._schedule_automatic_retries = partial(
+        JobService._schedule_automatic_retries, worker
+    )
+    worker.automatic_retry_batch = partial(JobService.automatic_retry_batch, worker)
+    await asyncio.wait_for(_drain_automatic_retries(worker), 30)
+    async with factory() as check:
+        decisions = list(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id == source_ids[1]
+                )
+            )
+        )
+    assert race_happened
+    assert decisions and all(decision is not None for decision in decisions)

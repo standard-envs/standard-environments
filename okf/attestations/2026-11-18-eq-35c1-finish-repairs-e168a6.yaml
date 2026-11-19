@@ -124,3 +124,10 @@
   status: pass
   method: "Read the drain and observation passages against the retry drain, backoff escalation and SQL joins; other passages not re-read."
   details: "Document completion counts, persistent-failure error logs and the on-demand undecided-source query."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35c1-finish-repairs"
+  at: "2026-11-19T00:04:43Z"
+  kind: reread
+  status: pass
+  method: "Read the retry drain and preview retirement passages against the concurrently settled batch, failure-only retirement retry and job-event recheck; other passages not re-read."
+  details: "The drain continues after a concurrent decision; retirement retries without querying unchanged job state and uses the existing job-step retry interval."
