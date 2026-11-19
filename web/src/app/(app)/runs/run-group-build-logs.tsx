@@ -3,14 +3,13 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { FilePreview, formatBytes, leafName } from "@/components/run-folder";
+import { Download, FilePreview, formatBytes, leafName } from "@/components/run-folder";
 import { Button } from "@/components/ui/button";
 import {
   fetchTrialBuildLogs,
   fetchTrialFileDownload,
   type TrialBuildLog,
 } from "@/data/trial-stream";
-import { saveBlob } from "@/lib/download";
 
 /** #2281: one build log, viewed in place or saved whole and scrubbed. */
 function BuildLogRow({
@@ -23,7 +22,6 @@ function BuildLogRow({
   log: TrialBuildLog;
 }) {
   const [shown, setShown] = useState(false);
-  const [download, setDownload] = useState<"idle" | "busy" | "failed">("idle");
   const phase = log.phase ?? undefined;
   const name = leafName(log.path);
   return (
@@ -39,31 +37,11 @@ function BuildLogRow({
         >
           {shown ? "Hide" : "View"}
         </Button>
-        <Button
-          size="sm"
-          aria-label={`Download ${name}`}
-          disabled={download === "busy"}
-          onClick={async () => {
-            setDownload("busy");
-            try {
-              const file = await fetchTrialFileDownload(trialId, log.path, phase);
-              saveBlob(file.filename, file.blob);
-              setDownload("idle");
-            } catch {
-              // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule (Code
-              // rule 5 is the narrowest value), and this matches the run folder's own Download,
-              // whose catch also only sets "failed"; the alert shows the failure in place.
-              setDownload("failed");
-            }
-          }}
-        >
-          {download === "busy" ? "Downloading…" : "Download"}
-        </Button>
-        {download === "failed" ? (
-          <span role="alert" className="text-err">
-            Download failed
-          </span>
-        ) : null}
+        <Download
+          label="Download"
+          ariaLabel={`Download ${name}`}
+          fetchFile={() => fetchTrialFileDownload(trialId, log.path, phase)}
+        />
       </div>
       {shown ? (
         <FilePreview trialId={trialId} devUserId={devUserId} path={log.path} phase={phase} />

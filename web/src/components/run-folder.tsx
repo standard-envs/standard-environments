@@ -12,8 +12,14 @@ import {
   type TrialFile,
   type TrialFileListing,
 } from "@/data/trial-stream";
+import { Button } from "@/components/ui/button";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
+
+/** The tree a run-folder cache key names: *phase*, or `run` for the trial's own folder. */
+function treeKey(phase?: RunFolderPhase): string {
+  return phase ?? "run";
+}
 
 /** The cache key of one run-folder listing, kept apart per tree *phase* and viewer. */
 export function runFolderQueryKey(
@@ -22,7 +28,7 @@ export function runFolderQueryKey(
   directory: string,
   phase?: RunFolderPhase,
 ) {
-  return ["trial", trialId, "files", phase ?? "run", directory, devUserId] as const;
+  return ["trial", trialId, "files", treeKey(phase), directory, devUserId] as const;
 }
 
 /** The last segment of a run-folder path. */
@@ -112,17 +118,21 @@ export function readable(text: string, mediaType: string, truncated: boolean): s
   }
 }
 
-function Download({
+/** A button that saves one scrubbed file or folder, saying so while busy or after a failure. */
+export function Download({
   label,
+  ariaLabel,
   fetchFile,
 }: {
   label: string;
+  ariaLabel?: string;
   fetchFile: () => Promise<{ readonly filename: string; readonly blob: Blob }>;
 }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   return (
-    <button
-      type="button"
+    <Button
+      size="sm"
+      aria-label={ariaLabel}
       disabled={state === "busy"}
       onClick={async () => {
         setState("busy");
@@ -131,16 +141,16 @@ function Download({
           saveBlob(file.filename, file.blob);
           setState("idle");
         } catch {
+          // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule (Code
+          // rule 5 is the narrowest value); the button turns red and says "failed",
+          // which is how the run folder and the Build log report a failed download.
           setState("failed");
         }
       }}
-      className={cn(
-        "font-mono text-[10.5px] uppercase tracking-wide",
-        state === "failed" ? "text-err" : "text-faint hover:text-muted",
-      )}
+      className={cn(state === "failed" && "text-err")}
     >
       {state === "busy" ? "downloading…" : state === "failed" ? "failed" : label}
-    </button>
+    </Button>
   );
 }
 
@@ -157,7 +167,7 @@ export function FilePreview({
   phase?: RunFolderPhase;
 }) {
   const content = useQuery({
-    queryKey: ["trial", trialId, "file", phase ?? "run", path, devUserId],
+    queryKey: ["trial", trialId, "file", treeKey(phase), path, devUserId],
     queryFn: () => fetchTrialFile(trialId, path, phase),
   });
   return (
@@ -396,14 +406,9 @@ export function RunFolder({
           fetchFile={() => fetchRunFolderDownload(trialId, phase)}
         />
       ) : null}
-      <button
-        type="button"
-        aria-expanded={shown}
-        onClick={() => setShown((value) => !value)}
-        className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
-      >
+      <Button size="sm" aria-expanded={shown} onClick={() => setShown((value) => !value)}>
         {shown ? "hide" : "show"} {title}
-      </button>
+      </Button>
     </div>
   );
   if (!shown) return <section className="border-b border-border">{header}</section>;

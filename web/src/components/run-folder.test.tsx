@@ -248,3 +248,24 @@ it("reads the agent phase folder through the phase=agent routes (#2281)", async 
     ["content", "agent"],
   ]);
 });
+
+it("keeps the run folder and the agent folder apart on one page and one client (#2281)", async () => {
+  const fetchSpy = vi.fn(async (url: string) => {
+    const agent = new URL(url, "http://test").searchParams.get("phase") === "agent";
+    const path = agent ? "image-build-environment.jsonl" : "result.json";
+    return json({ files: [{ ...ROOT.files[0], path }], truncated: false, directories: [] });
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RunFolder trialId={TRIAL} devUserId="dev-admin" defaultShown />
+      <RunFolder trialId={TRIAL} devUserId="dev-admin" defaultShown phase="agent" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "image-build-environment.jsonl" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "result.json" })).toBeInTheDocument();
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+});
