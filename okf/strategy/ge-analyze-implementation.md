@@ -1249,3 +1249,10 @@ never from artifact-supplied extras or synthesized playback totals.
 Readable source names retain measured zero turns and tool calls for empty or copied-only
 steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
 not an infinite measurement. Extractor version 4 invalidates older projections.
+
+## Analysis model labels (T66)
+
+The analysis report page, in-place report header and Analyze history picker display the
+API's analysis model through `displayModelName`. If that field contains
+`openai/byok/<provider>/<model>`, the label omits only the BYOK routing prefix.
+The API value and stored analysis metadata retain the full route.

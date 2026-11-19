@@ -1,0 +1,21 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:28:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
+  details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:28:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
+  details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:28:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
+  details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
