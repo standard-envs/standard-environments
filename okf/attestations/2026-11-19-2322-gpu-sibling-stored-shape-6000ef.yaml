@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2322-gpu-sibling-stored-shape"
+  at: "2026-11-19T10:54:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (the GpuUnavailable branch now returns the stored shape), launched_on, launches, hosting and placeable; the rest of the note was not re-read."
+  details: "A GPU sibling no allowed type sizes a host for at the CPU group's vCPUs counts at its stored shape, so its GPU row and zone offer are checked and hosting keeps the candidate; the submitted-sibling resize is a named left-out."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/2322-gpu-sibling-stored-shape"
+  at: "2026-11-19T10:54:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launched_on, _own_launch, launch_need, job_launch_needs, LaunchNeed, own_type, own_gpu_types, sibling, submitted_on, mixed, GpuUnavailable and hosting; none describes the group's quota fit or the kept launch need (its siblings and mixed hits are about storage variants and rewards); the body was not read."
+  details: "This change makes machine_types._own_launch count a GPU sibling with no host at the group's vCPUs at its stored shape instead of leaving it out."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2322-gpu-sibling-stored-shape"
+  at: "2026-11-19T10:54:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launched_on, _own_launch, launch_need, job_launch_needs, LaunchNeed, own_type, own_gpu_types, sibling, submitted_on, mixed, GpuUnavailable and hosting; none describes the group's quota fit or the kept launch need (its siblings and mixed hits are about storage variants and rewards); the body was not read."
+  details: "This change makes machine_types._own_launch count a GPU sibling with no host at the group's vCPUs at its stored shape instead of leaving it out."
