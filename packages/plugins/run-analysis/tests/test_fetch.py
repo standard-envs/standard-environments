@@ -869,3 +869,36 @@ def test_a_regraded_trials_agent_phase_build_log_is_fetched_live_and_from_a_reco
     plain = next(e for e in live_index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
     assert plain["files"]["count"] == len(WORLD[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"])
     assert plain["files"]["complete"] is True and plain["files"]["omitted"] == []
+
+
+def test_a_transient_agent_phase_listing_failure_leaves_the_execution_incomplete_until_retried(api, out, capsys):
+    """A 5xx on `phase=agent` is not swallowed as `NotFound`: the execution stays incomplete
+    (exit 1) so a rerun retries it and downloads the agent-phase build log."""
+    regraded = "4d0bfd8c-04d1-4b74-9adf-d231307c4265"
+    source = "sha256-4a9b592c4694636990fcb5769__qptkoUT"
+    log_path = f"{source}/image-build-environment.jsonl"
+    log_body = '{"event":"buildx","status":"failed","exit":1}\n'
+    base_row = dict(WORLD[f"/trials/{regraded}/files"]["files"][0])
+    listing_key = request_key(f"/trials/{regraded}/files", {"phase": "agent"})
+    api.world[listing_key] = {"__status__": 503}
+    api.world[request_key(f"/trials/{regraded}/files/download", {"path": log_path, "phase": "agent"})] = {
+        "__text__": log_body
+    }
+
+    first_code, first_summary, first_index = fetch(out, capsys, EARLY)
+    first_entry = next(e for e in first_index["executions"] if e["trial_id"] == regraded)
+    assert first_code == 1
+    assert first_summary["incomplete"] == [first_entry["execution_id"]]
+    assert first_entry["files"]["complete"] is False
+
+    api.world[listing_key] = {
+        "files": [{**base_row, "path": log_path, "size_bytes": len(log_body)}],
+        "truncated": False,
+        "directories": [],
+    }
+    retry_code, retry_summary, retry_index = fetch(out, capsys, EARLY)
+    retry_entry = next(e for e in retry_index["executions"] if e["trial_id"] == regraded)
+    assert retry_code == 0
+    assert retry_summary["incomplete"] == []
+    assert retry_entry["files"]["complete"] is True
+    assert (out / retry_entry["files"]["dir"] / log_path).read_text() == log_body
