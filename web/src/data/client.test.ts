@@ -793,6 +793,17 @@ describe("fetchAgentModels", () => {
     expect(cleared).toEqual(["openai"]);
   });
 
+  it("labels an unstructured catalog refresh failure as a model catalog request", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("gateway unavailable", { status: 502 })),
+    );
+
+    await expect(client.refreshCredentialCatalog()).rejects.toThrow(
+      "Model catalog request failed with HTTP 502",
+    );
+  });
+
   it.each([
     ["sent", { funding_route: "byo_api_key" }],
     ["omitted", {}],

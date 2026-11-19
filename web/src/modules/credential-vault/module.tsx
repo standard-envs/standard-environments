@@ -134,11 +134,17 @@ export default function CredentialVault({
   }
 
   /** Queue a fresh listing for one sign-in. An empty queue is status, not an error. */
-  // Review 2026-11-19: the three clears stay written out. Each one returns the
+  // Review 2026-11-19: the clears stay written out. Each one returns the
   // same map or set when that sign-in is absent, so a helper would not change it.
   async function refreshModels(credentialId: string) {
     setModelsPending((current) => new Set(current).add(credentialId));
     setModelsErrors((current) => {
+      if (!current.has(credentialId)) return current;
+      const next = new Map(current);
+      next.delete(credentialId);
+      return next;
+    });
+    setModelsNotes((current) => {
       if (!current.has(credentialId)) return current;
       const next = new Map(current);
       next.delete(credentialId);
@@ -172,10 +178,11 @@ export default function CredentialVault({
     }
   }
 
-  /** Clear every cached catalog. A host that no-ops the write leaves the page unchanged. */
+  /** Clear every cached catalog. A missing result drops the previous note. */
   async function refreshCatalog() {
     setCatalogPending(true);
     setCatalogError(null);
+    setCatalogNote(null);
     try {
       const cleared = await actions["credentials.refreshCatalog"]();
       if (cleared) setCatalogNote(catalogRefreshNote(cleared));
@@ -265,6 +272,8 @@ export default function CredentialVault({
       ) : null}
       {catalogNote ? (
         <p
+          // Review 2026-11-19: empty status stays text-ok. text-faint is the usage
+          // line and would blend into the row; status keeps its own color.
           className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-ok"
           role="status"
         >
@@ -583,7 +592,12 @@ function CredentialRow({
           ) : null}
           {usage ? <UsageLine usage={usage} /> : null}
           {modelsNote ? (
-            <p className="mt-1 font-mono text-[10.5px] text-ok" role="status">
+            <p
+              // Review 2026-11-19: empty status stays text-ok. text-faint is the usage
+              // line and would blend into the row; status keeps its own color.
+              className="mt-1 font-mono text-[10.5px] text-ok"
+              role="status"
+            >
               {modelsNote}
             </p>
           ) : null}

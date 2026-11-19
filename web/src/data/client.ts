@@ -701,6 +701,7 @@ export function requestErrorDetail(
     | "Job"
     | "Task"
     | "Credential"
+    | "Model catalog"
     | "Endpoint"
     | "Gate run"
     | "Harbor checks"
@@ -2014,7 +2015,7 @@ export async function refreshCredentialCatalog(): Promise<readonly string[]> {
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ApiRequestError(
-      requestErrorDetail(payload, response.status, "Credential"),
+      requestErrorDetail(payload, response.status, "Model catalog"),
       response.status,
     );
   }

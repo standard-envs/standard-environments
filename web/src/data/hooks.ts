@@ -53,6 +53,7 @@ import {
   cardRowKey,
   LISTING_DEADLINE_MS,
   rowCredentials,
+  rowIsListing,
   stalledIfOverdue,
   withListingWait,
 } from "@/lib/harness-versions";
@@ -2256,6 +2257,32 @@ function clip(text: string, max: number): string {
 
 /* ── the credential vault (SPEC §5.3c, §8.4j) ─────────────────────────── */
 
+/** Restart stalled listing waits for the sign-in this refresh queued, so those
+ *  cards hear the listing. An empty queue restarts nothing. */
+function restartQueuedListingWaits(
+  queryClient: QueryClient,
+  devUserId: string,
+  credentialId: string,
+  queued: readonly { harness: string; version: string }[],
+): void {
+  if (queued.length === 0) return;
+  const harnesses = new Set(queued.map((item) => item.harness));
+  const now = Date.now();
+  for (const [key, row] of queryClient.getQueriesData<AgentRosterEntry>({
+    queryKey: ["agents", devUserId, "models"],
+  })) {
+    if (!row?.listingWait?.stalled || !rowIsListing(row)) continue;
+    if (!Array.isArray(key) || typeof key[3] !== "string" || !harnesses.has(key[3])) continue;
+    const suffix = typeof key[5] === "string" ? key[5] : "";
+    const named = suffix.length > 0 && suffix.split(",").includes(credentialId);
+    if (!named && row.satisfyingCredentialId !== credentialId) continue;
+    queryClient.setQueryData(key, {
+      ...row,
+      listingWait: { since: now, stalled: false },
+    });
+  }
+}
+
 export interface Vault {
   isLoading: boolean;
   error: Error | null;
@@ -2377,19 +2404,21 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
-      // Review (q-refresh Codex, stale cards), shown invalid: a good stored list
-      // stays FRESH while queued (`user_listed_catalog`), and this invalidation
-      // re-reads verdicts, not the card. The picker hears `listings:` only during
-      // `listingWait`; the OKF sentence says the click queues and does not wait.
+      // Review 2026-11-19: the agents invalidation refetches picked cards. A good
+      // stored list drops its stall. A still-listing stalled card for that sign-in
+      // restarts its wait when the queue is non-empty, so `listings:` can update it.
+      // The click does not wait.
       "credentials.refreshModels": async (credentialId: string) => {
         const queued = await api.refreshCredentialModels(credentialId);
+        if (queued && queued.length > 0) {
+          restartQueuedListingWaits(queryClient, devUserId, credentialId, queued);
+        }
         await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
         return queued;
       },
-      // Review (q-refresh Codex), shown invalid: `clear_cache` drops the server cache and
-      // returns the cleared ids; it does not notify `platform_models`. The next catalog
-      // read re-fetches. Agents and judgeCatalog keep their client cache until their own
-      // events, which is the click the guide describes.
+      // Review 2026-11-19: `clear_cache` drops the server cache and returns the cleared
+      // ids; it does not notify `platform_models`. The next catalog read re-fetches.
+      // Agent and judge lists keep their client copy until their own refetch or event.
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.

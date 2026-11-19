@@ -4798,6 +4798,159 @@ const listingRow = () => ({
       vi.useRealTimers();
     }
   });
+
+  it("restarts a stalled listing for the sign-in a non-empty refresh queued", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex"), verdict("claude")],
+      unreadable: [],
+    });
+    let codexStored = false;
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => {
+      if (name === "codex" && codexStored) {
+        return { ...row("codex", ["gpt"]), satisfyingCredentialId: "cred-1" } as never;
+      }
+      return {
+        ...row(name),
+        satisfyingCredentialId: name === "claude" ? "other-cred" : "cred-1",
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: [],
+          freshness: "unavailable" as const,
+          reason: "listing" as const,
+          userListed: true,
+        },
+      } as never;
+    });
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
+      { harness: "codex", version: "0.159.3" },
+    ]);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const stalled = (name: string, credentialId: string) =>
+      ({
+        ...row(name),
+        satisfyingCredentialId: credentialId,
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: [],
+          freshness: "unavailable" as const,
+          reason: "listing" as const,
+          userListed: true,
+        },
+        listingWait: { since: 0, stalled: true },
+      }) as AgentRosterEntry;
+    const codexKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "cred-1");
+    const claudeKey = queryKeys.agentModels("dev-contributor", "claude", "", false, "other-cred");
+    const unnamedKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "");
+    const prefixKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "cred-10");
+    client.setQueryData(codexKey, stalled("codex", "cred-1"));
+    client.setQueryData(claudeKey, stalled("claude", "other-cred"));
+    client.setQueryData(unnamedKey, stalled("codex", "cred-1"));
+    client.setQueryData(prefixKey, stalled("codex", "cred-10"));
+    const vault = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+    const picker = renderHook(
+      () =>
+        usePickerRoster("dev-contributor", [
+          { harness: "codex", credentialId: "cred-1" },
+          { harness: "claude", credentialId: "other-cred" },
+        ]),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => {
+      expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+      expect(picker.result.current.rows.get("claude")?.listingWait?.stalled).toBe(true);
+    });
+    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+
+    await act(async () => {
+      await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
+    });
+
+    await waitFor(() =>
+      expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
+    );
+    expect(streamSubjects()).toContain("listings:dev-contributor");
+    const unnamed = client.getQueryData<AgentRosterEntry>(unnamedKey);
+    expect(unnamed?.listingWait?.stalled).toBe(false);
+    expect(unnamed?.listingWait?.since).not.toBe(0);
+    expect(client.getQueryData<AgentRosterEntry>(prefixKey)?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+    expect(picker.result.current.rows.get("claude")?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+
+    codexStored = true;
+    await act(async () => {
+      emitChange(["listings:dev-contributor"]);
+    });
+    await waitFor(() =>
+      expect(picker.result.current.rows.get("codex")?.modelCatalog.choices).toEqual(["gpt"]),
+    );
+    expect(picker.result.current.rows.get("codex")).not.toHaveProperty("listingWait");
+    expect(picker.result.current.rows.get("claude")?.listingWait?.stalled).toBe(true);
+  });
+
+  it("leaves a stalled listing stalled when the refresh queue is empty", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue({
+      ...row("codex"),
+      satisfyingCredentialId: "cred-1",
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: [],
+        freshness: "unavailable" as const,
+        reason: "listing" as const,
+        userListed: true,
+      },
+    } as never);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const codexKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "cred-1");
+    client.setQueryData(codexKey, {
+      ...row("codex"),
+      satisfyingCredentialId: "cred-1",
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: [],
+        freshness: "unavailable" as const,
+        reason: "listing" as const,
+        userListed: true,
+      },
+      listingWait: { since: 0, stalled: true },
+    } as AgentRosterEntry);
+    const vault = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+    const picker = renderHook(
+      () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "cred-1" }]),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true),
+    );
+    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+
+    await act(async () => {
+      await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
+    });
+
+    expect(client.getQueryData<AgentRosterEntry>(codexKey)?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+    expect(picker.result.current.rows.get("codex")?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+  });
 });
 
 it("preserves recorded partial usage when terminal playback replaces the transcript", async () => {

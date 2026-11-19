@@ -2136,6 +2136,30 @@ describe("refresh models and catalog", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("drops a previous refresh note when the host returns nothing", async () => {
+    const user = userEvent.setup();
+    const refreshModels = vi
+      .fn()
+      .mockResolvedValueOnce([{ harness: "codex", version: "0.159.3" }])
+      .mockResolvedValueOnce(undefined);
+    const refreshCatalog = vi.fn().mockResolvedValueOnce(["openai"]).mockResolvedValueOnce(undefined);
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshModels": refreshModels,
+      "credentials.refreshCatalog": refreshCatalog,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    expect(screen.getByText("Queued codex 0.159.3.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    expect(screen.queryByText("Queued codex 0.159.3.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(screen.getByText("Cleared openai.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(screen.queryByText("Cleared openai.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("offers catalog refresh with no live credentials", () => {
     renderVault([], { allowCatalogRefresh: true, allowAdd: false });
     expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeInTheDocument();
