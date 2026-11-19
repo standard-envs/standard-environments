@@ -206,10 +206,15 @@ The global Runs page and every benchmark Runs tab, dataset and custom, open with
 mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
 and the individual runs table then both send `submitted_by` with the viewer's id, so each
 shows only the viewer's own runs. Clearing the box widens both to every run
-`job_visible_to` admits. A `/runs?q=` link (the retry, replacement and regrade links)
+`job_visible_to` admits. Either change drops the page held from the other setting, on
+the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so both lists
+show loading until the new read returns, never the other setting's rows; a change of
+search, sort, status or page still holds the page. A `/runs?q=` link (the retry, replacement and regrade links)
 opens with the box clear, because the job it names may be another account's. Followed
-from the open Runs page, the link also clears the box and fills the search, because
-`RunsSurface` keys `RunsLists` on the search and so remounts both lists (2026-11-15). A
+from the open Runs page with a different search, the link also clears the box and fills
+the search, because `RunsSurface` keys `RunsLists` on the search and so remounts both
+lists only when it changes; a link to the job already in `?q=` leaves the page as the
+viewer left it (2026-11-15). A
 benchmark's run groups table is not filtered by it, and
 `GET /runs` and `GET /runs/active` without `submitted_by` still return every visible run.
 
@@ -1405,8 +1410,9 @@ cohort pools every account's groups that are not owner-only. A custom benchmark
 group's cohort holds the viewer's own groups plus those `shared_group` admits: the
 viewer owns the benchmark, holds a share of it, or it is published. The viewer's own
 groups, owner-only ones included, stay in it whether the viewer opens one of them or
-another account's shared group. When a benchmark is unpublished or a share is
-revoked, other accounts' groups leave the viewer's cohort, as they leave the group
+another account's shared group. When the viewer's last path to a benchmark closes (it
+is unpublished and they hold no share, or their share is revoked while it is
+unpublished), other accounts' groups leave the viewer's cohort, as they leave the group
 list, and opening another account's group there returns 404 (`read_run_group_cohort`,
 issue 1830, 2026-11-14). An admin's cohort is unchanged.
 

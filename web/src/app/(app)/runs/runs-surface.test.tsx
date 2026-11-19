@@ -312,7 +312,7 @@ describe("RunsSurface table", () => {
     );
   });
 
-  // A retry, replacement or regrade link names a job another account may have submitted.
+  /** A retry, replacement or regrade link names a job another account may have submitted. */
   it("opens a linked job's search with Only mine clear, so another account's run is found", async () => {
     await renderRunsPage(
       Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),
@@ -326,8 +326,8 @@ describe("RunsSurface table", () => {
     expect(lastActiveQuery().submittedBy).toBeUndefined();
   });
 
-  // A retry or replacement link on the open page changes only `q`, and Next keeps the page
-  // mounted, so the lists must take the new search and clear Only mine as a fresh load does.
+  /** A retry or replacement link on the open page changes only `q`, and Next keeps the page
+   *  mounted, so the lists must take the new search and clear Only mine as a fresh load does. */
   it("takes a linked job's search on the open page and clears Only mine", async () => {
     const linked = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
     const { rerender } = renderRuns();
@@ -753,7 +753,7 @@ describe("RunsSurface table", () => {
     await waitFor(() => expect(lastListQuery().status).toBe("failed"));
   });
 
-  // Issue 1830 (2026-11-14): the page opens on the viewer's own runs, others' one click away.
+  /** One Only mine box starts checked for the list and the strip together, and clearing it widens both. */
   it("opens the list and the in-progress strip on the caller's own runs, and widens both on request", async () => {
     renderRuns();
 
@@ -766,6 +766,36 @@ describe("RunsSurface table", () => {
 
     await waitFor(() => expect(lastListQuery().submittedBy).toBeUndefined());
     await waitFor(() => expect(lastActiveQuery().submittedBy).toBeUndefined());
+  });
+
+  /** Re-checking Only mine takes the other account's run off the list and the strip at once,
+   *  not after the filtered read returns; a held page of the other filter shows nothing. */
+  it("drops the other filter's page from the list and the strip while Only mine reloads", async () => {
+    const own = run({ jobId: "own", taskName: "own-task", status: "running", trialIds: [] });
+    const other = run({ jobId: "other", taskName: "other-task", status: "running", submittedBy: "someone-else", trialIds: [] });
+    const pageFor = (query: runsApi.RunQuery) => pageOf(query.submittedBy ? [own] : [own, other]);
+    vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => pageFor(query));
+    vi.spyOn(runsApi, "fetchActiveRuns").mockImplementation(async (query) => pageFor(query));
+    renderRuns();
+    const box = await screen.findByLabelText("Only mine");
+    expect(await screen.findByText("1 in flight")).toBeInTheDocument();
+    await userEvent.click(box);
+    expect(await screen.findByText("2 in flight")).toBeInTheDocument();
+    expect((await screen.findAllByText(/other-task/)).length).toBeGreaterThan(0);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const held = async (query: runsApi.RunQuery) => { await gate; return pageFor(query); };
+    vi.spyOn(runsApi, "fetchRuns").mockImplementation(held);
+    vi.spyOn(runsApi, "fetchActiveRuns").mockImplementation(held);
+    await userEvent.click(box);
+
+    await waitFor(() => expect(lastActiveQuery().submittedBy).toBe(VIEWER));
+    expect(screen.queryByText("2 in flight")).not.toBeInTheDocument();
+    expect(screen.queryAllByText(/other-task/)).toHaveLength(0);
+    release();
+    expect(await screen.findByText("1 in flight")).toBeInTheDocument();
+    expect(screen.queryAllByText(/other-task/)).toHaveLength(0);
   });
 
   it("sorts on the server and flips the order on a second click", async () => {
