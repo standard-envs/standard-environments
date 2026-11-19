@@ -42,6 +42,7 @@ __all__ = [
     "group_entries",
     "last_attempt",
     "last_listed_with",
+    "legacy_request_sign_ins",
     "listing_groups",
     "listing_key",
     "next_listing_delay",
@@ -273,6 +274,22 @@ def _holds(request: dict[str, Any], claim: ListingClaim) -> bool:
     )
 
 
+def _legacy_sign_in(request: Mapping[str, Any]) -> str | None:
+    """Return the sign-in id for a pre-upgrade per-sign-in request, else `None`."""
+    if "kind" not in request and "credential_id" in request:
+        return str(request["credential_id"])
+    return None
+
+
+def legacy_request_sign_ins(requested: Sequence[Mapping[str, Any]]) -> list[UUID]:
+    """Sign-in ids queued per sign-in (`credential_id` without `kind`)."""
+    return [
+        UUID(sign_in)
+        for request in requested
+        if (sign_in := _legacy_sign_in(request)) is not None
+    ]
+
+
 def _grouped(
     requested: Sequence[dict[str, Any]],
     user_id: str,
@@ -283,9 +300,9 @@ def _grouped(
     kind, joining its waiting request unless still leased; missing rows are dropped."""
     grouped = [request for request in requested if "kind" in request]
     for request in requested:
-        if "kind" in request:
+        sign_in = _legacy_sign_in(request)
+        if sign_in is None:
             continue
-        sign_in = request["credential_id"]
         kind = kinds.get((user_id, sign_in))
         if kind is None:
             continue
@@ -652,10 +669,7 @@ async def claim_listings(
     )
     # During a deploy the old API queues per sign-in; the sign-in's row gives the kind.
     legacy = {
-        UUID(request["credential_id"])
-        for row in rows
-        for request in row.requested
-        if "kind" not in request
+        sign_in for row in rows for sign_in in legacy_request_sign_ins(row.requested)
     }
     kinds: dict[tuple[str, str], str] = {}
     if legacy:

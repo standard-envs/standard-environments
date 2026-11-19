@@ -11,7 +11,6 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +25,7 @@ from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingVersionRefused,
     group_entries,
+    legacy_request_sign_ins,
     listing_key,
     read_listing,
     unusable_sign_ins,
@@ -102,11 +102,7 @@ async def _group_queued(
     group = credential.kind.value
     if any(pending.get("kind") == group for pending in row.requested):
         return True
-    legacy = [
-        UUID(pending["credential_id"])
-        for pending in row.requested
-        if "kind" not in pending and "credential_id" in pending
-    ]
+    legacy = legacy_request_sign_ins(row.requested)
     if not legacy:
         return False
     if credential.credential_id in legacy:
