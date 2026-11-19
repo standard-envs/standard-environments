@@ -187,12 +187,13 @@ async def sweep_stale_login_models(
     *,
     alias: str | None = None,
 ) -> int:
-    """Delete the gateway entries of revoked logins and of replaced keys no run
+    """Delete the entries of revoked logins and replaced keys no run on their gateway
     still uses (only *alias*'s when given); a failed delete waits for the next pass."""
     in_use = sa.or_(
         sa.select(JobGatewayRoute.secret_ref)
         .where(
             JobGatewayRoute.deployment_alias == GatewayLoginModel.deployment_alias,
+            JobGatewayRoute.gateway_id == GatewayLoginModel.gateway_id,
             JobGatewayRoute.released_at.is_(None),
         )
         .exists(),
@@ -202,6 +203,7 @@ async def sweep_stale_login_models(
         .where(
             PluginRunGatewayRoute.deployment_alias
             == GatewayLoginModel.deployment_alias,
+            PluginRunGatewayRoute.gateway_id == GatewayLoginModel.gateway_id,
             PluginRunGatewayRoute.released_at.is_(None),
             PluginRunGatewayRoute.minted_at
             > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),
@@ -217,13 +219,13 @@ async def sweep_stale_login_models(
         .where(
             sa.or_(
                 UserCredential.revoked_at.is_not(None),
-                # An activated run keeps the key it registered until it ends.
-                sa.and_(
-                    UserCredential.secret_ref
-                    != GatewayLoginModel.credential_secret_ref,
-                    ~in_use,
-                ),
+                UserCredential.secret_ref != GatewayLoginModel.credential_secret_ref,
             ),
+            # Review: a run using a revoked login's entry keeps it; a job route holds
+            # until released, as it has no minted-at column to bound it. The revoke
+            # cancels a launched plugin run too, and the worker's next look stops it
+            # (`test_revoking_the_credential_stops_a_run_already_executing`).
+            ~in_use,
             GatewayLoginModel.removed_at.is_(None),
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
             # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
@@ -241,6 +243,8 @@ async def sweep_stale_login_models(
         try:
             await lifecycle.forget_login_model(row.deployment_alias)
         except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the loop
+            # Review: a refused delete is logged and retried on the next sweep tick;
+            # no run still holds a key here, so no ERROR escalation covers it.
             logger.warning(
                 "gateway entry %s still pending removal: %s",
                 row.deployment_alias,
@@ -260,9 +264,8 @@ async def forget_released_login_models(
 ) -> int:
     """Once *routes* have released their keys, delete each login entry they held that
     its login's revoke or key change made stale."""
-    # Review: a revoked login's entry goes whatever runs still use it, as on `main`
-    # (ticket `q-key-fallthrough`). Two releases that commit together may each count
-    # the other as in use; the entry then waits for the next sweep pass.
+    # Review: a run holding a revoked login's entry keeps it (`q-key-fallthrough`);
+    # two releases committing together may each count the other; it waits a pass.
     aliases = {
         route.deployment_alias
         for route in routes

@@ -8158,6 +8158,7 @@ async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
     assert lifecycle.forgotten == []
 
     job.status = RunStatus.SUCCEEDED
+    job.gateway_route.released_at = datetime.now(UTC)
     await revoke_credential(
         session,
         service._services.secrets,
@@ -8179,6 +8180,68 @@ async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
     assert lifecycle.forgotten == [alias]
     assert row.removed_at is not None
     assert await sweep_stale_login_models(session, lifecycle) == 0
+
+
+@pytest.mark.parametrize("gateway", ["current", "retired"])
+@pytest.mark.parametrize("holder", ["job", "plugin_run"])
+async def test_a_revoked_logins_entry_stays_until_its_last_run_on_its_gateway_releases(
+    session, users, bundle_storage, tmp_path, holder, gateway
+) -> None:
+    """A run on the entry's gateway holds a revoked login's entry until it releases, or
+    it falls through to the operator's key; a retired gateway's run holds nothing."""
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, f"ci-revoked-hold-{holder}"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    route = job.gateway_route
+    if holder == "plugin_run":
+        job.gateway_route.released_at = datetime.now(UTC)
+        route = PluginRunGatewayRoute(
+            run_id=uuid4(),
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job.job_id}",
+            model=job.gateway_route.model,
+            cli_model=job.gateway_route.model.partition("/")[2],
+            protocol=job.gateway_route.protocol,
+            secret_ref=f"plugin-run-key:{job.job_id}",
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=credential.provider,
+            upstream_model=job.gateway_route.upstream_model,
+            deployment_alias=alias,
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            catalog_observed_at=datetime.now(UTC),
+            minted_at=datetime.now(UTC),
+        )
+        session.add(route)
+    if gateway == "retired":
+        route.gateway_id = "retired-gateway"
+    await session.flush()
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    if gateway == "current":
+        assert await sweep_stale_login_models(session, lifecycle) == 0
+        assert lifecycle.forgotten == []
+
+        route.released_at = datetime.now(UTC)
+        await session.flush()
+
+    assert await sweep_stale_login_models(session, lifecycle) == 1
+    assert lifecycle.forgotten == [alias]
+    row = await session.get(GatewayLoginModel, alias)
+    assert row is not None and row.removed_at is not None
 
 
 async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
@@ -8860,10 +8923,11 @@ async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
     assert "no longer available" in (job.last_error or "")
 
 
-async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_lapses(
-    session, users, bundle_storage, tmp_path
+@pytest.mark.parametrize("stale", ["replaced", "revoked"])
+async def test_an_unreleased_plugin_route_holds_a_stale_logins_entry_till_it_lapses(
+    session, users, bundle_storage, tmp_path, stale
 ) -> None:
-    """A plugin run still holding the login's entry keeps it on the gateway; a route
+    """A plugin run still holding a stale login's entry keeps it on the gateway; a route
     whose revoke failed stops holding it once its current key's lifetime has passed."""
     from datetime import timedelta
     from uuid import uuid4
@@ -8873,7 +8937,7 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
     from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 
     lifecycle, service, credential = await _own_key_service(
-        session, bundle_storage, tmp_path, "ci-plugin-hold"
+        session, bundle_storage, tmp_path, f"ci-plugin-hold-{stale}"
     )
     job = _own_key_job(lifecycle, credential)
     session.add(job)
@@ -8902,14 +8966,22 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
     )
     session.add(route)
     await session.flush()
-    await replace_credential_secret(
-        session,
-        service._services.secrets,
-        credential_id=credential.credential_id,
-        user_id="dev-contributor",
-        secret="ci-plugin-hold-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
-        salt="ci-plugin-hold-2",
-    )
+    if stale == "replaced":
+        await replace_credential_secret(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id="dev-contributor",
+            secret="ci-plugin-hold-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+            salt="ci-plugin-hold-2",
+        )
+    else:
+        await revoke_credential(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id="dev-contributor",
+        )
 
     assert await sweep_stale_login_models(session, lifecycle) == 0
     # A conversation's row outlives its keys: a fresh key on an old row still holds.
