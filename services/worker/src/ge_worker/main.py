@@ -168,6 +168,9 @@ async def _drain_automatic_retries(
     while True:
         try:
             if waiting:
+                # Review: unnamed batches already pass this set as their exclusion, and
+                # a named call decides at most a batch's limit of it; no incident has
+                # needed a cap on its size (Code rule 12).
                 result = await service.automatic_retry_batch(
                     source_job_ids=tuple(held_sources)
                 )
@@ -188,16 +191,20 @@ async def _drain_automatic_retries(
             await sleep(delay)
             failed_wait += delay
             failed_attempt += 1
+            if waiting:
+                # After a failed waiting call a batch decides the sources whose locks
+                # freed, so one stuck lock does not hold back the rest.
+                held_sources.clear()
+                waiting = False
             continue
         failed_wait = failed_attempt = 0
         batches += 1
         decided += len(result.sources)
         if waiting:
-            # That call ran once its sources' locks were free; batches resume over every
-            # due source, and a source locked again waits again.
-            # Review: each round decides or waits. A batch holds back a due source only
-            # for a lock it skipped, and the next waiting call queues on that lock.
-            # A source decided elsewhere is no longer due, so neither call selects it.
+            # Review: no hot loop. That call ran once its sources' locks were free.
+            # A batch holds back a due source only for a lock it skipped, and the next
+            # waiting call queues on that lock. A source decided elsewhere is no longer
+            # due, so neither call selects it.
             held_retried += len(held_sources.intersection(result.sources))
             held_sources.clear()
             waiting = False

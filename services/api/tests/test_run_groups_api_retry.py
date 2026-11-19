@@ -1374,6 +1374,28 @@ async def test_a_named_retry_decision_fails_once_a_lock_outlasts_its_timeout(
     assert decisions == {None}
 
 
+async def test_a_named_retry_decision_reports_no_source_another_call_decided_first(
+    api_app, isolated_engine
+) -> None:
+    """A source its own `finish` decides while a named call queues on the group lock
+    leaves that call nothing to decide, so it reports no source as decided."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["decided-first"])
+
+    async with factory() as finishing:
+        await finishing.begin()
+        first = await schedule_automatic_run_group_retries(
+            finishing, now=datetime.now(UTC), limit=10, source_job_ids=[source_id]
+        )
+        assert first.sources == (source_id,)
+        waiter = asyncio.create_task(_named_decision(factory, [source_id]))
+        await _until_lock_waits(factory, 1, waiter)
+        await finishing.commit()
+    result = await asyncio.wait_for(waiter, 30)
+
+    assert (result.evaluated, result.sources, result.held) == (0, (), ())
+
+
 async def test_a_named_retry_decision_writes_past_its_lock_timeout_once_rows_free(
     api_app, isolated_engine
 ) -> None:
@@ -1420,11 +1442,51 @@ async def test_a_named_retry_decision_writes_past_its_lock_timeout_once_rows_fre
     )
 
 
-async def test_named_retry_decisions_over_two_groups_take_their_locks_in_one_order(
+async def test_a_named_retry_decision_holds_the_lower_group_while_waiting_on_higher(
     api_app, isolated_engine
 ) -> None:
-    """Two calls naming two groups' sources in opposite orders queue behind a held
-    group and both commit, with no deadlock and each source decided once."""
+    """Groups lock in id order whatever order the sources failed in, so a call queued on
+    the higher group already holds the lower one and two calls never deadlock."""
+    from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    (lower_group, lower), (higher_group, higher) = sorted(
+        await _failed_retry_sources(api_app, factory, ["order-low", "order-high"])
+    )
+    async with factory.begin() as seed:
+        for job_id, minutes_ago in ((higher, 2), (lower, 1)):
+            source = await seed.get(JobSubmission, job_id)
+            assert source is not None
+            source.finished_at = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+
+    async with factory() as blocker:
+        await blocker.begin()
+        await blocker.execute(
+            sa.select(RunGroup)
+            .where(RunGroup.group_id == higher_group)
+            .with_for_update()
+        )
+        waiter = asyncio.create_task(_named_decision(factory, [higher, lower]))
+        await _until_lock_waits(factory, 1, waiter)
+        async with factory() as probe:
+            with pytest.raises(sa.exc.DBAPIError) as raised:
+                await probe.execute(
+                    sa.select(RunGroup)
+                    .where(RunGroup.group_id == lower_group)
+                    .with_for_update(nowait=True)
+                )
+        assert getattr(raised.value.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
+        await blocker.commit()
+    result = await asyncio.wait_for(waiter, 30)
+
+    assert set(result.sources) == {lower, higher}
+
+
+async def test_two_named_retry_decisions_over_the_same_sources_decide_each_once(
+    api_app, isolated_engine
+) -> None:
+    """Two calls naming the same two groups' sources queue behind a held group and
+    both commit, with each slot decided by exactly one of them."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     (first_group, first), (_, second) = sorted(
         await _failed_retry_sources(api_app, factory, ["cross-one", "cross-two"])

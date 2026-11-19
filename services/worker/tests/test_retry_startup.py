@@ -86,27 +86,55 @@ async def test_a_waiting_call_that_decides_nothing_reports_no_held_source_retrie
     )
 
 
-async def test_a_waiting_call_past_its_lock_timeout_backs_off_and_waits_again() -> None:
-    """A lock wait that times out is a failed batch: the drain backs off once, then
-    names the held source again rather than going back to skipping it."""
+async def test_a_timed_out_waiting_call_backs_off_then_a_batch_decides_a_freed_source(
+    caplog,
+) -> None:
+    """After a waiting call times out on one stuck lock, the drain backs off once, a
+    batch decides the source whose lock freed, and the stuck one is named again."""
+    import logging
     from types import SimpleNamespace
     from uuid import uuid4
 
     from ge_api.services.run_group_retries import AutomaticRetryBatchResult
 
-    source = uuid4()
-    held = AutomaticRetryBatchResult(0, 0, 0, 0, held=(source,))
-    decided = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(source,))
+    stuck, freed = uuid4(), uuid4()
     empty = AutomaticRetryBatchResult(0, 0, 0, 0)
-    batch = AsyncMock(side_effect=[held, empty, lock_timeout(), decided, empty])
+    batch = AsyncMock(
+        side_effect=[
+            AutomaticRetryBatchResult(0, 0, 0, 0, held=(stuck, freed)),
+            empty,
+            lock_timeout(),
+            AutomaticRetryBatchResult(1, 0, 1, 0, sources=(freed,), held=(stuck,)),
+            empty,
+            AutomaticRetryBatchResult(1, 0, 1, 0, sources=(stuck,)),
+            empty,
+        ]
+    )
     service: Any = SimpleNamespace(automatic_retry_batch=batch)
     sleep = AsyncMock()
-    await main._drain_automatic_retries(service, sleep=sleep)
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+
     sleep.assert_awaited_once_with(5)
-    assert [call.kwargs for call in batch.await_args_list][2:4] == [
-        {"source_job_ids": (source,)},
-        {"source_job_ids": (source,)},
+    calls = [
+        {key: set(ids) for key, ids in call.kwargs.items()}
+        for call in batch.await_args_list
     ]
+    assert calls == [
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {stuck, freed}},
+        {"source_job_ids": {stuck, freed}},
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {stuck}},
+        {"source_job_ids": {stuck}},
+        {"exclude_source_job_ids": set()},
+    ]
+    assert any(
+        "decided=2" in record.message
+        and "held_retried=1" in record.message
+        and "batches=6" in record.message
+        for record in caplog.records
+    )
 
 
 async def test_repeated_drain_crashes_escalate_after_backoff(

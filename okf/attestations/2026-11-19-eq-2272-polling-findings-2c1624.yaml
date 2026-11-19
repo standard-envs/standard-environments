@@ -61,3 +61,24 @@
   status: pass
   method: "Re-read 'Startup retry drain observation' after the review fixes against _drain_automatic_retries (held_retried now counts held sources a waiting call decided) and the named call's limit; other sections not re-read."
   details: "Each waiting call names up to a batch's source limit of held sources; held_retried counts only those a waiting call decided."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T06:52:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the automatic-retry passage after review round 2 against _drain_automatic_retries (its except branch clears the held set and leaves waiting mode after a failed waiting call) and schedule_automatic_run_group_retries (complete_source_ids now needs at least one undecided row); other passages not re-read."
+  details: "After a timed-out waiting call a skip-locked batch decides the sources whose locks freed and holds the rest; a source decided concurrently is no longer reported as the call's decision (replaces 'still counts as processed')."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T06:52:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A decision a lock skipped is reported' bullet after review round 2 against complete_source_ids and AutomaticRetryBatchResult.sources in schedule_automatic_run_group_retries and _drain_automatic_retries's failure branch; other bullets not re-read."
+  details: "A source another call decided while this one waited is not among the call's decided sources; after a waiting call times out, a skip-locked batch decides the held sources whose locks freed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T06:52:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Startup retry drain observation' after review round 2 against _drain_automatic_retries's except branch (held set cleared, waiting mode left) and its log lines; other sections not re-read."
+  details: "A lock wait past the 2 s lock_timeout is a batch failure, after which a skip-locked batch decides the sources whose locks freed and holds the rest."

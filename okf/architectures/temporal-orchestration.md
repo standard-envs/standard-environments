@@ -612,8 +612,9 @@ The writes that follow those locks wait with no timeout. At start, a control wor
 failed sources no `finish` decided, which come from before the move or from a workflow that ended
 first. Its batches skip locked sources and decide the others. Once nothing else is due, a call
 names the skipped sources, up to a batch's source limit, and waits for their locks the same way.
-A wait past the timeout is a failed batch the drain backs off on. A candidate decided concurrently
-still counts as processed. A supervisor restarts a failed drain, and a restart resumes unfinished
+A wait past the timeout is a failed batch the drain backs off on; a skip-locked batch then decides
+the sources whose locks freed and holds the rest for the next waiting call. A source decided
+concurrently is no longer due, and no call reports it as its own decision. A supervisor restarts a failed drain, and a restart resumes unfinished
 work. The existing deployment orphan reconcile also checks failed
 retry-eligible jobs with undecided current slots: a workflow that is no longer running loses
 its owner, and the dispatcher starts a new one to finish it. The drain logs completion counts,

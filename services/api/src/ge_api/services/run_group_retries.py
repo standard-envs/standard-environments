@@ -2815,11 +2815,11 @@ async def schedule_automatic_run_group_retries(
     )
     if not source_job_ids:
         return AutomaticRetryBatchResult(0, 0, 0, 0)
-    unbounded: str | None = None
+    previous_lock_timeout: str | None = None
     if named:
         # Every lock below is taken in one order (groups, slots, then sources, each
         # sorted), so two named calls queue on a shared row instead of deadlocking.
-        unbounded = await _set_lock_timeout(
+        previous_lock_timeout = await _set_lock_timeout(
             session, f"{_DECISION_LOCK_TIMEOUT_SECONDS}s"
         )
     eligible = source_job_ids
@@ -2843,9 +2843,10 @@ async def schedule_automatic_run_group_retries(
         .all()
     )
     candidate_group_ids = sorted({group_id for _, group_id in source_group_pairs})
-    # Review: no other locker can deadlock with these waits. Slot writers lock the group
-    # first, and KEY SHARE waits only on a job row's FOR UPDATE, which no code takes.
-    # A deadlock Postgres still finds (40P01) fails the call like a lock timeout.
+    # Review: the source lock below is FOR NO KEY UPDATE, so it also waits on status
+    # writes, and no job-row writer then locks a group or slot. Adding a judge locks
+    # slots before their group, so it can deadlock with this call as with replacement
+    # and operator retry, and Postgres fails one side (additional-grading-lock-order).
     locked_group_ids = set(
         await session.scalars(
             sa.select(RunGroup.group_id)
@@ -2864,8 +2865,8 @@ async def schedule_automatic_run_group_retries(
         and group_ids <= locked_group_ids
     )
     if not source_job_ids:
-        if unbounded is not None:
-            await _set_lock_timeout(session, unbounded)
+        if previous_lock_timeout is not None:
+            await _set_lock_timeout(session, previous_lock_timeout)
         # Review: a named call waited for these groups, so a source dropped here lost
         # its group or slots meanwhile. Nothing is left to decide, so `held` is empty.
         held = () if named else await _still_due_sources(session, eligible)
@@ -2983,10 +2984,12 @@ async def schedule_automatic_run_group_retries(
     rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
     for row in rows:
         rows_by_source.setdefault(row.source.job_id, []).append(row)
+    # A source with no undecided row left was decided elsewhere, so it is not settled.
     complete_source_ids = tuple(
         source_job_id
         for source_job_id in source_job_ids
-        if len(rows_by_source.get(source_job_id, []))
+        if 0
+        < len(rows_by_source.get(source_job_id, []))
         == authoritative_counts.get(source_job_id, 0)
     )
     locked_source_ids = set(
@@ -3000,9 +3003,9 @@ async def schedule_automatic_run_group_retries(
             .with_for_update(key_share=True, skip_locked=not named)
         )
     )
-    if unbounded is not None:
+    if previous_lock_timeout is not None:
         # Only the three waits above are bounded; the writes below wait as before.
-        await _set_lock_timeout(session, unbounded)
+        await _set_lock_timeout(session, previous_lock_timeout)
     for source_job_id in source_job_ids:
         source_rows = rows_by_source.get(source_job_id, [])
         if source_job_id not in locked_source_ids:
