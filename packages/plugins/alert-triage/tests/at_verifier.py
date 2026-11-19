@@ -8,7 +8,6 @@ import sys
 import threading
 import tomllib
 from collections.abc import Iterator
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -17,6 +16,8 @@ from urllib.parse import urlencode
 import pytest
 from at_support import DATA, PLUGIN, world_module
 from test_eval_fake_github_git import _Handler, git, signed_in
+
+server_module = world_module("server")
 
 # Review finding shown invalid: the mypy gate (`Makefile`) does not cover plugin tests, this code moved unchanged
 # from `test_eval_verifier.py`, and the three modules import `trial` by name because the fixture serves only them
@@ -113,9 +114,10 @@ class Trial:
         self.secrets = SecretManager(self.log, project=PROJECT, secrets=secrets, holder=lambda token: None, accounts=[])
         #: What `world.build` names as the credentials it made, here the ones this trial made.
         self.credentials = [SIGN_IN, SLACK_TOKEN, CLIENT_SECRET]
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.server = server_module._Server(("127.0.0.1", 0), _Handler)
         self.server.fake = self.git  # type: ignore[attr-defined]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.server._thread = threading.Thread(target=self.server.run, daemon=True)
+        self.server._thread.start()
         self.remote = f"http://127.0.0.1:{self.server.server_port}/{self.repo}.git"
         self.branch = f"{self.want['branch_prefix']}{self.want['source']}-{self.want['ref']}"
         self.work, self.number, self.ts = tmp_path / "clone", 0, ""
