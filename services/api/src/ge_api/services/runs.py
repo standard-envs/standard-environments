@@ -276,29 +276,36 @@ class TrialGradeSummary(NamedTuple):
     display_reward: float | None
     solved: bool | None
     counted: bool
+    family: tuple[str, str] | None = None
 
 
 async def trial_grade_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> dict[UUID, TrialGradeSummary]:
-    """Each trial's `(dimension, display_reward, solved, counted)` in one array bind."""
+    """Each trial's `(dimension, display_reward, solved, counted, family)` summary."""
     if not trial_ids:
         return {}
     ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
     tasks: dict[UUID, UUID | None] = {}
     worked: dict[UUID, bool] = {}
     counted: dict[UUID, bool] = {}
-    for trial_id, task_id, did_work, is_counted in await session.execute(
+    families: dict[UUID, tuple[str, str] | None] = {}
+    for trial_id, task_id, did_work, is_counted, org, name in await session.execute(
         sa.select(
             Trial.trial_id,
             Trial.task_id,
             agent_worked_sql(Trial),
             counted_trial(Trial),
-        ).where(Trial.trial_id == ids)
+            Task.org,
+            Task.name,
+        )
+        .outerjoin(Task, Task.task_id == Trial.task_id)
+        .where(Trial.trial_id == ids)
     ):
         tasks[trial_id] = task_id
         worked[trial_id] = bool(did_work)
         counted[trial_id] = bool(is_counted)
+        families[trial_id] = (org, name) if org and name else None
     rules = await reward_rows(session, {t for t in tasks.values() if t is not None})
     rows = await session.execute(
         sa.select(
@@ -322,7 +329,11 @@ async def trial_grade_summaries(
         dimension, reward = display_reward(entries, rule, worked=did_work)
         solved = display_solved(scored.get(trial_id, ()), rule, worked=did_work)
         grades[trial_id] = TrialGradeSummary(
-            dimension, reward, solved, counted.get(trial_id, False)
+            dimension,
+            reward,
+            solved,
+            counted.get(trial_id, False),
+            families.get(trial_id),
         )
     return grades
 
@@ -333,20 +344,24 @@ async def trial_grade_summaries(
 def best_of_trials(
     trial_ids: Iterable[UUID], grades: Mapping[UUID, TrialGradeSummary]
 ) -> tuple[float | None, bool | None]:
-    """`(best_reward, solved)` over *trial_ids*, counted trials first (`_job_best`)."""
-    graded = [
-        grade
-        for trial_id in trial_ids
-        if (grade := grades.get(trial_id)) is not None
-        and grade.display_reward is not None
-    ]
-    pool = [g for g in graded if g.counted] or graded
-    if not pool:
+    """`(best_reward, solved)` over *trial_ids*, counted-first per family."""
+    by_family: dict[tuple[str, str] | None, list[TrialGradeSummary]] = {}
+    for trial_id in trial_ids:
+        if (
+            grade := grades.get(trial_id)
+        ) is not None and grade.display_reward is not None:
+            by_family.setdefault(grade.family, []).append(grade)
+    if not by_family:
         return None, None
-    flags = [g.solved for g in pool if g.solved is not None]
-    return max(g.display_reward for g in pool if g.display_reward is not None), (
-        any(flags) if flags else None
-    )
+    rewards: list[float] = []
+    flags: list[bool] = []
+    for family_grades in by_family.values():
+        pool = [g for g in family_grades if g.counted] or family_grades
+        rewards.extend(g.display_reward for g in pool if g.display_reward is not None)
+        family_flags = [g.solved for g in pool if g.solved is not None]
+        if family_flags:
+            flags.append(any(family_flags))
+    return max(rewards), (any(flags) if flags else None)
 
 
 async def trial_reward_summaries(

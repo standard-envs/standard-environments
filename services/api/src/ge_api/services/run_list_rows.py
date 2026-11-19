@@ -855,12 +855,17 @@ async def calculate_runs(
                             by_subset[plus_ids] = subset_run_read(
                                 row, plus_ids, rewards, trial_rows
                             )
+                        share_ids = tuple(
+                            t
+                            for t in all_ids
+                            if t in open_set or EVIDENCE_KEY in (readers.get(t) or ())
+                        )
                         plus = by_subset[plus_ids]
-                        current = {**base_derived, **diff}
+                        after_share = {**by_subset.get(share_ids, base_derived), **diff}
                         extra = {
                             name: plus[name]
                             for name in DERIVED_RUN_FIELDS
-                            if plus[name] != current[name]
+                            if plus[name] != after_share[name]
                         }
                         if extra:
                             diff["_shared"] = extra

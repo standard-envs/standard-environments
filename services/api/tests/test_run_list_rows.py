@@ -779,6 +779,14 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
         "model-a",
         "model-b",
     }
+    owner_only_trial.cost_usd = None
+    owner_only_trial.cost_measurement_source = None
+    await session.flush()
+    unmeasured_live, unmeasured_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert unmeasured_stored == unmeasured_live
+    assert unmeasured_stored["cost_usd"] is None
     await _grant_state(session, benchmark, task, "withdrawn")
     revoked_live, revoked_stored = await _both_reads(
         session, VIEWERS["benchmark grantee"], shared_job_row.job_id
@@ -788,6 +796,39 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
     assert [c["model_name"] for c in revoked_stored["evaluation_configurations"]] == [
         "model-b"
     ]
+
+
+async def test_multi_family_subset_ranking_keeps_per_family_counted_fallback(
+    session, users
+) -> None:
+    """Multi-family subset grading applies counted-first per family before combining."""
+    benchmark, tasks = await _benchmark(session, 2)
+    family_a, family_b = tasks
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    job, uncounted_a = await _graded_trial(
+        session, group, family_a, model="model-a", reward=1.0, cost=0.1
+    )
+    uncounted_a.exception_type = "RuntimeError"
+    other_b, counted_b = await _graded_trial(
+        session, group, family_b, model="model-a", reward=0.1, cost=0.1, member=False
+    )
+    counted_b.job_id = job.job_id
+    other_hidden, hidden_b = await _graded_trial(
+        session, group, family_b, model="model-b", reward=None, cost=0.1, member=False
+    )
+    hidden_b.job_id = job.job_id
+    hidden_b.owner_only = True
+    await session.delete(other_b)
+    await session.delete(other_hidden)
+    await session.flush()
+    await project_family(session, family_a.org, family_a.name)
+    await project_family(session, family_b.org, family_b.name)
+
+    for name in ("benchmark grantee", "operator", "benchmark owner"):
+        live, stored_read = await _both_reads(session, VIEWERS[name], job.job_id)
+        assert stored_read == live, name
+        assert live["best_reward"] == 1.0, name
+        assert live["solved"] is True, name
 
 
 async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(
