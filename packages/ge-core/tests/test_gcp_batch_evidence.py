@@ -584,7 +584,12 @@ class InPlaceTree:
     *settled*, a split job whose agent phase recorded no agent output and ended it."""
 
     def __init__(
-        self, tmp_path: Path, *, result: dict | None = None, settled: bool = False
+        self,
+        tmp_path: Path,
+        *,
+        result: dict | None = None,
+        settled: bool = False,
+        extra_files: dict[str, bytes] | None = None,
     ) -> None:
         self.job_id = uuid4()
         self.trial_id = uuid4()
@@ -595,6 +600,10 @@ class InPlaceTree:
             (trial / "result.json").write_text(
                 json.dumps({"id": str(self.trial_id), **result})
             )
+        for relative, content in (extra_files or {}).items():
+            target = trial / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
         (self.agent_out / "result.json").write_text(
             json.dumps({"id": str(self.job_id)})
         )
@@ -670,6 +679,108 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
     evidence = tree.inspect()
     assert evidence == FilesystemEvidence("batch_attested", None, True)
     assert evidence.receipt_digest == tree_digest(tree.job_dir / "agent")
+
+
+@pytest.mark.parametrize(
+    ("result", "extra_files"),
+    [
+        (
+            {"agent_result": None, "verifier_result": {"rewards": {"reward": 1.0}}},
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {"step_name": "judge", "verifier_result": {"rewards": {"score": 1}}}
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward.json": b'{"reward": 1.0}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward.txt": b"1\n"},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward-details.json": b'{"criteria": []}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/grade_details.json": b'{"verifier_results": []}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"steps/s1/verifier/reward.json": b'{"reward": 1.0}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward-errors.json": b'{"reward": {"kind": "aggregate"}}'},
+        ),
+        (
+            {
+                "agent_result": {"n_input_tokens": 10},
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {"step_name": "s1", "agent_result": {"n_input_tokens": 5}}
+                ],
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            None,
+        ),
+        ({"agent_result": None}, None),
+    ],
+    ids=[
+        "forged-top-reward",
+        "forged-step-reward",
+        "forged-reward-json",
+        "forged-reward-txt",
+        "forged-reward-details",
+        "forged-grade-details",
+        "forged-step-reward-file",
+        "forged-reward-errors",
+        "recorded-agent-output",
+        "recorded-step-agent-output",
+        "missing-exception",
+    ],
+)
+def test_settled_at_agent_rejects_rewards_files_or_recorded_output(
+    tmp_path: Path, result: dict, extra_files: dict[str, bytes] | None
+) -> None:
+    """A job settled at its agent phase has no grader: forged rewards, verifier
+    reward files, recorded agent output, or missing exceptions never attest."""
+    tree = InPlaceTree(tmp_path, result=result, settled=True, extra_files=extra_files)
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_grader_incomplete", False
+    )
 
 
 def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:

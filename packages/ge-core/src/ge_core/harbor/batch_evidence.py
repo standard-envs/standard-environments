@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -21,7 +21,9 @@ from ge_core.harbor.evidence import (
     FilesystemEvidence,
     holds_rewards,
 )
-from ge_core.harbor.regrade_policy import artifact_manifests
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, artifact_manifests
+from ge_core.harbor.reward_errors import REWARD_ERRORS_FILE
+from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
     LayerEntry,
     LayerManifestError,
@@ -300,9 +302,8 @@ def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
 
 
 def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
-    """Why a GCP Batch job's evidence is not attested, or None if every phase checks;
-    an agent-only job (`GcpBatchHandle.agent_only`) has only that phase, and a regrade
-    only its grader."""
+    """Why a Batch job is unattested, or None; an agent-only handle has only its agent
+    phase, and a regrade only its grader."""
     if handle.phase is not handle.grading_phase() or (
         handle.agent_only and handle.grader is not None
     ):
@@ -344,10 +345,55 @@ def _finished_grade(result: dict[str, Any] | None) -> bool:
     )
 
 
-def _agent_only_reason(trial: TaskPath) -> _Reason | None:
-    """Why a trial of an agent-only job is not attested: only a missing record. Like a
-    local trial, its own record carries agent errors, which attempt_outcome scores."""
-    if _read_json(trial / "result.json") is None:
+_AGENT_ONLY_REWARD_FILES = (
+    "reward.json",
+    "reward.txt",
+    REWARD_ERRORS_FILE,
+    *(row.filename for row in VERIFIER_DETAIL_FORMATS),
+)
+
+
+def _has_any_rewards(payload: Mapping[str, Any]) -> bool:
+    """True when top-level `verifier_result` or any step entry carries rewards."""
+    if holds_rewards(payload.get("verifier_result")):
+        return True
+    steps = payload.get("step_results")
+    return isinstance(steps, list) and any(
+        isinstance(step, Mapping) and holds_rewards(step.get("verifier_result"))
+        for step in steps
+    )
+
+
+def _has_verifier_reward_files(trial: TaskPath) -> bool:
+    """True when the trial or any step folder holds a verifier reward or detail file."""
+    steps = trial / "steps"
+    verifiers = [trial / "verifier"]
+    if steps.is_dir():
+        verifiers.extend(
+            child / "verifier" for child in sorted(steps.iterdir()) if child.is_dir()
+        )
+    return any(
+        (verifier / filename).is_file()
+        for verifier in verifiers
+        for filename in _AGENT_ONLY_REWARD_FILES
+    )
+
+
+def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | None:
+    """Why an agent-only trial is unattested; settled jobs attest only failures."""
+    payload = _read_json(trial / "result.json")
+    if payload is None:
+        return "batch_grader_incomplete"
+    if (
+        handle.settled_at_agent
+        and not handle.graded_in_place
+        and (
+            not isinstance(payload.get("exception_info"), Mapping)
+            or agent_outputs_recorded(payload)
+            or _has_any_rewards(payload)
+            or _has_verifier_reward_files(trial)
+        )
+    ):
         return "batch_grader_incomplete"
     return None
 
@@ -485,7 +531,7 @@ def inspect_batch_runs(
             )
             continue
         reason = (
-            _agent_only_reason(trial_dir)
+            _agent_only_reason(trial_dir, handle)
             if handle.agent_only
             else _trial_reason(trial_dir, agent_trials, expected_task_digests)
         )

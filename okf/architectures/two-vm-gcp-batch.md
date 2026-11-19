@@ -415,6 +415,9 @@ a failed build. The job fails at stage `agent` with the attempt's classification
 (`task_image_build_failed`, not retryable), so no automatic second attempt runs. The
 local lanes have no grader hand-off and are unchanged. A job where only some trials
 lack agent output still goes to the grader, and its other trials are graded there.
+On gcpbatch, a job ended at its agent phase attests only failure records; any record
+there that carries rewards or agent output is marked `batch_grader_incomplete` and is
+not scored.
 
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 

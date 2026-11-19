@@ -2439,3 +2439,169 @@ async def test_a_split_runs_failed_agent_step_ingests_as_a_failed_attempt(
     assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].startswith(
         "step tests:"
     )
+
+
+def _batch_in_place_tree(tmp_path, *, result: dict, settled: bool):
+    """Build a real GCP Batch `InPlaceTree` from the shared ge-core evidence fixture."""
+    import importlib.util
+    from pathlib import Path
+
+    fixture_path = (
+        Path(__file__).parents[3] / "packages/ge-core/tests/test_gcp_batch_evidence.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "batch_evidence_fixture", fixture_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.InPlaceTree(tmp_path, result=result, settled=settled)
+
+
+@pytest.mark.parametrize(
+    ("name", "result", "expected_authority", "expected_failure", "expected_retryable"),
+    [
+        (
+            "forged-no-output",
+            {"agent_result": None, "verifier_result": {"rewards": {"reward": 1.0}}},
+            "invalid",
+            "verifier_not_scored",
+            False,
+        ),
+        (
+            "forged-step-results",
+            {
+                "agent_result": None,
+                "step_results": [
+                    {
+                        "step_name": "judge",
+                        "verifier_result": {"rewards": {"score": 1.0}},
+                    }
+                ],
+            },
+            "invalid",
+            "verifier_not_scored",
+            False,
+        ),
+        (
+            "recorded-agent-output",
+            {
+                "agent_result": {
+                    "n_input_tokens": 10,
+                    "n_cache_tokens": 0,
+                    "n_output_tokens": 5,
+                },
+                "agent_execution": FINISHED,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            "invalid",
+            "verifier_not_scored",
+            True,
+        ),
+        (
+            "real-build-failure",
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            "batch_attested",
+            None,
+            False,
+        ),
+    ],
+    ids=[
+        "forged-no-output",
+        "forged-step-results",
+        "recorded-agent-output",
+        "real-build-failure",
+    ],
+)
+async def test_settled_at_agent_ingest_rejects_forged_or_recorded_trials(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    name,
+    result,
+    expected_authority,
+    expected_failure,
+    expected_retryable,
+) -> None:
+    """Settled-at-agent trials attest only unrewarded failures without agent output."""
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.services.regrade import latest_regrade_choice, regrade_task_choices
+    from ge_api.services.run_visibility import HARBOR_RUN_KIND
+    from ge_api.services.trial_projection import leaderboard_counted_trial_ids
+    from ge_api.testing import as_user, write_bundle
+    from ge_core.harbor.batch_evidence import tree_digest
+    from ge_core.harbor.regrade_policy import agent_outputs_recorded
+    from ge_core.ports.identity import Principal, Role
+    from ge_core.ports.runner import RunStatus
+
+    contributor = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    ingested = await ingest_bundle(
+        session,
+        bundle_storage,
+        contributor,
+        write_bundle(tmp_path / f"bundle-{name}", name=f"acme/settled-{name}"),
+    )
+    tree = _batch_in_place_tree(
+        tmp_path / f"tree-{name}",
+        result={"finished_at": FINISHED["finished_at"], **result},
+        settled=True,
+    )
+    agent_digest = tree_digest(tree.job_dir / "agent")
+    session.add(
+        JobSubmission(
+            job_id=tree.job_id,
+            kind=HARBOR_RUN_KIND,
+            submitted_by=users["contributor"],
+            task_id=ingested.task.task_id,
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            retained_output_ref=f"cas:{agent_digest}:{tree.job_id}",
+            sandbox_graded_in_place=False,
+        )
+    )
+    await session.flush()
+
+    await ingest_job_result(
+        session,
+        tree.job_id,
+        {"id": str(tree.job_id)},
+        output_dir=tree.agent_out,
+        submitted_by=users["contributor"],
+        task_storage=bundle_storage,
+        _task_id_overrides={tree.trial_id: ingested.task.task_id},
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, tree.trial_id)
+    assert trial is not None
+    payload = trial.harbor_payload or {}
+    assert payload.get("_ge_evidence_authority") == expected_authority
+    assert tree.trial_id not in await leaderboard_counted_trial_ids(
+        session, [tree.trial_id]
+    )
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    if expected_failure is None:
+        assert failure is None
+        assert trial.exception_type == "TaskImageBuildError"
+    else:
+        assert failure is not None and failure["code"] == expected_failure
+
+    detail_response = await client.get(
+        f"/trials/{tree.trial_id}", headers=as_user(users["contributor"])
+    )
+    assert detail_response.status_code == 200, detail_response.text
+    detail = detail_response.json()
+    assert detail["grading_retryable"] is expected_retryable
+
+    if expected_retryable:
+        assert agent_outputs_recorded(trial.harbor_payload) is True
+        choices = await regrade_task_choices(
+            session, trial, principal=contributor, storage=bundle_storage
+        )
+        chosen = await latest_regrade_choice(session, choices, contributor)
+        assert chosen is not None and chosen.refusal is None
