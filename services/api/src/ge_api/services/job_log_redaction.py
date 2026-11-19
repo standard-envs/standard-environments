@@ -202,14 +202,20 @@ def _revoked_context() -> Exists:
 
 
 async def purge_revoked_job_log_contexts(
-    session: AsyncSession, secret_store: SecretStore, *, limit: int = 32
+    session: AsyncSession,
+    secret_store: SecretStore,
+    *,
+    limit: int = 32,
+    refused: list[UUID] | None = None,
 ) -> int:
-    """Delete a bounded batch; failed refs rotate behind unattempted work."""
+    """Delete a bounded batch; failed refs rotate behind unattempted work and join
+    *refused*, which a caller paging through the rows passes back to skip them."""
     contexts = list(
         await session.scalars(
             sa.select(JobLogRedactionContext)
             .where(
                 JobLogRedactionContext.purged_at.is_(None),
+                JobLogRedactionContext.context_id.notin_(refused or []),
                 sa.or_(
                     JobLogRedactionContext.invalidated_at.is_not(None),
                     _revoked_context(),
@@ -231,6 +237,8 @@ async def purge_revoked_job_log_contexts(
         try:
             await secret_store.delete(context.secret_ref)
         except Exception:
+            if refused is not None:
+                refused.append(context.context_id)
             continue
         context.purged_at = moment
         purged += 1

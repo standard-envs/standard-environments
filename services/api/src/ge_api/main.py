@@ -136,6 +136,10 @@ from ge_api.services.catalog_search import (
     set_catalog_search,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.gateway_cleanup import (
+    ask_cleanup_beside,
+    set_gateway_cleanup_starter,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
 from ge_api.services.model_catalogs import (
@@ -368,10 +372,17 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).start_score_drain
         )
+        set_gateway_cleanup_starter(
+            TemporalDatasetWorkflowClient(
+                core_settings.job_temporal
+            ).start_gateway_cleanup
+        )
         # Start each owner whose rebuild start a dead process lost.
         ask_owed_beside(app.state.sessionmaker)
         # Start the drain if a dead process lost its start and a change still waits.
         ask_waiting_beside(app.state.sessionmaker)
+        # Clean up if a dead process lost its ask after a revoke or a key release.
+        ask_cleanup_beside()
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,
@@ -392,6 +403,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
+        set_gateway_cleanup_starter(None)
         # The start pass and every background start end before the engine does.
         await stop_beside()
         await cancel_live_report(live_tasks)

@@ -55,6 +55,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.services.gateway_cleanup import request_gateway_cleanup
 from ge_api.services.last_used import stamp_last_used
 from ge_api.services.user_cli_models import forget_sign_in, request_sign_in_listings
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
@@ -600,6 +601,8 @@ async def _publish_credential_refresh(
     credential.expires_at = staged.refreshed.expires_at or _row_expiry(
         credential.provider, credential.kind, staged.refreshed.blob
     )
+    # The login's gateway entries name a replaced token; the cleanup pass drops them.
+    request_gateway_cleanup(session)
     await session.flush()
     return credential
 
@@ -1741,6 +1744,8 @@ async def replace_credential_secret(
     credential.fingerprint = printed
     credential.hint = hint(secret)
     credential.expires_at = _row_expiry(credential.provider, credential.kind, secret)
+    # The login's gateway entries now name a replaced key; the cleanup pass drops them.
+    request_gateway_cleanup(session)
     try:
         await session.flush()
     except BaseException:
@@ -1933,6 +1938,8 @@ async def revoke_credential(
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
+    # The pass releases the login's live keys, then drops its entries and log contexts.
+    request_gateway_cleanup(session)
     # Flushed first, so `forget_sign_in`'s count of live sign-ins leaves it out.
     await session.flush()
     await forget_sign_in(

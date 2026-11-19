@@ -113,7 +113,6 @@ def _terminal_worker(order, outcome_status):
         _finish_cancellation=AsyncMock(return_value=outcome),
         _end_judge_route=AsyncMock(),
         _revoke_judge_route=AsyncMock(),
-        _forget_released_entries=AsyncMock(),
         poll=AsyncMock(return_value=outcome),
         _retire_live_if_terminal=lambda job, result: None,
         _save_trial_copies=AsyncMock(side_effect=lambda job_id: order.append("save")),

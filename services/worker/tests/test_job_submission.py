@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -101,7 +100,7 @@ from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
 from ge_worker.activities import JobActivities
-from ge_worker.service import JobService
+from ge_worker.service import GatewayCleanupRefused, JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import claim, drive, run_id_for
 from ge_worker.workflows.payloads import JobStep, Phase
@@ -320,17 +319,6 @@ class RecordingGatewayRoutes:
 
     async def usage(self, route):
         return getattr(self, "usage_value", None)
-
-
-def controllable_clock(monkeypatch) -> Callable[[float], None]:
-    """A monotonic clock the test advances by hand (418 gateway-release backoff)."""
-    state = {"now": time.monotonic()}
-    monkeypatch.setattr("ge_worker.service.time.monotonic", lambda: state["now"])
-
-    def advance(seconds: float) -> None:
-        state["now"] += seconds
-
-    return advance
 
 
 @pytest.fixture
@@ -2643,8 +2631,7 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     await drive(service)
     await session.refresh(route)
     assert route.ended_at is not None
-    await service._sweep_ended_plugin_routes(session, 10)
-    await session.commit()
+    await service.run_gateway_cleanup()
     await session.refresh(route)
     assert route.released_at is not None
     assert any(r.job_id == route.route_id for r in lifecycle.released)
@@ -4449,7 +4436,7 @@ async def test_the_sweep_ends_the_judge_route_of_a_finished_job(
         session.add(routes[status])
     await session.commit()
 
-    await service.sweep_gateway_routes()
+    await service.run_gateway_cleanup()
 
     await session.refresh(routes[RunStatus.FAILED])
     await session.refresh(routes[RunStatus.RUNNING])
@@ -4755,18 +4742,18 @@ async def test_route_sweep_leaves_another_deployments_route_alone(
     )
     await session.commit()
 
-    assert await service.sweep_gateway_routes() == 0
+    assert await service.run_gateway_cleanup() == 0
 
     await session.refresh(job.gateway_route)
     assert lifecycle.released == []
     assert job.gateway_route.released_at is None
 
 
-async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
-    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+async def test_failed_terminal_revoke_is_retained_for_the_next_cleanup_pass(
+    session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """Failed terminal revoke is retained for the next worker tick."""
-    advance = controllable_clock(monkeypatch)
+    """A refused terminal revoke fails its pass once, stays counted on its row, and
+    the next pass releases it."""
     lifecycle = RecordingGatewayRoutes(failed_releases=1)
     service = make_service(
         session,
@@ -4794,25 +4781,16 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     )
     await session.commit()
 
-    await drive(service)
+    with pytest.raises(GatewayCleanupRefused):
+        await service.run_gateway_cleanup()
     await session.refresh(job)
     await session.refresh(job.gateway_route)
 
     assert job.gateway_route.released_at is None
     assert job.gateway_route.release_attempts == 1
     assert job.gateway_route.release_error == "OSError: proxy unavailable"
-    assert job.job_id in service._gateway_release_backoff
 
-    await drive(service)
-    await session.refresh(job)
-    await session.refresh(job.gateway_route)
-
-    # Still inside the 2**1s backoff: the sweep skips it, no second attempt yet.
-    assert job.gateway_route.released_at is None
-    assert len(lifecycle.released) == 1
-
-    advance(2.0)
-    await drive(service)
+    await service.run_gateway_cleanup()
     await session.refresh(job)
     await session.refresh(job.gateway_route)
 
@@ -4821,7 +4799,6 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
         "retry-token-id",
         "retry-token-id",
     ]
-    assert job.job_id not in service._gateway_release_backoff
 
 
 async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
@@ -4865,7 +4842,6 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
     session, users, ingested_task, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:
     """Gateway release escalation does not abandon cleanup."""
-    advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=2)
     service = make_service(
         session,
@@ -4900,9 +4876,7 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
         await drive(service)
-        advance(2.0)  # clears the min(2**1, 300)s backoff from attempt 1
         await drive(service)
-        advance(4.0)  # clears the min(2**2, 300)s backoff from attempt 2
         await drive(service)
 
     await session.refresh(job)
@@ -5020,7 +4994,6 @@ async def test_a_job_key_a_worker_with_no_gateway_cannot_revoke_logs_one_error(
 async def test_permanently_failed_gateway_release_stays_escalated(
     session, users, bundle_storage, tmp_path, caplog, monkeypatch
 ) -> None:
-    advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=100)
     service = make_service(
         session,
@@ -5053,16 +5026,14 @@ async def test_permanently_failed_gateway_release_stays_escalated(
     monkeypatch.setattr("ge_worker.service.logger.disabled", False)
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
         await drive(service)
-        advance(2.0)  # clears the min(2**1, 300)s backoff from attempt 1
         await drive(service)
-        advance(4.0)  # clears the min(2**2, 300)s backoff from attempt 2
         await drive(service)
 
     await session.refresh(job)
     await session.refresh(job.gateway_route)
     assert job.gateway_route.release_attempts == 3
     assert job.gateway_route.released_at is None
-    # 418 finding 1: ERROR fires once on the crossing tick, WARNING after that.
+    # 418 finding 1: ERROR fires once on the crossing pass, WARNING after that.
     assert caplog.text.count("gateway release requires operator attention") == 1
 
 
@@ -5090,7 +5061,6 @@ async def test_gateway_release_escalates_once_across_a_worker_restart(
 ) -> None:
     """The persisted attempt counter, not worker memory, carries the once-only
     ERROR (CodeRabbit, PR 414)."""
-    advance = controllable_clock(monkeypatch)
     lifecycle = RecordingGatewayRoutes(failed_releases=100)
     settings = WorkerSettings(max_attempts=2, gateway_release_escalation_attempts=2)
 
@@ -5112,7 +5082,6 @@ async def test_gateway_release_escalates_once_across_a_worker_restart(
     with caplog.at_level(logging.ERROR, logger="ge_worker.service"):
         first = fresh_worker()
         await drive(first)
-        advance(2.0)
         await drive(first)  # attempt 2 crosses the threshold: the one ERROR
         restarted = fresh_worker()  # empty in-memory maps, same rows
         await drive(restarted)  # attempt 3 must stay a WARNING
@@ -5123,75 +5092,32 @@ async def test_gateway_release_escalates_once_across_a_worker_restart(
     assert caplog.text.count("gateway release requires operator attention") == 1
 
 
-async def test_backed_off_routes_do_not_hold_a_sweep_slot(
+async def test_one_cleanup_pass_releases_every_finished_route_page_by_page(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """Backoff is applied in the query, before the per-tick limit
-    (Codex/CodeRabbit, PR 414): a due route is never starved by a backed-off one."""
-    controllable_clock(monkeypatch)
-    lifecycle = RecordingGatewayRoutes(failed_releases=100)
+    """A pass reads pages until none is left, so it releases more routes than a page."""
+    monkeypatch.setattr("ge_worker.service.RELEASE_PAGE", 2)
+    lifecycle = RecordingGatewayRoutes()
     service = make_service(
         session,
         FakeRunner(),
-        data_dir=tmp_path / "gateway-page-release-data",
+        data_dir=tmp_path / "gateway-pages-data",
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
-        worker_settings=WorkerSettings(max_attempts=2, max_gateway_releases_per_tick=2),
     )
-    jobs = [_failed_job_with_route(lifecycle) for _ in range(3)]
-    session.add_all(jobs)
+    session.add_all([_failed_job_with_route(lifecycle) for _ in range(5)])
     await session.commit()
 
-    await drive(service)  # two routes attempted, both fail and back off
-    attempted_after_first = {route.key_alias for route in lifecycle.released}
-    assert len(attempted_after_first) == 2
-    await drive(service)  # no time passes: the backed-off pair leaves the query
-    attempted_after_second = {route.key_alias for route in lifecycle.released}
-    assert len(attempted_after_second) == 3
-    assert attempted_after_first < attempted_after_second
+    assert await service.run_gateway_cleanup() == 5
+
+    assert len({route.key_alias for route in lifecycle.released}) == 5
 
 
-async def test_gateway_release_sweep_is_bounded_per_tick(
+async def test_gateway_release_pass_runs_a_page_concurrently(
     session, users, bundle_storage, tmp_path
 ) -> None:
-    lifecycle = RecordingGatewayRoutes(failed_releases=100)
-    service = make_service(
-        session,
-        FakeRunner(),
-        data_dir=tmp_path / "gateway-bounded-sweep-data",
-        storage=bundle_storage,
-        gateway_route_lifecycle=lifecycle,
-        worker_settings=WorkerSettings(
-            max_attempts=2,
-            max_gateway_releases_per_tick=2,
-        ),
-    )
-    for _ in range(5):
-        job_id = uuid4()
-        session.add(
-            JobSubmission(
-                job_id=job_id,
-                submitted_by="dev-contributor",
-                status=RunStatus.FAILED,
-                harbor_job_config={},
-                gateway_route=JobGatewayRoute(
-                    gateway_id=lifecycle.gateway_id,
-                    key_alias=f"ge-job-{job_id}",
-                    model="openrouter/openai/gpt-4.1",
-                    secret_ref=lifecycle.secret_ref(job_id),
-                ),
-            )
-        )
-    await session.commit()
+    """The routes of one page are released together, so one outage waits once."""
 
-    await drive(service)
-
-    assert len(lifecycle.released) == 2
-
-
-async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
-    session, users, bundle_storage, tmp_path
-) -> None:
     class ConcurrentGatewayRoutes(RecordingGatewayRoutes):
         def __init__(self) -> None:
             super().__init__()
@@ -5217,10 +5143,7 @@ async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
         data_dir=tmp_path / "gateway-concurrent-sweep-data",
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
-        worker_settings=WorkerSettings(
-            max_attempts=2,
-            max_gateway_releases_per_tick=2,
-        ),
+        worker_settings=WorkerSettings(max_attempts=2),
     )
     for _ in range(2):
         job_id = uuid4()
@@ -5240,15 +5163,18 @@ async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
         )
     await session.commit()
 
-    await drive(service)
+    await service.run_gateway_cleanup()
 
     assert lifecycle.max_active == 2
     assert len(lifecycle.released) == 2
 
 
-async def test_failed_gateway_releases_do_not_starve_newer_orphans(
-    session, users, bundle_storage, tmp_path
+async def test_one_pass_tries_each_refused_release_once_and_reaches_the_rest(
+    session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
+    """Refused routes leave the pass's later pages, so they neither loop nor starve
+    the routes behind them."""
+    monkeypatch.setattr("ge_worker.service.RELEASE_PAGE", 2)
     lifecycle = RecordingGatewayRoutes(failed_releases=1_000)
     service = make_service(
         session,
@@ -5256,37 +5182,15 @@ async def test_failed_gateway_releases_do_not_starve_newer_orphans(
         data_dir=tmp_path / "gateway-fair-sweep-data",
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
-        worker_settings=WorkerSettings(
-            max_attempts=2,
-            max_gateway_releases_per_tick=2,
-        ),
     )
-    jobs = []
-    for _ in range(5):
-        job_id = uuid4()
-        jobs.append(
-            JobSubmission(
-                job_id=job_id,
-                submitted_by="dev-contributor",
-                status=RunStatus.FAILED,
-                harbor_job_config={},
-                gateway_route=JobGatewayRoute(
-                    gateway_id=lifecycle.gateway_id,
-                    key_alias=f"ge-job-{job_id}",
-                    model="openrouter/openai/gpt-4.1",
-                    secret_ref=lifecycle.secret_ref(job_id),
-                ),
-            )
-        )
-    session.add_all(jobs)
+    session.add_all([_failed_job_with_route(lifecycle) for _ in range(5)])
     await session.commit()
 
-    for _ in range(3):
-        await drive(service)
+    with pytest.raises(GatewayCleanupRefused):
+        await service.run_gateway_cleanup()
 
     attempts = list(await session.scalars(sa.select(JobGatewayRoute.release_attempts)))
-    assert len(attempts) == 5
-    assert min(attempts) == 1
+    assert attempts == [1] * 5
 
 
 async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence(
@@ -8290,10 +8194,13 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert row.credential_secret_ref == credential.secret_ref
 
 
-async def test_a_finished_job_removes_the_entry_of_a_login_revoked_while_it_ran(
-    session, users, bundle_storage, tmp_path
+async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass(
+    session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
-    """The release of a job's key removes its revoked login's entry, with no sweep."""
+    """A job's release asks for a cleanup and deletes nothing; the pass then removes
+    the entry of a login revoked while the job ran."""
+    from ge_api.db.background import drain_beside
+
     lifecycle, service, credential = await _own_key_service(
         session, bundle_storage, tmp_path, "ci-revoked-holder"
     )
@@ -8310,12 +8217,101 @@ async def test_a_finished_job_removes_the_entry_of_a_login_revoked_while_it_ran(
     )
     job.status = RunStatus.SUCCEEDED
     await session.commit()
+    await drain_beside()
+    cleanup_asks.clear()
 
     await service.finish(job.job_id, "test-run-fixture")
+    await drain_beside()
+    assert (cleanup_asks, lifecycle.forgotten) == ([1], [])
+    await service.run_gateway_cleanup()
 
     assert lifecycle.forgotten == [alias]
     row = await session.get(GatewayLoginModel, alias, populate_existing=True)
     assert row is not None and row.removed_at is not None
+
+
+@pytest.fixture
+async def cleanup_asks():
+    """Record each gateway cleanup ask the worker's commits send."""
+    from ge_api.services.gateway_cleanup import set_gateway_cleanup_starter
+
+    asked: list[int] = []
+
+    async def start() -> None:
+        """Record one ask."""
+        asked.append(1)
+
+    set_gateway_cleanup_starter(start)
+    yield asked
+    set_gateway_cleanup_starter(None)
+
+
+async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
+    session, users, bundle_storage, tmp_path, cleanup_asks
+) -> None:
+    """A login's revoke committed but its ask never reached Temporal; the next orphan
+    reconcile asks, and the pass releases the live key before deleting the entry."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from ge_api.db.background import drain_beside, stop_beside
+    from ge_api.services.gateway_cleanup import set_gateway_cleanup_starter
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-lost-ask"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    await session.commit()
+
+    async def down() -> None:
+        """Temporal is unreachable from the API for the revoke's ask."""
+        raise ConnectionError("temporal unreachable")
+
+    set_gateway_cleanup_starter(down)
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    await session.commit()
+    await drain_beside()
+    # The API process dies before its ask's retry fires.
+    await stop_beside()
+    assert (cleanup_asks, lifecycle.forgotten) == ([], [])
+
+    async def up() -> None:
+        """The worker reaches Temporal and asks."""
+        cleanup_asks.append(1)
+
+    class Gone:
+        """A workflow handle for a workflow Temporal no longer has."""
+
+        async def describe(self) -> None:
+            """Report the workflow as not found."""
+            raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
+
+    class Client:
+        """A Temporal client that has lost every workflow."""
+
+        def get_workflow_handle(self, workflow_id: str) -> Gone:
+            """Return the handle of a missing workflow."""
+            return Gone()
+
+    set_gateway_cleanup_starter(up)
+    activities = JobActivities(service, Client(), TemporalSettings(), host_queue=None)  # type: ignore[arg-type]
+    await activities.reconcile_orphans()
+    await drain_beside()
+    assert cleanup_asks == [1]
+
+    await service.run_gateway_cleanup()
+    assert [route.key_alias for route in lifecycle.released] == [f"ge-job-{job.job_id}"]
+    assert lifecycle.forgotten == [alias]
 
 
 async def test_a_finished_job_leaves_a_valid_logins_entry_for_its_next_run(
@@ -8342,11 +8338,12 @@ async def test_a_finished_job_leaves_a_valid_logins_entry_for_its_next_run(
     assert row is not None and row.removed_at is None
 
 
-async def test_a_replaced_keys_entry_leaves_the_gateway_as_its_last_job_finishes(
-    session, users, bundle_storage, tmp_path
+async def test_a_replaced_keys_entry_leaves_the_gateway_at_the_pass_after_its_jobs(
+    session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
-    """Jobs activated on a key that was replaced hold its entry until the last one
-    releases, and that release removes it."""
+    """Two releases on a replaced key each ask and delete nothing; the pass after them
+    deletes the entry once."""
+    from ge_api.db.background import drain_beside
     from ge_api.services.credentials import replace_credential_secret
 
     lifecycle, service, credential = await _own_key_service(
@@ -8368,21 +8365,30 @@ async def test_a_replaced_keys_entry_leaves_the_gateway_as_its_last_job_finishes
     )
     job.status = other.status = RunStatus.SUCCEEDED
     await session.commit()
+    await drain_beside()
+    cleanup_asks.clear()
 
     await service.finish(job.job_id, "test-run-fixture")
-    assert lifecycle.forgotten == []
-
+    await drain_beside()
+    assert (cleanup_asks, lifecycle.forgotten) == ([1], [])
     await service.finish(other.job_id, "test-run-fixture")
+    await drain_beside()
+    assert (cleanup_asks, lifecycle.forgotten) == ([1, 1], [])
+
+    await service.run_gateway_cleanup()
+    assert lifecycle.forgotten == [alias]
+    await service.run_gateway_cleanup()
     assert lifecycle.forgotten == [alias]
 
 
-async def test_a_finished_jobs_judge_release_removes_a_revoked_logins_entry(
-    session, users, bundle_storage, tmp_path
+async def test_a_finished_jobs_judge_release_leaves_a_revoked_logins_entry_to_the_pass(
+    session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
-    """The judge's key is a route like any other: its release removes the entry of a
-    login revoked while the judge ran."""
+    """The judge's key is a route like any other: the pass removes the entry of a login
+    revoked while the judge ran."""
     from pydantic import SecretStr
 
+    from ge_api.db.background import drain_beside
     from ge_api.services.gateway_login_models import ensure_login_model
 
     lifecycle, service, credential = await _own_key_service(
@@ -8409,8 +8415,13 @@ async def test_a_finished_jobs_judge_release_removes_a_revoked_logins_entry(
         user_id="dev-contributor",
     )
     await session.commit()
+    await drain_beside()
+    cleanup_asks.clear()
 
     await service.finish(job.job_id, "test-run-fixture")
+    await drain_beside()
+    assert (cleanup_asks, lifecycle.forgotten) == ([1], [])
+    await service.run_gateway_cleanup()
 
     assert lifecycle.forgotten == [judge.deployment_alias]
 
@@ -8996,11 +9007,11 @@ async def test_an_unreleased_plugin_route_holds_a_stale_logins_entry_till_it_lap
     assert lifecycle.forgotten == [alias]
 
 
-async def test_the_reconcile_retries_an_ended_plugin_runs_failed_revoke(
+async def test_the_cleanup_pass_retries_an_ended_plugin_runs_failed_revoke(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """A plugin run or conversation whose finish could not revoke its key is revoked
-    by the reconcile after a backoff; a route still running is never touched."""
+    by the next cleanup pass; a route still running is never touched."""
     from uuid import uuid4
 
     from ge_api.db.tables import PluginRunGatewayRoute
@@ -9036,23 +9047,25 @@ async def test_the_reconcile_retries_an_ended_plugin_runs_failed_revoke(
     await session.flush()
     ended, running = routes
     lifecycle.failed_releases = 1
+    await session.commit()
 
-    assert await service._sweep_ended_plugin_routes(session, 5) == 1
+    with pytest.raises(GatewayCleanupRefused):
+        await service.run_gateway_cleanup()
+    await session.refresh(ended)
     assert ended.released_at is None
-    assert await service._sweep_ended_plugin_routes(session, 5) == 0
-    service._gateway_release_backoff.clear()
-    assert await service._sweep_ended_plugin_routes(session, 0) == 0
-    assert await service._sweep_ended_plugin_routes(session, 5) == 1
+    assert await service.run_gateway_cleanup() == 1
 
+    await session.refresh(ended)
+    await session.refresh(running)
     assert ended.released_at is not None and running.released_at is None
     assert [route.job_id for route in lifecycle.released] == [ended.run_id] * 2
 
 
-async def test_the_reconcile_backs_off_one_roles_failed_revoke_not_its_sibling(
+async def test_the_cleanup_pass_retries_one_roles_failed_revoke_not_its_sibling(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """A run's roles share a run id but each route has its own gateway id, so a revoke
-    that fails for one role backs off that route alone and its sibling is revoked."""
+    that fails for one role leaves that route unreleased and its sibling is revoked."""
     from uuid import uuid4
 
     from ge_api.db.tables import PluginRunGatewayRoute
@@ -9091,44 +9104,23 @@ async def test_the_reconcile_backs_off_one_roles_failed_revoke_not_its_sibling(
     session.add_all(routes)
     await session.flush()
     lifecycle.failed_releases = 1
+    await session.commit()
 
-    assert await service._sweep_ended_plugin_routes(session, 5) == 2
-    await session.flush()
+    with pytest.raises(GatewayCleanupRefused):
+        await service.run_gateway_cleanup()
+    for route in routes:
+        await session.refresh(route)
 
     (failed,) = [route for route in routes if route.released_at is None]
     (revoked,) = [route for route in routes if route.released_at is not None]
-    assert set(service._gateway_release_backoff) == {failed.route_id}
-    assert await service._sweep_ended_plugin_routes(session, 5) == 0
-    service._gateway_release_backoff.clear()
-    assert await service._sweep_ended_plugin_routes(session, 5) == 1
+    assert await service.run_gateway_cleanup() == 1
+    await session.refresh(failed)
     assert failed.released_at is not None and revoked.released_at is not None
     released = sorted(route.job_id for route in lifecycle.released)
     assert released == sorted([routes[0].route_id, routes[1].route_id, failed.route_id])
 
 
-async def test_job_and_plugin_route_revokes_share_one_per_tick_budget(
-    session, users, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    """When job routes use the tick's whole release budget, no plugin route is
-    revoked in that tick; it waits for the next one."""
-    from unittest.mock import AsyncMock
-
-    lifecycle, service, _ = await _own_key_service(
-        session, bundle_storage, tmp_path, "ci-plugin-budget"
-    )
-    budget = service._settings.max_gateway_releases_per_tick
-    monkeypatch.setattr(
-        service, "_sweep_terminal_gateway_routes", AsyncMock(return_value=budget)
-    )
-    plugin = AsyncMock(return_value=0)
-    monkeypatch.setattr(service, "_sweep_ended_plugin_routes", plugin)
-
-    assert await service.sweep_gateway_routes() == budget
-    ((_, limit),) = [call.args for call in plugin.await_args_list]
-    assert limit == 0
-
-
-async def test_the_reconcile_revokes_ended_routes_concurrently_on_any_gateway(
+async def test_the_cleanup_pass_revokes_ended_routes_concurrently_on_any_gateway(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """Ended plugin routes are revoked together, as job routes are, and one minted on
@@ -9175,10 +9167,12 @@ async def test_the_reconcile_revokes_ended_routes_concurrently_on_any_gateway(
             )
         )
     session.add_all(routes)
-    await session.flush()
+    await session.commit()
 
-    assert await service._sweep_ended_plugin_routes(session, 5) == 2
+    assert await service.run_gateway_cleanup() == 2
 
+    for route in routes:
+        await session.refresh(route)
     assert all(route.released_at is not None for route in routes)
 
 

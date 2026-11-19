@@ -109,9 +109,9 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.gateway_cleanup import request_gateway_cleanup
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
-    forget_released_login_models,
     sweep_stale_login_models,
 )
 from ge_api.services.harbor_checks import record_harbor_checks
@@ -708,6 +708,18 @@ class PlacementDecisionUnresolvable(RuntimeError):
     """A group's decided region is not among the configured placement candidates."""
 
 
+class GatewayCleanupRefused(RuntimeError):
+    """A cleanup pass finished the rest while the gateway or store refused some."""
+
+    def __init__(self, refused: int) -> None:
+        """Name how many steps were refused this pass."""
+        super().__init__(f"{refused} gateway cleanup steps refused")
+
+
+#: Rows one cleanup page reads and commits; the pass reads pages until none is left.
+RELEASE_PAGE = 50
+
+
 class UnservedEnvironment(RuntimeError):
     """No runner on this worker serves the job's environment."""
 
@@ -777,8 +789,6 @@ class JobService:
         )
         self._settings = settings
         self._trial_watcher = trial_watcher or TrialWatcher()
-        #: 418 finding 1: per-route "not before" backoff, worker-local, never persisted.
-        self._gateway_release_backoff: dict[UUID, float] = {}
         self._bundle_sweep_after = 0.0
         self._bundle_sweep_later: asyncio.Task[None] | None = None
         #: 422: built lazily, one client for every held job's poll.
@@ -1112,17 +1122,14 @@ class JobService:
             return False
         row.released_at = datetime.now(UTC)
         row.release_error = None
-        self._gateway_release_backoff.pop(job.job_id, None)
         return True
 
     def _record_gateway_release_failure(
         self, job_id: UUID, row: JobGatewayRoute, diagnostic: str
     ) -> None:
-        """Back off the next attempt (418 finding 1) and escalate at most once."""
+        """Count the failed attempt and escalate at most once."""
         row.release_attempts += 1
         row.release_error = diagnostic
-        backoff_seconds = min(2**row.release_attempts, 300)
-        self._gateway_release_backoff[job_id] = time.monotonic() + backoff_seconds
         # The persisted counter carries the once-only contract across worker
         # restarts and processes (CodeRabbit, PR 414): ERROR on the crossing attempt.
         if row.release_attempts == self._settings.gateway_release_escalation_attempts:
@@ -1179,39 +1186,45 @@ class JobService:
             )
         return sweep.refreshed
 
-    async def _sweep_terminal_gateway_routes(self, session: AsyncSession) -> int:
-        # Backed-off routes leave the query, not the page, so they never hold
-        # a slot a due route needs (Codex/CodeRabbit, PR 414).
-        now = time.monotonic()
-        for job_id, not_before in list(self._gateway_release_backoff.items()):
-            if now >= not_before:
-                del self._gateway_release_backoff[job_id]
-        query = (
-            sa.select(JobSubmission)
-            .join(JobGatewayRoute)
-            .where(
-                JobSubmission.deployment == self.deployment,
-                JobGatewayRoute.released_at.is_(None),
-                JobSubmission.status.in_(
-                    (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-                ),
-            )
-        )
-        if self._gateway_release_backoff:
-            query = query.where(
-                JobGatewayRoute.job_id.notin_(list(self._gateway_release_backoff))
-            )
+    async def _release_job_routes(
+        self, session: AsyncSession, tried: set[UUID], refused: list[UUID]
+    ) -> int:
+        """Release one page of the keys of finished jobs, and of jobs whose login was
+        revoked, skipping those *tried* this pass; a refused release joins *refused*."""
         jobs = list(
             await session.scalars(
-                query.order_by(
+                sa.select(JobSubmission)
+                .join(JobGatewayRoute)
+                .outerjoin(
+                    UserCredential,
+                    UserCredential.credential_id == JobGatewayRoute.credential_id,
+                )
+                .where(
+                    JobSubmission.deployment == self.deployment,
+                    JobGatewayRoute.released_at.is_(None),
+                    JobGatewayRoute.job_id.notin_(list(tried)),
+                    sa.or_(
+                        JobSubmission.status.in_(
+                            (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+                        ),
+                        UserCredential.revoked_at.is_not(None),
+                    ),
+                )
+                .order_by(
                     JobGatewayRoute.release_attempts.asc(),
                     JobGatewayRoute.created_at.asc(),
                 )
-                .limit(self._settings.max_gateway_releases_per_tick)
+                .limit(RELEASE_PAGE)
                 .with_for_update(of=JobGatewayRoute, skip_locked=True)
             )
         )
-        await asyncio.gather(*(self._release_gateway_route(job) for job in jobs))
+        tried.update(job.job_id for job in jobs)
+        released = await asyncio.gather(
+            *(self._release_gateway_route(job) for job in jobs)
+        )
+        refused.extend(
+            job.job_id for job, ok in zip(jobs, released, strict=True) if not ok
+        )
         return len(jobs)
 
     # -- run -------------------------------------------------------------
@@ -6620,7 +6633,7 @@ class JobService:
             await self._end_judge_route(session, job_id)
             # Before the copies below, so a long trace walk never holds a live key.
             await self._revoke_judge_route(session, job_id)
-            await self._forget_released_entries(session, row)
+            request_gateway_cleanup(session)
             await session.commit()
             if row.status is RunStatus.FAILED:
                 # A lock wait past its timeout fails the step after the commit above,
@@ -6645,7 +6658,7 @@ class JobService:
             await session.flush()  # the job's route row first, as in `finish`
             await self._end_judge_route(session, job_id)
             judge_released = await self._revoke_judge_route(session, job_id)
-            await self._forget_released_entries(session, row)
+            request_gateway_cleanup(session)
             await session.commit()
         if not judge_released:
             escalate_stuck_release(f"judge of job {job_id}", [JUDGE_ROLE])
@@ -6657,18 +6670,6 @@ class JobService:
             escalate_stuck_release(f"job {job_id}", ["job key"])
         if not (released and judge_released):
             raise RuntimeError(f"gateway key for job {job_id} still not revoked")
-
-    async def _forget_released_entries(
-        self, session: AsyncSession, job: JobSubmission
-    ) -> None:
-        """Delete the login entries this job's released keys held, when their login was
-        revoked or re-keyed and no other key uses them."""
-        lifecycle = self._services.gateway_route_lifecycle
-        if lifecycle is None:
-            return
-        judge = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
-        routes = [route for route in (job.gateway_route, judge) if route is not None]
-        await forget_released_login_models(session, lifecycle, routes)
 
     async def _revoke_judge_route(self, session: AsyncSession, job_id: UUID) -> bool:
         """Revoke an ended judge route's key now; False while the gateway holds it."""
@@ -6724,66 +6725,106 @@ class JobService:
             logger.warning("human review sweep failed (%s)", type(exc).__name__)
             return 0
 
-    async def _sweep_ended_plugin_routes(
-        self, session: AsyncSession, limit: int
+    async def _release_plugin_routes(
+        self,
+        session: AsyncSession,
+        lifecycle: GatewayRouteLifecycle,
+        tried: set[UUID],
+        refused: list[UUID],
     ) -> int:
-        """Retry up to *limit* revokes of plugin-run and conversation keys whose finish
-        could not revoke them; a failed retry waits out a backoff like a job's."""
-        lifecycle = self._services.gateway_route_lifecycle
-        if lifecycle is None or limit <= 0:
-            return 0
-        # Any gateway, as the job sweep: the lifecycle revokes through retired ones too.
-        query = sa.select(PluginRunGatewayRoute).where(
-            PluginRunGatewayRoute.ended_at.is_not(None),
-            PluginRunGatewayRoute.released_at.is_(None),
-        )
-        # Review (PR 1614), edge case: another deployment's route this worker cannot
-        # release backs off 300 s and leaves the query, so takes budget once per window.
-        if self._gateway_release_backoff:
-            query = query.where(
-                PluginRunGatewayRoute.route_id.notin_(
-                    list(self._gateway_release_backoff)
-                )
-            )
+        """Revoke one page of ended plugin keys, and of a revoked login's, skipping
+        those *tried* this pass; a refusal joins *refused*."""
+        # Any gateway, as job routes: the lifecycle revokes through retired ones too.
         routes = list(
             await session.scalars(
-                query.order_by(PluginRunGatewayRoute.ended_at)
-                .limit(limit)
-                .with_for_update(skip_locked=True)
+                sa.select(PluginRunGatewayRoute)
+                .join(
+                    UserCredential,
+                    UserCredential.credential_id == PluginRunGatewayRoute.credential_id,
+                )
+                .where(
+                    PluginRunGatewayRoute.released_at.is_(None),
+                    PluginRunGatewayRoute.route_id.notin_(list(tried)),
+                    sa.or_(
+                        PluginRunGatewayRoute.ended_at.is_not(None),
+                        UserCredential.revoked_at.is_not(None),
+                    ),
+                )
+                .order_by(PluginRunGatewayRoute.created_at)
+                .limit(RELEASE_PAGE)
+                .with_for_update(of=PluginRunGatewayRoute, skip_locked=True)
             )
         )
-
-        async def revoke(route: PluginRunGatewayRoute) -> None:
-            """Revoke one ended route's key, or back it off after a failure."""
-            if not await self._revoke_plugin_route(lifecycle, route):
-                self._gateway_release_backoff[route.route_id] = time.monotonic() + 300
-
-        # Concurrent, as the job sweep, so an outage holds the batch's locks once.
-        await asyncio.gather(*(revoke(route) for route in routes))
+        tried.update(route.route_id for route in routes)
+        revoked = await asyncio.gather(
+            *(self._revoke_plugin_route(lifecycle, route) for route in routes)
+        )
+        refused.extend(
+            route.route_id for route, ok in zip(routes, revoked, strict=True) if not ok
+        )
         return len(routes)
 
-    async def sweep_gateway_routes(self) -> int:
-        async with self._sessionmaker() as session:
-            swept = await self._sweep_terminal_gateway_routes(session)
-            await self._end_finished_jobs_judge_routes(session)
-            # Both route kinds share one per-tick release budget; job routes go first.
-            swept += await self._sweep_ended_plugin_routes(
-                session, self._settings.max_gateway_releases_per_tick - swept
-            )
-            lifecycle = self._services.gateway_route_lifecycle
-            if lifecycle is not None:
-                # Entries of revoked logins and replaced keys leave the gateway here.
-                await sweep_stale_login_models(session, lifecycle)
-            await session.commit()
-            return swept
+    async def run_gateway_cleanup(self) -> int:
+        """Release the keys of finished runs and revoked logins, then delete stale login
+        entries and revoked log contexts; a refusal raises once the rest is done."""
+        lifecycle = self._services.gateway_route_lifecycle
+        jobs_tried: set[UUID] = set()
+        plugins_tried: set[UUID] = set()
+        refused_routes: list[UUID] = []
+        refused_entries: list[str] = []
+        refused_contexts: list[UUID] = []
+        done = 0
 
-    async def purge_log_contexts(self) -> int:
-        async with self._sessionmaker() as session:
-            purged = await purge_revoked_job_log_contexts(
-                session, self._services.secrets
+        async def pages(step: Callable[[AsyncSession], Awaitable[int]]) -> None:
+            """Run *step* a page and a commit at a time until a page does nothing."""
+            nonlocal done
+            while True:
+                async with self._sessionmaker() as session:
+                    count = await step(session)
+                    await session.commit()
+                done += count
+                if not count:
+                    return
+
+        async def end_judges(session: AsyncSession) -> int:
+            """Mark the judge keys of finished jobs ended, once, before their pages."""
+            await self._end_finished_jobs_judge_routes(session)
+            return 0
+
+        # Keys before entries: an entry a live key still names must outlive that key.
+        await pages(end_judges)
+        await pages(
+            functools.partial(
+                self._release_job_routes, tried=jobs_tried, refused=refused_routes
             )
-            await session.commit()
-            return purged
+        )
+        if lifecycle is not None:
+            await pages(
+                functools.partial(
+                    self._release_plugin_routes,
+                    lifecycle=lifecycle,
+                    tried=plugins_tried,
+                    refused=refused_routes,
+                )
+            )
+            await pages(
+                functools.partial(
+                    sweep_stale_login_models,
+                    lifecycle=lifecycle,
+                    refused=refused_entries,
+                )
+            )
+        await pages(
+            functools.partial(
+                purge_revoked_job_log_contexts,
+                secret_store=self._services.secrets,
+                refused=refused_contexts,
+            )
+        )
+        left = len(refused_routes) + len(refused_entries) + len(refused_contexts)
+        if left:
+            raise GatewayCleanupRefused(left)
+        return done
 
     async def collect_orphaned_secrets(self) -> int:
         """One bounded pass of the vault orphan sweep; the next tick takes the rest."""
