@@ -3053,9 +3053,9 @@ async def test_closing_service_cancels_a_parked_preview_wait(
     await service.poll(session, job)
     await _drain_live_previews(service)
     wait = service._preview_waits[job.job_id]
-    await asyncio.wait_for(parked.wait(), timeout=10)
 
     try:
+        await asyncio.wait_for(parked.wait(), timeout=10)
         await service.close()
         await asyncio.wait({wait}, timeout=2)
         assert wait.cancelled()
