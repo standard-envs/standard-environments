@@ -1,0 +1,35 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/pr-2317-followup"
+  at: "2026-11-19T15:13:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard evidence, Zero grants and Details paragraphs against the query handler and Evidence component; did not re-read other sections."
+  details: "An unavailable task-grade read uses an alert while loading remains a status; the server always supplies evidence grants and the local replica holds only server-synced rows."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr-2317-followup"
+  at: "2026-11-19T15:57:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Overall leaderboard Details paragraph against the Evidence component and its offline alert test; did not re-read other sections."
+  details: "An unavailable task-grade read is announced as an alert while loading remains a status."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/pr-2317-followup"
+  at: "2026-11-19T15:57:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for zero-display-sync and leaderboard evidence references; did not re-read either note in full."
+  details: "The source note now documents Details alert semantics; these dependent notes do not describe that status."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/pr-2317-followup"
+  at: "2026-11-19T15:57:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for zero-display-sync and leaderboard evidence references; did not re-read either note in full."
+  details: "The source note now documents Details alert semantics; these dependent notes do not describe that status."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/pr-2317-followup"
+  at: "2026-11-19T15:57:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard_evidence_parts and pageEvidence; checked the evidence paragraph only, not the rest of the note."
+  details: "The restore_evidence list construction is behavior-preserving; the board and evidence storage contracts are unchanged."

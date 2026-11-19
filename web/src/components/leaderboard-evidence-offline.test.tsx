@@ -56,12 +56,15 @@ it("reads a pre-digest page while disconnected", async () => {
 
 it("shows unavailable after one failed offline read", async () => {
   const {row, boardId} = disconnected();
-  fakes.read.mockRejectedValue(new Error("offline"));
+  let reject: (error: Error) => void = /** Wait until the request starts. */ () => undefined;
+  fakes.read.mockReturnValue(new Promise(/** Retain the rejection until loading is visible. */ (_resolve, fail) => {reject = fail;}));
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
   const details = container.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
-  expect(await screen.findByText("Task grades are unavailable.")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading task grades…");
+  await act(/** Fail the authorized read after loading appears. */ async () => reject(new Error("offline")));
+  expect(screen.getByRole("alert")).toHaveTextContent("Task grades are unavailable.");
   expect(screen.queryByText("Loading task grades…")).toBeNull();
   expect(fakes.read).toHaveBeenCalledTimes(1);
 });

@@ -1489,7 +1489,8 @@ Revision, group, partition, sort and offset remain part of each query key. Setti
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
 A ranked configuration's Details shows its task grades by round with the header and
-first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
+first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19). An unavailable
+task-grade read is announced as an alert; loading remains a status.
 
 The effort column shows the level that ran (2026-11-09). A configuration stored with
 `provider_default` reads the level its run group's own session logs state
