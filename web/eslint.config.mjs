@@ -80,11 +80,11 @@ const eslintConfig = defineConfig([
         },
         {
           selector: ":matches(ForStatement, ForOfStatement, ForInStatement, WhileStatement, DoWhileStatement) NewExpression[callee.name='Promise'] CallExpression[callee.name='setTimeout']",
-          message: "No polling (CLAUDE.md Code rule 10): a sleep inside a loop is a poll; wait with readUntil or waitForQuery.",
+          message: "No polling (CLAUDE.md Code rule 10): a sleep inside a loop is a poll; wait with readUntil.",
         },
         {
           selector: ":matches(ForStatement, ForOfStatement, ForInStatement, WhileStatement, DoWhileStatement) CallExpression[callee.property.name=/^(refetch|refetchQueries)$/]",
-          message: "No polling (CLAUDE.md Code rule 10): a re-read inside a loop is a poll; wait with readUntil or waitForQuery.",
+          message: "No polling (CLAUDE.md Code rule 10): a re-read inside a loop is a poll; wait with readUntil.",
         },
       ],
     },

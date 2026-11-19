@@ -298,39 +298,6 @@ export function useLiveEvents(): LiveEvents | null {
   return useContext(LiveEventsContext);
 }
 
-/** One wait on a cached query: when it is done, when it gives up, and what ends it early. */
-export type WaitForQueryOptions = {
-  readonly done: () => boolean;
-  readonly deadlineMs: number;
-  readonly timeout: () => Error;
-  readonly signal?: AbortSignal;
-};
-
-/** Resolve once `done` holds for the query at `key`, or reject at the deadline or on abort.
- *  It waits on cache updates, which live events drive, and never re-reads on a timer. */
-export function waitForQuery(client: QueryClient, key: QueryKey, options: WaitForQueryOptions): Promise<void> {
-  const { done, deadlineMs, timeout, signal } = options;
-  if (done()) return Promise.resolve();
-  if (signal?.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const hash = hashKey(key);
-    /** Stop listening for the query, the deadline and the abort. */
-    const end = (settle: () => void): void => {
-      clearTimeout(deadline);
-      stop();
-      signal?.removeEventListener("abort", aborted);
-      settle();
-    };
-    const aborted = (): void => end(() => reject(signal?.reason));
-    const stop = client.getQueryCache().subscribe((event) => {
-      if (event.type !== "updated" || event.query.queryHash !== hash || !done()) return;
-      end(resolve);
-    });
-    const deadline = setTimeout(() => end(() => reject(timeout())), deadlineMs);
-    signal?.addEventListener("abort", aborted, { once: true });
-  });
-}
-
 /** Run `read` one call at a time; a call landing mid-read runs it once more after, so an older reply never lands last. `read`
  *  handles its own errors and calls `covered` as its request starts, which answers every earlier call; `idle` runs when none waits. */
 export function oneAtATime(read: (covered: () => void) => Promise<void>, idle?: () => void): () => void {

@@ -645,8 +645,7 @@ other. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` serves the first pick and the Studio load form.
-`waitForQuery` has no caller since the card relist left. Each still has its own
-deadline and no timer re-read. They and the Studio
+It has its own deadline and no timer re-read. The first pick and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
 `readUntil` can also hand its caller that gate (`onReread`), which the Studio form's

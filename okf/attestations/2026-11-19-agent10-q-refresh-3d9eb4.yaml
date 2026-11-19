@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Searched in-app-docs.md for waitForQuery, relist, readUntil, and listing. No hits. Its sources frontmatter names live-events.md, which is why impact named it. The note body was not re-read."
   details: "Named because live-events.md changed. Its docs-persistence claims do not mention the card relist or waitForQuery."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T07:16:22Z"
+  kind: reread
+  status: pass
+  method: "Read the imperative-wait paragraph against readUntil in web/src/lib/live-events.tsx (deadlineMs, oneAtATime, no interval), its first-pick call in agent-selector.tsx, and studio-load-form.tsx readUntil plus its progress oneAtATime. waitForQuery is gone from live-events.tsx and the eslint messages. The rest of the note was not re-read."
+  details: "The card relist left waitForQuery unused, so the helper is removed. readUntil still serves the first pick and the Studio load form, with its own deadline and no timer re-read."
