@@ -950,3 +950,119 @@ async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
     )
 
     assert budgets == [200_000 - 32_000]
+
+
+def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> None:
+    """`antigravity_cli` seals `thinking_tokens` where GE's `sealed_total` reads it."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.models.agent.context import AgentContext
+
+    from ge_api.services.trace_metrics import FINAL_TOKEN_EXTRAS, sealed_total
+
+    def convert(
+        name: str, *stream_events: dict[str, Any]
+    ) -> tuple[dict[str, Any], int | float | None]:
+        """Run `populate_context_post_run` on one stream and read `sealed_total`."""
+        logs_dir = tmp_path / name
+        logs_dir.mkdir()
+        (logs_dir / "antigravity-cli.trajectory.jsonl").write_text(
+            json.dumps(
+                {
+                    "type": "USER_INPUT",
+                    "step_index": 0,
+                    "content": "do the task",
+                    "created_at": "2026-08-25T12:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (logs_dir / "antigravity-stream.jsonl").write_text(
+            "\n".join(json.dumps(event) for event in stream_events),
+            encoding="utf-8",
+        )
+        AntigravityCli(
+            logs_dir=logs_dir, model_name="gemini/gemini-3.5-flash"
+        ).populate_context_post_run(AgentContext())
+        final = json.loads((logs_dir / "trajectory.json").read_text(encoding="utf-8"))[
+            "final_metrics"
+        ]
+        reasoning = sealed_total(
+            [final.get("extra")], FINAL_TOKEN_EXTRAS["reasoning_tokens"]
+        )
+        return final, reasoning
+
+    final_result, reasoning_result = convert(
+        "with_result",
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "c1",
+                "usage": {
+                    "input_tokens": 500,
+                    "output_tokens": 100,
+                    "cache_read_tokens": 50,
+                    "thinking_tokens": 63,
+                },
+            },
+        },
+    )
+    assert final_result["total_completion_tokens"] == 100
+    assert reasoning_result == 63
+
+    _, reasoning_repeated = convert(
+        "repeated_steps",
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 1,
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 20,
+                    "thinking_tokens": 12,
+                },
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 1,
+                "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0},
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 2,
+                "usage": {
+                    "input_tokens": 15,
+                    "output_tokens": 30,
+                    "thinking_tokens": 18,
+                },
+            },
+        },
+    )
+    assert reasoning_repeated == 30
+
+    final_absent, reasoning_absent = convert(
+        "without_thinking",
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "c1",
+                "step_index": 1,
+                "usage": {"input_tokens": 10, "output_tokens": 20},
+            },
+        },
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "c1",
+                "usage": {"input_tokens": 10, "output_tokens": 20},
+            },
+        },
+    )
+    assert "total_reasoning_tokens" not in (final_absent.get("extra") or {})
+    assert reasoning_absent is None

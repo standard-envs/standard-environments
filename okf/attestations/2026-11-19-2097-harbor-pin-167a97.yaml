@@ -49,3 +49,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (3aa7ede39 -> 7f93db4f, same versions), keeping revision = 5 and all other entries unchanged. Searched all five notes for harbor, rewardkit, 3aa7ede3, 7f93db4f and pin; none records the Harbor commit; none was re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agy/2097-harbor-pin"
+  at: "2026-11-19T18:43:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-19 pin section after adding test_the_pin_seals_agy_thinking_tokens_for_ge_metrics in packages/ge-core/tests/test_harbor_pin.py; verified test fails on 3aa7ede39 antigravity_cli (AssertionError, sealed_total returns None) and passes on 7f93db4f. Earlier sections not re-read."
+  details: "Recorded test_the_pin_seals_agy_thinking_tokens_for_ge_metrics for 3aa7ede39 -> 7f93db4f."

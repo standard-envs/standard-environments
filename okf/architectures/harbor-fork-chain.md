@@ -835,3 +835,7 @@ and `packages/rewardkit` is identical at both commits.
   when `thinking is not None`, it merges `"total_reasoning_tokens": thinking` into
   `trajectory.final_metrics.extra` (so `FINAL_TOKEN_EXTRAS["reasoning_tokens"]` / `sealed_total()`
   in GE reads it on sealed single-step and multi-step traces).
+- `test_the_pin_seals_agy_thinking_tokens_for_ge_metrics` in `packages/ge-core/tests/test_harbor_pin.py`
+  runs `AntigravityCli.populate_context_post_run` on result, repeated-step, and absent-thinking
+  streams and asserts `sealed_total` reads `63`, `30`, and `None`; it fails on `3aa7ede39`
+  with `None` because `_apply_stream_usage()` did not write `"total_reasoning_tokens"`.
