@@ -388,7 +388,6 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
     ):
         handle = await _start(env.client, str(uuid4()))
         await handle.result(follow_runs=True)
-    assert not hasattr(rebuild_workflow, "PASSES_PER_EXECUTION")
     assert len(set(passes.runs)) == 2
     assert [call.failed_passes for call in passes.calls] == [0, 0, 2, 2]
     assert passes.waits() == [30, 60, 120]

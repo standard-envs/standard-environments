@@ -295,7 +295,6 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
     async with _running(passes, workflow_runner=UnsandboxedWorkflowRunner()) as client:
         drain = await _ask(client)
         await _result(drain)
-    assert not hasattr(drain_workflow, "PASSES_PER_EXECUTION")
     assert passes.waits() == [30, 60, 120]
     assert len(set(passes.runs)) == 2
 

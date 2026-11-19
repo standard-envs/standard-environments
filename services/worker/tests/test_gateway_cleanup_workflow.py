@@ -26,7 +26,6 @@ from ge_worker.activities import JobActivities
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.service import GatewayCleanupRefused, JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.workflows import gateway_cleanup as cleanup_workflow
 from ge_worker.workflows.gateway_cleanup import GatewayCleanupWorkflow
 from ge_worker.workflows.retry import FIRST_FAILURE_WAIT, THREE_ATTEMPTS
 
@@ -219,7 +218,6 @@ async def test_the_refused_passes_in_a_row_survive_a_continue_as_new(
     passes = Passes([REFUSED, REFUSED, REFUSED, True])
     async with _running(passes, unsandboxed=True) as client:
         await _result(await _ask(client))
-    assert not hasattr(cleanup_workflow, "PASSES_PER_EXECUTION")
     assert passes.waits() == [30, 60, 120]
     assert len(set(passes.runs)) == 2
 

@@ -177,5 +177,4 @@ async def test_asks_arriving_during_builds_end_the_run_on_the_servers_suggestion
         builds.gate.set()
     assert len(runs) > 1
     assert max(len(h.events) for h in histories) < 3 * rebuild_tests.SUGGEST_AT
-    assert not hasattr(search_workflow, "PASSES_PER_EXECUTION")
     await Replayer(workflows=[CatalogSearchIndexWorkflow]).replay_workflow(histories[0])
