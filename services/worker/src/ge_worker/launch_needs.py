@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     JobLaunchNeed,
+    JobProviderPhase,
     JobSubmission,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
@@ -25,8 +26,13 @@ from ge_core.ports.runner import RunStatus
 
 
 def siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
-    """*columns* over a group's current sibling jobs still needing a VM: pending or
-    running, and not cancelled."""
+    """*columns* over a group's current sibling jobs still needing a VM: pending, or
+    running with no secured one (quota usage counts it), and not cancelled."""
+    holds_vm = sa.exists().where(
+        JobProviderPhase.job_id == JobSubmission.job_id,
+        JobProviderPhase.capacity_acquired_at.is_not(None),
+        JobProviderPhase.ended_at.is_(None),
+    )
     return (
         sa.select(*columns)
         .select_from(RunGroupAttemptCurrentExecution)
@@ -42,6 +48,7 @@ def siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
             RunGroupAttemptSlot.group_id == group_id,
             JobSubmission.status.in_([RunStatus.PENDING, RunStatus.RUNNING]),
             JobSubmission.cancel_requested_at.is_(None),
+            sa.or_(JobSubmission.status == RunStatus.PENDING, ~holds_vm),
         )
     )
 
@@ -94,8 +101,8 @@ async def run_group_launch_needs(
 async def run_group_unnoted_launches(
     session: AsyncSession, group_id: UUID
 ) -> list[tuple[UUID, LaunchNeed, Any]]:
-    """Each launched sibling whose kept need names no floor and no type it launched on,
-    with that need and its current lane stamp; none once every launch is noted."""
+    """Each counted sibling that launched, whose kept need names no floor and no type it
+    launched on, with that need and its lane stamp; none once every launch is noted."""
     kept = [getattr(JobLaunchNeed, name) for name in KEPT_NEED_FIELDS]
     stamp = sa.type_coerce(JobSubmission.harbor_job_config[LANE_RESERVATION_KEY], JSONB)
     rows = await session.execute(

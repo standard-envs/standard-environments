@@ -2390,6 +2390,7 @@ class JobService:
             external_ref=handle.external_ref,
             output_dir=str(handle.output_dir) if handle.output_dir else None,
         )
+        await self._record_provider_metadata(job)
         # A request can commit while runner.submit is in flight. Persist the
         # handle first, then observe that intent and let this owning worker
         # cancel the just-launched runtime without waiting for another tick.
@@ -5572,6 +5573,7 @@ class JobService:
             or current.external_ref != external_ref
         ):
             raise store.StaleRun(f"job {job.job_id} lost its preparation checkpoint")
+        await self._record_provider_metadata(current)
 
     async def poll(
         self, session: AsyncSession, job: JobSubmission, *, finish: bool = True
@@ -5681,10 +5683,11 @@ class JobService:
 
         if (job.last_error or "").startswith(STATUS_CHECK_ERROR):
             job.last_error = None  # the runner answered; the stall is over
+        # On a move, persist the phase rows and the moved reference (survive a host
+        # loss); a failed read is retried at the next move, never on every poll.
         if current.external_ref and current.external_ref != job.external_ref:
-            job.external_ref = (
-                current.external_ref
-            )  # placement moved; survive a host loss
+            job.external_ref = current.external_ref
+            await self._record_provider_metadata(job)
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
             # A moved placement handle is durable before the next look.
             await session.flush()
