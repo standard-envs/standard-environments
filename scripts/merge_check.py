@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Test a PR on the branch it merges into, once, just before the merge.
+Exit 0 passed, 1 failed or conflicted, 2 a command failed, 3 the base moved since."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import tomllib
+from pathlib import Path
+
+# Run as a script the sibling is importable; as `scripts.merge_check` it is not.
+try:
+    import run_touched_tests as gate
+except ModuleNotFoundError:
+    from scripts import run_touched_tests as gate
+
+#: How every check below starts Python in the merged tree.
+PYTHON: tuple[str, ...] = ("uv", "run", "python")
+#: The control-plane image build imports its entry points; that import line is the list.
+DOCKERFILE = "images/control-plane/Dockerfile"
+IMPORT_SMOKE = re.compile(r'python -c "import ([\w., ]+);')
+#: The author of the throwaway merge commit, which never leaves this checkout.
+AUTHOR = ("-c", "user.name=merge-check", "-c", "user.email=merge-check@localhost")
+#: The hook's refusal of new polling, run from this checkout as the hook runs its own.
+POLLING_POLICY = Path(__file__).with_name("polling_policy.py")
+
+
+def _git(*args: str) -> str:
+    """Run git in the current checkout and return its stripped output."""
+    done = subprocess.run(["git", *args], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def _tip(remote: str, branch: str) -> str:
+    """Fetch *remote*'s *branch* and return its commit from FETCH_HEAD, which a clone
+    whose fetch refspec names only main still writes."""
+    _git("fetch", "-q", remote, branch)
+    return _git("rev-parse", "FETCH_HEAD")
+
+
+def _base_branch(pr: int) -> str:
+    """Ask GitHub which branch PR *pr* merges into, refusing a PR from a fork, whose
+    code no collaborator pushed here."""
+    view = ["gh", "pr", "view", str(pr), "--json", "baseRefName,isCrossRepository"]
+    found = json.loads(
+        subprocess.run(view, check=True, capture_output=True, text=True).stdout
+    )
+    if found["isCrossRepository"]:
+        raise SystemExit(f"merge-check: PR {pr} is from a fork; its code is not run")
+    return str(found["baseRefName"])
+
+
+def _report(stage: str, done: subprocess.CompletedProcess[str]) -> int:
+    """Print a failed stage's output under its name and return the failure code."""
+    print(f"merge-check: {stage} failed", flush=True)
+    print(done.stdout + done.stderr, flush=True)
+    return 1
+
+
+def _tier_one() -> int:
+    """Import the image's entry points, then collect each test suite on its own."""
+    # Review finding shown invalid (T35): this runs PR code unsandboxed, but a fork PR
+    # is refused (`_base_branch`), so only a branch a collaborator pushed here runs, as
+    # when checking it out to run its tests; the merge this guards deploys that code to
+    # production, so a PR not trusted to run here is not one to merge.
+    # Review finding shown invalid (T35): this imports from source, not the image's
+    # wheels, but each wheel packs its whole `src/<package>` (ge-core adds one catalog
+    # file), so the same modules load; packaging is built and checked by Build images.
+    found = IMPORT_SMOKE.search(Path(DOCKERFILE).read_text())
+    if found is None:
+        raise SystemExit(f"merge-check: no import line in {DOCKERFILE}")
+    done = subprocess.run(
+        [*PYTHON, "-c", f"import {found.group(1)}"], capture_output=True, text=True
+    )
+    if done.returncode:
+        return _report("import", done)
+    # Review finding (T35): collection needs no database or `GE_` setting; replaying
+    # #2272 with no `GE_` variable and no `.env` in the tree collected every suite.
+    pytest = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]
+    # One run per suite: api and worker both hold `test_human_reviews.py`, and one run
+    # collecting both fails.
+    for suite in pytest["ini_options"]["testpaths"]:
+        if not Path(suite).is_dir():
+            continue
+        done = subprocess.run(
+            [*PYTHON, "-m", "pytest", "-c", "pyproject.toml", "--collect-only", "-q"]
+            + ["-p", "no:cacheprovider", suite],
+            capture_output=True,
+            text=True,
+        )
+        # 5 is pytest's "collected nothing", which is not a broken import.
+        if done.returncode not in (0, 5):
+            return _report("collect", done)
+    return 0
+
+
+def check(pr: int, remote: str) -> int:
+    """Build PR *pr*'s squash result on the *remote* branch it merges into and run both
+    tiers on it."""
+    branch = _base_branch(pr)
+    _git("fetch", "-q", remote, f"refs/pull/{pr}/head")
+    head = _git("rev-parse", "FETCH_HEAD")
+    tip = _tip(remote, branch)
+    merge = f"gh pr merge {pr} --squash --match-head-commit {head}"
+    # A head holding the tip already is checked too: `--no-verify` pushes skip the gate.
+    merged = subprocess.run(
+        ["git", "merge-tree", "--write-tree", tip, head], capture_output=True, text=True
+    )
+    if merged.returncode == 1:
+        print(f"merge-check: PR {pr} has a conflict with {branch} {tip}; rebase it")
+        print(merged.stdout, flush=True)
+        return 1
+    merged.check_returncode()
+    tree = merged.stdout.split()[0]
+    commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
+    # What the merge changes on the branch, renamed edits and deletions included, read
+    # NUL-separated since git quotes a non-ASCII name otherwise.
+    names = _git("diff", "--name-only", "-z", "--no-renames", tip, commit)
+    paths = [path for path in names.split("\0") if path]
+    # Git's rename records, which the hook passes so a moved module is not unmapped.
+    changes = tuple(c for c in gate._diff_changes(tip, commit) if c[0].startswith("R"))
+    done = subprocess.run(
+        [*PYTHON, str(POLLING_POLICY), "--check-diff", tip, commit],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode:
+        return _report("polling policy", done)
+    # Review finding shown invalid (T35): these helpers are private, but both scripts
+    # live and ship together, and a change to `run_touched_tests.py` makes the hook run
+    # `test_merge_check.py`, which drives both helpers for real.
+    with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
+        if code := _tier_one():
+            return code
+        # The hook's own gate over those paths: its selection, static checks and
+        # refusal of code no test reaches, so nothing a push refuses passes here.
+        try:
+            gate.execute_gate(paths, changes=changes, base=tip)
+        except ValueError as refused:
+            print(f"merge-check: {refused}", flush=True)
+            return 1
+        except subprocess.CalledProcessError:
+            print("merge-check: the gate failed on the merge result", flush=True)
+            return 1
+    # `--match-head-commit` pins the head only, so a retarget meanwhile also exits 3.
+    if (target := _base_branch(pr)) != branch:
+        print(f"merge-check: PR {pr} now merges into {target}, not {branch}; rerun")
+        return 3
+    # Read the branch once more, never in a loop: a merge that landed meanwhile exits 3.
+    if (now := _tip(remote, branch)) != tip:
+        print(
+            f"merge-check: {branch} moved from {tip} to {now} during the check; rerun"
+        )
+        return 3
+    print(f"merge-check: PR {pr} head {head} passes on {branch} {tip}; run: {merge}")
+    return 0
+
+
+def main() -> int:
+    """`merge_check.py PR [--remote NAME]`, run from a checkout of this repository."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pr", type=int)
+    parser.add_argument("--remote", default="origin")
+    args = parser.parse_args()
+    try:
+        return check(args.pr, args.remote)
+    except subprocess.CalledProcessError as error:
+        print(f"merge-check: {shlex.join(error.cmd)} exited {error.returncode}")
+        print(error.stderr or "", flush=True)
+        return 2
+    except OSError as error:  # a command that could not start, such as a missing gh
+        print(f"merge-check: {error}", flush=True)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
