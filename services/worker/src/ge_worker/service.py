@@ -7020,8 +7020,7 @@ class JobService:
         return due
 
     async def sweep_automatic_retries(self) -> int:
-        """Once per worker start: decide the failed sources no `finish` decided, rows
-        from before the move or a run whose workflow ended first."""
+        """Run one un-looped retry batch; kept for the test driver."""
         return (await self.automatic_retry_batch()).evaluated
 
     async def automatic_retry_batch(
