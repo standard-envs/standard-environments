@@ -468,6 +468,22 @@ app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
 
+The gateway's own model listing (LiteLLM `/model/info`) is stored the same way (36): one
+`platform_catalogs` row per `PLATFORM_GATEWAY_PROVIDERS` entry (`cheaperinference`,
+`deepseek`), `endpoint` `platform-gateway`, written by the same `refresh_platform_catalogs`
+pass with the worker's hourly row, its start pass and the admin refresh, which accepts
+a gateway provider id. `GET /agents` and `GET /judges/models` read the row through
+`stored_gateway_models` and never call the gateway; `LiteLlmProxyClient` holds no listing
+and sends no event. A price keeps the time the sync priced it (stored in the row only when it differs from the
+row's `observed_at`), and a read marks any price older than 24 hours `cache_expired`, so a
+row that aged since the sync is not offered. A provider with no row yet is skipped by the
+roster and answers `provider_unavailable` in the judge picker; an empty stored list is a
+valid answer. A failed `/model/info` read leaves that provider's row, names it in
+`PlatformCatalogUnavailable`, and does not stop the other providers' rows from storing.
+The 6-hour LiteLLM sync is our own Cloud Run job (`infra/litellm/gcp/main.tf`), so it
+could send the event itself; it does not, because a lag of up to one hour against the
+24-hour price cutoff changes nothing a viewer sees.
+
 A duplicate submission after the edit re-admits the new key and refuses a job
 whose route has not activated as `gateway_key`-incompatible, rather than returning
 a run that cannot launch; an activated route runs on the key it registered. Routes from before the column carry None and are not checked.

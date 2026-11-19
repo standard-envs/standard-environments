@@ -1,5 +1,5 @@
-"""Category B: each public provider list as the worker's sync stored it, read by every
-roster and picker so no process holds the list."""
+"""Category B: each public provider list and gateway listing as the worker's sync
+stored it, read by every roster and picker so no process holds the list."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from ge_api.db.base import Base, Timestamp
 
 
 class PlatformCatalog(Base):
-    """One provider's public model list, whole: replaced by each successful sync."""
+    """One provider's model list, whole (public or gateway): replaced by each sync."""
 
     __tablename__ = "platform_catalogs"
     __table_args__ = (

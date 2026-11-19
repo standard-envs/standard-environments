@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
-from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -28,20 +25,16 @@ from ge_api.schemas import (
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
-from ge_api.services.live_changes import wake_platform_model_pages
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     single_provider_catalog,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
+from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.roster_payload import dedupe_roster_models
-from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.model_catalogs import rank_and_filter_models
 from ge_core.agent_catalog import AgentCatalog
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import CatalogModel
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -111,31 +104,9 @@ async def list_agents(
         and services.gateway_route_lifecycle is not None
         and services.litellm_proxy is not None
     ):
-        providers = tuple(
-            provider
-            for provider in PLATFORM_GATEWAY_PROVIDERS.values()
-            if provider.id != "openrouter"
-        )
-        results = await asyncio.gather(
-            *(
-                services.litellm_proxy.platform_models(
-                    provider, on_change=partial(wake_platform_model_pages, sessions)
-                )
-                for provider in providers
-            ),
-            return_exceptions=True,
-        )
-        for provider, result in zip(providers, results, strict=True):
-            if isinstance(result, BaseException):
-                if isinstance(result, LiteLlmProxyError):
-                    logger.warning(
-                        "platform gateway catalog unavailable for %s: %s",
-                        provider.id,
-                        result,
-                    )
-                    continue
-                raise result
-            platform_gateway_models.extend(result)
+        for provider_id in gateway_providers():
+            stored = await stored_gateway_models(session, provider_id)
+            platform_gateway_models.extend(stored or ())
     try:
         roster = await list_agent_roster(
             session,

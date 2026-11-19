@@ -238,8 +238,8 @@ Each source is TTL-cached for `MODEL_LIST_REFRESH_SECONDS` (300 s,
 list are stored rows, not cached) in
 `ge_core.adapters.provider_http_catalogs`, with a `POST
 /settings/credentials/catalogs/refresh` action to clear the cache early (for a
-provider whose list is a stored row it also fetches that list and stores it, answering
-502 when the provider does not answer). Since
+provider whose list is a stored row, a public list or a gateway provider's listing (36), it also
+fetches that list and stores it, answering 502 when the provider does not answer). Since
 2026-10-07 the same router serves the caller's own profile (`GET`/`PUT
 /settings/profile`), which touches no harness or catalog rule; its `/settings/spend-limit`
 routes were removed on 2026-11-06. A

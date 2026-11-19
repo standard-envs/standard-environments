@@ -10,9 +10,12 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import sqlalchemy as sa
+
 from ge_api.db.tables import PlatformCatalog
 from ge_api.testing import worker_sessions
 from ge_core.adapters.factory import build_services
+from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
@@ -133,3 +136,72 @@ async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
     assert isinstance(finished[0], asyncio.CancelledError)
     assert task.cancelled()
     assert sync.await_count == 1
+
+
+class _Proxy:
+    """The LiteLLM listing: fails its first *failures* reads, then lists one model."""
+
+    def __init__(self, failures: int = 0) -> None:
+        self.failures = failures
+
+    async def platform_models(self, provider):
+        """Raise while failures remain, as a gateway that is down does."""
+        if self.failures:
+            self.failures -= 1
+            raise LiteLlmProxyError("gateway down")
+        return (
+            CatalogModel(
+                provider_model_id=f"{provider.id}/m",
+                harbor_model_name=f"openai/{provider.id}/m",
+                provider=provider.id,
+                display_name="m",
+            ),
+        )
+
+
+async def test_the_worker_pass_stores_the_gateway_listing_beside_the_public_list(
+    session, tmp_path
+) -> None:
+    """36: one sync pass reads `/model/info` for each gateway provider into its row
+    with the public list, so no roster or judge read has to."""
+    services = replace(
+        build_services(
+            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
+        ),
+        model_gateway=_Gateway(_live()),
+        litellm_proxy=_Proxy(),
+    )
+    service = JobService(worker_sessions(session), services, WorkerSettings())
+
+    assert await service.sync_platform_catalogs() == 3
+
+    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
+
+
+async def test_a_failed_gateway_read_at_start_is_asked_again_after_a_backoff(
+    session, tmp_path
+) -> None:
+    """36: a gateway that is down at deploy leaves no gateway row; the start pass
+    waits one backoff and asks again, with no hourly firing in between."""
+    services = replace(
+        build_services(
+            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
+        ),
+        model_gateway=_Gateway(_live(), _live()),
+        litellm_proxy=_Proxy(failures=2),
+    )
+    service = JobService(worker_sessions(session), services, WorkerSettings())
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    await asyncio.wait_for(
+        main._sync_platform_catalogs_at_start(service, WorkerSettings(), wait), 5
+    )
+
+    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
+    assert waits == [5]

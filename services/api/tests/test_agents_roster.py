@@ -447,19 +447,11 @@ async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_crede
     assert without_gateway["model_catalog"]["choices"] == []
 
 
-async def test_agents_endpoint_surfaces_registered_platform_provider_models(
-    client: httpx.AsyncClient,
-    api_app,
-    monkeypatch: pytest.MonkeyPatch,
-    users: dict[str, str],
-) -> None:
-    from ge_api.deps import get_harness_registry
-    from ge_core.ports.model_gateway import CatalogModel
+def _goose_gateway_registry(observed: datetime):
+    """A registry override serving one gateway-proven goose row."""
 
-    observed = datetime.now(UTC)
-    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
-
-    async def retained_registry() -> HarnessRegistryView:
+    async def registry() -> HarnessRegistryView:
+        """The retained snapshot, as the production dependency would build it."""
         return HarnessRegistryView.from_snapshot(
             {
                 "freshness": "fresh",
@@ -481,76 +473,91 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
             }
         )
 
-    class _PlatformCatalog:
-        def __init__(self) -> None:
-            self.providers: list[str] = []
+    return registry
 
-        async def platform_models(self, provider, *, on_change=None):
-            """Record the provider asked for and list one platform model."""
-            self.providers.append(provider.id)
-            return (
-                CatalogModel(
-                    provider_model_id="cheaperinference/gpt-4.1-nano",
-                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
-                    display_name="GPT 4.1 Nano",
-                ),
-            )
 
-    catalog = _PlatformCatalog()
-    api_app.dependency_overrides[get_harness_registry] = retained_registry
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        gateway_route_lifecycle=object(),
-        litellm_proxy=catalog,
+async def _store_gateway_rows(session: AsyncSession, *aliases: str) -> None:
+    """Store each `<provider>/<model>` alias as that provider's gateway listing, as
+    the platform catalog sync does."""
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    for alias in aliases:
+        provider = alias.partition("/")[0]
+        model = CatalogModel(
+            provider_model_id=alias,
+            harbor_model_name=f"openai/{alias}",
+            provider=provider,
+            display_name=alias,
+        )
+        await store_platform_catalog(
+            session,
+            provider,
+            ModelCatalog(
+                provider=CredentialProvider(provider),
+                credential_id=None,
+                endpoint="platform-gateway",
+                freshness=CatalogFreshness.FRESH,
+                models=(model,),
+                observed_at=datetime.now(UTC),
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            ),
+        )
 
-    assert response.status_code == 200, response.text
-    # 460: every non-openrouter `PLATFORM_GATEWAY_PROVIDERS` row is probed
-    # here, generically -- adding the `deepseek` row is why it now appears
-    # alongside `cheaperinference` with no code change to this endpoint.
-    assert catalog.providers == ["cheaperinference", "deepseek"]
-    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
-    assert "openai/cheaperinference/gpt-4.1-nano" in goose["model_catalog"]["choices"]
 
-
-async def test_the_roster_hands_each_platform_listing_its_page_wake(
+async def test_stored_gateway_rows_serve_the_roster_without_a_model_info_request(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """Review, PR 1906: `/agents` passes each platform listing a wake for open
-    pages, so a refresh that changes rows after the answer reaches them."""
-    from ge_api.routers import agents as agents_router
+    """36: two roster reads list both gateway providers' stored models and send the
+    gateway no `/model/info` request. 460: every non-openrouter provider row is read,
+    so the `deepseek` row appears beside `cheaperinference` with no endpoint change."""
+    from ge_api.deps import get_harness_registry
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
-    woken: list[object] = []
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+    asked: list[str] = []
 
-    async def wake(sessions) -> None:
-        """Record the sessions each page wake would write through."""
-        woken.append(sessions)
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Count each request the gateway receives and answer with no rows."""
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"data": []})
 
-    class _PlatformCatalog:
-        """A platform gateway whose every listing refresh changed the rows."""
-
-        async def platform_models(self, provider, *, on_change=None):
-            """Run the route's wake, as a refresh that changed the rows does."""
-            assert on_change is not None, provider.id
-            await on_change()
-            return ()
-
-    monkeypatch.setattr(agents_router, "wake_platform_model_pages", wake)
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        gateway_route_lifecycle=object(),
-        litellm_proxy=_PlatformCatalog(),
+    await _store_gateway_rows(
+        session, "cheaperinference/gpt-4.1-nano", "deepseek/deepseek-chat"
     )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        api_app.dependency_overrides[get_harness_registry] = _goose_gateway_registry(
+            observed
+        )
+        api_app.state.services = dataclasses.replace(
+            api_app.state.services,
+            gateway_route_lifecycle=object(),
+            litellm_proxy=LiteLlmProxyClient(
+                base_url="http://127.0.0.1:4000", master_key="sk-master", http=http
+            ),
+        )
+        headers = as_user(users["contributor"])
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+        first = await client.get("/agents", headers=headers)
+        second = await client.get("/agents", headers=headers)
 
-    assert response.status_code == 200, response.text
-    assert len(woken) == 2 and all(sessions is not None for sessions in woken)
+    assert asked == []
+    for response in (first, second):
+        assert response.status_code == 200, response.text
+        goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+        choices = goose["model_catalog"]["choices"]
+        assert "openai/cheaperinference/gpt-4.1-nano" in choices
+        assert "openai/deepseek/deepseek-chat" in choices
 
 
 async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
@@ -591,11 +598,6 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
             }
         )
 
-    class _PlatformCatalog:
-        async def platform_models(self, provider, *, on_change=None):
-            """List no platform models."""
-            return ()
-
     async def accept(*args, **kwargs):
         return None
 
@@ -632,7 +634,7 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=_PlatformCatalog(),
+        litellm_proxy=object(),
     )
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -695,13 +697,6 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
             }
         )
 
-    class _PlatformCatalog:
-        """A gateway with no operator-funded models."""
-
-        async def platform_models(self, provider, *, on_change=None):
-            """No platform models."""
-            return ()
-
     class _Recorded(ModelCatalogService):
         """The real service, noting each key an own-key listing is asked for."""
 
@@ -763,7 +758,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=_PlatformCatalog(),
+        litellm_proxy=object(),
     )
     try:
         response = await client.get(
@@ -841,13 +836,6 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
             }
         )
 
-    class _PlatformCatalog:
-        """A gateway with no operator-funded models."""
-
-        async def platform_models(self, provider, *, on_change=None):
-            """No platform models."""
-            return ()
-
     async def accept(*args, **kwargs):
         """Accept any key without a live check."""
         return None
@@ -885,7 +873,7 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=_PlatformCatalog(),
+        litellm_proxy=object(),
     )
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -1137,11 +1125,11 @@ async def test_plugin_picks_offer_no_key_route_a_plugin_save_refuses(
 async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     from ge_api.deps import get_harness_registry, get_model_catalogs
-    from ge_core.ports.model_gateway import CatalogModel
 
     observed = datetime.now(UTC)
     monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
@@ -1168,16 +1156,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
             }
         )
 
-    class _PlatformCatalog:
-        async def platform_models(self, provider, *, on_change=None):
-            """List one platform model."""
-            return (
-                CatalogModel(
-                    provider_model_id="cheaperinference/gpt-4.1-nano",
-                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
-                    display_name="GPT 4.1 Nano",
-                ),
-            )
+    await _store_gateway_rows(session, "cheaperinference/gpt-4.1-nano")
 
     async def accept(*args, **kwargs):
         return None
@@ -1212,7 +1191,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=_PlatformCatalog(),
+        litellm_proxy=object(),
     )
     try:
         # Neither key is the default, so the read names both lists (#1784).

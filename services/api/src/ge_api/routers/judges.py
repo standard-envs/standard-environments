@@ -8,20 +8,19 @@ reason, never a stale pretend-list.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
-from functools import partial
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import UserCredential
 from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
-from ge_api.services.live_changes import wake_platform_model_pages
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_scope,
@@ -29,7 +28,7 @@ from ge_api.services.model_catalogs import (
     surface_catalogs,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
-from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+from ge_api.services.platform_catalogs import stored_gateway_models
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.model_providers import (
     AccessMode,
@@ -40,7 +39,6 @@ from ge_core.models.model_providers import (
     judge_billed_by_platform_gateway,
 )
 from ge_core.models.model_shapes import DEFAULT_JUDGE_EFFORT, OWN_KEY_JUDGE_WRAPPER
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -126,34 +124,29 @@ def _disabled_reason(
 
 
 async def _platform_judge_catalog(
-    provider: ModelProvider,
-    services: object,
-    on_change: Callable[[], Awaitable[None]],
+    provider: ModelProvider, services: object, session: AsyncSession
 ) -> ModelCatalog:
     """425 (Codex): a gateway-routed judge grades on the operator's synced
     platform rows, so its picker lists those, never the caller's own account."""
-    platform = PLATFORM_GATEWAY_PROVIDERS[provider.id]
     proxy = getattr(services, "litellm_proxy", None)
+    listed = (
+        None if proxy is None else await stored_gateway_models(session, provider.id)
+    )
     models: tuple = ()
     reason: CatalogUnavailableReason | None = None
-    if proxy is None:
+    if listed is None:
         reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
     else:
-        try:
-            listed = await proxy.platform_models(platform, on_change=on_change)
-        except LiteLlmProxyError:
-            reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
-        else:
-            prefix = f"{provider.harbor_model_prefix}/"
-            models = tuple(
-                replace(
-                    model,
-                    provider_model_id=model.provider_model_id.removeprefix(prefix),
-                )
-                for model in listed
-                if model.availability_reason is None
-                and model.provider_model_id.startswith(prefix)
+        prefix = f"{provider.harbor_model_prefix}/"
+        models = tuple(
+            replace(
+                model,
+                provider_model_id=model.provider_model_id.removeprefix(prefix),
             )
+            for model in listed
+            if model.availability_reason is None
+            and model.provider_model_id.startswith(prefix)
+        )
     return ModelCatalog(
         provider=provider.credential_provider,
         credential_id=None,
@@ -247,9 +240,7 @@ async def judge_model_catalogs(
         served[provider.id] = (
             _owners_judge_catalog(provider)
             if provider.id in owners_judges
-            else await _platform_judge_catalog(
-                provider, services, partial(wake_platform_model_pages, sessions)
-            )
+            else await _platform_judge_catalog(provider, services, session)
         )
     # The judge credential the caller picked lists its own sources, as on the
     # roster: another key picked for the whole path, or refused, never hides it.

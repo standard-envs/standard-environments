@@ -164,8 +164,8 @@ async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
-    """Store each public provider list at start; a failure is logged and tried after
-    `_backoff_delay` until it succeeds or stops."""
+    """Store each public list and gateway listing at start; a failure is logged and
+    tried after `_backoff_delay` until it succeeds or stops."""
     attempt = 0
     while True:
         try:

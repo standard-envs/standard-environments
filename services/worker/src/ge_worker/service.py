@@ -6948,10 +6948,12 @@ class JobService:
         return sum(outcome.synced or 0 for outcome in report.outcomes)
 
     async def sync_platform_catalogs(self) -> int:
-        """Fetch each public provider list into its row; a changed list notifies open
-        pickers once, and a failed fetch keeps its row."""
+        """Fetch each public provider list and the gateway's listing into its row; a
+        changed list notifies open pickers once, and a failed fetch keeps its row."""
         changed = await refresh_platform_catalogs(
-            self._sessionmaker, self._model_catalogs
+            self._sessionmaker,
+            self._model_catalogs,
+            proxy=self._services.litellm_proxy,
         )
         return len(changed)
 

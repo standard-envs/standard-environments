@@ -2464,7 +2464,7 @@ export function useVault(
         return queued;
       },
       // `clear_cache` drops the server cache and returns the cleared ids; the server also stores
-      // the public list and notifies `platform_models` when it changed, so lists refetch then.
+      // the public and gateway lists and notifies `platform_models` on a change, so lists refetch then.
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.

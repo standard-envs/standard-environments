@@ -144,6 +144,7 @@ from ge_api.services.follow_origin import (
 from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.platform_catalogs import (
     PlatformCatalogUnavailable,
+    gateway_providers,
     refresh_platform_catalogs,
 )
 from ge_api.services.plugin_runs import (
@@ -910,6 +911,7 @@ async def refresh_credential_catalog(
     request: Request,
     principal: Admin,
     catalogs: ModelCatalogs,
+    services: CoreServices,
     provider: str | None = Query(
         None,
         description="A live-enumerated provider id, e.g. `claude-code`, "
@@ -917,19 +919,21 @@ async def refresh_credential_catalog(
     ),
 ) -> CatalogRefreshRead:
     """Drop the platform-wide cache so the next read re-fetches (191) and store each
-    public list now. Admin only: each call spends shared provider quota."""
+    public and gateway list now. Admin only: each call spends shared provider quota."""
     del principal
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     cleared = catalogs.clear_cache(provider)
-    if provider is not None and not cleared:
+    if provider is not None and not cleared and provider not in gateway_providers():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"provider {provider!r} has no refreshable catalog",
         )
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     try:
-        await refresh_platform_catalogs(sessions, catalogs, provider)
+        await refresh_platform_catalogs(
+            sessions, catalogs, provider, proxy=services.litellm_proxy
+        )
     except PlatformCatalogUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
