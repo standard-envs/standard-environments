@@ -218,7 +218,7 @@ _DISABLE_AUTOVACUUM_SQL = (
     "AND n.nspname NOT LIKE 'pg_toast%' "
     "AND c.reltuples >= 0 "
     "AND (s.last_vacuum IS NOT NULL OR s.last_autovacuum IS NOT NULL "
-    "OR s.last_autoanalyze IS NOT NULL OR c.relname <> 'score_refresh_queue') "
+    "OR s.last_autoanalyze IS NOT NULL OR s.last_analyze IS NULL) "
     "ORDER BY n.nspname, c.relname "
     "LOOP "
     "PERFORM pg_catalog.pg_clear_relation_stats(rec.nspname, rec.relname); "

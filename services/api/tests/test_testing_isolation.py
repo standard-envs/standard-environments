@@ -502,6 +502,7 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
                     sa.text("ALTER TABLE run_groups RESET (autovacuum_enabled)")
                 )
                 connection.execute(sa.text("VACUUM (ANALYZE) run_groups"))
+                connection.execute(sa.text("ANALYZE jobs"))
                 stale_tuples = connection.scalar(
                     sa.text(
                         "SELECT reltuples FROM pg_class WHERE relname = 'run_groups'"
@@ -518,6 +519,7 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
         )
         assert reused_rows["run_groups"][0] == -1.0
         assert "autovacuum_enabled=false" in (reused_rows["run_groups"][1] or ())
+        assert reused_rows["jobs"][0] == 0.0
 
         with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
             _assert_autovacuum_disabled(cloned, expected_tuples=expected_tuples)
