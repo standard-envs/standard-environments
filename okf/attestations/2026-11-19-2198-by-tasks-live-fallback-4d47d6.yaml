@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:39Z"
+  kind: reread
+  status: pass
+  method: "Read the by-tasks plan and live fallback paragraphs against runs.py, run_visibility.py, run_list_reads.py and public_benchmarks.py; checked seeded plan, output parity and focused tests; rest not re-read."
+  details: "The live page narrows requested run families before the job join; local timing and production measurement limits are stated."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:41Z"
+  kind: reread
+  status: pass
+  method: "Read the by-tasks task expansion, retry and returned-fork passages against runs.py and the focused version and fork tests; rest not re-read."
+  details: "Live by-tasks query narrows its input without changing the stated visibility, retry or returned-fork behavior."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for by-tasks, the live page function and family reads; the shared run_family helper and behavior are unchanged. Notes otherwise not read."
+  details: "Named only because run-submission.md changed; no dependent contract changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for by-tasks, the live page function and family reads; the shared run_family helper and behavior are unchanged. Notes otherwise not read."
+  details: "Named only because run-submission.md changed; no dependent contract changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for by-tasks, the live page function and family reads; the shared run_family helper and behavior are unchanged. Notes otherwise not read."
+  details: "Named only because run-submission.md changed; no dependent contract changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for by-tasks, the live page function and family reads; the shared run_family helper and behavior are unchanged. Notes otherwise not read."
+  details: "Named only because run-submission.md changed; no dependent contract changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2198-by-tasks-live-fallback"
+  at: "2026-11-19T04:12:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for by-tasks, the live page function and family reads; the shared run_family helper and behavior are unchanged. Notes otherwise not read."
+  details: "Named only because run-submission.md changed; no dependent contract changed."

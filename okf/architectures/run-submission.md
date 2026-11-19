@@ -2362,9 +2362,12 @@ and catalog search, which since 2026-11-18 reach it as the live fallback of
 under `force_generic_plan`, because its custom plan scans every stored run once per asked
 task; a keyed-window rewrite of that statement also flipped plans (106 to 524 ms at 330
 ids on a local seed, 2026-11-17), so the pin stays. Each pin costs two statements. The
-live fallback `list_graded_runs_by_tasks` is not pinned: on a local 330-task seed it took
-85 s as sent and over 120 s as a generic plan (2026-11-17), so neither plan helps it. It
-answers only while no run-list build has finished, a shape is stale or a run's ask waits.
+live fallback `list_graded_runs_by_tasks` is not pinned. It materializes only the requested
+families' task versions and returned forks before joining jobs, then applies the same live
+visibility and grading rules. On a local 330-task seed its warm service median fell from
+90.53 s to 0.71 s (2026-11-19), with identical serialized results for the benchmark owner; production fallback
+timing is unmeasured. It answers while no run-list build has finished, a shape is stale or
+a run's ask waits, and the public benchmark listing also calls it directly.
 The other reads of `GET /runs` were not measured. `okf/runbooks/cloud-sql-database-cutover.md` holds the production figures and
 the pins' revert.
 
