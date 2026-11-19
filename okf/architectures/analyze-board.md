@@ -216,7 +216,9 @@ the commit (see "Marks and the rebuild"). The writers:
   `replace_owned_tasks`) and the settings route call `mark_member_boards` once, on the
   final member list. Any other group names its own tasks, so it is marked only when a member
   version it names, or any version of a family it compares, is dropped or added. Moving a
-  member to another version of its task (`repoint_members`) changes no board. Deleting a
+  member to another version of its task (`repoint_members`) calls `_mark_member_boards` with
+  `[old.task_id, new.task_id]` on each moved benchmark, marking its model-group settings,
+  legacy group, and any saved group naming either version or comparing its family. Deleting a
   member's task version (`task_deletion.remove_version`) marks the same boards, read before
   the row goes, and asks for their rebuild after the commit. The rebuild compares only current
   members' families (2026-11-05): a family that left the benchmark is dropped from each saved
