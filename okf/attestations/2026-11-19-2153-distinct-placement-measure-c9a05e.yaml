@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2153-distinct-placement-measure"
+  at: "2026-11-19T09:34:28Z"
+  kind: reread
+  status: pass
+  method: "Read run-group placement waves against machine_types and placement eligibility and binding paths and focused tests."
+  details: "Exact need and candidate type calculations are reused only inside one decision; placement results are unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/2153-distinct-placement-measure"
+  at: "2026-11-19T09:34:30Z"
+  kind: reread
+  status: pass
+  method: "Read capacity-model quota and placement passages and searched skill2env-authoring for placement, quota and sibling references against the changed code; unrelated text was not reread."
+  details: "Decision-local reuse changes neither quota semantics nor the authoring contract."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/2153-distinct-placement-measure"
+  at: "2026-11-19T09:34:30Z"
+  kind: reread
+  status: pass
+  method: "Read capacity-model quota and placement passages and searched skill2env-authoring for placement, quota and sibling references against the changed code; unrelated text was not reread."
+  details: "Decision-local reuse changes neither quota semantics nor the authoring contract."

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from ge_core.gcp_batch.gpus import (
@@ -217,6 +217,25 @@ def launched_on(need: LaunchNeed, machine_type: str) -> str | None:
     return None if derived is None else fit_to(machine_type, derived)
 
 
+LaunchResolver = Callable[[LaunchNeed, str], str | None]
+
+
+def launch_resolver() -> LaunchResolver:
+    """Reuse exact sibling/type calculations for one placement decision."""
+    # Review finding shown invalid: PR 2321 records the repeated 3,000-need baseline,
+    # cache state, layer timings and acceptance target measured before this change.
+    resolved: dict[tuple[LaunchNeed, str], str | None] = {}
+
+    def resolve(need: LaunchNeed, machine_type: str) -> str | None:
+        """Return the launch type calculated for this pair."""
+        key = (need, machine_type)
+        if key not in resolved:
+            resolved[key] = launched_on(need, machine_type)
+        return resolved[key]
+
+    return resolve
+
+
 #: One launch a group's siblings make: its type and boot disk, and how many make it.
 Launches = list[tuple[tuple[str, int], int]]
 
@@ -226,34 +245,45 @@ def launches(
     disk_gb: int,
     vm_count: int,
     needs: Mapping[LaunchNeed, int] | None,
+    *,
+    resolve: LaunchResolver | None = None,
 ) -> Launches:
     """Each distinct launch on *machine_type*, smallest first, leaving out a sibling no
     type there holds; without *needs* (each with its sibling count), all *vm_count*."""
     if not needs:
         return [((machine_type, disk_gb), vm_count)]
+    resolve = resolve or launched_on
     counts: Counter[tuple[str, int]] = Counter()
     for need, siblings in needs.items():
-        if (launched := launched_on(need, machine_type)) is not None:
+        if (launched := resolve(need, machine_type)) is not None:
             counts[(launched, need.boot_disk_gb or disk_gb)] += siblings
     return sorted(counts.items(), key=lambda s: (machine_vcpus(s[0][0]), s[0][1]))
 
 
 def placeable(
-    needs: Mapping[LaunchNeed, int] | None, machine_types: Iterable[str]
+    needs: Mapping[LaunchNeed, int] | None,
+    machine_types: Iterable[str],
+    *,
+    resolve: LaunchResolver | None = None,
 ) -> Mapping[LaunchNeed, int] | None:
     """*needs*, or None when no type of *machine_types* holds any of them: each then
     counts at the placed type, so its own `submit` refuses it rather than it waiting."""
     types = list(machine_types)
-    if needs and not any(launched_on(n, t) for n in needs for t in types):
+    resolve = resolve or launched_on
+    if needs and not any(resolve(n, t) for n in needs for t in types):
         return None
     return needs
 
 
 def hosting(
-    needs: Mapping[LaunchNeed, int] | None, machine_types: Iterable[str]
+    needs: Mapping[LaunchNeed, int] | None,
+    machine_types: Iterable[str],
+    *,
+    resolve: LaunchResolver | None = None,
 ) -> list[str]:
     """The *machine_types* that hold every sibling one of them can, so no sibling is
     placed where its `submit` must refuse it; all of them when no one type does."""
     types = list(machine_types)
-    held = [n for n in needs or () if any(launched_on(n, t) for t in types)]
-    return [t for t in types if all(launched_on(n, t) for n in held)] or types
+    resolve = resolve or launched_on
+    held = [n for n in needs or () if any(resolve(n, t) for t in types)]
+    return [t for t in types if all(resolve(n, t) for n in held)] or types

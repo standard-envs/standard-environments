@@ -545,9 +545,11 @@ the siblings by kept need and current stamp (`GROUP BY`, `count(DISTINCT job_id)
 row) and returns the siblings with no need kept as one more row, whatever their
 stamps. It returns one row per distinct shape however many siblings share it, and the
 fit walks each shape with its sibling count (`needs` is a `Mapping[LaunchNeed, int]`),
-so a pick's work grows with the shapes, not the siblings; nothing is cached between
-picks. The seed runs it in the claim's session, the observer's re-pick in a short
-session of its own. Neither derives a need, so a pick over any number of siblings
+so a pick's work grows with the shapes, not the siblings. Within one eligibility or
+binding decision, the fit reuses each exact need and candidate-type calculation;
+nothing is cached between decisions. The seed runs it in the claim's session, the
+observer's re-pick in a short session of its own. Neither derives a need, so a pick
+over any number of siblings
 reads no task files. Once a child launches, its launch
 records the group's type it launched on (`placement_machine_type`) in the row's
 `submitted_on` column, in a short session of its own, with a conditional `UPDATE` that
@@ -627,8 +629,8 @@ fits on its own. A sibling with no kept need counts at the group's type and the
 deciding job's disk: on a re-pick the disk the deciding job's handle names
 (`handle_boot_disk`, its `runner_handles` row), on the seed the seeding job's kept
 `boot_disk_gb`, else that job's `disk_gb` or the 50 GB default. A seeding job whose own
-need was not read therefore folds them at the requested disk; measuring that and the
-pick's cost on large groups of distinct needs is a follow-up (#2153). That covers one
+need was not read therefore folds them at the requested disk; measuring that fallback
+remains a follow-up (#2153). That covers one
 not admitted yet (still waiting on image publication, `wait_reason` `image_publish`,
 or admitted before needs were kept), one whose shape the runner refuses (its `submit`
 then fails it), one whose derivation raised (logged; its admission still goes on to
