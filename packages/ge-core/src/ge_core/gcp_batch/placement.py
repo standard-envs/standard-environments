@@ -769,6 +769,9 @@ async def eligible_candidates(
     # Each candidate's own first CPU type prices a GPU-led group's unnamed CPU siblings
     # (#2326); a CPU group sizes them on its own type.
     cpu = cpu_settings if _gpu_of(machine_type) is not None else None
+    # Review finding shown invalid: before #2326 every candidate priced the configured
+    # type alone, which no list need hold; pricing a fall-through to a later listed type
+    # is named left out in the PR, and the first type holds until the sibling launches.
     leads = [_lead(cpu, i) for i in range(len(settings.placements))]
     disk = boot_disk_gb or settings.boot_disk_gb
     by_lead = {

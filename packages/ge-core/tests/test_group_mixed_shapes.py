@@ -502,6 +502,85 @@ async def test_a_gpu_led_group_prices_each_candidate_on_its_own_first_type():
     ]
 
 
+def _listing(*types: str):
+    """The real settings with one candidate trying *types* in order, and its GPU-led
+    copy."""
+    real = _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                subnetwork=SUBNET,
+                machine_types=list(types),
+            )
+        ]
+    )
+    return real, phase_placement(real, GPU_PHASE)[0]
+
+
+async def test_a_gpu_led_group_counts_a_sibling_at_the_first_listed_type_alone():
+    """The candidate tries n2-standard-8 then e2-standard-4: with no N2_CPUS the group
+    waits on it although the later type has CPUS, as the sibling counts at the first."""
+    real, gpu = _listing("n2-standard-8", "e2-standard-4")
+    offers = {GPU_HOST, "n2-standard-8", "e2-standard-4"}
+    capacity = _led_capacity({"us-east1": offers}, cpus=200.0, n2=0.0)
+    assert await _led_fit(real, gpu, capacity, Counter({UNSIZED: 1})) is None
+    held = await binding_metric(
+        gpu,
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert held.metric == "N2_CPUS"
+
+
+async def test_a_gpu_led_groups_zone_must_offer_the_first_listed_type():
+    """A zone offering the later listed type but not the first refuses the group."""
+    real, gpu = _listing("n2-standard-8", "e2-standard-4")
+    capacity = _led_capacity({"us-east1": {GPU_HOST, "e2-standard-4"}})
+    assert await _led_fit(real, gpu, capacity, Counter({UNSIZED: 1})) is None
+
+
+async def test_a_gpu_led_group_takes_the_candidate_whose_first_type_fits_the_project():
+    """Project CPUS_ALL_REGIONS holds 6 vCPUs: the e2-standard-4 lead fits and the
+    n2-standard-8 one does not, so only the first is picked; with 2 left none is."""
+    real, gpu = _led("e2-standard-4", "n2-standard-8")
+    capacity = _led_capacity(
+        {
+            "us-east1": {GPU_HOST, "e2-standard-4"},
+            "us-east4": {GPU_HOST, "n2-standard-8"},
+        }
+    )
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 58.0)
+    found = await eligible_candidates(
+        gpu,
+        capacity,
+        machine_type=GPU_HOST,
+        vm_count=1,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert [f.index for f in found] == [0]
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 62.0)
+    assert not await eligible_candidates(
+        gpu,
+        capacity,
+        machine_type=GPU_HOST,
+        vm_count=1,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    held = await binding_metric(
+        gpu,
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert held.metric == GLOBAL_CPUS_METRIC
+
+
 @pytest.mark.parametrize(
     ("need", "wave"),
     [
