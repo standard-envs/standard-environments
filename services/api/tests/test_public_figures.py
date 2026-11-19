@@ -11,19 +11,18 @@ from ge_api.services import public_benchmarks
 from ge_core.task_taxonomy import TaxonomyAxis
 
 
+def _bare_row(item: object) -> SimpleNamespace:
+    """A bare leaderboard row, so these tests read only the fields they assert."""
+    return SimpleNamespace(model="m", harness="h", reasoning="r", unfinished=False)
+
+
 @pytest.fixture(autouse=True)
 def _row(monkeypatch):
     """Stand a bare leaderboard row in for the one a database would read."""
     # Review finding (PR for #2007, stubbed row shape) does not hold: these tests read
     # only the figures; the real row and `public_measures` shapes run, end to end, in
     # test_public_measures.py and test_public_bytask.py against the database.
-    monkeypatch.setattr(
-        public_benchmarks,
-        "_public_row",
-        lambda item: SimpleNamespace(
-            model="m", harness="h", reasoning="r", unfinished=False
-        ),
-    )
+    monkeypatch.setattr(public_benchmarks, "_public_row", _bare_row)
 
 
 @pytest.mark.parametrize(
