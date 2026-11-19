@@ -561,8 +561,8 @@ async def _publish(
 def _stored_version(
     claim: ListingClaim, result: ListingResult, attempts: Sequence[_Attempt]
 ) -> str:
-    """The versions key for `result`: `*` for an unversioned list, else the release it
-    reported, else, when it ran no CLI, one another try reported, else the claim's."""
+    """The versions key for `result`: `*` if unversioned, else its reported release,
+    else another try's reported version, else `claim.version`."""
     listed = listing_row(claim.harness)
     if listed is not None and not listed.per_version:
         return claim.version

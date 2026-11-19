@@ -2457,6 +2457,7 @@ export function useVault(
           restartQueuedListingWaits(queryClient, devUserId, credentialId, queued);
         }
         if (queued?.length === 0) {
+          // An empty queue may mean the credential was revoked elsewhere, so re-read credentials.
           await queryClient.invalidateQueries({ queryKey: credentialKey });
         }
         await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });

@@ -137,8 +137,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    reads `listing`. A failed or timed-out listing keeps the group's good list at the
    version it failed at, else the group's newest good list at another release, so
    one asked under a new release hides nothing. A failure with no CLI release of its
-   own (such as a failed OAuth refresh) is stored at the release another try of the
-   group reported, else the claim's (2026-11-19). It stamps that list with
+   own (such as a failed OAuth refresh) is stored at the release version another try of the
+   group reported, else the claim's version (2026-11-19). It stamps that list with
    `checked_at`, `checked_version` and the refusals in force, so an older release's
    list brings back no refusal a newer listing cleared. With no good list, the sweep stores the group's first failure that
    is not a refusal, which its other sign-ins read. A failed listing is stored only

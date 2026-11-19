@@ -393,6 +393,7 @@ function allowanceLeft(percent: number): string {
   return `${rounded}% left`;
 }
 
+/** Formatted status note for a models refresh and whether its queue was empty. */
 interface ModelsNote {
   text: string;
   empty: boolean;

@@ -179,7 +179,8 @@ live row whose provider and kind a CLI lists models with (`lists_models` on the
 `POST /settings/credentials/{id}/models/refresh` and shows the CLIs it queued, "No stored
 list to refresh." in warning color when it queued none, or the refusal in error color,
 and nothing when the module's host no-ops the write. An empty queue also re-reads
-credentials so a row revoked elsewhere updates; a revoked row hides both statuses. Both vault
+credentials so a row revoked elsewhere updates; a revoked row hides both statuses. Vault
+action buttons keep visible border and fill styling. Both vault
 forms cap the label at the server's 120 characters, and the PATCH contract
 publishes `label` and `secret` as optional strings, not nullable ones.
 
