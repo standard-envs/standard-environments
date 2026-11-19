@@ -8194,6 +8194,9 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert row.credential_secret_ref == credential.secret_ref
 
 
+# Review (move the cleanup tests to their own module) does not hold: main held 64
+# gateway release and sweep tests here, on `_own_key_service` and
+# `RecordingGatewayRoutes`; this PR rewrites them in place, and a split moves all 64.
 async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
@@ -9287,6 +9290,54 @@ async def test_the_cleanup_pass_retries_an_ended_plugin_runs_failed_revoke(
     await session.refresh(running)
     assert ended.released_at is not None and running.released_at is None
     assert [route.job_id for route in lifecycle.released] == [ended.run_id] * 2
+
+
+async def test_the_cleanup_pass_releases_a_running_plugin_route_of_a_revoked_login(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A plugin run or conversation still running loses its key once its login is
+    revoked, as a running job does; its route has not ended."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-live-revoked"
+    )
+    run_id = uuid4()
+    route = PluginRunGatewayRoute(
+        run_id=run_id,
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{run_id}",
+        model="cheaperinference/gpt-6-luna",
+        cli_model="gpt-6-luna",
+        protocol="openai_compatible",
+        secret_ref=f"plugin-run-key:{run_id}",
+        token_id=f"token-{run_id}",
+        credential_id=credential.credential_id,
+        credential_secret_ref=credential.secret_ref,
+        provider=credential.provider,
+        upstream_model="openai/gpt-6-luna",
+        deployment_alias="ge-own-live-revoked",
+        input_cost_per_token=1e-6,
+        output_cost_per_token=5e-6,
+        catalog_observed_at=datetime.now(UTC),
+    )
+    session.add(route)
+    await session.flush()
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    await session.commit()
+
+    await service.run_gateway_cleanup()
+
+    await session.refresh(route)
+    assert route.ended_at is None and route.released_at is not None
+    assert [released.job_id for released in lifecycle.released] == [run_id]
 
 
 async def test_the_cleanup_pass_retries_one_roles_failed_revoke_not_its_sibling(

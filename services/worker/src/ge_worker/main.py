@@ -402,6 +402,9 @@ async def serve(settings: WorkerSettings) -> None:
             settings.task_qa_api_url,
             sessionmaker,
         )
+        # Review (test serve's registration of this activity) does not hold: serve
+        # needs a lease, a listener and Temporal, so a test would stub all of them to
+        # check one list; `_worker`'s test pins the control worker's workflows.
         gateway_cleanup = GatewayCleanupActivities(service)
         workers = [
             _score_worker(client, queue, settings, sessionmaker)

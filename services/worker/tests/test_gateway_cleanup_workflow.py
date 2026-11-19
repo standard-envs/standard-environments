@@ -20,8 +20,11 @@ from temporalio.worker import Worker
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
+from ge_worker import main as worker_main
+from ge_worker.activities import JobActivities
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.service import GatewayCleanupRefused, JobService
+from ge_worker.settings import WorkerSettings
 from ge_worker.workflows import gateway_cleanup as cleanup_workflow
 from ge_worker.workflows.gateway_cleanup import GatewayCleanupWorkflow
 from ge_worker.workflows.retry import FIRST_FAILURE_WAIT, THREE_ATTEMPTS
@@ -226,3 +229,21 @@ async def test_a_refusal_in_the_real_pass_fails_it_without_a_retry() -> None:
 
     assert failed.value.non_retryable
     assert "2 gateway cleanup steps refused" in str(failed.value)
+
+
+def test_only_the_control_worker_runs_the_cleanup_workflow(monkeypatch) -> None:
+    """An ask starts the workflow on the control queue, so that worker registers it
+    and a job worker, which has no cleanup activity, does not."""
+    built: dict[str, dict] = {}
+    monkeypatch.setattr(
+        worker_main,
+        "Worker",
+        lambda client, **kw: built.setdefault(kw["task_queue"], kw),
+    )
+    activities = JobActivities(object(), object(), TemporalSettings(), host_queue="q")  # type: ignore[arg-type]
+
+    for scope in ("control", "host"):
+        worker_main._worker(object(), scope, scope, activities, WorkerSettings())  # type: ignore[arg-type]
+
+    assert GatewayCleanupWorkflow in built["control"]["workflows"]
+    assert GatewayCleanupWorkflow not in built["host"]["workflows"]
