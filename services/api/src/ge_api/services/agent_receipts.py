@@ -156,8 +156,10 @@ def replaced_by_retry() -> sa.ColumnElement[bool]:
         .correlate(JobSubmission)
         .scalar_subquery()
     )
+    # DISTINCT drops no rows (the closure is a UNION), but Postgres estimates it at 200,
+    # so the IN test is hashed once however far it overestimates the recursion.
     return sa.func.coalesce(regraded_run, JobSubmission.job_id).in_(
-        superseded_agent_jobs()
+        superseded_agent_jobs().distinct()
     )
 
 
