@@ -111,7 +111,7 @@ test(
     const html = readBuilt(site.out, "about/index.html");
     assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
     assert.doesNotMatch(html, /evaluation suites?/i, "private repo plugin evals should not be promised as visitor-runnable suites on /about/");
-    assert.doesNotMatch(html, /no network/i, "rubric-judge graders use host allowlists rather than running with no network on /about/");
+    assert.doesNotMatch(html, /no network|network-isolated/i, "rubric-judge graders use host allowlists rather than running with no network on /about/");
     assert.doesNotMatch(html, /billing off during early access/, "untraced early-access billing switch claim remains on /about/");
     assert.doesNotMatch(html, /metered at 2×/, "unannounced internal markup rate should not appear as current pricing on /about/");
     assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
@@ -138,7 +138,12 @@ test(
     assert.doesNotMatch(index, /no network/i, "rubric-judge graders use host allowlists rather than running with no network");
     assert.doesNotMatch(index, /metered at 2×/i, "unannounced internal markup rate should not appear as current pricing");
     assert.doesNotMatch(index, /2 · Cost frontier/, "explore-2.webp shows Outcome and quality, not Cost frontier");
-    assert.doesNotMatch(index, /Offline verifier VM|network-isolated verifier/, "rubric-judge verifiers use host allowlists rather than running offline");
+    assert.doesNotMatch(
+      index,
+      /Offline verifier VM|network-isolated (?:verifier|grader)/i,
+      "rubric-judge verifiers and graders use host allowlists rather than running network-isolated",
+    );
+    assert.match(index, /a separate grader VM/);
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");

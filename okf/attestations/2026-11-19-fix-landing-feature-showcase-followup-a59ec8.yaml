@@ -40,3 +40,10 @@
   status: pass
   method: "Read all of okf/runbooks/motion-graphics.md (lines 1-74) against motion/tests/board-state.test.mts, motion/src/compositions/landing-loops.tsx and motion/src/compositions/how-it-starts.tsx; pnpm --dir motion run typecheck and pnpm --dir motion test passed."
   details: "Extended board-state.test.mts with AST argument/JSX-prop checks and static-markup composition renders verifying reward-backed scoreboard finished counts and crossfade overlay opacity."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-feature-showcase-followup"
+  at: "2026-11-19T13:16:52Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/tests/landing-build.test.mjs, landing/src/pages/index.astro and landing/src/pages/about.astro. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Guarded against reintroducing network-isolated grader wording on / and /about/ in landing/tests/landing-build.test.mjs."
