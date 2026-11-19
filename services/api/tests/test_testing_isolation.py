@@ -511,6 +511,9 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
                     )
                 )
                 assert stale_tuples == 0.0
+                clears_stats = (reused_engine.dialect.server_version_info or ()) >= (
+                    18,
+                )
         finally:
             reused_engine.dispose()
 
@@ -545,10 +548,11 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
             (name, (tuples, options))
             for name, tuples, options, *_rest in _table_autovacuum_state(worker_url)
         )
-        assert reused_rows["run_groups"][0] == -1.0
+        cleared_tuples = -1.0 if clears_stats else 0.0
+        assert reused_rows["run_groups"][0] == cleared_tuples
         assert "autovacuum_enabled=false" in (reused_rows["run_groups"][1] or ())
-        assert reused_rows["jobs"][0] == -1.0
-        assert reused_rows["tasks"][0] == -1.0
+        assert reused_rows["jobs"][0] == cleared_tuples
+        assert reused_rows["tasks"][0] == cleared_tuples
         assert reused_rows["trials"][0] == 0.0
 
         with temporary_migrated_database(probe_base, purpose="autovacuum") as cloned:
@@ -586,6 +590,9 @@ def test_autovacuum_stats_reset_is_gated_on_server_version(
 
     executed: list[str] = []
 
+    # Review note (PR 2275, Git rule 8): method docstrings stay on _Connection
+    # and _Engine because Code rule 2 requires a docstring on every function,
+    # method, and class.
     class _Connection:
         """Fake connection recording executed statements."""
 
