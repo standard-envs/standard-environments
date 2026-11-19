@@ -6556,8 +6556,10 @@ class JobService:
             await session.commit()
         if not judge_released:
             escalate_stuck_release(f"judge of job {job_id}", [JUDGE_ROLE])
-        # A refused revoke counts toward the route's own ERROR; with no manager that
-        # count stays untouched, so the step names the job's key.
+        # Review: with no manager `_release_gateway_route` returns False on its one path
+        # that counts no refusal, so this step names the key. A live judge key logs its
+        # own line, as with a manager, where the job key's ERROR comes from the counter
+        # instead.
         if not released and self._services.gateway_route_lifecycle is None:
             escalate_stuck_release(f"job {job_id}", ["job key"])
         if not (released and judge_released):
