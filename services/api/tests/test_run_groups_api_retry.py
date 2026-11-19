@@ -35,6 +35,7 @@ from ge_api.db.tables import (
     RunGroupAttemptRetryRequest,
     RunGroupAttemptSlot,
     RunGroupSampleOrdinal,
+    Task,
     Trial,
     User,
 )
@@ -1332,6 +1333,72 @@ async def test_a_named_retry_decision_waits_for_a_locked_slot_and_decides_on_com
         )
     assert decisions and None not in decisions
     # One evaluation per slot execution the source ran, all in this one call.
+    assert (
+        result.evaluated,
+        result.sources,
+        result.held,
+        result.decided_elsewhere,
+    ) == (len(decisions), (source_id,), (), ())
+
+
+@pytest.mark.parametrize("kept_trial", [False, True], ids=["scheduled", "refused"])
+@pytest.mark.parametrize(
+    "blocker_lock",
+    [{"key_share": True}, {"read": True}],
+    ids=["status-write", "share"],
+)
+async def test_a_named_retry_decision_waits_for_a_locked_source_job_row(
+    api_app, isolated_engine, blocker_lock, kept_trial
+) -> None:
+    """A named call waits for its source job row's lock until the holder commits; a
+    kept trial makes its decision a refusal, which takes no other lock on that row."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["named-row"])
+    if kept_trial:
+        async with factory.begin() as seed:
+            task = await seed.scalar(sa.select(Task))
+            assert task is not None
+            seed.add(Job(job_id=source_id, harbor_payload={}))
+            seed.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=source_id,
+                    trial_name="kept",
+                    task_id=task.task_id,
+                    task_name=task.name,
+                    task_digest=task.digest,
+                    agent_name="nop",
+                    submitted_by=USER,
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={},
+                )
+            )
+
+    async with factory() as blocker:
+        await blocker.begin()
+        assert (
+            await blocker.scalar(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == source_id)
+                .with_for_update(**blocker_lock)
+            )
+            == source_id
+        )
+        waiter = asyncio.create_task(_named_decision(factory, [source_id]))
+        await _until_lock_waits(factory, 1, waiter)
+        await blocker.commit()
+    result = await asyncio.wait_for(waiter, 30)
+
+    async with factory() as check:
+        decisions = list(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id == source_id
+                )
+            )
+        )
+    assert decisions
+    assert set(decisions) == {"replacement_refused" if kept_trial else "scheduled"}
     assert (
         result.evaluated,
         result.sources,
