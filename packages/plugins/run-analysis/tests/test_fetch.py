@@ -548,7 +548,7 @@ def _recording(world, root):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(body["__text__"], encoding="utf-8")
         elif path != "/run-groups":
-            responses[path] = body
+            responses[key if query == "phase=agent" else path] = body
     (root / "responses.json").write_text(json.dumps(responses), encoding="utf-8")
     return root
 
@@ -826,3 +826,115 @@ def test_the_agents_own_state_files_are_downloaded(path):
     row = {"path": path, "downloadable": True}
 
     assert ra_fetch.omit_reason(row, ARCHIVE_SUFFIXES, SYSTEM_STATE) is None
+
+
+def test_a_regraded_trials_agent_phase_build_log_is_fetched_live_and_from_a_recording(api, tmp_path, capsys):
+    """#2281: a split-phase regrade leaves the agent image build log in the `phase=agent`
+    tree; `fetch_trial` downloads that log alone and leaves plain trials unchanged."""
+    regraded = "4d0bfd8c-04d1-4b74-9adf-d231307c4265"
+    source = "sha256-4a9b592c4694636990fcb5769__qptkoUT"
+    log_path = f"{source}/image-build-environment.jsonl"
+    log_body = '{"event":"buildx","status":"failed","exit":1}\n'
+    base_row = dict(WORLD[f"/trials/{regraded}/files"]["files"][0])
+    api.world[request_key(f"/trials/{regraded}/files", {"phase": "agent"})] = {
+        "files": [
+            {**base_row, "path": "harbor.log", "size_bytes": 12},
+            {**base_row, "path": f"{source}/exception.txt", "size_bytes": 48},
+            {**base_row, "path": f"{source}/result.json", "size_bytes": 120},
+            {**base_row, "path": log_path, "size_bytes": len(log_body)},
+        ],
+        "truncated": False,
+        "directories": [],
+        "omitted_unrecorded": 3,
+    }
+    api.world[request_key(f"/trials/{regraded}/files/download", {"path": log_path, "phase": "agent"})] = {
+        "__text__": log_body
+    }
+
+    live = tmp_path / "live"
+    live_code, _, live_index = fetch(live, capsys, EARLY)
+    recorded = _recording(api.world, tmp_path / "inputs")
+    replay = tmp_path / "replay"
+    replay_code, _, replay_index = fetch(replay, capsys, EARLY, extra=("--recorded", str(recorded)))
+
+    assert live_code == replay_code == 0
+    assert replay_index == live_index
+    entry = next(e for e in live_index["executions"] if e["trial_id"] == regraded)
+    for root in (live, replay):
+        folder = root / entry["files"]["dir"]
+        assert (folder / log_path).read_text() == log_body
+        assert not (folder / source / "exception.txt").exists()
+        assert not (folder / source / "result.json").exists()
+    assert "unrecorded" not in entry["files"]
+    plain = next(e for e in live_index["executions"] if e["trial_id"] == TRIAL_PASSED_ONCE)
+    assert plain["files"]["count"] == len(WORLD[f"/trials/{TRIAL_PASSED_ONCE}/files"]["files"])
+    assert plain["files"]["complete"] is True and plain["files"]["omitted"] == []
+
+
+def test_a_transient_agent_phase_listing_failure_leaves_the_execution_incomplete_until_retried(api, out, capsys):
+    """A 5xx on `phase=agent` is not swallowed as `NotFound`: the execution stays incomplete
+    (exit 1) so a rerun retries it and downloads the agent-phase build log."""
+    regraded = "4d0bfd8c-04d1-4b74-9adf-d231307c4265"
+    source = "sha256-4a9b592c4694636990fcb5769__qptkoUT"
+    log_path = f"{source}/image-build-environment.jsonl"
+    log_body = '{"event":"buildx","status":"failed","exit":1}\n'
+    base_row = dict(WORLD[f"/trials/{regraded}/files"]["files"][0])
+    listing_key = request_key(f"/trials/{regraded}/files", {"phase": "agent"})
+    api.world[listing_key] = {"__status__": 503}
+    api.world[request_key(f"/trials/{regraded}/files/download", {"path": log_path, "phase": "agent"})] = {
+        "__text__": log_body
+    }
+
+    first_code, first_summary, first_index = fetch(out, capsys, EARLY)
+    first_entry = next(e for e in first_index["executions"] if e["trial_id"] == regraded)
+    assert first_code == 1
+    assert first_summary["incomplete"] == [first_entry["execution_id"]]
+    assert first_entry["files"]["complete"] is False
+
+    api.world[listing_key] = {
+        "files": [{**base_row, "path": log_path, "size_bytes": len(log_body)}],
+        "truncated": False,
+        "directories": [],
+    }
+    retry_code, retry_summary, retry_index = fetch(out, capsys, EARLY)
+    retry_entry = next(e for e in retry_index["executions"] if e["trial_id"] == regraded)
+    assert retry_code == 0
+    assert retry_summary["incomplete"] == []
+    assert retry_entry["files"]["complete"] is True
+    assert (out / retry_entry["files"]["dir"] / log_path).read_text() == log_body
+
+
+def test_a_truncated_agent_phase_listing_pages_each_directory_with_phase_agent(api, out, capsys):
+    """A truncated `phase=agent` listing keeps `phase=agent` on every directory page
+    and records any directory cut while still downloading the agent-phase build log."""
+    regraded = "4d0bfd8c-04d1-4b74-9adf-d231307c4265"
+    source = "sha256-4a9b592c4694636990fcb5769__qptkoUT"
+    log_path = f"{source}/image-build-environment.jsonl"
+    log_body = '{"event":"buildx","status":"failed","exit":1}\n'
+    base_row = dict(WORLD[f"/trials/{regraded}/files"]["files"][0])
+    route = f"/trials/{regraded}/files"
+    api.world[request_key(route, {"phase": "agent"})] = {
+        "files": [],
+        "truncated": True,
+        "directories": [],
+    }
+    api.world[request_key(route, {"directory": "", "phase": "agent"})] = {
+        "files": [{**base_row, "path": "harbor.log", "size_bytes": 12}],
+        "truncated": False,
+        "directories": [source],
+    }
+    api.world[request_key(route, {"directory": source, "phase": "agent"})] = {
+        "files": [{**base_row, "path": log_path, "size_bytes": len(log_body)}],
+        "truncated": True,
+        "directories": [],
+    }
+    api.world[request_key(f"/trials/{regraded}/files/download", {"path": log_path, "phase": "agent"})] = {
+        "__text__": log_body
+    }
+
+    code, _, index = fetch(out, capsys, EARLY)
+    entry = next(e for e in index["executions"] if e["trial_id"] == regraded)
+    assert code == 0
+    assert entry["files"]["complete"] is True
+    assert {"path": f"{source}/", "size_bytes": None, "reason": "listing_cut"} in entry["files"]["omitted"]
+    assert (out / entry["files"]["dir"] / log_path).read_text() == log_body

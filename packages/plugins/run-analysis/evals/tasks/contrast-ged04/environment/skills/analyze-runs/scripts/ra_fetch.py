@@ -43,6 +43,8 @@ DOWNLOAD_WORKERS = 8
 SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_failure", "score_reason")
 #: Entries per page of a task's file tree, the most the route serves.
 TREE_PAGE = 500
+#: #2281: the run-folder phase that serves a regraded trial's agent-tree folder, and its build logs.
+AGENT_PHASE = "agent"
 
 
 def uid(value: Any, what: str) -> str:
@@ -119,10 +121,11 @@ class RecordedApi:
             raise Fatal(f"no recorded responses in {root}: {exc}") from None
 
     def json(self, route: str, **params: Any) -> Any:
-        """The recorded body for *route*; paging is already merged, so params are ignored."""
-        if route not in self._responses:
-            raise NotFound(route)
-        return self._responses[route]
+        """The recorded body for *route* (with `phase` when given); paging is already merged."""
+        key = f"{route}?phase={params['phase']}" if params.get("phase") else route
+        if key not in self._responses:
+            raise NotFound(key)
+        return self._responses[key]
 
     def download(self, route: str, dest: Path, **params: Any) -> None:
         """Link the staged file a download route names: a Cloud Run job's filesystem is
@@ -495,11 +498,14 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
     return tasks
 
 
-def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+def list_files(
+    api: Api, trial_id: str, *, phase: str | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
     """Every file row of a trial's run folder, walking it by directory when the one-call listing is cut,
     and how many files an in-app run's listing left out because they record nothing."""
     route = f"/trials/{trial_id}/files"
-    whole = api.json(route)
+    params = {"phase": phase} if phase else {}
+    whole = api.json(route, **params)
     unrecorded = int(whole.get("omitted_unrecorded") or 0)
     if not whole["truncated"]:
         return whole["files"], [], unrecorded
@@ -508,7 +514,7 @@ def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict
     queue = [""]
     while queue:
         directory = queue.pop()
-        page = api.json(route, directory=directory)
+        page = api.json(route, directory=directory, **params)
         rows += page["files"]
         queue += page["directories"]
         if page["truncated"]:
@@ -535,33 +541,50 @@ def fetch_trial(
     trial_id: str,
     dest: Path,
     archive_suffixes: tuple[str, ...],
+    *,
     system_state: re.Pattern[str] | None = None,
+    agent_phase_paths: re.Pattern[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Download one trial's files into its folder; returns the files record and how many were fetched now."""
     rows, omitted, unrecorded = list_files(api, trial_id)
+    try:
+        # Review (PR 2334, Gitar), shown invalid: main catches HTTPError (an OSError) on
+        # fetch_trial to retry; swallowing 5xx here would mark the trial complete without the log.
+        agent_rows, agent_cut, _ = list_files(api, trial_id, phase=AGENT_PHASE)
+        omitted += agent_cut
+    except NotFound:
+        agent_rows = []
+    seen = {row["path"] for row in rows}
+    planned = [(None, row) for row in rows] + [
+        (AGENT_PHASE, row)
+        for row in agent_rows
+        if agent_phase_paths is not None and agent_phase_paths.fullmatch(row["path"]) and row["path"] not in seen
+    ]
     count = size = 0
-    missing: list[str] = []
-    for row in rows:
+    missing: list[tuple[str | None, str]] = []
+    for phase, row in planned:
         reason = omit_reason(row, archive_suffixes, system_state)
         if reason:
             omitted.append({"path": row["path"], "size_bytes": row["size_bytes"], "reason": reason})
             continue
         if not (dest / row["path"]).is_file():
-            missing.append(row["path"])
+            missing.append((phase, row["path"]))
         count += 1
         size += row["size_bytes"]
 
-    def get(path: str) -> bool:
+    def get(item: tuple[str | None, str]) -> bool:
         """Download one file; False when the platform lists it but refuses to serve it."""
+        phase, path = item
+        params = {"path": path, **({"phase": phase} if phase else {})}
         try:
-            api.download(f"/trials/{trial_id}/files/download", dest / path, path=path)
+            api.download(f"/trials/{trial_id}/files/download", dest / path, **params)
         except NotFound:
             return False
         return True
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
-        served = dict(zip(missing, pool.map(get, missing), strict=True))
-    for row in rows:
+        served = dict(zip((path for _, path in missing), pool.map(get, missing), strict=True))
+    for _, row in planned:
         if served.get(row["path"]) is False:
             # The listing trusts a stored manifest; the download sniffs bytes and refuses containers such as .xlsx.
             omitted.append({"path": row["path"], "size_bytes": row["size_bytes"], "reason": "refused_by_platform"})
@@ -628,6 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     rules = load_config("fetch-rules.toml")
     archive_suffixes = tuple(rules["archive_suffixes"])
     system_state = re.compile(rules["system_state_paths"])
+    agent_phase_paths = re.compile(rules["agent_phase_paths"])
     fetched = 0
     incomplete: list[str] = []
     for execution in index["executions"]:
@@ -635,7 +659,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             record, now = fetch_trial(
-                api, execution["trial_id"], args.out / execution["files"]["dir"], archive_suffixes, system_state
+                api,
+                execution["trial_id"],
+                args.out / execution["files"]["dir"],
+                archive_suffixes,
+                system_state=system_state,
+                agent_phase_paths=agent_phase_paths,
             )
         except NotFound:
             # Another contributor's round member, or a run whose files were purged: its facts still count.

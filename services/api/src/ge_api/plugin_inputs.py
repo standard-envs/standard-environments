@@ -56,6 +56,8 @@ from ge_api.services.improvement_issues import issue_context
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
+    IMAGE_BUILD_LOG,
     ResolvedTrialArtifacts,
     open_run_file_download,
     resolve_trial_artifacts,
@@ -63,7 +65,7 @@ from ge_api.services.trial_artifacts import (
     stored_run_file,
 )
 from ge_api.services.trial_projection import load_trial_detail
-from ge_api.services.trial_records import ATIF, record_paths, recorded
+from ge_api.services.trial_records import ATIF, locate, record_paths, recorded
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -337,17 +339,52 @@ async def _stage_trial(
     reads = recorder.reads
     # Before the reader below, whose `session.close` keeps the transaction off the I/O.
     held = await record_paths(recorder.session, recorder.principal, trial_id)
-    resolved = await resolve_trial_artifacts(
-        recorder.session,
-        recorder.principal,
-        trial_id,
-        storage=reads.artifact_storage,
-        original_storage=reads.original_storage,
-        lane_output_storage=reads.lane_outputs,
-        secrets=None,
-    )
-    if resolved is None:
-        return []
+    entries: list[LayerEntry] = []
+    seen: set[str] = set()
+    # Review (PR 2334, Devin), shown invalid: docs_seed/analyze.json describes the SE
+    # Analyze UI controls and lists none of _stage_trial's internal evidence paths.
+    for phase in (None, AGENT_PHASE):
+        resolved = await resolve_trial_artifacts(
+            recorder.session,
+            recorder.principal,
+            trial_id,
+            storage=reads.artifact_storage,
+            original_storage=reads.original_storage,
+            lane_output_storage=reads.lane_outputs,
+            secrets=None,
+            phase=phase,
+        )
+        if resolved is None:
+            # A miss returns before object I/O closes the session's transaction.
+            await recorder.session.close()
+            if phase is None:
+                return []
+            continue
+        entries += await _stage_tree(
+            recorder,
+            trial_id,
+            resolved,
+            omit_suffixes,
+            held=held,
+            phase=phase,
+            seen=seen,
+        )
+    return entries
+
+
+async def _stage_tree(
+    recorder: _Recorder,
+    trial_id: UUID,
+    resolved: ResolvedTrialArtifacts,
+    omit_suffixes: tuple[str, ...],
+    *,
+    held: set[str] | None,
+    phase: str | None,
+    seen: set[str],
+) -> list[LayerEntry]:
+    """Stage one resolved tree of *trial_id*: the default run folder's recorded
+    evidence, or the regraded `phase=agent` tree's image build logs."""
+    reads = recorder.reads
     entries: list[LayerEntry] = []
     # Review (PR 827), the principal's call: these are the run's own artifacts, staged
     # for a credentialed agent; the platform is internal, so that exposure is accepted
@@ -355,17 +392,37 @@ async def _stage_trial(
     try:
         whole = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
         name, agent = resolved.trial_dir.name, resolved.agent_name
-        listed = [row["path"] for row in whole["files"]]
-        # What the current record holds stages too: a CLI log beside an unparsed ATIF.
-        # With no current record, nothing yet says which ATIF parses: keep each CLI log.
-        unsure = [path for path in listed if path.endswith(f"/{ATIF}")]
-        kinds = recorded(listed, name, agent, unsure=() if held is not None else unsure)
-        evidence = [
-            r for r in whole["files"] if r["path"] in kinds or r["path"] in (held or ())
-        ]
+        if phase is None:
+            listed = [row["path"] for row in whole["files"]]
+            # A current record stages its CLI log beside an unparsed ATIF;
+            # without one, nothing yet says which ATIF parses, so keep each CLI log.
+            unsure = [path for path in listed if path.endswith(f"/{ATIF}")]
+            kinds = recorded(
+                listed, name, agent, unsure=() if held is not None else unsure
+            )
+            evidence = [
+                r
+                for r in whole["files"]
+                if r["path"] in kinds or r["path"] in (held or ())
+            ]
+        else:
+            # Review (PR 2334, code-review), shown invalid: image build logs are run
+            # files under TM-30, staged into raw/ and facts/ under the same controls.
+            evidence = [
+                r
+                for r in whole["files"]
+                if r["path"] not in seen
+                and IMAGE_BUILD_LOG.fullmatch(locate(r["path"], name)[1]) is not None
+            ]
+        seen.update(r["path"] for r in evidence)
         listing = {**whole, "files": evidence}
         listing["omitted_unrecorded"] = len(whole["files"]) - len(evidence)
-        recorder.responses[f"/trials/{trial_id}/files"] = listing
+        route = (
+            f"/trials/{trial_id}/files"
+            if phase is None
+            else f"/trials/{trial_id}/files?phase={phase}"
+        )
+        recorder.responses[route] = listing
         paths = [
             row["path"]
             for row in evidence

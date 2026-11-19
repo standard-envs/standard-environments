@@ -649,9 +649,9 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
             """Close the reference."""
             closed.set()
 
-    async def resolve(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
-        """The trial's artifacts."""
-        return Resolved()
+    async def resolve(*_args, phase=None, **_kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The trial's artifacts; only a regraded trial has an agent phase."""
+        return Resolved() if phase is None else None
 
     async def stage_file(storage, resolved, path):  # noqa: ANN001, ANN202
         """One file fails at once; the others are still reading."""
@@ -684,7 +684,7 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
             lane_outputs=None,
             services=SimpleNamespace(storage=None),
         ),
-        session=None,
+        session=SimpleNamespace(close=_holding()),
         principal=None,
         responses={},
     )
@@ -725,9 +725,9 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
             """Close the reference."""
             closed.set()
 
-    async def resolve(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
-        """The trial's artifacts."""
-        return Resolved()
+    async def resolve(*_args, phase=None, **_kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The trial's artifacts; only a regraded trial has an agent phase."""
+        return Resolved() if phase is None else None
 
     async def stage_file(storage, resolved, path):  # noqa: ANN001, ANN202
         """A read in a thread, which notes whether the reference closed under it."""
@@ -754,7 +754,7 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
             lane_outputs=None,
             services=SimpleNamespace(storage=None),
         ),
-        session=None,
+        session=SimpleNamespace(close=_holding()),
         principal=None,
         responses={},
     )
@@ -1148,9 +1148,9 @@ async def _staged(  # noqa: ANN202
         async def aclose(self) -> None:
             """Close the reference."""
 
-    async def resolve(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
-        """The trial's artifacts."""
-        return Resolved()
+    async def resolve(*_args, phase=None, **_kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """The trial's artifacts; only a regraded trial has an agent phase."""
+        return Resolved() if phase is None else None
 
     async def stage_file(_storage, _resolved, path):  # noqa: ANN001, ANN202
         """Every listed file stores."""
@@ -1172,7 +1172,7 @@ async def _staged(  # noqa: ANN202
             lane_outputs=None,
             services=SimpleNamespace(storage=None),
         ),
-        session=None,
+        session=SimpleNamespace(close=_holding()),
         principal=None,
         responses={},
     )
@@ -1501,3 +1501,145 @@ async def test_recording_a_trial_works_out_no_grading_retry_choices(
 
     assert served.status_code == 200
     assert worked_out == [trial.trial_id]
+
+
+async def test_a_regraded_trials_agent_phase_build_log_is_recorded_staged_and_replayed(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2281: staging a regraded trial records `/trials/{id}/files?phase=agent`,
+    stages the agent-tree build log without reading it, and replays it in `ra_fetch`."""
+    from test_agent_phase_run_folder import (
+        BUILD_LOG,
+        GRADED,
+        GRADER_LOG,
+        SOURCE,
+        _regraded_trial,
+    )
+    from test_trial_artifacts_api import RUNNER
+
+    regraded = await _regraded_trial(
+        session, tmp_path / "regraded", api_app, grader_log=True
+    )
+    regraded_outputs = api_app.state.lane_output_storage
+    plain = await _regraded_trial(
+        session, tmp_path / "plain", api_app, source=False, name="plain"
+    )
+    plain_outputs = api_app.state.lane_output_storage
+    await session.commit()
+    del api_app.state.lane_output_storage
+
+    bucket = await regraded_outputs(None, "agent")
+    opened: list[str] = []
+    open_reader = bucket.open_reader
+
+    def counted(digest, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note any stored file body opened during worker staging."""
+        opened.append(digest)
+        return open_reader(digest, **kwargs)
+
+    bucket.open_reader = counted
+    storage = api_app.state.services.storage
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+
+    entries = await record_inputs(
+        session,
+        _reads(api_app, regraded_outputs),
+        principal,
+        _jobs(regraded.job_id),
+        RUN_ANALYSIS,
+    )
+    plain_entries = await record_inputs(
+        session,
+        _reads(api_app, plain_outputs),
+        principal,
+        _jobs(plain.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert opened == []
+    recorded = await _responses(storage, entries)
+    agent_route = f"/trials/{regraded.trial_id}/files?phase=agent"
+    assert agent_route in recorded
+    assert [row["path"] for row in recorded[agent_route]["files"]] == [
+        f"{SOURCE}/image-build-environment.jsonl"
+    ]
+    assert recorded[agent_route]["omitted_unrecorded"] == 2
+    plain_recorded = await _responses(storage, plain_entries)
+    assert f"/trials/{plain.trial_id}/files?phase=agent" not in plain_recorded
+
+    bucket.open_reader = open_reader
+    inputs = tmp_path / "inputs"
+    await _laid_out(storage, bucket, entries, inputs)
+    monkeypatch.syspath_prepend(str(RUN_ANALYSIS.folder / "src" / "scripts"))
+    monkeypatch.delenv("RUN_ANALYSIS_API_URL", raising=False)
+    sys.modules.pop("ra_fetch", None)
+    import ra_fetch
+
+    out = tmp_path / "out"
+    code = ra_fetch.main(
+        [
+            "--job",
+            str(regraded.job_id),
+            "--recorded",
+            str(inputs),
+            "--out",
+            str(out),
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    index = json.loads((out / "run.json").read_text())
+    (execution,) = index["executions"]
+    folder = out / execution["files"]["dir"]
+    assert (folder / SOURCE / "image-build-environment.jsonl").read_bytes() == BUILD_LOG
+    assert (folder / GRADED / "image-build-tests.jsonl").read_bytes() == GRADER_LOG
+    assert not (folder / SOURCE / "exception.txt").exists()
+    assert "unrecorded" not in execution["files"]
+
+
+async def test_a_public_regraded_trials_agent_phase_log_stages_for_owners_only(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """#2281: a public benchmark regraded trial's agent-phase folder uses the run
+    folder's owner/admin check (`owned_run_folder_trial`); a non-owner skips it."""
+    from test_agent_phase_run_folder import BUILD_LOG, SOURCE, _regraded_trial
+    from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER
+
+    from ge_api.db.tables import Task
+    from ge_api.plugin_inputs import _Recorder, _stage_trial
+
+    regraded = await _regraded_trial(
+        session, tmp_path / "public-regraded", api_app, grader_log=True
+    )
+    regraded_outputs = api_app.state.lane_output_storage
+    task = await session.get(Task, regraded.task_id)
+    assert task is not None
+    task.provenance = "benchmark_reference"
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.commit()
+    del api_app.state.lane_output_storage
+
+    reads = _reads(api_app, regraded_outputs)
+    agent_route = f"/trials/{regraded.trial_id}/files?phase=agent"
+    agent_path = f"files/{regraded.trial_id}/{SOURCE}/image-build-environment.jsonl"
+
+    stranger_recorder = _Recorder(
+        session, reads, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    )
+    stranger_entries = await _stage_trial(stranger_recorder, regraded.trial_id, ())
+    assert f"/trials/{regraded.trial_id}/files" in stranger_recorder.responses
+    assert agent_route not in stranger_recorder.responses
+    assert agent_path not in {e.path for e in stranger_entries}
+
+    for user_id, role in ((RUNNER, Role.CONTRIBUTOR), (ADMIN, Role.ADMIN)):
+        recorder = _Recorder(session, reads, Principal(user_id=user_id, role=role))
+        entries = await _stage_trial(recorder, regraded.trial_id, ())
+        assert agent_route in recorder.responses
+        assert [row["path"] for row in recorder.responses[agent_route]["files"]] == [
+            f"{SOURCE}/image-build-environment.jsonl"
+        ]
+        assert agent_path in {e.path for e in entries}
+        bucket = await regraded_outputs(None, "agent")
+        (staged,) = [e for e in entries if e.path == agent_path]
+        assert await bucket.get_bytes(staged.digest) == BUILD_LOG

@@ -2859,7 +2859,9 @@ the agent phase's trial, so the log sits in the agent tree's trial folder, which
 regrades under another name. The run folder routes read it with `phase=agent` (2026-11-18,
 #2281; see "The agent phase folder" in [dataset loading](dataset-loading-pipeline.md)).
 `trial_records` copies only the trial's own tree, so the agent tree's log is served from the
-bucket alone.
+bucket alone, and `plugin_inputs._stage_trial` records `/trials/{id}/files?phase=agent` and
+stages the agent tree's `image-build-*` logs beside the trial's files when the launcher may read
+the trial's run folder (`owned_run_folder_trial`, 2026-11-19, #2281).
 
 A Harbor checks run (2026-11-11) writes `harbor-checks.json` beside the job-level `result.json`, so
 it is part of the job's tree on every lane: shipped in the phase tree on gcpbatch, kept in the job's
