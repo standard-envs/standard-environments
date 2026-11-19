@@ -697,9 +697,14 @@ it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (g
 });
 
 
-it("shows per-round means, estimated costs with no partial label, independent timing coverage and cache inclusion", async () => {
-  mount(() => page({ items: [row({ completed_rounds: 2, usage: {
-    scored_attempts: 20, rounds: 2, retained_metrics: null,
+it("shows per-round means, bare estimated costs with no partial or estimated label, independent timing coverage and cache inclusion", /** Estimated provenance stays in pricing_basis on the hover title and Details, not beside the figure. */ async () => {
+  const basis = "Frozen catalog token rates (observed 2026-10-01); context tiers and non-token fees excluded";
+  mount(/** Return one two-round row whose cost was estimated from catalog rates. */ () => page({ items: [row({ completed_rounds: 2, usage: {
+    scored_attempts: 20, rounds: 2, retained_metrics: {
+      total_trajectories: 20, observed_trajectories: 20, known_prompt_tokens: 200, prompt_tokens_covered_trajectories: 20,
+      known_cached_tokens: 160, cached_tokens_covered_trajectories: 20, known_completion_tokens: 20, completion_tokens_covered_trajectories: 20,
+      known_cost_usd: null, cost_usd_covered_trajectories: 0, estimated_cost_usd: 0.5, estimated_trajectories: 20, pricing_basis: basis,
+    },
     per_round: { input_tokens: 100, output_tokens: 10, cached_input_tokens: 80, total_tokens: 110, cost_usd: 0.25, completion_seconds: 1200 },
     input_tokens: 200, input_covered_attempts: 20,
     output_tokens: 20, output_covered_attempts: 20,
@@ -712,12 +717,15 @@ it("shows per-round means, estimated costs with no partial label, independent ti
   expect(await screen.findByRole("columnheader", { name: "Tokens / round" })).toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "110" })).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "220" })).not.toBeInTheDocument();
-  expect(screen.getByText("$0.25 estimated")).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "$0.25" })).toBeInTheDocument();
+  expect(screen.queryByText(/estimated/)).not.toBeInTheDocument();
   expect(screen.queryByText(/· partial/)).not.toBeInTheDocument();
   expect(screen.getByText("20:00")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText(/cached input 80 \(included in input\)/)).toBeInTheDocument();
-  expect(screen.getByText(/Across all 20 scored attempts, earlier retried attempts not counted: 220 tokens · \$0.50 estimated\. Total tokens/)).toBeInTheDocument();
+  expect(screen.getByText(/Across all 20 scored attempts, earlier retried attempts not counted: 220 tokens · \$0\.50\. Total tokens/)).toBeInTheDocument();
+  expect(screen.getByText(basis)).toBeInTheDocument();
+  expect(screen.queryByText(/estimated/)).not.toBeInTheDocument();
   expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
   expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
 });

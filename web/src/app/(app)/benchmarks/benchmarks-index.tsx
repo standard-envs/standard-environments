@@ -7,7 +7,7 @@ import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { retainedCostLabel } from "@/lib/retained-metrics";
+import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -363,7 +363,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
                     </td>
                     <td className="px-2 py-2" title={row.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
-                      {retainedCostLabel(row.costUsd, row.retainedMetrics, "—")} · {costCoverage}
+                      {leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {costCoverage}
                     </td>
                     <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
                       {formatSeconds(row.runtimeSeconds)} · {runtimeCoverage}

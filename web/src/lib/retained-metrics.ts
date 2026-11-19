@@ -26,22 +26,37 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
   return cost !== null && (!metrics || metrics.recorded_cost_scope === "job" || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory));
 }
 
-/** Label retained costs; includeCoverage=false omits coverage only for estimates. */
-export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
+/** Format a retained cost with optional coverage and estimated qualifiers. */
+function formatRetainedCost(
+  cost: number | null,
+  metrics: RetainedMetrics | null | undefined,
+  missing: string,
+  { includeCoverage, includeEstimated }: { includeCoverage: boolean; includeEstimated: boolean },
+): string {
   if (hasRecordedCost(cost, metrics)) {
     return `$${cost.toFixed(2)}`;
   }
   if (metrics?.estimated_cost_usd != null) {
-    // The completed-runs cell asks for the bare amount by design (#916); its tooltip
-    // carries this function's full label, "· partial" included.
-    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)} estimated`;
+    const suffix = includeEstimated ? " estimated" : "";
+    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)}${suffix}`;
     const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
-    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""}`;
+    return `$${metrics.estimated_cost_usd.toFixed(4)}${suffix}${partial ? " · partial" : ""}`;
   }
   if (metrics?.known_cost_usd != null) {
     return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial`;
   }
   return metrics?.pricing_basis?.startsWith("No matching") ? `${missing} · pricing unavailable` : missing;
+}
+
+/** Label retained costs on run, trial and Run scores views, keeping "estimated";
+ *  includeCoverage=false drops "· partial" on estimates only (#916). */
+export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
+  return formatRetainedCost(cost, metrics, missing, { includeCoverage, includeEstimated: true });
+}
+
+/** Label retained round costs on leaderboards without an "estimated" word; pricing_basis stays in the hover title when present. */
+export function leaderboardRetainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "—"): string {
+  return formatRetainedCost(cost, metrics, missing, { includeCoverage: true, includeEstimated: false });
 }
 
 /** Show a known token subtotal, marked partial, when a complete total is absent. */

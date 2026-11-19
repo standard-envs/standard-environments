@@ -1,0 +1,84 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read the public-listing cost_estimated sentence (:536) and the usage accounting paragraph (:2064-2071) against web/src/lib/leaderboard-usage.ts (leaderboardCostLabel, leaderboardRoundUsageCells, leaderboardCoveredUsageLine, leaderboardUsageTitle), web/src/components/leaderboard-table.tsx (Evidence and LeaderboardTable), landing/src/lib/public-benchmark/render.ts (:244) and services/api/src/ge_api/services/leaderboard_usage.py (:239). The rest of the note was not re-read."
+  details: "App leaderboards (table, in-progress line and Details) print costs without an 'estimated' suffix, matching the public site's leaderboard while keeping coverage counts and pricing_basis in hover titles and Details."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:02:45Z"
+  kind: reread
+  status: pass
+  method: "Read the community benchmark leaderboard paragraphs (dataset-taxonomy-publication.md:549-612 and run-outcome-classification.md:1575-1590) against CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:338-367), retainedCostLabel in web/src/lib/retained-metrics.ts (:30-45) and retained_metric_columns in services/api/src/ge_api/services/retained_metrics.py (:453-468). The rest of each note was not re-read."
+  details: "The community benchmark card's Standard leaderboard prints estimated round costs without an 'estimated' label while keeping cost_covered_tasks/task_count beside the amount and pricing_basis in the cell's hover title."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:02:45Z"
+  kind: reread
+  status: pass
+  method: "Read the community benchmark leaderboard paragraphs (dataset-taxonomy-publication.md:549-612 and run-outcome-classification.md:1575-1590) against CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:338-367), retainedCostLabel in web/src/lib/retained-metrics.ts (:30-45) and retained_metric_columns in services/api/src/ge_api/services/retained_metrics.py (:453-468). The rest of each note was not re-read."
+  details: "The community benchmark card's Standard leaderboard prints estimated round costs without an 'estimated' label while keeping cost_covered_tasks/task_count beside the amount and pricing_basis in the cell's hover title."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:04:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
+  details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:04:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
+  details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:04:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
+  details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:32:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited community leaderboard sentences against leaderboardRetainedCostLabel and retainedCostLabel in web/src/lib/retained-metrics.ts (:29-62), CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:365-367), custom-benchmark-rounds.tsx (:204) and completed-runs-table.tsx (:447-448). The rest of each note was not re-read."
+  details: "Review fix: CompleteSnapshotLeaderboard calls leaderboardRetainedCostLabel instead of two positional booleans, and the notes state that completed-runs and Run scores tables keep 'estimated'."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:32:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited community leaderboard sentences against leaderboardRetainedCostLabel and retainedCostLabel in web/src/lib/retained-metrics.ts (:29-62), CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:365-367), custom-benchmark-rounds.tsx (:204) and completed-runs-table.tsx (:447-448). The rest of each note was not re-read."
+  details: "Review fix: CompleteSnapshotLeaderboard calls leaderboardRetainedCostLabel instead of two positional booleans, and the notes state that completed-runs and Run scores tables keep 'estimated'."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:32:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/research/reward-scoring-survey-2026-11-11.md for leaderboardRetainedCostLabel, retainedCostLabel and estimated; none appears. The body was not otherwise re-read."
+  details: "Downstream note of run-outcome-classification.md; states no leaderboard cost-label rule."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T04:59:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited community leaderboard sentences against CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:365, pricing_basis with costCoverage fallback) and retainedCostLabel / leaderboardRetainedCostLabel in web/src/lib/retained-metrics.ts (:51-62). The rest of each note was not re-read."
+  details: "PR #2293 round 1: state that the Cost cell hover title shows pricing_basis when present, else the covered-task fallback."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T04:59:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited community leaderboard sentences against CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:365, pricing_basis with costCoverage fallback) and retainedCostLabel / leaderboardRetainedCostLabel in web/src/lib/retained-metrics.ts (:51-62). The rest of each note was not re-read."
+  details: "PR #2293 round 1: state that the Cost cell hover title shows pricing_basis when present, else the covered-task fallback."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T04:59:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/research/reward-scoring-survey-2026-11-11.md for pricing_basis, leaderboardRetainedCostLabel, retainedCostLabel and estimated; none appears. The body was not otherwise re-read."
+  details: "Downstream note of run-outcome-classification.md; states no leaderboard cost-label or title rule."
