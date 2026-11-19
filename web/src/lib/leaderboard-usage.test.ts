@@ -15,11 +15,24 @@ const usage: LeaderboardUsage = {
 /** A row with no complete round that reached 252 of its 254 tasks, in the leaderboard row's shape. */
 const partialRow = { completed_rounds: 0, covered_tasks: 252, task_count: 254 };
 
-it("labels tokens, completion time and cost with no partial or estimated suffix", /** Coverage and pricing provenance stay in the hover title only. */ () => {
-  const cells = leaderboardRoundUsageCells({ completed_rounds: 1 }, usage);
+it("labels tokens, completion time and cost with no partial or estimated suffix while keeping pricing basis in the title", /** Coverage and pricing provenance stay in the hover title only. */ () => {
+  const basis = "Frozen catalog token rates (observed 2026-10-01); context tiers and non-token fees excluded";
+  const cells = leaderboardRoundUsageCells({ completed_rounds: 1 }, {
+    ...usage,
+    retained_metrics: {
+      total_trajectories: 254, observed_trajectories: 254,
+      known_prompt_tokens: 9000, prompt_tokens_covered_trajectories: 248,
+      known_cached_tokens: 4000, cached_tokens_covered_trajectories: 248,
+      known_completion_tokens: 1000, completion_tokens_covered_trajectories: 248,
+      known_cost_usd: null, cost_usd_covered_trajectories: 0,
+      estimated_cost_usd: 12.5, estimated_trajectories: 254, pricing_basis: basis,
+    },
+  });
   expect([cells.tokens, cells.duration, cells.cost]).toEqual(["10,000", "1:00:00", "$12.50"]);
   expect(cells.title).toContain("Input: 248/254 complete attempts");
+  expect(cells.title).toContain(basis);
   expect(cells.title).toContain("divided by rounds");
+  expect(cells.title).not.toMatch(/estimated/i);
   expect(leaderboardCostLabel(usage, usage.cost_usd)).toBe("$12.50");
   expect(leaderboardCostLabel({ ...usage, cost_is_estimated: false }, usage.cost_usd)).toBe("$12.50");
   expect(leaderboardCostLabel(usage, 0.005)).toBe("$0.0050");
