@@ -25,7 +25,7 @@ export const credentialVaultConfigSchema = z.object({
   allowUsageCheck: z.boolean().default(false),
   /** Off unless a layout asks. Settings turns this on for each live sign-in. */
   allowModelsRefresh: z.boolean().default(false),
-  /** Off unless a layout asks. Settings turns this on for an admin. */
+  /** Off unless a layout asks. The settings layout sets this; the module shows it to an admin. */
   allowCatalogRefresh: z.boolean().default(false),
   /**
    * Narrows what the add form offers, so a deployment that has verified only

@@ -286,7 +286,8 @@ else the newest cataloged one; a revoked sign-in queues none. Since
 list included. The launcher card does not offer that control. The click queues the
 listing and does not wait for it; a listing already in progress still updates the
 card from a `listings:` live event. An empty queue is status: that sign-in has no
-stored list.
+stored list. Each Refresh models control's accessible name includes the
+sign-in or server label.
 `se models refresh [--credential <id>]` calls the same route for each of the caller's
 sign-ins, or the one named.
 

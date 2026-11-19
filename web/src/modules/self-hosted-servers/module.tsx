@@ -322,6 +322,11 @@ function EndpointRow({
             size="sm"
             onClick={onRefresh}
             disabled={busy.has(`refresh:${endpoint.id}`)}
+            aria-label={
+              busy.has(`refresh:${endpoint.id}`)
+                ? `Probing models for ${endpoint.label}`
+                : `Refresh models for ${endpoint.label}`
+            }
           >
             {busy.has(`refresh:${endpoint.id}`) ? "Probing…" : "Refresh models"}
           </Button>

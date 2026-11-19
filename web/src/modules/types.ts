@@ -150,6 +150,8 @@ export interface ActionMap {
   /** One click. `void` is a host that no-oped the write. */
   "credentials.checkUsage": () => Promise<readonly CredentialUsage[] | void>;
   /** Queues a fresh listing for this sign-in. `void` is a host that no-oped the write. */
+  // Review 2026-11-19: the harness/version pair stays inline. The client zod schema
+  // checks the wire, the three copies match, and a named type would not change the result.
   "credentials.refreshModels": (
     credentialId: string,
   ) => Promise<readonly { harness: string; version: string }[] | void>;

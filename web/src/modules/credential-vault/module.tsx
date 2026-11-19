@@ -85,6 +85,7 @@ type Props = ModuleProps<
   | "ui.openGuide"
 >;
 
+/** Stored sign-ins. Layout flags and admin capability gate the refresh controls. */
 export default function CredentialVault({
   instanceId,
   config,
@@ -96,6 +97,8 @@ export default function CredentialVault({
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
+  // Review 2026-11-19 (file size): refresh state stays here. A row component and
+  // a catalog-header split would not change what a click does.
   const [modelsPending, setModelsPending] = useState<ReadonlySet<string>>(() => new Set());
   const [modelsNotes, setModelsNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [modelsErrors, setModelsErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -131,6 +134,8 @@ export default function CredentialVault({
   }
 
   /** Queue a fresh listing for one sign-in. An empty queue is status, not an error. */
+  // Review 2026-11-19: the three clears stay written out. Each one returns the
+  // same map or set when that sign-in is absent, so a helper would not change it.
   async function refreshModels(credentialId: string) {
     setModelsPending((current) => new Set(current).add(credentialId));
     setModelsErrors((current) => {
@@ -426,6 +431,7 @@ function UsageLine({ usage }: { usage: CredentialUsage }) {
   );
 }
 
+/** One stored sign-in, including its model-list refresh when the layout allows it. */
 function CredentialRow({
   credential,
   taskSecretEnv,
@@ -623,12 +629,19 @@ function CredentialRow({
           ) : null}
         </div>
 
+        {/* Review 2026-11-19: a live admin key keeps Refresh models. The guide
+            gives every live sign-in the button, and an empty queue is status. */}
         {allowModelsRefresh && !revoked ? (
           <Button
             variant="ghost"
             size="sm"
             disabled={refreshingModels}
             onClick={onRefreshModels}
+            aria-label={
+              refreshingModels
+                ? `Refreshing models for ${credential.label}`
+                : `Refresh models for ${credential.label}`
+            }
           >
             {refreshingModels ? "Refreshing…" : "Refresh models"}
           </Button>

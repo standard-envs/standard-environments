@@ -96,3 +96,10 @@
   status: pass
   method: "Read the imperative-wait paragraph against readUntil in web/src/lib/live-events.tsx (deadlineMs, oneAtATime, no interval), its first-pick call in agent-selector.tsx, and studio-load-form.tsx readUntil plus its progress oneAtATime. waitForQuery is gone from live-events.tsx and the eslint messages. The rest of the note was not re-read."
   details: "The card relist left waitForQuery unused, so the helper is removed. readUntil still serves the first pick and the Studio load form, with its own deadline and no timer re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T09:01:55Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraph against the vault and self-hosted Refresh models buttons. Each button's accessible name now includes credential.label or endpoint.label and changes while pending (Refreshing models for / Probing models for). Visible text stays Refresh models. The rest of the note was not re-read."
+  details: "Each Refresh models control's accessible name includes the sign-in or server label."

@@ -141,6 +141,7 @@ function VaultHarness({
   );
 }
 
+/** Render the vault with the default fixtures, letting a test replace any input. */
 function renderVault(
   credentials: readonly Credential[] = fixtures.credentials,
   overrides: Partial<CredentialVaultConfig> = {},
@@ -1950,9 +1951,21 @@ describe("admin keys", () => {
 describe("refresh models and catalog", () => {
   const refreshConfig = { allowModelsRefresh: true, allowCatalogRefresh: true };
 
+  it("names each sign-in's model refresh by that sign-in", () => {
+    renderVault(
+      [
+        credential({ id: "cred-a", label: "alpha" }),
+        credential({ id: "cred-b", label: "beta" }),
+      ],
+      refreshConfig,
+    );
+    expect(screen.getByRole("button", { name: "Refresh models for alpha" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh models for beta" })).toBeInTheDocument();
+  });
+
   it("hides both refresh controls until the layout asks", () => {
     renderVault([credential()]);
-    expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Refresh models/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Refresh catalog" })).toBeNull();
   });
 
@@ -1984,23 +1997,23 @@ describe("refresh models and catalog", () => {
       return within(node);
     };
 
-    await user.click(row("alpha").getByRole("button", { name: "Refresh models" }));
-    await user.click(row("beta").getByRole("button", { name: "Refresh models" }));
+    await user.click(row("alpha").getByRole("button", { name: "Refresh models for alpha" }));
+    await user.click(row("beta").getByRole("button", { name: "Refresh models for beta" }));
 
-    expect(row("alpha").getByRole("button", { name: "Refreshing…" })).toBeDisabled();
-    expect(row("beta").getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+    expect(row("alpha").getByRole("button", { name: "Refreshing models for alpha" })).toBeDisabled();
+    expect(row("beta").getByRole("button", { name: "Refreshing models for beta" })).toBeDisabled();
     await act(async () => {
       resolveA([{ harness: "codex", version: "0.159.3" }]);
     });
     expect(row("alpha").getByText("Queued codex 0.159.3.")).toBeInTheDocument();
-    expect(row("beta").getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+    expect(row("beta").getByRole("button", { name: "Refreshing models for beta" })).toBeDisabled();
     await act(async () => {
       resolveB([]);
     });
     expect(row("alpha").getByText("Queued codex 0.159.3.")).toBeInTheDocument();
     expect(row("beta").getByText("No stored list to refresh.")).toBeInTheDocument();
-    expect(row("alpha").queryByRole("button", { name: "Refreshing…" })).toBeNull();
-    expect(row("beta").queryByRole("button", { name: "Refreshing…" })).toBeNull();
+    expect(row("alpha").queryByRole("button", { name: "Refreshing models for alpha" })).toBeNull();
+    expect(row("beta").queryByRole("button", { name: "Refreshing models for beta" })).toBeNull();
   });
 
   it("refreshes a live sign-in and leaves a revoked one alone", async () => {
@@ -2021,15 +2034,15 @@ describe("refresh models and catalog", () => {
       { "credentials.refreshModels": refreshModels },
     );
 
-    expect(screen.getAllByRole("button", { name: "Refresh models" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Refresh models for / })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     expect(refreshModels).toHaveBeenCalledWith("cred");
     const status = screen.getByText("Queued codex 0.159.3.");
     expect(status).toHaveAttribute("role", "status");
     expect(status.className).toContain("text-ok");
     await user.click(screen.getByRole("button", { name: /Show revoked/ }));
-    expect(screen.getAllByRole("button", { name: "Refresh models" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Refresh models for / })).toHaveLength(1);
   });
 
   it("hides catalog refresh from a non-admin", () => {
@@ -2042,7 +2055,7 @@ describe("refresh models and catalog", () => {
       { ...CAPS, isAdmin: false },
     );
     expect(screen.queryByRole("button", { name: "Refresh catalog" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Refresh models" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh models for a key" })).toBeInTheDocument();
   });
 
   it("says when a sign-in has no stored list, and names the catalogs an admin cleared", async () => {
@@ -2053,7 +2066,7 @@ describe("refresh models and catalog", () => {
       "credentials.refreshCatalog": refreshCatalog,
     });
 
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     const empty = screen.getByText("No stored list to refresh.");
     expect(empty.className).toContain("text-ok");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -2071,7 +2084,7 @@ describe("refresh models and catalog", () => {
       }),
     });
 
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("the main VM refused");
     expect(alert.className).toContain("text-warn");
@@ -2101,7 +2114,7 @@ describe("refresh models and catalog", () => {
       "credentials.refreshCatalog": async () => undefined,
     });
 
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -2110,6 +2123,6 @@ describe("refresh models and catalog", () => {
   it("offers catalog refresh with no live credentials", () => {
     renderVault([], { allowCatalogRefresh: true, allowAdd: false });
     expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Refresh models/ })).toBeNull();
   });
 });
