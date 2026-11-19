@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import time
 from unittest.mock import AsyncMock
 
@@ -289,7 +290,7 @@ async def test_a_stalled_jwks_stream_fails_the_refresh_within_the_deadline(
 
 
 async def test_a_cancelled_first_jwks_fetch_does_not_hold_the_refresh_backoff(
-    signing_key,
+    signing_key, caplog
 ) -> None:
     """Macroscope (PR 239): a request cancelled mid-fetch (client disconnect) must
     not leave every other login failing for the 30-second backoff window."""
@@ -313,6 +314,7 @@ async def test_a_cancelled_first_jwks_fetch_does_not_hold_the_refresh_backoff(
 
     serve_keys = True
     assert await identity.authenticate(bearer) is not None
+    assert "signing_key_refresh_failed" not in caplog.text
 
 
 async def test_the_signed_email_claim_reaches_the_account_resolver(signing_key):
@@ -368,3 +370,104 @@ async def test_stream_auth_distinguishes_temporary_jwks_failure(signing_key):
     wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     bad = {"Authorization": f"Bearer {token(wrong_key)}"}
     assert await wrapped.authenticate_for_stream(bad) is None
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (httpx.Response(503), "HTTPStatusError"),
+        (httpx.Response(200, json={"keys": []}), "IdentityUnavailable"),
+        (httpx.Response(200, text="not json"), "JSONDecodeError"),
+    ],
+)
+async def test_failed_key_refresh_logs_once_per_attempt_with_reason_and_elapsed(
+    signing_key, response, reason, monkeypatch, caplog
+):
+    """Failures name their class and duration once, including retries after backoff."""
+    from ge_core.adapters import oidc_identity as module
+    from ge_core.ports.identity import IdentityUnavailable
+
+    caplog.set_level(logging.WARNING, logger=module.__name__)
+    now = [100.0]
+    elapsed = [0.0]
+
+    async def unavailable(request):
+        """Spend 125 ms fetching a response with no usable signing keys."""
+        elapsed[0] += 0.125
+        return response
+
+    monkeypatch.setattr(module.time, "perf_counter", lambda: elapsed[0])
+    identity, repository, requests = setup_identity(
+        signing_key, handler=unavailable, clock=lambda: now[0]
+    )
+    headers = {"Authorization": f"Bearer {token(signing_key)}"}
+    assert await identity.authenticate(headers) is None
+    assert await identity.authenticate(headers) is None
+    with pytest.raises(IdentityUnavailable):
+        await identity.authenticate_for_stream(headers)
+    now[0] += 31
+    assert await identity.authenticate(headers) is None
+    lines = [
+        json.loads(record.message.removeprefix("signing_key_refresh_failed "))
+        for record in caplog.records
+        if record.name == module.__name__
+    ]
+    assert lines == [
+        {"reason": reason, "elapsed_ms": 125.0, "waiters": False},
+        {"reason": reason, "elapsed_ms": 125.0, "waiters": False},
+    ]
+    assert len(requests) == 2
+    repository.resolve.assert_not_awaited()
+    repository.principal_for_identity.assert_not_awaited()
+    assert "Bearer" not in caplog.text
+    assert "api.workos.com" not in caplog.text
+
+
+@pytest.mark.parametrize("cancel_waiter", [False, True])
+async def test_failed_key_refresh_reports_waiters_without_duplicate_logs(
+    signing_key, caplog, cancel_waiter
+):
+    """A failed fetch names queued callers while those callers share its failure."""
+    from ge_core.adapters import oidc_identity as module
+    from ge_core.ports.identity import IdentityUnavailable
+
+    caplog.set_level(logging.WARNING, logger=module.__name__)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    waiting = asyncio.Event()
+
+    async def unavailable(request):
+        """Hold the only HTTP fetch until another authentication waits for it."""
+        entered.set()
+        await release.wait()
+        return httpx.Response(503)
+
+    identity, repository, requests = setup_identity(signing_key, handler=unavailable)
+    headers = {"Authorization": f"Bearer {token(signing_key)}"}
+    first = asyncio.create_task(identity.authenticate(headers))
+    await entered.wait()
+
+    async def stream():
+        """Start a stream recheck before releasing the occupied key lock."""
+        waiting.set()
+        return await identity.authenticate_for_stream(headers)
+
+    second = asyncio.create_task(stream())
+    await waiting.wait()
+    if cancel_waiter:
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+    release.set()
+    assert await first is None
+    if not cancel_waiter:
+        with pytest.raises(IdentityUnavailable):
+            await second
+    [record] = [record for record in caplog.records if record.name == module.__name__]
+    line = json.loads(record.message.removeprefix("signing_key_refresh_failed "))
+    assert line["reason"] == "HTTPStatusError"
+    assert line["elapsed_ms"] >= 0
+    assert line["waiters"] is (not cancel_waiter)
+    assert len(requests) == 1
+    repository.resolve.assert_not_awaited()
+    repository.principal_for_identity.assert_not_awaited()

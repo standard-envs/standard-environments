@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 import sqlalchemy as sa
@@ -48,13 +48,39 @@ class OwnerMapping(BaseModel):
     user_id: str = Field(min_length=1, max_length=256)
 
 
+def _identity_lock(
+    key: str | sa.ColumnElement[str], *, shared: bool
+) -> sa.Function[Any]:
+    """Derive the same transaction lock for both readers and writers of a key."""
+    lock = (
+        sa.func.pg_advisory_xact_lock_shared
+        if shared
+        else sa.func.pg_advisory_xact_lock
+    )
+    return lock(sa.func.hashtextextended(key, 0))
+
+
 async def identity_lock(
     session: AsyncSession, key: str, *, shared: bool = False
 ) -> None:
-    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    """Acquire one identity transaction lock."""
+    await session.execute(sa.select(_identity_lock(key, shared=shared)))
+
+
+async def lock_user_identities(session: AsyncSession, user_id: str) -> None:
+    """Stabilize mappings, then lock each identity in provider and subject order."""
     await session.execute(
-        sa.text(f"SELECT {function}(hashtextextended(:identity, 0))"),
-        {"identity": key},
+        sa.select(User.user_id)
+        .where(User.user_id == user_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    # PostgreSQL evaluates the lock expression after ORDER BY, which uses only columns.
+    await session.execute(
+        sa.select(
+            _identity_lock(Identity.provider + "\n" + Identity.subject, shared=True)
+        )
+        .where(Identity.user_id == user_id)
+        .order_by(Identity.provider, Identity.subject)
     )
 
 

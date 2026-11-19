@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 
 from ge_api.db.background import run_beside
 from ge_api.db.cloud_sql import CloudSqlCreator
+from ge_api.performance import TimedAsyncAdaptedQueuePool
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.scrubber import scrub
 
@@ -369,6 +370,7 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
             extra["async_creator"] = _cloud_sql
         _engine = create_async_engine(
             url,
+            poolclass=TimedAsyncAdaptedQueuePool,
             echo=resolved.database_echo,
             pool_size=resolved.database_pool_size,
             max_overflow=resolved.database_max_overflow,

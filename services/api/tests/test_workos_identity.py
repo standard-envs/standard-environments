@@ -309,6 +309,7 @@ async def test_identities_do_not_share_users_and_suspension_is_durable(isolated_
 
 
 async def test_permissions_come_from_current_database_grants(isolated_engine):
+    """Every request sees its account's current role and capability grants."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     repository = DatabasePrincipalRepository(sessions)
     alice = await repository.resolve("workos-test", "alice")
@@ -319,11 +320,19 @@ async def test_permissions_come_from_current_database_grants(isolated_engine):
     assert (await repository.principal_for(alice.user_id)).capabilities == {
         Capability.CAN_REVIEW
     }
+    granted = await repository.resolve("workos-test", "alice")
+    assert granted.role is Role.CONTRIBUTOR
+    assert granted.capabilities == {Capability.CAN_REVIEW}
     async with sessions() as session, session.begin():
+        user = await session.get(User, alice.user_id)
+        user.role = Role.ADMIN
         await session.execute(
             sa.delete(UserCapability).where(UserCapability.user_id == alice.user_id)
         )
     assert not (await repository.principal_for(alice.user_id)).capabilities
+    changed = await repository.resolve("workos-test", "alice")
+    assert changed.role is Role.ADMIN
+    assert not changed.capabilities
 
 
 async def test_current_identity_does_not_expose_provider_secrets(client, api_app):
@@ -535,7 +544,7 @@ async def test_workos_concurrent_recovery_claims_one_lookup(isolated_engine):
 
 
 async def test_complete_account_avoids_recovery_transaction(isolated_engine):
-    """Ordinary authentication uses only resolution and principal-read transactions."""
+    """Ordinary authentication applies a changed email in its sole transaction."""
     from unittest.mock import AsyncMock
 
     from sqlalchemy import event
@@ -560,7 +569,7 @@ async def test_complete_account_avoids_recovery_transaction(isolated_engine):
         )
     finally:
         event.remove(isolated_engine.sync_engine, "begin", record_transaction)
-    assert len(starts) == 2
+    assert len(starts) == 1
     lookup.get.assert_not_awaited()
     async with sessions() as session:
         assert (await session.get(User, principal.user_id)).email == "new@example.com"

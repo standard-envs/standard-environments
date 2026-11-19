@@ -356,10 +356,12 @@ without waiting for the first API request to configure trust.
 ## Measuring API read latency (2026-10-11)
 
 API responses expose `Server-Timing` for time to headers (`api`), driver execution
-(`db`), initial transaction connection setup (`db_connect`), authentication (`auth`)
+(`db`), connection acquisition (`db_connect`), authentication (`auth`)
 and leaderboard admission (`queue`), including unhandled 500 responses.
-Timing wraps the full FastAPI middleware stack. These intervals can overlap:
-authentication includes its SQL, and connection setup is not a pure pool-wait measurement.
+Timing wraps the full FastAPI middleware stack. Authentication time includes its SQL and
+connection acquisition. The production pool measures each acquisition attempt, including
+the wait, pre-ping and connection creation when applicable. An attempt that times out
+still contributes its elapsed time to `db_connect_ms`.
 The web bridge forwards those timings and adds its fetch-to-headers interval as
 `upstream`; that interval excludes WorkOS processing before the bridge.
 A controlled-clock bridge test checks the exact elapsed upstream interval.

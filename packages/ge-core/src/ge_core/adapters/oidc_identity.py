@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -18,6 +20,8 @@ from ge_core.ports.identity import IdentityUnavailable, Principal, PrincipalRepo
 
 #: One deadline for the whole JWKS fetch; httpx times out per chunk (Macroscope, 239).
 _JWKS_DEADLINE_SECONDS = 5.0
+
+logger = logging.getLogger(__name__)
 
 
 class _VerifiedToken(NamedTuple):
@@ -80,13 +84,24 @@ class OidcIdentity:
         self._refresh_after = 0.0
         self._discovery_unavailable = False
         self._lock = asyncio.Lock()
+        self._key_callers = 0
+
+    @asynccontextmanager
+    async def _refresh_lock(self) -> AsyncIterator[None]:
+        """Count callers awaiting or holding the existing signing-key lock."""
+        self._key_callers += 1
+        try:
+            async with self._lock:
+                yield
+        finally:
+            self._key_callers -= 1
 
     async def _key(self, kid: str) -> jwt.PyJWK | None:
         """Resolve a key and distinguish discovery failure from an unknown key."""
         now = self._clock()
         if now < self._expires_at and kid in self._keys:
             return self._keys[kid]
-        async with self._lock:
+        async with self._refresh_lock():
             now = self._clock()
             if now < self._expires_at and kid in self._keys:
                 return self._keys[kid]
@@ -96,6 +111,7 @@ class OidcIdentity:
                 return None
             self._refresh_after = now + 30
             self._discovery_unavailable = True
+            started = time.perf_counter()
             try:
                 async with (
                     asyncio.timeout(_JWKS_DEADLINE_SECONDS),
@@ -140,12 +156,27 @@ class OidcIdentity:
                 self._discovery_unavailable = False
                 raise
             except (
+                IdentityUnavailable,
                 httpx.HTTPError,
                 TimeoutError,
                 ValueError,
                 TypeError,
                 jwt.PyJWTError,
             ) as exc:
+                logger.warning(
+                    "signing_key_refresh_failed %s",
+                    json.dumps(
+                        {
+                            "reason": type(exc).__name__,
+                            "elapsed_ms": round(
+                                (time.perf_counter() - started) * 1000, 2
+                            ),
+                            "waiters": self._key_callers > 1,
+                        }
+                    ),
+                )
+                if isinstance(exc, IdentityUnavailable):
+                    raise
                 raise IdentityUnavailable("signing key discovery unavailable") from exc
             return self._keys.get(kid)
 

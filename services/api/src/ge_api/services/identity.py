@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
@@ -19,10 +20,10 @@ from ge_api.db.tables.identity import (
     UserCapability,
 )
 from ge_api.profile_schemas import profile_complete
-from ge_api.services.identity_lifecycle import identity_lock
+from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
 from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Capability, Principal, Role
 
 
 def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
@@ -37,6 +38,75 @@ def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
 def can_sign_in() -> sa.ColumnElement[bool]:
     """The accounts `_principal` resolves: active, with no tombstoned identity."""
     return sa.and_(User.is_active.is_(True), ~tombstoned(User.user_id))
+
+
+async def _identity_state(
+    session: AsyncSession, provider: str, subject: str
+) -> tuple[str | None, bool]:
+    """Read both the owner and any tombstone, even for an unmapped subject."""
+    owner = (
+        sa.select(Identity.user_id)
+        .where(Identity.provider == provider, Identity.subject == subject)
+        .scalar_subquery()
+    )
+    deleted = sa.exists().where(
+        IdentityDeletion.provider == provider, IdentityDeletion.subject == subject
+    )
+    user_id, tombstone = (await session.execute(sa.select(owner, deleted))).one()
+    return user_id, tombstone
+
+
+async def _create_identity(
+    session: AsyncSession, provider: str, subject: str, email: str | None
+) -> User:
+    """Create an account and its minimum-privilege rows under the subject lock."""
+    user = User(
+        user_id=str(uuid4()), role=Role.CONTRIBUTOR, is_active=True, email=email
+    )
+    session.add(user)
+    await session.flush()
+    session.add_all(
+        [
+            Identity(provider=provider, subject=subject, user_id=user.user_id),
+            Contributor(
+                user_id=user.user_id,
+                handle=user.user_id,
+                status=ContributorStatus.QUALIFYING,
+            ),
+        ]
+    )
+    await session.flush()
+    return user
+
+
+def _to_principal(user: User, capabilities: Iterable[Capability]) -> Principal:
+    """Build the public principal from the account and its current grants."""
+    return Principal(
+        user_id=user.user_id,
+        role=user.role,
+        capabilities=frozenset(capabilities),
+        display_name=user.display_name,
+        profile_complete=profile_complete(
+            user.first_name, user.last_name, user.linkedin_url
+        ),
+    )
+
+
+async def _account_with_principal(
+    session: AsyncSession, user_id: str
+) -> tuple[User, Principal] | None:
+    """Read an authorized account and its grants after the locks have been acquired."""
+    rows = (
+        await session.execute(
+            sa.select(User, UserCapability.capability)
+            .outerjoin(UserCapability, UserCapability.user_id == User.user_id)
+            .where(User.user_id == user_id, can_sign_in())
+        )
+    ).all()
+    if not rows:
+        return None
+    user = rows[0][0]
+    return user, _to_principal(user, (cap for _, cap in rows if cap is not None))
 
 
 #: The account fields a WorkOS lookup fills; one empty or missing makes the account due.
@@ -145,55 +215,46 @@ class DatabasePrincipalRepository:
         self, provider: str, subject: str, *, email: str | None = None
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
-        # Keep transaction ownership visible: claim recovery with account writes,
-        # commit before HTTP, and reopen only to persist a returned profile.
-        # A recovery helper owning a transaction would add a checkout to this path.
-        lookup_due = False
-        lookup_email = None
+        principal = None
         async with self._sessions() as session, session.begin():
-            if await session.get(IdentityDeletion, (provider, subject)) is not None:
+            user_id, deleted = await _identity_state(session, provider, subject)
+            if deleted:
                 return None
-            identity = await session.get(Identity, (provider, subject))
-            if identity is None:
+            if user_id is None:
+                # First login commits before taking the owner's shared locks.
                 await identity_lock(session, f"{provider}\n{subject}")
-                if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                user_id, deleted = await _identity_state(session, provider, subject)
+                if deleted:
                     return None
-                identity = await session.get(Identity, (provider, subject))
-            if identity is None:
-                user = User(user_id=str(uuid4()), role=Role.CONTRIBUTOR, is_active=True)
-                session.add(user)
-                await session.flush()
-                identity = Identity(
-                    provider=provider, subject=subject, user_id=user.user_id
+                user = (
+                    await _create_identity(session, provider, subject, email)
+                    if user_id is None
+                    else await session.get(User, user_id)
                 )
-                session.add_all(
-                    [
-                        identity,
-                        Contributor(
-                            user_id=user.user_id,
-                            handle=user.user_id,
-                            status=ContributorStatus.QUALIFYING,
-                        ),
-                    ]
-                )
-                await session.flush()
-            user_id = identity.user_id
-            if email is not None:
-                # The signed token supplies the account email before optional recovery.
+                if user is None:
+                    return None
+            else:
+                await lock_user_identities(session, user_id)
+                account = await _account_with_principal(session, user_id)
+                if account is None:
+                    return None
+                user, principal = account
+            user_id, lookup_email = user.user_id, user.email
+            if email is not None and lookup_email != email:
                 await session.execute(
                     sa.update(User)
                     .where(User.user_id == user_id, User.email.is_distinct_from(email))
                     .values(email=email)
                 )
-            if self._workos_users:
-                stored = await session.get(User, user_id)
-                if stored is None:
-                    return None
-                if profile_missing(stored, signed_email=email):
-                    lookup_email = stored.email
-                    lookup_due = await claim_profile_lookup(
-                        session, provider, subject, datetime.now(UTC)
-                    )
+            lookup_due = (
+                self._workos_users is not None
+                and profile_missing(user, signed_email=email)
+                and await claim_profile_lookup(
+                    session, provider, subject, datetime.now(UTC)
+                )
+            )
+            if principal is not None and not lookup_due:
+                return principal
         profile = (
             await self._workos_users.get(provider, subject)
             if lookup_due and self._workos_users
@@ -288,20 +349,7 @@ class DatabasePrincipalRepository:
     async def locked_principal(session: AsyncSession, user_id: str) -> Principal | None:
         """`_principal` under the users key-share lock and each identity's shared
         advisory lock, so a concurrent reconcile() tombstone serialises with it."""
-        await session.execute(
-            sa.select(User.user_id)
-            .where(User.user_id == user_id)
-            .with_for_update(read=True, key_share=True)
-        )
-        identities = await session.scalars(
-            sa.select(Identity)
-            .where(Identity.user_id == user_id)
-            .order_by(Identity.provider, Identity.subject)
-        )
-        for identity in identities:
-            await identity_lock(
-                session, f"{identity.provider}\n{identity.subject}", shared=True
-            )
+        await lock_user_identities(session, user_id)
         return await DatabasePrincipalRepository._principal(session, user_id)
 
     @staticmethod
@@ -323,12 +371,4 @@ class DatabasePrincipalRepository:
                 UserCapability.user_id == user_id
             )
         )
-        return Principal(
-            user_id=user.user_id,
-            role=user.role,
-            capabilities=frozenset(capabilities),
-            display_name=user.display_name,
-            profile_complete=profile_complete(
-                user.first_name, user.last_name, user.linkedin_url
-            ),
-        )
+        return _to_principal(user, capabilities)

@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -15,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.identity import Identity, User
+from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.testing import statement_log
 from ge_core.adapters.oidc_identity import OidcIdentity, workos_provider
@@ -34,6 +36,10 @@ def _label(statement: str) -> str:
     for marker in ("pg_advisory_xact_lock_shared", "txid_current_if_assigned"):
         if marker in text:
             return marker
+    if "JOIN user_capabilities" in text and "identity_deletions" in text:
+        return "SELECT principal, tombstone and capabilities"
+    if "identities" in text and "identity_deletions" in text:
+        return "SELECT identity and tombstone"
     table = re.search(r'(?:FROM|UPDATE|INTO)\s+"?(\w+)"?', text)
     verb = "SELECT EXISTS" if text.startswith("SELECT EXISTS") else text.split()[0]
     label = f"{verb} {table.group(1) if table else '?'}"
@@ -96,17 +102,23 @@ def _oidc(sessions):
 
 
 @pytest.fixture
-def checkouts(isolated_engine):
-    """The pool checkouts made while a test runs."""
-    seen: list[int] = []
+def connection_events(isolated_engine):
+    """The pool checkouts and transaction starts made while a test runs."""
+    seen: list[str] = []
 
-    def record(*_args) -> None:
+    def checkout(*_args) -> None:
         """Count one checkout."""
-        seen.append(1)
+        seen.append("checkout")
 
-    sa.event.listen(isolated_engine.sync_engine, "checkout", record)
+    def begin(_connection) -> None:
+        """Count one transaction."""
+        seen.append("begin")
+
+    sa.event.listen(isolated_engine.sync_engine, "checkout", checkout)
+    sa.event.listen(isolated_engine.sync_engine, "begin", begin)
     yield seen
-    sa.event.remove(isolated_engine.sync_engine, "checkout", record)
+    sa.event.remove(isolated_engine.sync_engine, "checkout", checkout)
+    sa.event.remove(isolated_engine.sync_engine, "begin", begin)
 
 
 @pytest.fixture
@@ -121,43 +133,55 @@ def log(isolated_engine):
     return logged
 
 
-# Transaction one reads the deletion, identity and user and runs the email UPDATE;
-# transaction two takes the key-share lock and a lock per identity, then reads.
-FIRST_TRANSACTION = [
-    "SELECT identity_deletions",
-    "SELECT identities",
-    "UPDATE users",
-    "SELECT users",
-]
-SECOND_TRANSACTION = ["SELECT users FOR KEY SHARE", "SELECT identities"]
-LAST_READS = ["SELECT users", "SELECT EXISTS identities", "SELECT user_capabilities"]
 AT_COMMIT_NO_ID = ["txid_current_if_assigned"]
 AT_COMMIT_WITH_ID = ["txid_current_if_assigned", "SELECT score_refresh_queue"]
 
 
 @pytest.mark.parametrize("extra_identities", [0, 2])
 async def test_one_authenticated_request_runs_the_listed_statements(
-    alice, checkouts, log, extra_identities
+    alice, api_app, client, connection_events, log, extra_identities
 ):
-    """An existing identity with a complete profile and an unchanged email runs two
-    transactions on two checkouts, with an advisory lock per identity."""
+    """A complete profile with an unchanged email takes one transaction and checkout."""
     await _add_identities(alice, extra_identities)
     identity, headers, lookup = _oidc(alice)
-    checkouts.clear()
+    api_app.state.services = replace(api_app.state.services, identity=identity)
+    connection_events.clear()
     with log() as statements:
-        assert await identity.authenticate(headers) is not None
+        response = await client.get("/identity/current", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "user_id": "alice-user",
+        "role": Role.CONTRIBUTOR.value,
+        "capabilities": [],
+        "display_name": None,
+        "profile_complete": True,
+    }
     labels = [_label(statement) for statement in statements]
     lookup.get.assert_not_awaited()
-    expected = (
-        FIRST_TRANSACTION
-        + AT_COMMIT_NO_ID
-        + SECOND_TRANSACTION
-        + ["pg_advisory_xact_lock_shared"] * (extra_identities + 1)
-        + LAST_READS
-        + AT_COMMIT_WITH_ID
-    )
-    assert labels == expected
-    assert len(checkouts) == 2
+    assert labels == [
+        "SELECT identity and tombstone",
+        "SELECT users FOR KEY SHARE",
+        "pg_advisory_xact_lock_shared",
+        "SELECT principal, tombstone and capabilities",
+        *AT_COMMIT_WITH_ID,
+    ]
+    assert connection_events == ["checkout", "begin"]
+
+
+@pytest.mark.parametrize("warm", [False, True])
+async def test_api_key_authentication_records_its_checkout_gap(
+    alice, connection_events, log, warm
+):
+    """An API key validates its credential and stamps a cold key separately."""
+    repository = ApiKeyRepository(alice, DatabasePrincipalRepository(alice))
+    key = await repository.issue("alice-user")
+    if warm:
+        assert (await repository.authenticate(key)).user_id == "alice-user"
+    connection_events.clear()
+    with log() as statements:
+        assert (await repository.authenticate(key)).user_id == "alice-user"
+    assert len(statements) == (9 if warm else 12)
+    assert connection_events == ["checkout", "begin"] * (2 if warm else 3)
 
 
 async def _commit_statements(sessions, log, lock: str | None, end: str) -> list[str]:
