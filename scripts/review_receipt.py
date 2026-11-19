@@ -56,7 +56,7 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     # A findings array names no base and `[]` is a clean review; a failed run is refused
     # above. A receipt catches a forgotten review and is no lock (--no-verify exists),
     # and a stale local main only widens the diff reviewed, so no base is required here.
-    if report is None and _findings_array(str(final.get("result") or "")):
+    if not report and _findings_array(str(final.get("result") or "")):
         report = {"status": "complete"}
     if report is None:
         return None, "the review report is not JSON"

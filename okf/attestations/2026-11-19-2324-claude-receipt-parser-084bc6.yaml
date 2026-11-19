@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/2324-claude-receipt-parser"
+  at: "2026-11-19T14:56:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Claude receipt and native findings-array paragraphs against reviewed_head, _report and _findings_array in scripts/review_receipt.py and the two PR 2325 regression cases. The rest of the note was not re-read."
+  details: "An empty object from prose no longer suppresses a validated findings array."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/2324-claude-receipt-parser"
+  at: "2026-11-19T14:56:23Z"
+  kind: reread
+  status: pass
+  method: "Read Review and Gate Protocol steps 1 to 3 against reviewed_head and refusal in scripts/review_receipt.py. The rest of the note was not re-read."
+  details: "The documented receipt coverage and first-push checks still apply to the Claude findings-array fallback."
