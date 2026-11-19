@@ -685,6 +685,41 @@ async def test_expired_codex_signin_refreshes_before_conversation_launch(
     assert len(jobs.runs) == 1
 
 
+@pytest.mark.parametrize("failure", ["OAuthRefreshRefused", "OAuthRefreshUnavailable"])
+async def test_conversation_does_not_launch_when_expired_signin_refresh_fails(
+    sessions, store, tmp_path, monkeypatch, failure
+) -> None:
+    """A failed refresh publishes no generation secret and starts no job."""
+    from ge_core.credentials import oauth_refresh
+
+    original = json.loads(_codex_auth("rt-old"))
+    original["tokens"]["access_token"] = _jwt(int(datetime.now(UTC).timestamp()) - 3600)
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=json.dumps(original),
+    )
+
+    async def exchange(url, **kwargs):
+        """Simulate the provider refusing or failing the token exchange."""
+        raise getattr(oauth_refresh, failure)("synthetic provider failure")
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    with pytest.raises(getattr(oauth_refresh, failure)):
+        await activities.launch(str(session_id), 1)
+    assert (jobs.runs, secrets.versions) == ([], {})
+
+
 async def test_refreshed_signin_is_published_from_generation_envelope(
     sessions, store, tmp_path
 ):

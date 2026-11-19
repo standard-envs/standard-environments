@@ -4965,6 +4965,7 @@ async def test_concurrent_refreshes_of_one_credential_do_not_race_the_token(
 async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """Preflight refreshes the named sign-in before it expires."""
     from ge_api.services.credentials import preflight_refresh
 
     now = int(datetime.now(UTC).timestamp())

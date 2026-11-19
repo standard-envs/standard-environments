@@ -4378,6 +4378,8 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
+    # Review finding declined: Harbor's JobConfig ignores extra fields; the worker
+    # reads this submit-time duration before passing the config to either runner.
     config[CREDENTIAL_RUN_SECONDS_CONFIG_KEY] = credential_run_seconds
     if (
         source := source_build_environment(environment, environment_kwargs)

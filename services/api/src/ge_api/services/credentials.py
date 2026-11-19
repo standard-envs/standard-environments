@@ -537,6 +537,7 @@ async def _stage_credential_refresh(
     now: datetime | None,
     within: timedelta | None = None,
 ) -> _StagedCredentialRefresh | None:
+    """Stage a due refresh while holding its transaction-scoped credential lock."""
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": refresh_lock_key(credential_id)},
