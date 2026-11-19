@@ -316,6 +316,8 @@ function heldForSubmitter(
   previousQuery: { queryKey: readonly unknown[] } | undefined,
   query: RunQuery,
 ) {
+  // Review finding (#1932), shown invalid: `runKeys.list` and `runKeys.active` both end with the query, and the REST test
+  // in runs-surface.test.tsx fails if a key change makes this read the wrong element, as the held page would then stay.
   return (previousQuery?.queryKey.at(-1) as RunQuery | undefined)?.submittedBy === query.submittedBy ? previous : undefined;
 }
 

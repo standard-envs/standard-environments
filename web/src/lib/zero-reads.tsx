@@ -335,6 +335,8 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
         // A re-sync's partial answer keeps the rows already shown (Open questions Q1, 2026-11-06).
         if (!complete && shown) return previous;
         // With `keepWhilePending`, the id before's rows are kept until this id's first complete answer.
+        // Review finding (#1932), shown invalid: holding follows the last id read, so a quick second Only mine change can show loading
+        // where the first would hold; each path shows only the new submitter's rows or loading, never the other setting's.
         const held = keepWhilePending && previous?.zero === zero ? (previous.id === id ? previous.held : holds(keepWhilePending, previous.id, id) ? previous.rows ?? previous.held : undefined) : undefined;
         if (!emptyIsAnswer && (seen || shown) && !picked.length && complete) return { zero, id, epoch, complete, held, revokedAt: Date.now() };
         return { zero, id, epoch, complete, held, rows: complete && (emptyIsAnswer || picked.length) ? picked : undefined };
