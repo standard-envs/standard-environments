@@ -2796,7 +2796,7 @@ async def test_terminal_retry_orphan_restarts_after_real_workflow_termination(
             env.client,
             task_queue=queue,
             workflows=[JobWorkflow],
-            activities=[activities.bind, activities.state, activities.finish],
+            activities=activities.all(),
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             assert await activities.reconcile_orphans() == 1
