@@ -1444,6 +1444,116 @@ describe("TasksPage", () => {
 
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…"]);
   });
+
+  /** Drafts uses a 4-row grid viewport so many drafts scroll cleanly instead of stretching the page. */
+  it("scrolls Drafts after four visual rows", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-draft-row")) {
+        const index = Math.max(0, Array.from(this.parentElement?.children ?? []).indexOf(this));
+        return {
+          height: 44,
+          top: 12 + Math.floor(index / 3) * 52,
+          left: 12 + (index % 3) * 200,
+        } as DOMRect;
+      }
+      return { height: this.tagName === "THEAD" ? 30 : 60, top: 0, left: 0 } as DOMRect;
+    });
+    vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue(
+      Array.from({ length: 15 }, (_, index) => ({
+        draftId: `draft-${index}`,
+        org: "dev-contributor",
+        name: `seed-draft-${index}`,
+        state: "draft" as const,
+        updatedAt: "2026-10-12T12:00:00Z",
+      })),
+    );
+    mockTaskLists(() => EMPTY_PAGE);
+
+    renderPage();
+
+    const viewport = await screen.findByRole("region", { name: "Draft cards" });
+    expect(viewport).toHaveAttribute("tabindex", "0");
+    expect(within(viewport).getAllByRole("listitem")).toHaveLength(15);
+    expect(viewport.style.maxHeight).not.toBe("");
+    const px = Number.parseFloat(viewport.style.maxHeight);
+    expect(px).toBeGreaterThanOrEqual(176);
+    expect(px).toBeLessThan(260);
+  });
+
+  /** Operators can collapse and expand Drafts, Forks, and Tasks sections without persisting across reloads. */
+  it("collapses and expands drafts, tasks, and forks", async () => {
+    vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
+      {
+        draftId: "draft-0",
+        org: "dev-contributor",
+        name: "draft-alpha",
+        state: "draft",
+        updatedAt: "2026-10-12T12:00:00Z",
+      },
+    ]);
+    mockTaskLists(
+      () => ({ ...EMPTY_PAGE, total: 2, items: [ownTask({ id: "t-1", name: "task-alpha" })] }),
+      {
+        items: [
+          {
+            ...ownTask({
+              id: "f-1",
+              name: "fork-alpha",
+              provenance: "benchmark_reference",
+            }),
+          },
+        ],
+        total: 60,
+        limit: 50,
+        offset: 0,
+      },
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+
+    await screen.findByRole("region", { name: "Draft cards" });
+    await screen.findByRole("region", { name: "Fork tasks" });
+    await screen.findByRole("navigation", { name: "Fork pages" });
+    await screen.findByRole("region", { name: "Evaluations" });
+
+    // Collapse Drafts
+    const collapseDrafts = screen.getByRole("button", { name: "Collapse drafts" });
+    expect(collapseDrafts).toHaveAttribute("aria-expanded", "true");
+    await user.click(collapseDrafts);
+    const expandDrafts = screen.getByRole("button", { name: "Expand drafts" });
+    expect(expandDrafts).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Draft cards" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Fork tasks" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Evaluations" })).toBeInTheDocument();
+    await user.click(expandDrafts);
+    expect(screen.getByRole("button", { name: "Collapse drafts" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Draft cards" })).toBeInTheDocument();
+
+    // Collapse Forks (including pagination nav)
+    const collapseForks = screen.getByRole("button", { name: "Collapse forks" });
+    expect(collapseForks).toHaveAttribute("aria-expanded", "true");
+    await user.click(collapseForks);
+    const expandForks = screen.getByRole("button", { name: "Expand forks" });
+    expect(expandForks).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Fork tasks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Fork pages" })).not.toBeInTheDocument();
+    await user.click(expandForks);
+    expect(screen.getByRole("button", { name: "Collapse forks" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Fork tasks" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Fork pages" })).toBeInTheDocument();
+
+    // Collapse Tasks
+    const collapseTasks = screen.getByRole("button", { name: "Collapse tasks" });
+    expect(collapseTasks).toHaveAttribute("aria-expanded", "true");
+    await user.click(collapseTasks);
+    const expandTasks = screen.getByRole("button", { name: "Expand tasks" });
+    expect(expandTasks).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Evaluations" })).not.toBeInTheDocument();
+    await user.click(expandTasks);
+    expect(screen.getByRole("button", { name: "Collapse tasks" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Evaluations" })).toBeInTheDocument();
+  });
 });
 
 it("offers a recipient no Share on a benchmark shared with them", async () => {

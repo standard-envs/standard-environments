@@ -137,7 +137,7 @@ export function DraftCard({
 }) {
   const removal = useDraftDeletion(draft.draftId, onDeleted);
   return (
-    <li className="relative flex flex-col gap-1">
+    <li data-draft-row="" className="relative flex flex-col gap-1">
       <Link
         href={`/tasks/drafts/${draft.draftId}`}
         className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
