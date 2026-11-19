@@ -44,8 +44,7 @@ router = APIRouter(prefix="/uploads", tags=["bundles"])
 _REFUSALS = {
     404: "No open upload of the caller's has this id",
     409: "The task's org or its open draft refuses the push",
-    429: "Too many uploads open, in flight or opened this hour; retry after the "
-    "stated seconds",
+    429: "Too many uploads open or in flight; retry after the stated seconds",
 }
 
 

@@ -61615,7 +61615,7 @@
                 }
               }
             },
-            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+            "description": "Too many uploads open or in flight; retry after the stated seconds"
           }
         },
         "summary": "Open a task upload from its file list",
@@ -61754,7 +61754,7 @@
                 }
               }
             },
-            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+            "description": "Too many uploads open or in flight; retry after the stated seconds"
           }
         },
         "summary": "Send one file through the API, where the store signs no upload URL",
@@ -61862,7 +61862,7 @@
                 }
               }
             },
-            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+            "description": "Too many uploads open or in flight; retry after the stated seconds"
           }
         },
         "summary": "Verify the upload's files and index the task",
@@ -61966,7 +61966,7 @@
                 }
               }
             },
-            "description": "Too many uploads open, in flight or opened this hour; retry after the stated seconds"
+            "description": "Too many uploads open or in flight; retry after the stated seconds"
           }
         },
         "summary": "Where to send the upload's missing files",

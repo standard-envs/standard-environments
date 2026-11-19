@@ -641,6 +641,14 @@ def test_the_upload_routes_document_their_answers_under_their_own_names(
     assert "404" in paths["/uploads/{session_id}"]["delete"]["responses"]
 
 
+def test_the_upload_open_refusal_names_no_hourly_limit(api_app) -> None:
+    """The open's 429 names only the limits still in force, so generated API docs
+    advertise no hourly cap."""
+    refusal = api_app.openapi()["paths"]["/uploads"]["post"]["responses"]["429"]
+
+    assert "hour" not in refusal["description"]
+
+
 async def test_an_idle_looking_session_a_finalize_holds_is_not_replaced(
     isolated_engine, tmp_path: Path
 ) -> None:
