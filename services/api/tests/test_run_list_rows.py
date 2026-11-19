@@ -37,10 +37,12 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    RunGroupTask,
     RunListAsk,
     RunListKey,
     RunListPart,
     RunListRow,
+    Skill2EnvTaskOrigin,
     Task,
     Trial,
     TrialReward,
@@ -828,6 +830,40 @@ async def _asked(session) -> set[UUID]:
     return asked
 
 
+async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> None:
+    """Deleting an unapproved group-held origin asks its group's run."""
+    jobs, _benchmark, _successor = await _parity_corpus(
+        session, include_unapproved_skill2env_cases=True
+    )
+    group_job_id = jobs["unapproved group run"].job_id
+    origin = await session.scalar(
+        sa.select(Skill2EnvTaskOrigin)
+        .join(RunGroupTask, RunGroupTask.task_id == Skill2EnvTaskOrigin.task_id)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroupTask.group_id)
+        .where(
+            RunGroupJob.job_id == group_job_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
+    )
+    assert origin is not None
+    assert (
+        await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.task_id == origin.task_id)
+            .limit(1)
+        )
+    ) is None
+    assert (
+        await session.scalar(
+            sa.select(Trial.job_id).where(Trial.task_id == origin.task_id).limit(1)
+        )
+    ) is None
+    await _asked(session)
+    await session.delete(origin)
+    await session.flush()
+    assert await _asked(session) == {group_job_id}
+
+
 async def test_every_asked_table_asks_from_a_real_write(
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
@@ -836,6 +872,8 @@ async def test_every_asked_table_asks_from_a_real_write(
     await _reviewed_regrade(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
+    # This no-op tasks update hits the approval guard for opted-in origins; the
+    # focused group-seed case above covers their trigger path.
     jobs, _benchmark, _successor = await _parity_corpus(session)
     await _rarer_sources(session, jobs)
     await _asked(session)
