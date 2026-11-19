@@ -776,6 +776,16 @@ test("Score per $100 draws a group with a negative mean score below the line, as
   assert.notEqual(option.yAxis.min, 0, "the axis leaves its low end to the chart, which holds the negative bar");
 });
 
+test("Score per $100 keeps a group whose mean score is zero: its 0 bar and its table row stay", /** Fails if a zero mean is dropped by truthiness, hiding the group's 0 bar and row. */ async () => {
+  const models = analysisContent().models;
+  const { root, charts } = await opened(listing(/** Group 0 scores zero. */ index => (index === 0 ? { mean_score: 0 } : {})));
+  const scored = scoreBars(root, charts).last.series[0].data;
+  const zero = scored.find(/** Whether *bar* is the first group's. */ bar => bar.model === models[0].model);
+  assert.equal(zero?.value, 0, "a zero mean keeps its 0 bar");
+  const table = tile(root, "Score per $100").querySelector("table[aria-label='Score per $100 by model']");
+  assert.ok([...table.querySelectorAll("tbody tr")].some(/** Whether *row* names the zero group. */ row => row.textContent.includes(models[0].model)), "the zero group stays in the table");
+});
+
 test("By task stays hidden for a listing with no bytask part for the measure", /** Fails if an absent part draws an empty tile. */ async () => {
   const { root, view } = await opened();
   view.setByTask("input_tokens", null);
