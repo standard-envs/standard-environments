@@ -157,18 +157,24 @@ async def _drain_automatic_retries(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
-    """Drain stranded decisions, waiting only when a batch fails or holds a lock."""
+    """Drain stranded decisions past locked sources, then wait in Postgres for those
+    sources' locks; only a failed batch waits on a timer."""
     assert STEP_RETRY.maximum_interval is not None
     alert_after = STEP_RETRY.maximum_interval.total_seconds()
     started = time.monotonic()
-    failed_attempt = held_attempt = batches = decided = held_retried = failed_wait = 0
-    held_waits: dict[UUID, int] = {}
+    failed_attempt = batches = decided = held_retried = failed_wait = 0
     held_sources: set[UUID] = set()
+    waiting = False
     while True:
         try:
-            result = await service.automatic_retry_batch(
-                exclude_source_job_ids=tuple(held_sources)
-            )
+            if waiting:
+                result = await service.automatic_retry_batch(
+                    source_job_ids=tuple(held_sources)
+                )
+            else:
+                result = await service.automatic_retry_batch(
+                    exclude_source_job_ids=tuple(held_sources)
+                )
         except Exception as exc:  # noqa: BLE001 -- retry failed batches
             delay = _backoff_delay(failed_attempt)
             level = logging.ERROR if failed_wait >= alert_after else logging.WARNING
@@ -186,9 +192,14 @@ async def _drain_automatic_retries(
         failed_wait = failed_attempt = 0
         batches += 1
         decided += len(result.sources)
-        if result.held:
-            held_retried += len(result.held)
-            held_sources.update(result.held)
+        if waiting:
+            # That call ran once its sources' locks were free; batches resume over every
+            # due source, and a source locked again waits again.
+            held_retried += len(held_sources)
+            held_sources.clear()
+            waiting = False
+            continue
+        held_sources.update(result.held)
         if result.sources and held_sources:
             logger.info(
                 "automatic retry startup progress_past_held=%s held=%s",
@@ -198,32 +209,7 @@ async def _drain_automatic_retries(
         if result.evaluated or result.sources or result.held:
             continue
         if held_sources:
-            if held_sources.isdisjoint(held_waits):
-                held_attempt = 0
-            overdue = [
-                str(job_id)
-                for job_id in held_sources
-                if held_waits.get(job_id, 0) >= alert_after
-            ]
-            delay = _backoff_delay(held_attempt)
-            if overdue:
-                logger.error(
-                    "automatic retry sources still held jobs=%s; retrying in %ss",
-                    overdue,
-                    delay,
-                )
-            else:
-                logger.warning(
-                    "automatic retry sources held count=%s; retrying in %ss",
-                    len(held_sources),
-                    delay,
-                )
-            await sleep(delay)
-            held_waits = {
-                job_id: held_waits.get(job_id, 0) + delay for job_id in held_sources
-            }
-            held_sources.clear()
-            held_attempt += 1
+            waiting = True
             continue
         logger.info(
             "automatic retry startup drain complete decided=%s held_retried=%s "

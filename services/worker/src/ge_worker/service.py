@@ -704,10 +704,6 @@ class PlacementDecisionUnresolvable(RuntimeError):
     """A group's decided region is not among the configured placement candidates."""
 
 
-class RetryDecisionHeld(RuntimeError):
-    """A lock skipped a finishing job's own retry decision; its finish runs again."""
-
-
 class UnservedEnvironment(RuntimeError):
     """No runner on this worker serves the job's environment."""
 
@@ -6596,8 +6592,7 @@ class JobService:
 
     async def finish(self, job_id: UUID, run_id: str) -> None:
         """After a terminal status: release a route the terminal path could not, and
-        evaluate this row's automatic run-group retry, failing while a lock holds it."""
-        held = False
+        evaluate this row's automatic run-group retry once its locks are free."""
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
@@ -6612,18 +6607,10 @@ class JobService:
             await self._forget_released_entries(session, row)
             await session.commit()
             if row.status is RunStatus.FAILED:
-                retries = await self._schedule_automatic_retries(
-                    session, source_job_ids=[job_id]
-                )
-                held = job_id in retries.held
+                # A lock wait past its timeout fails the step after the commit above,
+                # so the activity's retry repeats only the decision.
+                await self._schedule_automatic_retries(session, source_job_ids=[job_id])
             await session.commit()
-        if held:
-            # After every commit and before the copies, so the activity's retry (2 s,
-            # doubling to 1 min) repeats only this decision until the lock is gone.
-            raise RetryDecisionHeld(
-                f"automatic retry decision of job {job_id} is held by a lock; "
-                "its finish runs again"
-            )
         # Last, so no step before the workflow's end waits on trace extraction.
         await self._save_trial_copies(job_id)
         await self.prepare_human_reviews(job_id=job_id)
@@ -7045,12 +7032,18 @@ class JobService:
         return (await self.automatic_retry_batch()).evaluated
 
     async def automatic_retry_batch(
-        self, *, exclude_source_job_ids: Sequence[UUID] = ()
+        self,
+        *,
+        source_job_ids: Sequence[UUID] | None = None,
+        exclude_source_job_ids: Sequence[UUID] = (),
     ) -> AutomaticRetryBatchResult:
-        """Commit one batch and prepare reviews for the sources it decided."""
+        """Commit one batch and prepare reviews for the sources it decided; named
+        `source_job_ids` wait for their locks instead of being skipped."""
         async with self._sessionmaker() as session:
             result = await self._schedule_automatic_retries(
-                session, exclude_source_job_ids=exclude_source_job_ids
+                session,
+                source_job_ids=source_job_ids,
+                exclude_source_job_ids=exclude_source_job_ids,
             )
             await session.commit()
         # A decision settles its slot with no finish event, so prepare its reviews
@@ -7063,7 +7056,7 @@ class JobService:
         self,
         session: AsyncSession,
         *,
-        source_job_ids: list[UUID] | None = None,
+        source_job_ids: Sequence[UUID] | None = None,
         exclude_source_job_ids: Sequence[UUID] = (),
     ) -> AutomaticRetryBatchResult:
         """Evaluate failed group sources; returns the batch's counts and sources."""

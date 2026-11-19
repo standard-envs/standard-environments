@@ -1095,7 +1095,7 @@ async def test_automatic_retry_defers_when_a_source_slot_is_locked(
             )
 
     assert result == AutomaticRetryBatchResult(0, 0, 0, 0)
-    # The skip is reported, so a job's finish can wait for the lock instead of ending.
+    # The skip is reported, so the startup drain waits for the lock instead of ending.
     assert result.held == (source_id,)
     async with factory() as check:
         current_ids = set(
@@ -1208,6 +1208,214 @@ async def test_automatic_retry_defers_to_group_serialized_competing_paths(
             await competitor.commit()
         else:
             await cancel_run_group(competitor, group_id, principal)
+
+
+async def _failed_retry_sources(
+    api_app, factory, keys: list[str]
+) -> list[tuple[UUID, UUID]]:
+    """One committed retrying run group per key over one task, its source failed and
+    retryable: (group id, source job id) per key."""
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        """Give each request its own committed session."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    pairs = []
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api_app), base_url="http://testserver"
+        ) as independent_client:
+            for key in keys:
+                created = await independent_client.post(
+                    "/run-groups",
+                    json=_request_with_retry(
+                        dataset_id, tasks, key=key, max_retries=1, spend_ceiling="1"
+                    ),
+                    headers=as_user(USER),
+                )
+                assert created.status_code == 202, created.text
+                body = created.json()
+                pairs.append(
+                    (UUID(body["group_id"]), UUID(body["children"][0]["job_id"]))
+                )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    async with factory.begin() as seed:
+        for _, source_id in pairs:
+            source = await seed.get(JobSubmission, source_id)
+            assert source is not None
+            source.status = RunStatus.FAILED
+            source.failure_stage = "agent"
+            source.failure_reason = "runner_transport"
+            source.failure_retryable = True
+    return pairs
+
+
+async def _until_lock_waits(factory, count: int, *tasks: asyncio.Task) -> None:
+    """Return once *count* backends in this test's database wait on a lock; a task that
+    ends first fails the test with its result, as the suite's other lock probes do."""
+    async with factory() as probe:
+        for _ in range(200):
+            for task in tasks:
+                if task.done():
+                    raise AssertionError(f"ended without waiting: {task.result()!r}")
+            waiting = await probe.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type ="
+                    " 'Lock' AND datname = current_database()"
+                )
+            )
+            # Activity stats are snapshotted per transaction; end it to re-read.
+            await probe.rollback()
+            if waiting >= count:
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError(f"fewer than {count} backends waited on a lock")
+
+
+async def _named_decision(factory, source_ids: list[UUID]) -> AutomaticRetryBatchResult:
+    """Decide *source_ids* by name in one committed transaction."""
+    async with factory.begin() as retry:
+        return await schedule_automatic_run_group_retries(
+            retry, now=datetime.now(UTC), limit=10, source_job_ids=source_ids
+        )
+
+
+async def test_a_named_retry_decision_waits_for_a_locked_slot_and_decides_on_commit(
+    api_app, isolated_engine
+) -> None:
+    """A call naming its source queues on the slot's lock instead of skipping it, and
+    decides the source as the holder commits, with no timer between the two."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["named-wait"])
+
+    async with factory() as blocker:
+        await blocker.begin()
+        assert (
+            await blocker.scalar(
+                sa.select(RunGroupAttemptCurrentExecution)
+                .where(RunGroupAttemptCurrentExecution.job_id == source_id)
+                .limit(1)
+                .with_for_update()
+            )
+            is not None
+        )
+        waiter = asyncio.create_task(_named_decision(factory, [source_id]))
+        await _until_lock_waits(factory, 1, waiter)
+        await blocker.commit()
+    result = await asyncio.wait_for(waiter, 30)
+
+    async with factory() as check:
+        decisions = list(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id == source_id
+                )
+            )
+        )
+    assert decisions and None not in decisions
+    # One evaluation per slot execution the source ran, all in this one call.
+    assert (result.evaluated, result.sources, result.held) == (
+        len(decisions),
+        (source_id,),
+        (),
+    )
+
+
+async def test_a_named_retry_decision_fails_once_a_lock_outlasts_its_timeout(
+    api_app, isolated_engine
+) -> None:
+    """A lock held past the decision's lock timeout ends the wait with Postgres's
+    lock-timeout error, a failure its caller backs off on, never a hung connection."""
+    from ge_api.db.migration_retry import LOCK_NOT_AVAILABLE
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["named-limit"])
+
+    async with factory() as blocker, blocker.begin():
+        assert (
+            await blocker.scalar(
+                sa.select(RunGroupAttemptCurrentExecution)
+                .where(RunGroupAttemptCurrentExecution.job_id == source_id)
+                .limit(1)
+                .with_for_update()
+            )
+            is not None
+        )
+        with pytest.raises(sa.exc.DBAPIError) as raised:
+            await asyncio.wait_for(_named_decision(factory, [source_id]), 30)
+
+    assert getattr(raised.value.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
+    async with factory() as check:
+        decisions = set(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id == source_id
+                )
+            )
+        )
+    assert decisions == {None}
+
+
+async def test_named_retry_decisions_over_two_groups_take_their_locks_in_one_order(
+    api_app, isolated_engine
+) -> None:
+    """Two calls naming two groups' sources in opposite orders queue behind a held
+    group and both commit, with no deadlock and each source decided once."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    (first_group, first), (_, second) = sorted(
+        await _failed_retry_sources(api_app, factory, ["cross-one", "cross-two"])
+    )
+
+    async with factory() as blocker:
+        await blocker.begin()
+        assert (
+            await blocker.scalar(
+                sa.select(RunGroup)
+                .where(RunGroup.group_id == first_group)
+                .with_for_update()
+            )
+            is not None
+        )
+        callers = [
+            asyncio.create_task(_named_decision(factory, [first, second])),
+            asyncio.create_task(_named_decision(factory, [second, first])),
+        ]
+        await _until_lock_waits(factory, 2, *callers)
+        await blocker.commit()
+    results = await asyncio.wait_for(asyncio.gather(*callers), 30)
+
+    assert [result.held for result in results] == [(), ()]
+    async with factory() as check:
+        decisions = (
+            await check.execute(
+                sa.select(
+                    RunGroupAttemptExecution.job_id,
+                    RunGroupAttemptExecution.automatic_retry_decision,
+                ).where(RunGroupAttemptExecution.job_id.in_([first, second]))
+            )
+        ).all()
+    assert {job_id for job_id, _ in decisions} == {first, second}
+    assert None not in {decision for _, decision in decisions}
+    # Each slot execution was evaluated by exactly one of the two calls.
+    assert sum(result.evaluated for result in results) == len(decisions)
 
 
 async def test_submission_seeds_every_logical_attempt_slot_with_initial_lineage(
@@ -2333,7 +2541,8 @@ async def test_concurrent_retry_replay_creates_one_physical_replacement(
 async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
     api_app, isolated_engine
 ) -> None:
-    """Startup drains all stranded sources, including one initially locked."""
+    """Startup drains every stranded source; one locked past the decision's lock
+    timeout fails its wait, and the drain decides it after the failure backoff."""
     from functools import partial
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -2422,7 +2631,7 @@ async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
         )
 
         async def release_after_failure(delay):
-            """Release the held row at the first failure-only wait."""
+            """Release the held row at the first wait, the timed-out lock's backoff."""
             delays.append(delay)
             await blocker.rollback()
 
@@ -2439,7 +2648,7 @@ async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
             )
         )
     assert decisions and all(decision is not None for decision in decisions)
-    assert delays
+    assert delays == [5]
 
 
 async def test_startup_drain_continues_after_another_finish_decides_its_batch(
@@ -2567,7 +2776,8 @@ async def test_startup_drain_continues_after_another_finish_decides_its_batch(
 async def test_drain_progresses_past_held_source(
     api_app, isolated_engine, caplog
 ) -> None:
-    """Startup drains all stranded sources, including one initially locked."""
+    """Startup drains past a locked source, then waits in Postgres for its lock and
+    decides it as the holder ends, never sleeping on a timer."""
     from functools import partial
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -2656,28 +2866,32 @@ async def test_drain_progresses_past_held_source(
             is not None
         )
 
-        sleeps = []
+        async def no_timer(delay):
+            """No batch fails here, so the drain has no reason to sleep."""
+            raise AssertionError(f"the drain slept {delay}s")
 
-        async def release_after_progress(delay):
-            """The later source must be decided before waiting on the held source."""
-            sleeps.append(delay)
+        async def decisions_of(job_id):
+            """The automatic decisions recorded on *job_id*'s executions."""
             async with factory() as check:
-                decisions = list(
+                return list(
                     await check.scalars(
                         sa.select(
                             RunGroupAttemptExecution.automatic_retry_decision
-                        ).where(RunGroupAttemptExecution.job_id == source_ids[1])
+                        ).where(RunGroupAttemptExecution.job_id == job_id)
                     )
                 )
-            assert decisions and all(decision is not None for decision in decisions)
-            await blocker.rollback()
 
         caplog.set_level("INFO", logger="ge_worker")
-        await asyncio.wait_for(
-            _drain_automatic_retries(worker, sleep=release_after_progress), 30
-        )
-    assert sleeps
+        drain = asyncio.create_task(_drain_automatic_retries(worker, sleep=no_timer))
+        await _until_lock_waits(factory, 1, drain)
+        later = await decisions_of(source_ids[1])
+        assert later and None not in later
+        await blocker.rollback()
+        await asyncio.wait_for(drain, 30)
+    held = await decisions_of(source_ids[0])
+    assert held and None not in held
     assert any("progress_past_held=" in record.message for record in caplog.records)
+    assert any("held_retried=1" in record.message for record in caplog.records)
 
 
 async def test_terminal_retry_orphan_restarts_after_real_workflow_termination(

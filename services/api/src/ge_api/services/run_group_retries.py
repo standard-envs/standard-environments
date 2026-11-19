@@ -135,6 +135,9 @@ _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
 _REFUSAL_TEXT_LIMIT = 300
+#: A named decision waits this long per lock, then fails for its caller to retry
+#: (2026-10-27: `job_finish` attempts piled up behind leaked sessions for hours).
+_DECISION_LOCK_TIMEOUT_SECONDS = 2
 
 
 def _refusal_code(exc: RunGroupRefused) -> str:
@@ -762,7 +765,8 @@ class AutomaticRetryBatchResult:
     refused: int
     #: Source jobs whose decision this batch wrote; reported, never compared.
     sources: tuple[UUID, ...] = field(default=(), compare=False)
-    #: Eligible sources a lock skipped and left undecided; `finish` raises for its own.
+    #: Eligible sources a batch skipped for a lock and left undecided; a call that
+    #: names its sources waits for their locks instead, so its `held` is empty.
     held: tuple[UUID, ...] = field(default=(), compare=False)
 
 
@@ -2777,10 +2781,11 @@ async def schedule_automatic_run_group_retries(
     exclude_source_job_ids: Sequence[UUID] = (),
     deployment: str | None = None,
 ) -> AutomaticRetryBatchResult:
-    """Evaluate a bounded batch of failed sources atomically, narrowed to
-    `source_job_ids` (a job's workflow evaluates its own) and one `deployment`."""
+    """Evaluate a bounded batch of failed sources atomically, in one `deployment`.
+    Named `source_job_ids` wait for locks that a batch over all due sources skips."""
     if type(limit) is not int or limit < 1 or limit > 100:
         raise ValueError("automatic retry batch limit must be between 1 and 100")
+    named = source_job_ids is not None
     scope: list[sa.ColumnElement[bool]] = (
         [JobSubmission.job_id.in_(list(source_job_ids))]
         if source_job_ids is not None
@@ -2803,6 +2808,12 @@ async def schedule_automatic_run_group_retries(
     )
     if not source_job_ids:
         return AutomaticRetryBatchResult(0, 0, 0, 0)
+    if named:
+        # Every lock below is taken in one order (groups, slots, then sources, each
+        # sorted), so two named calls queue on a shared row instead of deadlocking.
+        await session.execute(
+            sa.text(f"SET LOCAL lock_timeout = '{_DECISION_LOCK_TIMEOUT_SECONDS}s'")
+        )
     eligible = source_job_ids
     source_group_pairs = tuple(
         (
@@ -2829,7 +2840,7 @@ async def schedule_automatic_run_group_retries(
             sa.select(RunGroup.group_id)
             .where(RunGroup.group_id.in_(candidate_group_ids))
             .order_by(RunGroup.group_id)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=not named)
         )
     )
     groups_by_source: dict[UUID, set[UUID]] = {}
@@ -2842,9 +2853,8 @@ async def schedule_automatic_run_group_retries(
         and group_ids <= locked_group_ids
     )
     if not source_job_ids:
-        return AutomaticRetryBatchResult(
-            0, 0, 0, 0, held=await _still_due_sources(session, eligible)
-        )
+        held = () if named else await _still_due_sources(session, eligible)
+        return AutomaticRetryBatchResult(0, 0, 0, 0, held=held)
     # Undecided rows only, so a slot an earlier refusal decided cannot hold a source.
     authoritative_counts = dict(
         (
@@ -2921,7 +2931,7 @@ async def schedule_automatic_run_group_retries(
                     )
                     .with_for_update(
                         of=RunGroupAttemptCurrentExecution,
-                        skip_locked=True,
+                        skip_locked=not named,
                     )
                 )
             ).tuples()
@@ -2972,7 +2982,7 @@ async def schedule_automatic_run_group_retries(
                 _automatic_retryable_source(),
             )
             .order_by(JobSubmission.job_id)
-            .with_for_update(key_share=True, skip_locked=True)
+            .with_for_update(key_share=True, skip_locked=not named)
         )
     )
     for source_job_id in source_job_ids:
@@ -3056,8 +3066,13 @@ async def schedule_automatic_run_group_retries(
     from ge_api.services.watched_groups import ask_after_retry_decisions
 
     await ask_after_retry_decisions(session, settled)
-    held = await _still_due_sources(
-        session, [job_id for job_id in eligible if job_id not in settled]
+    # A named source left unsettled was decided or replaced while this call waited.
+    held = (
+        ()
+        if named
+        else await _still_due_sources(
+            session, [job_id for job_id in eligible if job_id not in settled]
+        )
     )
     return AutomaticRetryBatchResult(
         evaluated,
