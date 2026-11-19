@@ -522,6 +522,9 @@ data notice just before each re-read,
 so a `job:<id>` notice landing after the open read is not lost. It closes the watch through awatch's
 `stop_event` and waits for it with `asyncio.wait`, so the repeated cancels a closing response sends
 never reach the watcher, whose task group would swallow each one and keep watching (issue 1794).
+A run folder removed after the stream resolved but before its watch starts fails the watch with
+`FileNotFoundError`; `_close_watch` absorbs that, and the stream, finding no meta, closes from the
+database (issue 2304).
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was

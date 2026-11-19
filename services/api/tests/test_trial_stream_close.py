@@ -176,3 +176,49 @@ def test_the_trial_watch_keeps_only_live_files_and_the_run_folder(
     assert kept(Change.deleted, str(run_folder))
     assert not kept(Change.added, str(trial / "agent" / "codex.txt"))
     assert not kept(Change.deleted, str(tmp_path / "job-b"))
+
+
+async def test_a_folder_that_ships_before_the_watch_starts_still_closes_complete(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """2304: a ship between the stream's resolve and its watch start fails the watch,
+    and the stream still closes `complete` from the database."""
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path, run_folder=True)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    session.add(Job(job_id=job.job_id, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial.name,
+            task_name="acme/widget",
+            agent_name="codex",
+            submitted_by="dev-contributor",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    job.status = RunStatus.SUCCEEDED
+    await session.commit()
+    real_watch = trials_router._trial_folder_watch
+
+    def ship_then_watch(trial_dir, run_folder, stop):
+        """The worker removes the run folder after the resolve, before the watch."""
+        shutil.rmtree(run_folder)
+        return real_watch(trial_dir, run_folder, stop)
+
+    monkeypatch.setattr(trials_router, "_trial_folder_watch", ship_then_watch)
+
+    response = await asyncio.wait_for(
+        client.get(
+            f"/trials/{stream_ref}/stream",
+            headers={**as_user("dev-contributor"), "Last-Event-ID": "2"},
+        ),
+        timeout=10,
+    )
+
+    assert response.status_code == 200, response.text
+    assert 'event: complete\ndata: {"state":"complete"' in response.text
+    assert '"trajectory":null' in response.text

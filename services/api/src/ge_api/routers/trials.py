@@ -691,6 +691,9 @@ def _trial_folder_watch(
 ) -> AsyncGenerator[set[FileChange], None]:
     """2304: the trial's live files, and the run folder's removal after the ship,
     which a watch of the trial folder never reports on macOS."""
+    # Review finding shown invalid (.ge-live may not exist yet): `resolve_trial_stream`
+    # opens a local stream only after reading `.ge-live/meta.json`, and only the run
+    # folder's removal deletes it; `_close_watch` absorbs one that beats the watch.
     live_dir = live_directory(trial_dir)
     live = os.path.realpath(live_dir)
     shipped = None if run_folder is None else os.path.realpath(run_folder)
@@ -735,7 +738,9 @@ async def _close_watch(
         except asyncio.CancelledError as cancelled:
             held = cancelled
     try:
-        with suppress(asyncio.CancelledError, StopAsyncIteration):
+        # 2304: a run folder shipped before the watch started fails it with
+        # FileNotFoundError, and the stream has then closed from the database.
+        with suppress(asyncio.CancelledError, StopAsyncIteration, FileNotFoundError):
             next_change.result()
     finally:
         # Review (PR 1834): the generator is not running once its task is done, and
