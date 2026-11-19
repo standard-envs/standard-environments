@@ -315,9 +315,10 @@ step again on each attempt and logs `gateway key for … not revoked`. A job's o
 until the eighth refusal in a row, the first ERROR (`gateway_release_escalation_attempts`, the
 default derived from `STEP_RETRY`: the ack's and finish's tries, then the step's until its wait
 stops growing, about a minute). A judge, plugin-run or conversation key has no counter column, so
-its step logs the same ERROR once, from Temporal's own attempt number at the step's sixth try
-(`escalate_stuck_release` in `plugin_runs.py`; the job step's judge branch calls it too). A gateway
-restart raises no ERROR on any of the four. The gateway-route sweep and log-context purge rows
+its step logs the same ERROR once, on the first try from the sixth on that reaches it (Temporal's
+own attempt number; a heartbeat marks it sent, so a sixth try lost before logging is made up by
+the seventh; `escalate_stuck_release` in `plugin_runs.py`, which the job step's judge branch
+calls too). A gateway restart raises no ERROR on any of the four. The gateway-route sweep and log-context purge rows
 still run until the follow-up removes them.
 
 ## Ownership and fencing

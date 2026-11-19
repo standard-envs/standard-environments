@@ -915,15 +915,19 @@ def _key_is_live(route: PluginRunGatewayRoute) -> bool:
 
 
 def escalate_stuck_release(subject: str, live: Sequence[str]) -> None:
-    """Log one ERROR when a release step is refused on the try where `STEP_RETRY`'s
-    wait stops growing."""
-    ceiling = attempts_to_ceiling(STEP_RETRY)
-    if activity.in_activity() and activity.info().attempt == ceiling:
-        logger.error(
-            "gateway release requires operator attention for %s: %s",
-            subject,
-            ", ".join(live),
-        )
+    """Log one ERROR once a refused release step reaches the try where `STEP_RETRY`'s
+    wait stops growing; a heartbeat marks it sent, so a lost try is made up later."""
+    if not activity.in_activity():
+        return
+    info = activity.info()
+    if info.attempt < attempts_to_ceiling(STEP_RETRY) or info.heartbeat_details:
+        return
+    logger.error(
+        "gateway release requires operator attention for %s: %s",
+        subject,
+        ", ".join(live),
+    )
+    activity.heartbeat("escalated")
 
 
 async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
@@ -952,7 +956,9 @@ async def release_route(
             continue
         route.ended_at = route.ended_at or datetime.now(UTC)
         if deps.gateway is None:
-            # With no gateway, only a key that was minted is left live.
+            # Review: `main` reported nothing live here. A worker with no gateway cannot
+            # mint (`activate_gateway` raises), and a mint whose commit failed goes by
+            # alias in `plugin_run_finish`, so only a recorded mint is left live.
             if route.minted_at is not None:
                 live.append(route.role)
             continue

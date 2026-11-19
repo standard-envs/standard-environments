@@ -86,3 +86,17 @@
   status: pass
   method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against workflows/plugin_run.py and workflows/task_qa.py (retry_policy=STEP_RETRY on both release steps), plugin_runs.escalate_stuck_release and its three call sites (PluginRunActivities.release_gateway, TaskQaActivities.release_gateway, JobService.release_gateway judge branch), and workflows/retry.py attempts_to_ceiling; searched both notes for retry, default, escalation and ERROR; did not re-read the rest of either note."
   details: "The plugin-run and conversation release steps now run on STEP_RETRY, and a judge, plugin-run or conversation key still refused at the step's sixth try logs the one ERROR, as a job's own key does at its eighth refusal."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-19T00:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against plugin_runs.escalate_stuck_release (it logs from the sixth try and records the log with an activity heartbeat that the next try reads as heartbeat_details) and its three call sites; the heartbeat carry-over was checked on Temporal's time-skipping test server. Not read: the other paragraphs of either note."
+  details: "A judge, plugin-run or conversation key logs the one ERROR on the first try from the sixth on that reaches it; a sixth try lost before logging is made up by the seventh."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-19T00:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against plugin_runs.escalate_stuck_release (it logs from the sixth try and records the log with an activity heartbeat that the next try reads as heartbeat_details) and its three call sites; the heartbeat carry-over was checked on Temporal's time-skipping test server. Not read: the other paragraphs of either note."
+  details: "A judge, plugin-run or conversation key logs the one ERROR on the first try from the sixth on that reaches it; a sixth try lost before logging is made up by the seventh."

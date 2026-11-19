@@ -1064,7 +1064,9 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             if row.token_id is None:
-                # No token and no route manager: this worker has nothing to revoke.
+                # Review: a pause hand-back clears `token_id` with the key live, but a
+                # manager's `release` revokes it by alias, and a worker with no manager
+                # never mints (`_gateway_runtime` raises), so it has nothing to revoke.
                 return True
             logger.warning(
                 "gateway route manager is unavailable for release of %s", job.job_id
