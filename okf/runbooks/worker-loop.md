@@ -609,7 +609,8 @@ settings (`phase_placement`), so the pick and the verdict also take the real one
 counts per candidate at that list's first type, so its CPU row and zone offer are that
 type's, not the configured one's (#2326). The runner walks the list past a refused first
 type, so a sibling that falls to a later one still counts at the first until it
-launches. `hosting` and `placeable` still judge it at the configured type.
+launches, and a zone offering only a later type is refused. `hosting` and `placeable`
+still judge it at the configured type.
 The zone offer check below reads the same launch types, so a zone must also offer each
 such sibling's own type.
 

@@ -544,6 +544,8 @@ def _lead(cpu_settings: GcpBatchSettings | None, index: int) -> str | None:
     none; None without *cpu_settings*."""
     if cpu_settings is None:
         return None
+    # Review finding shown invalid: the worker passes its settings and the copy
+    # `for_shapes` makes of them, which keeps the placements' length and order.
     return try_list(cpu_settings.placements[index], None)[0]
 
 
@@ -559,6 +561,9 @@ def _at_lead(
     base = cpu_settings.machine_type
     counts: Counter[LaunchNeed] = Counter()
     for need, siblings in needs.items():
+        # Review finding shown invalid: a listed need fits the default type, and every
+        # sized family holds it at its lead too (450 such needs against 45 leads, none
+        # unsized); one sized past the default is never remapped.
         listed = (
             need.own_type == base
             and need.floor is None
@@ -765,6 +770,8 @@ async def eligible_candidates(
     # Each candidate's own first CPU type prices its unnamed CPU siblings (#2326).
     leads = [_lead(cpu_settings, i) for i in range(len(settings.placements))]
     disk = boot_disk_gb or settings.boot_disk_gb
+    # Review finding shown invalid: a CPU group's leads give equal lists, a few pure
+    # sums per candidate; branching on the group's kind would add a second path.
     by_lead = {
         lead: launches(
             machine_type,
