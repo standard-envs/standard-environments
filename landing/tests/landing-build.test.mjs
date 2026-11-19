@@ -166,6 +166,7 @@ test("the landing feature cards render 16:10 real-app slideshows, customer-only 
   }
   const css = readAssets(site.out, ".css");
   assert.doesNotMatch(css, /\.(?:howGrid|pillar)\b/, "orphaned .howGrid or .pillar rules remain in built CSS");
+  assert.match(css, /\.deckCard\{[^}]*grid-template-rows:\s*subgrid/, "paired feature cards do not align their media frames across each row");
   assert.doesNotMatch(css, /(?:slideBtn|btn[24]Slide\d)[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
   assert.match(css, /\.slideBtn\[aria-pressed=["']?true["']?\][^{]*\{[^}]*color-mix\(in srgb,\s*var\(--lime\)/, "picked slideshow button does not use the light lime tint");
   assert.match(css, /\.slideBtn\[data-slide-btn=["']?0["']?\]:not\(:hover\):not\(:focus-visible\)/, "hovering an unpicked slideshow button is overridden by its keyframe animation");

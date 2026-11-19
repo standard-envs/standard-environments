@@ -32,10 +32,11 @@
 }
 .deckCard {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
+  grid-row: span 2;
+  display: grid;
+  grid-template-rows: subgrid;
+  row-gap: 14px;
+  align-items: start;
   padding: 22px 24px;
   border: 1px solid var(--rule);
   border-radius: 14px;
@@ -344,6 +345,10 @@
   .deckGrid,
   .bespokeBand {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .deckCard {
+    grid-row: auto;
+    grid-template-rows: none;
   }
   .problemGrid .loopDiagram {
     justify-self: start;
