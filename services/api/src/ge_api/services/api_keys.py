@@ -117,6 +117,9 @@ class ApiKeyRepository:
                 _hash(secret, row.salt), row.key_hash
             ):
                 return None
+            # Review (2026-11-19), shown invalid: main wires only
+            # DatabasePrincipalRepository. Its principal_for calls this method in a
+            # new session. Reusing this session keeps the lookup on one checkout.
             principal = await DatabasePrincipalRepository.locked_principal(
                 session, row.user_id
             )

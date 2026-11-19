@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from ge_api.db.tables.identity import ApiKey, User
+from ge_api.db.tables.identity import ApiKey, Identity, IdentityDeletion, User
 from ge_api.services import api_keys as api_keys_module
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository, revoke_own_key
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -58,6 +58,39 @@ async def test_authenticate_can_be_used_more_than_once(isolated_engine):
     assert first is not None
     assert second is not None
     assert first.user_id == second.user_id == "alice"
+
+
+@pytest.mark.parametrize("change", ["inactive", "tombstoned"])
+async def test_issued_key_rejects_an_ineligible_owner(isolated_engine, change):
+    """Recheck owner eligibility after an issued key has authenticated."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    provider, subject = "oidc:https://workos.example", "user_alice"
+    async with sessions() as session, session.begin():
+        session.add(Identity(provider=provider, subject=subject, user_id="alice"))
+
+    repo = ApiKeyRepository(sessions)
+    key = await repo.issue("alice")
+    principal = await repo.authenticate(key)
+    assert principal is not None
+    assert principal.user_id == "alice"
+
+    async with sessions() as session, session.begin():
+        if change == "inactive":
+            user = await session.get(User, "alice")
+            assert user is not None
+            user.is_active = False
+        else:
+            session.add(
+                IdentityDeletion(
+                    provider=provider,
+                    subject=subject,
+                    event_id="event_deleted",
+                    deleted_at=datetime.now(UTC),
+                )
+            )
+
+    assert await repo.authenticate(key) is None
 
 
 async def test_two_back_to_back_authentications_produce_one_last_used_write(
