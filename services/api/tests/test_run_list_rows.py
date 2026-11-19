@@ -623,24 +623,34 @@ async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_f
     job, shown = await _graded_trial(
         session, group, task, model="model-a", reward=0.1, cost=0.1
     )
+    extra, uncounted = await _graded_trial(
+        session, group, task, model="model-a", reward=0.5, cost=0.1, member=False
+    )
+    uncounted.job_id = job.job_id
+    uncounted.exception_type = "RuntimeError"
     other, hidden = await _graded_trial(
         session, group, task, model="model-b", reward=0.99, cost=0.9, member=False
     )
     hidden.job_id = job.job_id
     hidden.owner_only = True
+    await session.delete(extra)
     await session.delete(other)
     stats = await session.get(Job, job.job_id)
     assert stats is not None
-    stats.n_total_trials = stats.n_completed_trials = 2
+    stats.n_total_trials = stats.n_completed_trials = 3
     stats.harbor_payload = {
         "_ge_retained_metrics": {
-            "total_trajectories": 2,
-            "observed_trajectories": 2,
+            "total_trajectories": 3,
+            "observed_trajectories": 3,
             "known_prompt_tokens": 100,
-            "prompt_tokens_covered_trajectories": 2,
+            "prompt_tokens_covered_trajectories": 3,
         }
     }
-    for trial, effort, tokens in ((shown, "low", 10), (hidden, "high", 90)):
+    for trial, effort, tokens in (
+        (shown, "low", 5),
+        (uncounted, "low", 5),
+        (hidden, "high", 90),
+    ):
         trial.harbor_payload = {
             **trial.harbor_payload,
             "agent_info": {"name": "codex"},
@@ -669,7 +679,7 @@ async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_f
             "model-a"
         ], name
         assert expected["reasoning_efforts"] == ["low"], name
-        assert expected["cost_usd"] == pytest.approx(0.1), name
+        assert expected["cost_usd"] == pytest.approx(0.2), name
         assert expected["retained_metrics"]["known_prompt_tokens"] == 10, name
 
     owner_live, owner_stored = await _both_reads(
@@ -683,8 +693,82 @@ async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_f
         "model-b",
     }
     assert set(owner_live["reasoning_efforts"]) == {"low", "high"}
-    assert owner_live["cost_usd"] == pytest.approx(1.0)
+    assert owner_live["cost_usd"] == pytest.approx(1.1)
     assert owner_live["retained_metrics"]["known_prompt_tokens"] == 100
+
+
+async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
+    session, users
+) -> None:
+    """An all-private-trial run leaks no job-level retained metrics on an empty open
+    subset, and a multi-key reader aggregates over all trials their keys unlock."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    all_private_job, private_trial = await _graded_trial(
+        session, group, task, model="model-a", reward=0.9, cost=0.4
+    )
+    private_trial.owner_only = True
+    private_stats = await session.get(Job, all_private_job.job_id)
+    assert private_stats is not None
+    private_stats.harbor_payload = {
+        "_ge_retained_metrics": {
+            "total_trajectories": 1,
+            "observed_trajectories": 1,
+            "known_prompt_tokens": 77,
+            "prompt_tokens_covered_trajectories": 1,
+        }
+    }
+    shared_job_row, shared_trial = await _graded_trial(
+        session,
+        group,
+        task,
+        submitted_by=STRANGER,
+        model="model-a",
+        reward=0.9,
+        cost=0.3,
+    )
+    shared_job_row.submitted_by = OWNER
+    other, owner_only_trial = await _graded_trial(
+        session,
+        group,
+        task,
+        submitted_by=OWNER,
+        model="model-b",
+        reward=0.2,
+        cost=0.7,
+        member=False,
+    )
+    owner_only_trial.job_id = shared_job_row.job_id
+    owner_only_trial.owner_only = True
+    await session.delete(other)
+    shared_stats = await session.get(Job, shared_job_row.job_id)
+    assert shared_stats is not None
+    shared_stats.n_total_trials = shared_stats.n_completed_trials = 2
+    await session.flush()
+    await project_family(session, task.org, task.name)
+
+    for name in ("benchmark grantee", "operator"):
+        live, stored_read = await _both_reads(
+            session, VIEWERS[name], all_private_job.job_id
+        )
+        assert stored_read == live, name
+        assert stored_read["retained_metrics"] is None, name
+        assert stored_read["best_reward"] is None, name
+
+    for name in ("benchmark owner", "benchmark grantee", "operator"):
+        live, stored_read = await _both_reads(
+            session, VIEWERS[name], shared_job_row.job_id
+        )
+        assert stored_read == live, name
+    owner_live, owner_stored = await _both_reads(
+        session, VIEWERS["benchmark owner"], shared_job_row.job_id
+    )
+    assert owner_stored["best_reward"] == owner_live["best_reward"] == 0.9
+    assert {c["model_name"] for c in owner_stored["evaluation_configurations"]} == {
+        "model-a",
+        "model-b",
+    }
 
 
 async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(

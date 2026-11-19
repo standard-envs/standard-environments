@@ -36,7 +36,7 @@ from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -269,7 +269,13 @@ def best_reward_summary(
     return statement.subquery("run_reward")
 
 
-type TrialGradeSummary = tuple[str | None, float | None, bool | None, bool]
+class TrialGradeSummary(NamedTuple):
+    """One trial's resolved grade and whether it counts toward run outcomes."""
+
+    dimension: str | None
+    display_reward: float | None
+    solved: bool | None
+    counted: bool
 
 
 async def trial_grade_summaries(
@@ -315,28 +321,30 @@ async def trial_grade_summaries(
         rule, did_work = row_of(rules, tasks.get(trial_id)), worked.get(trial_id, False)
         dimension, reward = display_reward(entries, rule, worked=did_work)
         solved = display_solved(scored.get(trial_id, ()), rule, worked=did_work)
-        grades[trial_id] = (dimension, reward, solved, counted.get(trial_id, False))
+        grades[trial_id] = TrialGradeSummary(
+            dimension, reward, solved, counted.get(trial_id, False)
+        )
     return grades
 
 
-# Review finding (share _job_best with score_projection) shown invalid: score_projection
-# imports the leaderboard stack above this module and takes its own row dicts.
+# Review finding (share _job_best in score_projection or reward_rules) shown invalid:
+# score_projection is owned by sibling lanes (spec scopes this lane to runs.py and
+# run_list_rows.py), and reward_rules holds only single-trial dimension rules.
 def best_of_trials(
     trial_ids: Iterable[UUID], grades: Mapping[UUID, TrialGradeSummary]
 ) -> tuple[float | None, bool | None]:
     """`(best_reward, solved)` over *trial_ids*, counted trials first (`_job_best`)."""
     graded = [
-        (reward, solved, is_counted)
+        grade
         for trial_id in trial_ids
         if (grade := grades.get(trial_id)) is not None
-        and (reward := grade[1]) is not None
-        for _dim, _, solved, is_counted in (grade,)
+        and grade.display_reward is not None
     ]
-    pool = [g for g in graded if g[2]] or graded
+    pool = [g for g in graded if g.counted] or graded
     if not pool:
         return None, None
-    flags = [solved for _reward, solved, _counted in pool if solved is not None]
-    return max(reward for reward, _solved, _counted in pool), (
+    flags = [g.solved for g in pool if g.solved is not None]
+    return max(g.display_reward for g in pool if g.display_reward is not None), (
         any(flags) if flags else None
     )
 
@@ -347,8 +355,8 @@ async def trial_reward_summaries(
     """Summarize each trial's score in one query using a single UUID-array bind."""
     grades = await trial_grade_summaries(session, trial_ids)
     return {
-        trial_id: (dimension, reward)
-        for trial_id, (dimension, reward, _solved, _counted) in grades.items()
+        trial_id: (grade.dimension, grade.display_reward)
+        for trial_id, grade in grades.items()
     }
 
 
@@ -1311,57 +1319,170 @@ DERIVED_RUN_FIELDS = (
 )
 
 
-async def subset_run_read(
-    session: AsyncSession,
+@dataclass(frozen=True, slots=True)
+class TrialSubsetRow:
+    """One trial's pre-loaded evidence for projecting arbitrary viewer subsets."""
+
+    trial_id: UUID
+    summary: dict[str, Any]
+    efforts: tuple[str, ...]
+    is_authoritative: bool
+    expected_count: int | None
+    config_digest: str | None
+    config: EvaluationConfigurationRead | None
+    unrecorded_reason: str | None
+    was_scored: bool
+    measured_cost: float | None
+
+
+async def trial_subset_evidence(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, tuple[TrialSubsetRow, ...]]:
+    """Load per-trial evidence once for *job_ids* so subsets project in memory."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.trial_id,
+            Trial.harbor_payload[RETAINED_METRICS_KEY],
+            Trial.harbor_payload["agent_info"]["name"].astext,
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY],
+            Trial.harbor_payload["config"]["agent"]["kwargs"],
+            authoritative_trial(Trial),
+            Job.n_total_trials,
+            Trial.evaluation_config_digest,
+            Trial.evaluation_config,
+            Trial.evaluation_config_unrecorded,
+            leaderboard_counted_trial(Trial),
+            _measured_trial_cost(),
+        )
+        .outerjoin(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(list(job_ids)))
+        .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
+    )
+    by_job: dict[UUID, list[TrialSubsetRow]] = {}
+    for (
+        job_id,
+        trial_id,
+        summary,
+        harness,
+        trajectory_efforts,
+        kwargs,
+        is_authoritative,
+        expected_count,
+        digest,
+        document,
+        reason,
+        was_scored,
+        measured_cost,
+    ) in rows.all():
+        if job_id is None:
+            continue
+        by_job.setdefault(job_id, []).append(
+            TrialSubsetRow(
+                trial_id=trial_id,
+                summary=(
+                    summary
+                    if isinstance(summary, dict)
+                    else {"missing_trajectory_inventory": True}
+                ),
+                efforts=_trial_reasoning_efforts(
+                    harness=harness, retained=trajectory_efforts, kwargs=kwargs
+                ),
+                is_authoritative=bool(is_authoritative),
+                expected_count=expected_count,
+                config_digest=digest,
+                config=public_evaluation_configuration(digest, document),
+                unrecorded_reason=reason,
+                was_scored=bool(was_scored),
+                measured_cost=(
+                    float(measured_cost) if measured_cost is not None else None
+                ),
+            )
+        )
+    return {job_id: tuple(items) for job_id, items in by_job.items()}
+
+
+def subset_run_read(
     row: RunRow,
     trial_ids: Sequence[UUID],
     grades: Mapping[UUID, TrialGradeSummary],
+    trials: Sequence[TrialSubsetRow],
 ) -> dict[str, Any]:
-    """The trial-derived `RunRead` fields of *row* computed over *trial_ids* alone."""
-    job_id = row.job.job_id
-    evidence = (
-        await _trial_evidence_by_job(
-            session, [job_id], Trial.trial_id == sa.any_(uuid_array(trial_ids))
-        )
-        if trial_ids
-        else _PageTrialProjections()
-    )
+    """Trial-derived `RunRead` fields of *row* computed in memory over *trial_ids*."""
     allowed = set(trial_ids)
+    visible = [t for t in trials if t.trial_id in allowed]
+    hidden_count = len(trials) - len(visible)
     auth_ids = [t for t in row.trial_ids if t in allowed]
     best, solved = (
         (row.best_reward, row.solved)
         if len(auth_ids) == len(row.trial_ids) or row.best_reward is None
         else best_of_trials(auth_ids, grades)
     )
+    efforts: list[str] = []
+    for t in visible:
+        if t.is_authoritative:
+            for effort in t.efforts:
+                if effort not in efforts:
+                    efforts.append(effort)
+    configs: dict[str, EvaluationConfigurationRead] = {}
+    unresolved = 0
+    unrecorded: dict[str | None, int] = {}
+    for t in sorted(
+        (t for t in visible if t.is_authoritative),
+        key=lambda t: (t.config_digest is None, t.config_digest or ""),
+    ):
+        if t.config is None:
+            unresolved += 1
+            if t.was_scored and t.config_digest is None:
+                unrecorded[t.unrecorded_reason] = (
+                    unrecorded.get(t.unrecorded_reason, 0) + 1
+                )
+        else:
+            configs.setdefault(t.config.digest, t.config)
+    expected = trials[0].expected_count if trials else None
+    combined = (
+        combine_trial_summaries(
+            [t.summary for t in visible],
+            expected - hidden_count if expected is not None else None,
+        )
+        if visible
+        else None
+    )
     retained = (
         row.stats.harbor_payload[RETAINED_METRICS_KEY]
-        if job_id not in evidence.has_hidden
+        if visible
+        and hidden_count == 0
         and row.stats is not None
         and isinstance(row.stats.harbor_payload, dict)
         and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
-        else evidence.retained_summaries.get(job_id)
+        else combined
     )
-    efforts = (
-        evidence.observed_efforts[job_id]
-        if job_id in evidence.observed_efforts
-        else tuple(config_reasoning_efforts(row.job.harbor_job_config))
+    cost = (
+        sum(t.measured_cost for t in visible if t.measured_cost is not None)
+        if expected is not None
+        and len(trials) == expected
+        and visible
+        and all(t.measured_cost is not None for t in visible)
+        else None
     )
     subset = replace(
         row,
         best_reward=best,
         solved=solved,
-        evaluation_configurations=evidence.evaluation_configs.get(job_id, ()),
-        evaluation_configuration_unresolved_count=evidence.unresolved_configs.get(
-            job_id, 0
-        ),
+        evaluation_configurations=tuple(configs.values()),
+        evaluation_configuration_unresolved_count=unresolved,
         evaluation_configuration_unrecorded=tuple(
-            UnrecordedReasonCountRead.listed(
-                evidence.unrecorded_reasons.get(job_id, {})
-            )
+            UnrecordedReasonCountRead.listed(unrecorded)
         ),
         retained_metrics=retained,
-        retained_cost_usd=evidence.retained_costs.get(job_id),
-        reasoning_efforts=efforts,
+        retained_cost_usd=cost,
+        reasoning_efforts=(
+            tuple(efforts)
+            if efforts
+            else tuple(config_reasoning_efforts(row.job.harbor_job_config))
+        ),
     )
     dumped = run_public_read(subset).model_dump(mode="json")
     return {name: dumped[name] for name in DERIVED_RUN_FIELDS}
@@ -1410,13 +1531,16 @@ async def _hydrate_run_rows(
             stats=row.stats,
             task=row.task,
             dataset=row.dataset,
+            # Review finding (reward sort uses JobOutcome/RunListRow.best_reward) shown
+            # invalid: sort=reward orders the SQL page before per-viewer hydration (one
+            # stored row per run, no per-viewer sort index; 0 prod runs affected).
             best_reward=best_reward,
             can_retry_agent=row.can_retry_agent,
             solved=solved,
             human_preference=preferences.get(row.job.job_id),
             trial_ids=evidence.trials.get(row.job.job_id, ()),
             trial_rewards={
-                trial_id: grades[trial_id][1]
+                trial_id: grades[trial_id].display_reward
                 for trial_id in evidence.trials.get(row.job.job_id, ())
                 if trial_id in grades
             },

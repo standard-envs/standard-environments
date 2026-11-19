@@ -53,6 +53,7 @@ from ge_api.services.runs import (
     search_fields,
     subset_run_read,
     trial_grade_summaries,
+    trial_subset_evidence,
     visitor_run_rows,
 )
 from ge_api.services.trial_policy import (
@@ -729,19 +730,38 @@ async def calculate_runs(
     for fact in trials:
         if fact.job_id is not None:
             job_trials.setdefault(fact.job_id, []).append(fact.trial_id)
+    reaches = {
+        job_id: {k for k in keys[job_id] if k.startswith(_REACH)} | shares(job_id)
+        for job_id in listed
+    }
+    open_by_job = {
+        job_id: [
+            t
+            for t in job_trials.get(job_id, [])
+            if (held := readers.get(t)) is None
+            or (bool(reaches[job_id]) and reaches[job_id] <= held)
+        ]
+        for job_id in listed
+    }
+    subset_evidence = await trial_subset_evidence(
+        session,
+        [
+            job_id
+            for job_id in listed
+            if len(open_by_job[job_id]) < len(job_trials.get(job_id, []))
+        ],
+    )
     calculated = {}
     for row in rows:
         job, fact = row.job, facts[row.job.job_id]
         everyone: dict[str, float | None] = {}
         parts: dict[str, dict[str, Any]] = {}
-        reach = {k for k in keys[job.job_id] if k.startswith(_REACH)} | shares(
-            job.job_id
-        )
+        reach = reaches[job.job_id]
         held_counted = [readers[trial] for trial in row.trial_ids if trial in counted]
         for trial_id in row.trial_ids:
             if trial_id not in readers or trial_id not in rewards:
                 continue
-            reward, held = rewards[trial_id][1], readers[trial_id]
+            reward, held = rewards[trial_id].display_reward, readers[trial_id]
             if held is None:
                 everyone[str(trial_id)] = reward
             for key in held or ():
@@ -776,17 +796,19 @@ async def calculate_runs(
         # Review finding (non-authoritative trials in _trial_facts add empty parts)
         # shown invalid: superseded trials still feed retained_metrics and cost_usd, and
         # diff below writes a part only when a derived field differs from base_derived.
+        # Review finding (bump CALCULATION_VERSION for existing stored rows) shown
+        # invalid: 0 production runs have a restricted trial on a shared run
+        # (`stored_counts_census-production-2026-11-18.out` column Hv), and any future
+        # trial write fires the `trials` ask trigger without invalidating 10,670 rows.
         all_ids = job_trials.get(job.job_id, [])
-        open_ids = [
-            t
-            for t in all_ids
-            if (held := readers.get(t)) is None or (bool(reach) and reach <= held)
-        ]
+        open_ids = open_by_job[job.job_id]
         if len(open_ids) < len(all_ids):
+            trial_rows = subset_evidence.get(job.job_id, ())
             full_derived = {name: read[name] for name in DERIVED_RUN_FIELDS}
-            base_derived = await subset_run_read(session, row, open_ids, rewards)
+            base_derived = subset_run_read(row, open_ids, rewards, trial_rows)
             read.update(base_derived)
             open_set = set(open_ids)
+            share_set = shares(job.job_id)
             restricted_keys = {
                 key
                 for t in all_ids
@@ -797,17 +819,20 @@ async def calculate_runs(
                 tuple(all_ids): full_derived,
                 tuple(open_ids): base_derived,
             }
-            # Review finding (two restricted keys held by one viewer overwrite values)
-            # shown invalid: on a purged run _readers emits only EVIDENCE_KEY, and on an
-            # unpurged run user:<submitter> is in every non-owner-only trial's _readers
-            # and sorts last in PARTS.
             for key in sorted(restricted_keys):
+                shared = key.startswith("user:") and (
+                    bool(share_set) or key != f"user:{job.submitted_by}"
+                )
                 key_ids = tuple(
-                    t for t in all_ids if t in open_set or key in (readers.get(t) or ())
+                    t
+                    for t in all_ids
+                    if t in open_set
+                    or key in (held := readers.get(t) or set())
+                    or (shared and EVIDENCE_KEY in held)
                 )
                 if key_ids not in by_subset:
-                    by_subset[key_ids] = await subset_run_read(
-                        session, row, key_ids, rewards
+                    by_subset[key_ids] = subset_run_read(
+                        row, key_ids, rewards, trial_rows
                     )
                 values = by_subset[key_ids]
                 diff = {
