@@ -9314,6 +9314,7 @@ async def test_the_cleanup_pass_releases_a_running_plugin_route_of_a_revoked_log
         protocol="openai_compatible",
         secret_ref=f"plugin-run-key:{run_id}",
         token_id=f"token-{run_id}",
+        minted_at=datetime.now(UTC),
         credential_id=credential.credential_id,
         credential_secret_ref=credential.secret_ref,
         provider=credential.provider,
