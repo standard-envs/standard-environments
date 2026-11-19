@@ -66,14 +66,15 @@ task's own setup, so a task or platform fault is never read as the agent's.
 
    When nothing meets that bar, say so in one sentence under What the agent got wrong, give a
    score above 60 and stop. Never invent a failure to fill the section. When the agent never got
-   to act (the platform or harness failed first), say so, give no score, and put the cause under
-   Setup and infrastructure. The output score is your opinion and stays in this section and the
+   to act (the platform or harness failed first), say so, write "No score" under Output score and
+   Suggested score, and put the cause under Setup and infrastructure. The output score is your opinion and stays in this section and the
    next. Never write it in the typed block, `error_reason` or a summary field. The grader's
    reward remains the attempt's score.
 4. `## Grader analysis`: check the grader's work against your failure analysis.
    - `### Suggested score`: your score again, with its reason in a sentence.
    - `### Score comparison`: the grader's reward as a percentage, the gap to yours, and whether
-     it scored too high or too low. Quote or point to the grader's own output (its rationale,
+     it scored too high or too low; with no score of yours, give the grader's reward and whether
+     it recorded the failure as the platform's. Quote or point to the grader's own output (its rationale,
      criterion breakdown or failing test) for each place it judged right, missed something or
      misjudged it; a grader that writes no rationale, such as a test suite, is judged on whether
      its checks test what the task asks. Do not cite the score bands. When you agree, keep it
@@ -144,8 +145,8 @@ task's own setup, so a task or platform fault is never read as the agent's.
    - Say who owns each difference: the agent, its harness, the task, the grader or the platform.
      Call a task or grader fault one plainly, with its evidence, so no one reads it as the agent's.
 5. `## Common failure modes`: what went wrong in more than one attempt, or "none", and the
-   highest tier the attempts' failures reach. When they fail only at tier 3, say the task does
-   not yet test the domain reasoning it is meant to.
+   lowest-numbered tier the attempts' failures reach (tier 1 is the deepest). When every failure
+   is tier 3, say the task does not yet test the domain reasoning it is meant to.
 6. `## Where and how it could improve`: concrete changes to the agent setup, the task or its
    grader, or the infrastructure, each tied to something observed.
 7. The typed fields: the last thing in the file, one fenced json block in exactly this shape.

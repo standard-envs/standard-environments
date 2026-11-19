@@ -227,6 +227,14 @@ def test_an_attempt_without_the_failure_and_grader_analyses_is_refused(analyzed,
     assert check(out, capsys)[0] == 0
 
 
+def test_a_heading_inside_a_quoted_fence_is_not_a_section():
+    """A grader report quoted in a fence may hold `## Weaknesses`; a heading only inside a fence is no section."""
+    quoted = "```\n## Weaknesses\n- the total is wrong\n```\n"
+    assert ra_check.check_sections(ATTEMPT_PROSE + quoted) == []
+    fenced_only = ATTEMPT_PROSE.replace("## Grader analysis\n", "```\n## Grader analysis\n```\n")
+    assert ra_check.check_sections(fenced_only) == ["needs a `## Grader analysis` section"]
+
+
 def test_an_attempt_listed_twice_in_the_summary_is_named(analyzed, out, capsys):
     """An attempt listed twice in the summary is named."""
 
