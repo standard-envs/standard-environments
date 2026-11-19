@@ -275,6 +275,73 @@ def test_harbor_import_in_except_block_keeps_caller_traceback_and_scans_once(
     assert sys.modules[module_name].SAVED.__context__ is None
 
 
+def test_a_stored_exception_group_during_harbor_discovery_keeps_no_caller_frame(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Module-stored exception groups clear member tracebacks and free caller frames."""
+    module_name = "_ge_grouped_import_error_probe"
+    (tmp_path / f"{module_name}.py").write_text(
+        "errors = []\n"
+        "for name in ('first_optional', 'second_optional'):\n"
+        "    try:\n"
+        "        raise ImportError(f'missing {name}')\n"
+        "    except ImportError as member:\n"
+        "        errors.append(member)\n"
+        "SAVED = ExceptionGroup('optional bundle', errors)\n"
+    )
+    monkeypatch.delitem(sys.modules, module_name, raising=False)
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    def load_grouped() -> weakref.ref[_Cycle]:
+        """Import the grouped-error module while holding a caller local."""
+        held = _Cycle()
+        with serialized_harbor_imports():
+            importlib.import_module(module_name)
+        return weakref.ref(held)
+
+    freed = load_grouped()
+    probe = sys.modules[module_name]
+    gc.collect()
+
+    assert freed() is None
+    assert probe.SAVED.__traceback__ is None
+    assert all(m.__traceback__ is None for m in probe.SAVED.exceptions)
+    assert all(
+        any("imported at" in n for n in m.__notes__) for m in probe.SAVED.exceptions
+    )
+
+
+def test_harbor_import_cleanup_leaves_concurrent_thread_imports_intact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Another thread's concurrent import keeps its stored exception traceback."""
+    own_name = "_ge_harbor_own_thread_probe"
+    other_name = "_ge_concurrent_other_thread_probe"
+    body = (
+        "SAVED = None\ntry:\n    raise ImportError('missing')\n"
+        "except ImportError as exc:\n    SAVED = exc\n"
+    )
+    (tmp_path / f"{own_name}.py").write_text(body)
+    (tmp_path / f"{other_name}.py").write_text(body)
+    monkeypatch.delitem(sys.modules, own_name, raising=False)
+    monkeypatch.delitem(sys.modules, other_name, raising=False)
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    def load_other() -> None:
+        """Import an unrelated module on a second thread while Harbor holds its lock."""
+        importlib.import_module(other_name)
+
+    with serialized_harbor_imports():
+        worker = threading.Thread(target=load_other)
+        worker.start()
+        worker.join(timeout=5)
+        importlib.import_module(own_name)
+
+    assert sys.modules[own_name].SAVED.__traceback__ is None
+    assert sys.modules[other_name].SAVED.__traceback__ is not None
+    assert not hasattr(sys.modules[other_name].SAVED, "__notes__")
+
+
 async def _arm_start_passes(
     database_url: str,
 ) -> weakref.ref[sa.ext.asyncio.AsyncEngine]:

@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import traceback
+import types
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 
@@ -31,10 +32,39 @@ def _note_and_clear_traceback(exc: BaseException) -> None:
     exc.__traceback__ = None
 
 
+def _caller_frames() -> frozenset[types.FrameType]:
+    """Live frames on this thread's stack above this helper."""
+    frames: set[types.FrameType] = set()
+    frame: types.FrameType | None = sys._getframe(1)
+    while frame is not None:
+        frames.add(frame)
+        frame = frame.f_back
+    return frozenset(frames)
+
+
+def _tb_reaches_caller(
+    tb: types.TracebackType | None, caller_frames: frozenset[types.FrameType]
+) -> bool:
+    """Whether any frame in *tb* or its caller chain belongs to *caller_frames*."""
+    if not caller_frames:
+        return False
+    while tb is not None:
+        frame: types.FrameType | None = tb.tb_frame
+        while frame is not None:
+            if frame in caller_frames:
+                return True
+            frame = frame.f_back
+        tb = tb.tb_next
+    return False
+
+
 def _clear_exception_tracebacks(
-    exc: BaseException, protected: frozenset[int], entered_active: BaseException | None
+    exc: BaseException,
+    protected: frozenset[int],
+    entered_active: BaseException | None,
+    caller_frames: frozenset[types.FrameType],
 ) -> None:
-    """Drop tracebacks across *exc*'s chain without touching *protected* exceptions."""
+    """Drop tracebacks reaching *caller_frames* across *exc*'s chain."""
     seen = set(protected)
     pending: list[BaseException | None] = [exc]
     while pending:
@@ -42,9 +72,10 @@ def _clear_exception_tracebacks(
         if current is None or id(current) in seen:
             continue
         seen.add(id(current))
-        _note_and_clear_traceback(current)
-        if entered_active is not None and current.__context__ is entered_active:
-            current.__context__ = None
+        if _tb_reaches_caller(current.__traceback__, caller_frames):
+            _note_and_clear_traceback(current)
+            if entered_active is not None and current.__context__ is entered_active:
+                current.__context__ = None
         pending.extend((current.__cause__, current.__context__))
         if isinstance(current, BaseExceptionGroup):
             pending.extend(current.exceptions)
@@ -54,8 +85,9 @@ def _drop_stored_import_tracebacks(
     module_names: Iterable[str],
     protected: frozenset[int],
     entered_active: BaseException | None,
+    caller_frames: frozenset[types.FrameType],
 ) -> None:
-    """Clear tracebacks on module-scoped exceptions of newly imported modules."""
+    """Clear tracebacks on module-scoped exceptions from this Harbor import."""
     for name in module_names:
         module = sys.modules.get(name)
         namespace = getattr(module, "__dict__", None)
@@ -63,7 +95,9 @@ def _drop_stored_import_tracebacks(
             continue
         for value in list(namespace.values()):
             if isinstance(value, BaseException):
-                _clear_exception_tracebacks(value, protected, entered_active)
+                _clear_exception_tracebacks(
+                    value, protected, entered_active, caller_frames
+                )
 
 
 @contextmanager
@@ -75,20 +109,29 @@ def serialized_harbor_imports() -> Iterator[None]:
         outermost = _import_depth == 0
         before = set(sys.modules) if outermost else ()
         entered_active = sys.exception() if outermost else None
+        caller_frames: frozenset[types.FrameType] = (
+            _caller_frames() if outermost else frozenset()
+        )
         _import_depth += 1
         try:
             yield
         finally:
             _import_depth -= 1
-            if outermost:
-                protected = frozenset(
-                    id(exc)
-                    for exc in (entered_active, sys.exception())
-                    if exc is not None
-                )
-                _drop_stored_import_tracebacks(
-                    set(sys.modules) - set(before), protected, entered_active
-                )
+            try:
+                if outermost:
+                    protected = frozenset(
+                        id(exc)
+                        for exc in (entered_active, sys.exception())
+                        if exc is not None
+                    )
+                    _drop_stored_import_tracebacks(
+                        set(sys.modules) - set(before),
+                        protected,
+                        entered_active,
+                        caller_frames,
+                    )
+            finally:
+                caller_frames = frozenset()
 
 
 @contextmanager
