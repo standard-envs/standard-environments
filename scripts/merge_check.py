@@ -5,6 +5,7 @@ Exit 0 passed, 1 failed or conflicted, 2 git failed, 3 its base moved meanwhile.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shlex
 import subprocess
@@ -40,20 +41,15 @@ def _tip(remote: str, branch: str) -> str:
 
 
 def _base_branch(pr: int) -> str:
-    """Ask GitHub which branch PR *pr* merges into."""
-    view = [
-        "gh",
-        "pr",
-        "view",
-        str(pr),
-        "--json",
-        "baseRefName",
-        "--jq",
-        ".baseRefName",
-    ]
-    return subprocess.run(
-        view, check=True, capture_output=True, text=True
-    ).stdout.strip()
+    """Ask GitHub which branch PR *pr* merges into, refusing a PR from a fork, whose
+    code no collaborator pushed here."""
+    view = ["gh", "pr", "view", str(pr), "--json", "baseRefName,isCrossRepository"]
+    found = json.loads(
+        subprocess.run(view, check=True, capture_output=True, text=True).stdout
+    )
+    if found["isCrossRepository"]:
+        raise SystemExit(f"merge-check: PR {pr} is from a fork; its code is not run")
+    return str(found["baseRefName"])
 
 
 def _report(stage: str, done: subprocess.CompletedProcess[str]) -> int:
@@ -65,10 +61,13 @@ def _report(stage: str, done: subprocess.CompletedProcess[str]) -> int:
 
 def _tier_one() -> int:
     """Import the image's entry points, then collect each test suite on its own."""
-    # Review finding shown invalid (T35): this runs PR code unsandboxed, but only
-    # collaborators of this private repo open PRs, the hook already ran that code on
-    # their machines, and the merge this guards deploys it to production; a PR not
-    # trusted to run here is not one to merge.
+    # Review finding shown invalid (T35): this runs PR code unsandboxed, but a fork PR
+    # is refused (`_base_branch`), so only a branch a collaborator pushed here runs, as
+    # when checking it out to run its tests; the merge this guards deploys that code to
+    # production, so a PR not trusted to run here is not one to merge.
+    # Review finding shown invalid (T35): this imports from source, not the image's
+    # wheels, but each wheel packs its whole `src/<package>` (ge-core adds one catalog
+    # file), so the same modules load; packaging is built and checked by Build images.
     found = IMPORT_SMOKE.search(Path(DOCKERFILE).read_text())
     if found is None:
         raise SystemExit(f"merge-check: no import line in {DOCKERFILE}")
@@ -118,7 +117,12 @@ def check(pr: int, remote: str) -> int:
     commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
     # What the merge changes on the branch: an edit moved to a file the branch renamed
     # counts at its new path, and a deleted file still selects its package's suite.
-    paths = _git("diff", "--name-only", "--no-renames", tip, commit).splitlines()
+    # NUL-separated, since git quotes a name with non-ASCII characters otherwise.
+    names = _git("diff", "--name-only", "-z", "--no-renames", tip, commit)
+    paths = [path for path in names.split("\0") if path]
+    # Review finding shown invalid (T35): these helpers are private, but both scripts
+    # live and ship together, and a change to `run_touched_tests.py` makes the hook run
+    # `test_merge_check.py`, which drives both helpers for real.
     with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
         if code := _tier_one():
             return code

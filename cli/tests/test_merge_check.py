@@ -447,8 +447,9 @@ def test_the_cli_builds_on_the_branch_github_names(
     _open_pr(clone, 20, feature, {"services/demo/c.py": "C = 1\n"})
     tools = tmp_path / "bin"
     tools.mkdir()
-    view = "pr view 20 --json baseRefName --jq .baseRefName"
-    (tools / "gh").write_text(f'#!/bin/sh\n[ "$*" = "{view}" ] && echo feature\n')
+    view = "pr view 20 --json baseRefName,isCrossRepository"
+    answer = '{"baseRefName": "feature", "isCrossRepository": false}'
+    (tools / "gh").write_text(f'#!/bin/sh\n[ "$*" = "{view}" ] && echo \'{answer}\'\n')
     (tools / "gh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(merge_check, "_base_branch", REAL_BASE_BRANCH)
@@ -479,3 +480,37 @@ def test_an_unchanged_test_the_map_ties_to_a_changed_file_runs(
 
     assert merge_check.check(21, "origin") == 1
     assert "changed tests failed" in capsys.readouterr().out
+
+
+def test_a_changed_test_with_a_non_ascii_name_still_runs(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Git quotes such a name unless asked for NUL-separated output, hiding the test."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(clone, {"services/demo/b.py": "B = 2\n"})
+    failing = _test_file("b import B", "test_b", "B == 1")
+    _open_pr(clone, 22, base, {"services/demo/tests/test_café.py": failing})
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(22, "origin") == 1
+    assert "changed tests failed" in capsys.readouterr().out
+
+
+def test_a_pr_from_a_fork_is_refused_before_its_code_runs(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a branch of this repository is trusted to run on the merger's machine."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    view = "pr view 23 --json baseRefName,isCrossRepository"
+    answer = '{"baseRefName": "main", "isCrossRepository": true}'
+    (tools / "gh").write_text(f'#!/bin/sh\n[ "$*" = "{view}" ] && echo \'{answer}\'\n')
+    (tools / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(merge_check, "_base_branch", REAL_BASE_BRANCH)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(gate, "execute", lambda paths, **_: ran.append(paths))
+
+    with pytest.raises(SystemExit, match="from a fork"):
+        merge_check.check(23, "origin")
+    assert ran == []

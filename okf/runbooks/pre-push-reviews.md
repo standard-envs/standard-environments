@@ -410,9 +410,12 @@ It builds the squash result with `git merge-tree` and checks it out detached in
 the gate's temp folder. A conflict (`git merge-tree` exit 1) exits 1 before
 anything runs. Any other git or `gh` failure, such as an unknown PR number, exits
 2 and names the command. Tier 1 imports the entry points named on the import line
-of `images/control-plane/Dockerfile`, then runs `pytest --collect-only` on each
-`testpaths` suite in its own run, because the api and worker suites both hold a
-`test_human_reviews.py` and one run cannot collect both. Collection needs no
+of `images/control-plane/Dockerfile` from the merged source tree. Each wheel in that
+image packs its whole `src/<package>` folder, so the same modules load, and the
+wheels themselves are built and checked by Build images. It then runs
+`pytest --collect-only` on each `testpaths` suite in its own run, because the api
+and worker suites both hold a `test_human_reviews.py` and one run cannot collect
+both. Collection needs no
 database and no `GE_` setting. Tier 2 takes the files where the merge result
 differs from the branch tip, which is the PR's effect on that branch. An edit that
 `git merge-tree` moved into a file the branch renamed counts at the new path, and
@@ -426,9 +429,11 @@ files is in it, through `run_touched_tests.run_node_packages` as in the gate. A
 test that only the base branch changed runs only when the map ties it to one of
 those files.
 
-The check runs the PR's code on the merger's machine, with no sandbox. It is meant
-for PRs from collaborators of this private repository, whose code the hook already
-ran on their own machines and whose merge deploys it to production.
+The check runs the PR's code on the merger's machine, with no sandbox, which is the
+same trust as checking out the branch and running its tests. It refuses a PR from a
+fork (`isCrossRepository` in `gh pr view`) before fetching anything, so it runs only
+branches that collaborators of this private repository pushed here. The hook already
+ran that code on their machines, and the merge deploys it to production.
 
 After both tiers it asks `gh pr view` for the base branch again and fetches that
 branch once more. If the PR was retargeted or its branch moved during the check,
