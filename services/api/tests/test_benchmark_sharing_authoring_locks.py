@@ -140,9 +140,9 @@ async def _write(db, storage, editor, draft, operation):
 
 
 # Review (Codex, Devin, Greptile, Custom Code Review #2319) invalid:
-# PostgreSQL emits no lock-wait event; `_wait_locked` is the repo's 2s bounded
-# helper (`test_benchmark_sharing_authoring_locks.py:142`) and
-# `scripts/polling_guard/common.py:39-43` excludes `tests/`.
+# PostgreSQL emits no lock-wait event; `_wait_locked` is the repo's 2 s bounded
+# helper asserting `wait_event_type = 'Lock'` in `pg_stat_activity`, and
+# `runtime_source` in `scripts/polling_guard/common.py` excludes `tests/`.
 async def _wait_locked(observer, pid, pending):
     """Require an actual PostgreSQL lock wait rather than a scheduling delay."""
     for _ in range(200):
