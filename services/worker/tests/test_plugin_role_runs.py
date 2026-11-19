@@ -30,6 +30,7 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
@@ -508,6 +509,59 @@ async def test_a_later_roles_suspended_payer_refuses_before_any_refresh(
         await activities.launch(str(analysis_id), SKILL)
 
     assert asked == []
+
+
+async def test_a_launch_of_a_cancelled_run_refreshes_no_sign_in(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """A launch arriving after its run was cancelled starts nothing and asks no
+    provider to rotate the run's due sign-in."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    async with sessions() as session, session.begin():
+        analysis = await session.get_one(Analysis, analysis_id)
+        analysis.status = AnalysisStatus.CANCELLED
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record each refresh token presented."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        return _tokens("rt-reader-new")
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    launched = await activities.launch(str(analysis_id), SKILL)
+
+    assert (launched.execution, jobs.runs, asked) == ("", [], [])
+
+
+async def test_a_refused_refresh_of_a_sign_in_with_no_known_expiry_says_log_in(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """The provider refuses the refresh of a sign-in whose expiry is unknown: the launch
+    is refused, and the reason tells the user a new login fixes a repeated refusal."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    async with sessions() as session, session.begin():
+        reader = await session.get_one(UserCredential, reader_id)
+        reader.expires_at = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """The provider's answer to a spent refresh token."""
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    _answer_refreshes(monkeypatch, handler)
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    with pytest.raises(PluginRunUnavailable, match="log in again if this repeats"):
+        await activities.launch(str(analysis_id), SKILL)
+    assert jobs.runs == []
 
 
 async def test_a_finish_revokes_each_roles_key_and_deletes_each_roles_secret(

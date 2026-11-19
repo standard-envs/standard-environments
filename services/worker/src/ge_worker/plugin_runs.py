@@ -273,15 +273,10 @@ class PluginRunActivities:
     def _owns(self, analysis: Analysis | None) -> TypeGuard[Analysis]:
         """Whether *analysis* is queued and this stack's to run; an unclaimed row not
         yet launched becomes this stack's here (the caller holds its row lock)."""
-        if analysis is not None and analysis.deployment is None:
-            if analysis.execution is not None:
-                return False  # launched before the upgrade: its own workflow follows it
-            analysis.deployment = self._deployment
-        return (
-            analysis is not None
-            and analysis.status == AnalysisStatus.QUEUED
-            and analysis.deployment == self._deployment
-        )
+        if not _queued_here(analysis, self._deployment):
+            return False
+        analysis.deployment = self._deployment
+        return True
 
     def _unstarted(self) -> tuple[sa.ColumnElement[bool], ...]:
         """Queued plugin analyses this stack launched and has not started yet."""
@@ -456,7 +451,9 @@ class PluginRunActivities:
         # Before the row lock below: a revoke holds the registry while it waits on that
         # row, so a batch run inside this transaction would hang unseen by Postgres.
         moment = datetime.now(UTC)
-        rotated = await _refresh_sign_ins(deps, UUID(analysis_id), moment)
+        rotated = await _refresh_sign_ins(
+            deps, UUID(analysis_id), moment, self._deployment
+        )
         async with deps.sessions() as session, session.begin():
             analysis = await session.get(
                 Analysis, UUID(analysis_id), with_for_update=True
@@ -487,7 +484,7 @@ class PluginRunActivities:
             ):
                 raise PluginRunUnavailable(
                     "the plugin's sign-in is due and could not be refreshed; "
-                    "start it again"
+                    "start it again, or log in again if this repeats"
                 )
             launches = [
                 await _activate_role(
@@ -1188,28 +1185,45 @@ class _RoleLaunch:
         return self.runtime.base_url if self.runtime is not None else None
 
 
+def _queued_here(analysis: Analysis | None, deployment: str) -> TypeGuard[Analysis]:
+    """Whether *analysis* is queued and *deployment*'s to run, or queued, unclaimed and
+    not yet launched (one launched before the upgrade is its own workflow's)."""
+    if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+        return False
+    if analysis.deployment is None:
+        return analysis.execution is None
+    return analysis.deployment == deployment
+
+
 async def _refresh_sign_ins(
-    deps: PluginRunDeps, analysis_id: UUID, moment: datetime
+    deps: PluginRunDeps, analysis_id: UUID, moment: datetime, deployment: str
 ) -> frozenset[UUID]:
     """Rotate the run's due sign-ins in one batch, in id order and committed on its own,
     before the launch locks a row; returns the ids it rotated."""
     async with deps.sessions() as session:
         async with session.begin():
-            owners = await _sign_in_owners(session, analysis_id)
+            owners = await _sign_in_owners(session, analysis_id, deployment)
         if not owners:
             return frozenset()
         rotated = await refresh_due_sign_ins(session, deps.store, owners, now=moment)
         return frozenset(rotated)
 
 
-async def _sign_in_owners(session: AsyncSession, analysis_id: UUID) -> dict[UUID, str]:
+async def _sign_in_owners(
+    session: AsyncSession, analysis_id: UUID, deployment: str
+) -> dict[UUID, str]:
     """Each refreshable sign-in the run's roles use, with its owner; none when the
-    launch would refuse a role, which it then does before any provider call."""
+    launch would not start the run here, or would refuse it before any provider call."""
+    # Review finding shown invalid: a revoke after this unlocked read is safe. The batch
+    # skips a revoked sign-in (`refresh_due` is false, and staging raises
+    # `CredentialUnusable`), and the launch's own health check then refuses it.
     analysis = await session.get(Analysis, analysis_id)
-    if analysis is None or not analysis.agent:
+    if not _queued_here(analysis, deployment) or not analysis.agent:
         return {}
     try:
         found = _plugin(analysis)
+        if f"{found.name}@{found.version}" != analysis.producer:
+            return {}
         if await queued_run_refusal(session, analysis, found.name) is not None:
             return {}
         frozen = await analysis_picks(session, analysis, found)
