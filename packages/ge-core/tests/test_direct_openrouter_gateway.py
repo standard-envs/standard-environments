@@ -222,9 +222,11 @@ class _RaisingTransport:
     """A transport that fails the test if anything reaches OpenRouter."""
 
     def __init__(self) -> None:
+        """Start with no request seen."""
         self.calls: list[str] = []
 
     async def get(self, url, **kwargs):
+        """Record the request, then fail the test."""
         self.calls.append(url)
         raise AssertionError("this read must not reach OpenRouter")
 
@@ -233,9 +235,11 @@ class _StoredRow:
     """The stored public row, as the API's reader answers it."""
 
     def __init__(self, catalog) -> None:
+        """Hold the catalog the row answers with."""
         self._catalog = catalog
 
     async def read(self):
+        """Answer with the held catalog."""
         return self._catalog
 
 

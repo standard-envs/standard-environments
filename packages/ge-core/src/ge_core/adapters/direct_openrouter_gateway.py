@@ -544,7 +544,9 @@ class DirectOpenRouterGateway(ModelGateway):
         except _Failure as exc:
             return self._unavailable(credential, exc.reason)
         if credential is None:
-            # The public list is a stored row (37): this live read holds nothing.
+            # The public list is a stored row (37): this live read holds nothing, so no
+            # `_one_flight` (Review: a flight shares one answer through process memory,
+            # which Code rule 13 removes); submit load: ticket 37-admission-stored-row.
             try:
                 return (await self._refresh(key, None, self._generation))[0]
             except _Failure as exc:

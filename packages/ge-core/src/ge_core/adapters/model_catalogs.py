@@ -155,6 +155,7 @@ class GatewayCatalogSource:
         gateway: ModelGateway,
         stored: StoredCatalog | None = None,
     ) -> None:
+        """Serve *gateway* as *provider*'s catalog, display reads from *stored*."""
         self._provider = provider
         self._gateway = gateway
         self._stored = stored

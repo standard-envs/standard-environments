@@ -83,10 +83,12 @@ class _Gateway:
     """The live side: answers *catalog* to a keyless read, and counts the asks."""
 
     def __init__(self, catalog: ModelCatalog | None = None) -> None:
+        """Hold the catalog to answer with, and start with no ask seen."""
         self.catalog = catalog
         self.asked: list[FreshnessRequirement] = []
 
     async def list_models(self, credential, freshness):
+        """Answer the held catalog, recording how fresh the read asked to be."""
         self.asked.append(freshness)
         if self.catalog is None:
             raise AssertionError("this read must not reach OpenRouter")
@@ -138,6 +140,24 @@ async def test_a_read_before_the_first_sync_is_none(session) -> None:
     sessions = worker_sessions(session)
 
     assert await StoredPlatformCatalog(sessions, "openrouter").read() is None
+
+
+async def test_a_provider_id_has_no_length_cap_but_may_not_be_empty(session) -> None:
+    """A 101-character id stores, since no incident justifies a cap (Code rule 12), and
+    an empty id is refused, since it names no provider."""
+    long_id = "p" * 101
+    session.add(
+        PlatformCatalog(
+            provider_id=long_id, endpoint=_ENDPOINT, models=[], observed_at=_T0
+        )
+    )
+    await session.flush()
+    assert await session.get(PlatformCatalog, long_id) is not None
+    session.add(
+        PlatformCatalog(provider_id="", endpoint=_ENDPOINT, models=[], observed_at=_T0)
+    )
+    with pytest.raises(sa.exc.IntegrityError, match="provider_present"):
+        await session.flush()
 
 
 async def test_a_store_reports_a_change_only_when_the_models_differ(session) -> None:

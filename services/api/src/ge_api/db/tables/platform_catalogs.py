@@ -17,12 +17,8 @@ class PlatformCatalog(Base):
     """One provider's public model list, whole: replaced by each successful sync."""
 
     __tablename__ = "platform_catalogs"
-    # Review (a cap, rule 12) does not hold: this bounds an id column like the three in
-    # `harness_releases.py` and limits no data.
     __table_args__ = (
-        sa.CheckConstraint(
-            "length(provider_id) BETWEEN 1 AND 100", name="provider_bounded"
-        ),
+        sa.CheckConstraint("length(provider_id) > 0", name="provider_present"),
         sa.CheckConstraint("jsonb_typeof(models) = 'array'", name="models_is_array"),
     )
 

@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: named by the impact check through web/src/data/hooks.ts, where only a comment on credentials.refreshCatalog changed. Searched the body for refreshCatalog, platform_models, clear_cache, catalogs/refresh, Refresh catalog and credentials.refresh; no match. The rest of the note was not read."
   details: "Ticket 37: a comment in web/src/data/hooks.ts now says the catalog refresh notifies platform_models when the stored public list changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-37-openrouter-catalog-stored (agent2)"
+  at: "2026-11-19T19:55:10Z"
+  kind: reread
+  status: pass
+  method: "Read the added catalog:openrouter sentence in 'Deployment switches and the capability report' against capabilities.catalog_capabilities (catalogs.catalog(provider_id) at the display level), StoredPlatformCatalog.read (a stored row answers FRESH; no row is None, so the report says off) and the admin refresh handler (PlatformCatalogUnavailable answers 502). The rest of the runbook was not re-read."
+  details: "States what catalog:openrouter means now that its list is a stored row (2370 review finding 3, ruled by the orchestrator)."

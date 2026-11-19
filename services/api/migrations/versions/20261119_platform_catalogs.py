@@ -13,15 +13,16 @@ depends_on = None
 
 def upgrade() -> None:
     """Add the empty table; the worker's start pass and hourly row fill it."""
+    # Review (a live read while the table is empty) does not hold: that keeps the list
+    # in process memory (Code rule 13); the start pass fills each row at deploy, and a
+    # display read answers unavailable until it has.
     op.create_table(
         "platform_catalogs",
         sa.Column("provider_id", sa.Text(), primary_key=True),
         sa.Column("endpoint", sa.Text(), nullable=False),
         sa.Column("models", JSONB(), nullable=False),
         sa.Column("observed_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint(
-            "length(provider_id) BETWEEN 1 AND 100", name="provider_bounded"
-        ),
+        sa.CheckConstraint("length(provider_id) > 0", name="provider_present"),
         sa.CheckConstraint("jsonb_typeof(models) = 'array'", name="models_is_array"),
     )
 

@@ -5469,6 +5469,7 @@ async def test_refresh_now_clears_a_named_live_catalog(
             return ("claude-code",)
 
         def stored_provider_ids(self) -> tuple[str, ...]:
+            """No provider keeps a stored list, so the refresh stores none."""
             return ()
 
     api_app.dependency_overrides[get_model_catalogs] = lambda: _RecordingCatalogs()
@@ -5582,6 +5583,7 @@ async def test_refresh_now_reports_only_providers_that_had_a_cache(
             return ("claude-code",) if provider_id is None else ()
 
         def stored_provider_ids(self) -> tuple[str, ...]:
+            """No provider keeps a stored list, so the refresh stores none."""
             return ()
 
     api_app.dependency_overrides[get_model_catalogs] = lambda: _NothingToClear()

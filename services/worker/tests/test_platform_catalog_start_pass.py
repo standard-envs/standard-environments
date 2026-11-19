@@ -65,6 +65,7 @@ class _Gateway:
     """The live side: answers each keyless read with the next of *answers*."""
 
     def __init__(self, *answers: ModelCatalog) -> None:
+        """Hold the answers in the order they are given, and start with no ask seen."""
         self.answers = list(answers)
         self.asked: list[FreshnessRequirement] = []
 

@@ -159,6 +159,9 @@ async def _ask_unsourced_listings(
         return
 
 
+# Review: splitting this pass out of `main.py` for its length is declined; no rule sets
+# a limit, and its sibling start passes (`_ask_unsourced_listings`,
+# `_drain_automatic_retries`) live here too (Code rule 1).
 async def _sync_platform_catalogs_at_start(
     service: JobService,
     settings: WorkerSettings,
