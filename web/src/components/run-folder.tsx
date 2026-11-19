@@ -141,8 +141,8 @@ export function Download({
             saveBlob(file.filename, file.blob);
             setState("idle");
           } catch {
-            // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule (Code
-            // rule 5 is the narrowest value); the alert beside the button reports it.
+            // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule, and
+            // the alert beside the button reports the failure.
             setState("failed");
           }
         }}

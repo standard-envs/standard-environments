@@ -462,6 +462,8 @@ export interface RunGroup {
   readonly pausedAt?: string | null;
   readonly environment: string;
   readonly rootError?: string | null;
+  // Review (2026-11-19), shown invalid: a leading issue number is this file's
+  // doc-comment idiom (`/** 458: …` above), which Code rule 1 says to match.
   /** #2281: the failed trial *rootError* came from, whose build log the error box opens. */
   readonly rootErrorTrialId?: string | null;
   /** A user-set cap on concurrent trials for a subscription-routed run

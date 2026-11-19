@@ -1399,7 +1399,8 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
 async def test_run_group_names_the_trial_its_root_error_came_from(
     client, session, users
 ) -> None:
-    """#2281: the error box opens the failed job's trial, whose build log it names."""
+    """#2281: the error box opens the failed job's failed trial, whose build log it
+    names, never a passing sibling of the same job."""
     dataset_id, tasks = await _benchmark(session, count=2)
     created = await client.post(
         "/run-groups",
@@ -1415,24 +1416,32 @@ async def test_run_group_names_the_trial_its_root_error_came_from(
     failed.last_error = (
         "environment: docker buildx failed (exit 1); see image-build-environment.jsonl"
     )
-    session.add(Job(job_id=failed.job_id, n_total_trials=1, harbor_payload={}))
+    session.add(Job(job_id=failed.job_id, n_total_trials=2, harbor_payload={}))
     await session.flush()
-    trial = Trial(
-        trial_id=uuid4(),
-        job_id=failed.job_id,
-        trial_name="sha256-1ba43482fd460a649cb67fb94__k8htxN3",
-        task_id=tasks[0].task_id,
-        task_name=tasks[0].name,
-        task_digest=tasks[0].digest,
-        agent_name="codex",
-        model_name="gpt-6.2-sol",
-        model_provider="openai",
-        submitted_by=USER,
-        credential_source=CredentialSource.UNKNOWN,
-        exception_type="RegradeError",
-        harbor_payload={},
+    # The passing sibling sorts first by id, so only the failed-first order names
+    # the failed one; Python and Postgres both order UUIDs by their bytes.
+    passed_id, failed_id = sorted([uuid4(), uuid4()])
+    session.add_all(
+        Trial(
+            trial_id=trial_id,
+            job_id=failed.job_id,
+            trial_name=f"sha256-1ba43482fd460a649cb67fb94__{suffix}",
+            task_id=tasks[0].task_id,
+            task_name=tasks[0].name,
+            task_digest=tasks[0].digest,
+            agent_name="codex",
+            model_name="gpt-6.2-sol",
+            model_provider="openai",
+            submitted_by=USER,
+            credential_source=CredentialSource.UNKNOWN,
+            exception_type=exception_type,
+            harbor_payload={},
+        )
+        for trial_id, suffix, exception_type in (
+            (passed_id, "pA55ed1", None),
+            (failed_id, "k8htxN3", "RegradeError"),
+        )
     )
-    session.add(trial)
     await session.commit()
 
     response = await client.get(
@@ -1441,7 +1450,7 @@ async def test_run_group_names_the_trial_its_root_error_came_from(
 
     assert response.status_code == 200, response.text
     assert response.json()["root_error"] == failed.last_error
-    assert response.json()["root_error_trial_id"] == str(trial.trial_id)
+    assert response.json()["root_error_trial_id"] == str(failed_id)
 
 
 async def test_run_group_serializes_quota_paced_from_its_placement_decision(

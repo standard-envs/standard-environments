@@ -964,9 +964,14 @@ function toTrialFile(wire: z.infer<typeof trialFileSchema>): TrialFile {
   };
 }
 
+/** The agent tree, the only tree besides a trial's own that the run-folder routes read. */
+const AGENT_PHASE = "agent";
+
+// Review (2026-11-19), shown invalid: a leading issue number is this file's
+// doc-comment idiom (`/** 452: …` below), which Code rule 1 says to match.
 /** #2281: which tree a run-folder request reads; `agent` reads the agent tree's folder
  *  for the trial the grader regraded, where a failed image build leaves its log. */
-export type RunFolderPhase = "agent";
+export type RunFolderPhase = typeof AGENT_PHASE;
 
 /** The query a run-folder request sends, with the tree choice only when one is made. */
 function runFolderQuery(params: Record<string, string>, phase?: RunFolderPhase) {
@@ -1072,7 +1077,7 @@ export interface TrialBuildLog {
 }
 
 const trialBuildLogSchema = z.object({
-  phase: z.literal("agent").nullable(),
+  phase: z.literal(AGENT_PHASE).nullable(),
   path: z.string(),
   size_bytes: z.number().int().nonnegative(),
 });

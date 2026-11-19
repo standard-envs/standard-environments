@@ -938,7 +938,8 @@ below the run folder. `GET /trials/{id}/files/build-logs` lists, for the same re
 file named `image-build-*` (`trial_artifacts.IMAGE_BUILD_LOG`, which `RECORDED_PATHS` also
 uses) directly in the trial's folder and in its agent phase folder, each with the `phase` that
 serves it. When either tree's lane storage is unreachable or its credentials cannot be masked,
-the whole list is a 503, because a partial list would look complete.
+the whole list is a 503, because a partial list would look complete. A tree whose stored copy
+is gone adds no rows, because the routes answer 404 for it and no retry could bring the log back.
 
 `RunGroupRead.root_error_trial_id` names an indexed trial of the failed execution whose
 `last_error` is the group's `root_error`. `run_groups._trial_by_job` picks it, a trial with an

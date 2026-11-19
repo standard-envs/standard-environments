@@ -1135,6 +1135,7 @@ it("gives REST the read when a stored row will not parse", () => {
 });
 
 it("reads the failed execution's trial id only as the UUID the API declares", () => {
+  /** Parse one failed group whose `root_error_trial_id` is *id*. */
   const read = (id: unknown) =>
     groupWireSchema.safeParse(groupWire({ root_error: "buildx failed", root_error_trial_id: id }));
 
