@@ -82,3 +82,10 @@
   status: pass
   method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch, LaunchNeed.own_gpu_types, gcp_batch_runner._submit_shape's own_gpu_types and the 20261119 migration; the rest of the note was not re-read."
   details: "A GPU sibling keeps the GPU types its request allows, so a group resizes its host to the first allowed type with one; a need kept before the columns has neither."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T10:09:24Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch (kept types with no host return None), hosting, and service._group_eligible_from's use of phase_placement for a GPU-led group; the rest of the note was not re-read."
+  details: "A GPU sibling whose kept types have no host sized to the CPU group is left out and its candidate dropped; an unnamed CPU sibling's candidate try list is a named left-out."

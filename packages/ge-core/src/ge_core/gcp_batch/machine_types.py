@@ -182,8 +182,8 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
             vcpus=machine_vcpus(launched or machine_type),
         )[0]
     except GpuUnavailable:
-        # No allowed type has a host that size, so `submit` decides, not this count.
-        return own
+        # Kept types with no such host mean `submit` refuses it; an old row cannot say.
+        return own if kept is None else None
 
 
 def launched_on(need: LaunchNeed, machine_type: str) -> str | None:

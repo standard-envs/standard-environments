@@ -10,7 +10,7 @@ import pytest
 from test_gcp_batch_placement import SUBNET, FakeCapacity, _quotas, _settings
 
 from ge_core.gcp_batch.gpus import GLOBAL_GPUS_METRIC
-from ge_core.gcp_batch.machine_types import launched_on
+from ge_core.gcp_batch.machine_types import hosting, launched_on
 from ge_core.gcp_batch.placement import (
     GLOBAL_CPUS_METRIC,
     PlacementCandidate,
@@ -242,12 +242,21 @@ def test_a_gpu_sibling_allowing_several_types_takes_the_first_with_a_sized_host(
     assert launched_on(pair, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:2"
 
 
-def test_a_gpu_sibling_no_allowed_type_sizes_to_counts_at_its_stored_shape():
-    """With no host that size, or no kept types, `submit` decides, not this count."""
+def test_a_gpu_sibling_no_allowed_type_sizes_to_is_left_out_of_that_group():
+    """Two L4s have no 32-vCPU host, so `submit` refuses the group there, but a need
+    kept before `own_gpu_types` cannot say and counts at its stored shape."""
     stored = "g2-standard-24"
     only_l4 = LaunchNeed(boot_disk_gb=50, own_type=stored, own_gpu_types="L4")
-    assert launched_on(only_l4, "e2-standard-32") == stored
+    assert launched_on(only_l4, "e2-standard-32") is None
     assert launched_on(replace(only_l4, own_gpu_types=None), "e2-standard-32") == stored
+
+
+def test_hosting_drops_the_cpu_type_no_gpu_sibling_can_launch_on():
+    """The 32-vCPU type cannot host two L4s, so only the 4-vCPU one is kept."""
+    two_l4 = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-24", own_gpu_types="L4")
+    assert hosting({two_l4: 1}, ["e2-standard-4", "e2-standard-32"]) == [
+        "e2-standard-4"
+    ]
 
 
 def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():
