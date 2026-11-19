@@ -207,8 +207,9 @@ mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progre
 and the individual runs table then both send `submitted_by` with the viewer's id, so each
 shows only the viewer's own runs. Clearing the box widens both to every run
 `job_visible_to` admits. Either change drops the page held from the other setting, on
-the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so both lists
-show loading until the new read returns, never the other setting's rows; a change of
+the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so a list
+shows loading until the new read returns (REST shows at once a page its query cache still holds for that setting, then refetches
+it once it is over 30 seconds old, `staleTime` in `providers.tsx`), never the other setting's rows; a change of
 search, sort, status or page still holds the page. A `/runs?q=` link (the retry, replacement and regrade links)
 opens with the box clear, because the job it names may be another account's. Followed
 from the open Runs page with a different search, the link also clears the box and fills
