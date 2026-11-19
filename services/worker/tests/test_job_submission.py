@@ -8230,6 +8230,42 @@ async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass
     assert row is not None and row.removed_at is not None
 
 
+async def test_the_release_step_asks_for_the_cleanup_of_a_revoked_logins_entry(
+    session, users, bundle_storage, tmp_path, cleanup_asks
+) -> None:
+    """The release step revokes the key, then asks for the cleanup that deletes the
+    entry of a login revoked while the job ran."""
+    from ge_api.db.background import drain_beside
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-release-step-holder"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    job.status = RunStatus.SUCCEEDED
+    await session.commit()
+    await drain_beside()
+    cleanup_asks.clear()
+
+    await service.release_gateway(job.job_id, "test-run-fixture")
+    await drain_beside()
+    assert (cleanup_asks, lifecycle.forgotten) == ([1], [])
+    await service.run_gateway_cleanup()
+
+    assert lifecycle.forgotten == [alias]
+    row = await session.get(GatewayLoginModel, alias, populate_existing=True)
+    assert row is not None and row.removed_at is not None
+
+
 async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
