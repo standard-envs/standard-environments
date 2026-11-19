@@ -984,6 +984,7 @@ def test_the_pin_seals_agy_thinking_tokens_for_ge_metrics(tmp_path: Path) -> Non
         ]
 
     def reasoning_total(final: dict[str, Any]) -> int | None:
+        """Read the recorded reasoning total, leaving missing counts unset."""
         extra = final.get("extra") or {}
         return extra.get("total_reasoning_tokens")
 

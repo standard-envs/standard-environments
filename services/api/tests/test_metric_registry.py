@@ -1147,6 +1147,7 @@ def test_antigravity_cli_sealed_reasoning_total_reads_in_ge_metrics(tmp_path: Pa
     def compact_from_stream(
         name: str, *stream_events: dict[str, Any]
     ) -> dict[str, Any]:
+        """Convert one stream with `populate_context_post_run` and compact it."""
         logs_dir = tmp_path / name
         logs_dir.mkdir()
         (logs_dir / "antigravity-cli.trajectory.jsonl").write_text(
