@@ -121,14 +121,15 @@ def check(pr: int, remote: str) -> int:
     # NUL-separated since git quotes a non-ASCII name otherwise.
     names = _git("diff", "--name-only", "-z", "--no-renames", tip, commit)
     paths = [path for path in names.split("\0") if path]
-    if POLLING_POLICY.is_file():
-        done = subprocess.run(
-            [*PYTHON, str(POLLING_POLICY), "--check-diff", tip, commit],
-            capture_output=True,
-            text=True,
-        )
-        if done.returncode:
-            return _report("polling policy", done)
+    # Git's rename records, which the hook passes so a moved module is not unmapped.
+    changes = tuple(c for c in gate._diff_changes(tip, commit) if c[0].startswith("R"))
+    done = subprocess.run(
+        [*PYTHON, str(POLLING_POLICY), "--check-diff", tip, commit],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode:
+        return _report("polling policy", done)
     # Review finding shown invalid (T35): these helpers are private, but both scripts
     # live and ship together, and a change to `run_touched_tests.py` makes the hook run
     # `test_merge_check.py`, which drives both helpers for real.
@@ -138,7 +139,7 @@ def check(pr: int, remote: str) -> int:
         # The hook's own gate over those paths: its selection, static checks and
         # refusal of code no test reaches, so nothing a push refuses passes here.
         try:
-            gate.execute_gate(paths, base=tip)
+            gate.execute_gate(paths, changes=changes, base=tip)
         except ValueError as refused:
             print(f"merge-check: {refused}", flush=True)
             return 1

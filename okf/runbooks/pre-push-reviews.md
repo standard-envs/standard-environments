@@ -411,7 +411,9 @@ the gate's temp folder, which `run_touched_tests._pushed_tree` also makes every
 command's `TMPDIR`, as in the hook. A conflict (`git merge-tree` exit 1) exits 1 before anything runs. It then
 runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to
 the merge result, as the hook does for a pushed range, and exits 1 when that
-refuses new polling, since a `--no-verify` push skipped that check. The hook's
+refuses new polling, since a `--no-verify` push skipped that check. The script sits
+beside `merge_check.py`, and a missing one fails the check rather than skipping it.
+The hook's
 review-receipt check is not repeated, because a receipt belongs to the branch's
 commits, which the merge does not change. Any other git or `gh` failure, such as an unknown PR number, exits
 2 and names the command, as does a command that cannot start, such as `gh` missing
@@ -429,7 +431,10 @@ a deleted file still counts. It runs the hook's own gate over those files
 (`run_touched_tests.execute_gate`, compared against the tip), so the merge result
 gets the same selection, make targets, lint and static checks a push gets, and
 exits 1 on anything the push would refuse. That includes a code file no test
-imports or reads, which the gate refuses as unmapped code. The test runner takes
+imports or reads, which the gate refuses as unmapped code. It passes the gate git's
+rename records for the same range (`run_touched_tests._diff_changes`, renames only),
+as the hook's `execute_groups` does, so a module renamed together with its test
+imports is not refused at its old path. The test runner takes
 one lane per 25 test files, up to four, and `GE_TEST_MAX_LANES` lowers that limit.
 A package outside that runner (`services/zero/`, `motion/`, `landing/`) runs its
 own suite when one of those files is in it, through

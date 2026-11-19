@@ -563,3 +563,44 @@ def test_a_pr_from_a_fork_is_refused_before_its_code_runs(
     with pytest.raises(SystemExit, match="from a fork"):
         merge_check.check(23, "origin")
     assert ran == []
+
+
+def test_a_module_renamed_with_its_test_imports_passes_as_in_the_hook(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The hook excuses a renamed module's old path from its git rename record."""
+    old, new = (
+        "services/demo/src/demo_core/old.py",
+        "services/demo/src/demo_core/new.py",
+    )
+    test = "services/demo/tests/test_values.py"
+    module = "".join(f"VALUE_{n} = {n}\n" for n in range(20))
+    importing = "from demo_core.{} import VALUE_1\n\n\ndef test_one():\n"
+    importing += "    assert VALUE_1 == 1\n"
+    package = {"services/demo/src/demo_core/__init__.py": "", old: module}
+    base = _land_on_main(clone, {**package, test: importing.format("old")})
+    _land_on_main(clone, {"services/demo/b.py": "B = 2\n"})
+    _git(clone, "checkout", "-q", "--detach", base)
+    _git(clone, "mv", old, new)
+    _commit(clone, {test: importing.format("new")})
+    _git(clone, "push", "-q", "origin", "HEAD:refs/pull/28/head")
+    monkeypatch.setattr(gate, "touched_surfaces", REAL_TOUCHED_SURFACES)
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(28, "origin") == 0
+    assert "passes on main" in capsys.readouterr().out
+
+
+def test_a_missing_polling_policy_fails_the_check(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The polling refusal fails closed: a moved policy script stops the check."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _open_pr(
+        clone, 29, base, {"services/demo/tests/test_p.py": "def test_p():\n    pass\n"}
+    )
+    monkeypatch.setattr(merge_check, "POLLING_POLICY", clone / "no_such_policy.py")
+    monkeypatch.setattr(gate, "execute", pytest.fail)
+
+    assert merge_check.check(29, "origin") == 1
+    assert "merge-check: polling policy failed" in capsys.readouterr().out
