@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "agy/fix-task-deletion-lock-order"
+  at: "2026-11-19T10:36:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/live-events.md for test_benchmark_sharing_authoring_locks, _wait_locked and pg_stat_activity and read lines 1015-1044 (Test polling families); only a 4-line review-invalid note was added above the unchanged _wait_locked helper in test_benchmark_sharing_authoring_locks.py so test_task_deletion_locks.py can import it. The rest of the note was not re-read."
+  details: "Dependency-only attestation: added 4-line review note above unchanged _wait_locked in test_benchmark_sharing_authoring_locks.py."

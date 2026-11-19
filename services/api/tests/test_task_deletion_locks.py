@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_benchmark_sharing_authoring_locks import _wait_locked
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -28,26 +29,6 @@ OWNER = "dev-contributor"
 def _digest(seed: str) -> str:
     """A well-formed sha256 digest derived from `seed`."""
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
-
-
-# Review (Codex, Devin, Greptile, Custom Code Review #2319) invalid:
-# PostgreSQL emits no lock-wait event; `_wait_locked` is the repo's 2s bounded
-# helper (`test_benchmark_sharing_authoring_locks.py:142`) and
-# `scripts/polling_guard/common.py:39-43` excludes `tests/`.
-async def _wait_locked(observer, pid: int, pending: asyncio.Task) -> None:
-    """Require an actual PostgreSQL lock wait rather than a scheduling delay."""
-    for _ in range(200):
-        waiting = await observer.scalar(
-            sa.text(
-                "SELECT wait_event_type FROM pg_stat_activity WHERE pid=:pid"
-            ).bindparams(pid=pid)
-        )
-        if waiting == "Lock":
-            return
-        if pending.done():
-            break
-        await asyncio.sleep(0.01)
-    raise AssertionError("competing transaction did not wait on a PostgreSQL lock")
 
 
 async def test_shrink_run_groups_locks_in_group_id_order(isolated_engine) -> None:
