@@ -479,21 +479,16 @@ class PluginRunActivities:
             # Every role is checked first, as `_sign_in_owners` does, so a role's own
             # refusal is the one raised rather than a sign-in the batch skipped for it.
             checked = [
-                (role, *await _checked_role(session, analysis, frozen[role]))
+                await _checked_role(session, analysis, role, frozen[role])
                 for role in found.role_names
             ]
-            if any(
-                _unrotated(credential, rotated, moment) for *_, credential in checked
-            ):
+            if any(_unrotated(item.credential, rotated, moment) for item in checked):
                 raise PluginRunUnavailable(
                     "the plugin's sign-in is due and could not be refreshed; "
                     "start it again, or log in again if this repeats"
                 )
             launches = [
-                await _activate_role(
-                    deps, session, analysis, role, frozen[role], run, credential
-                )
-                for role, run, credential in checked
+                await _activate_role(deps, session, analysis, item) for item in checked
             ]
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
@@ -1234,21 +1229,32 @@ async def _sign_in_owners(
             return {}
         frozen = await analysis_picks(session, analysis, found)
         checked = [
-            await _checked_role(session, analysis, frozen[role])
+            (await _checked_role(session, analysis, role, frozen[role])).credential
             for role in found.role_names
         ]
     except PluginRunUnavailable:
         return {}
     return {
         credential.credential_id: credential.user_id
-        for _, credential in checked
+        for credential in checked
         if (credential.provider, credential.kind) in REFRESHABLE
     }
 
 
+@dataclass(frozen=True)
+class _CheckedRole:
+    """A role that passed `_checked_role`: its frozen pick, its CLI's run spec and the
+    credential it pays with."""
+
+    role: str
+    pick: FrozenPick
+    run: PluginRun
+    credential: UserCredential
+
+
 async def _checked_role(
-    session: AsyncSession, analysis: Analysis, pick: FrozenPick
-) -> tuple[PluginRun, UserCredential]:
+    session: AsyncSession, analysis: Analysis, role: str, pick: FrozenPick
+) -> _CheckedRole:
     """One role's CLI and credential, refusing a CLI that runs no plugins, an unusable
     credential, or a suspended launcher or payer."""
     cli = pinned_cli(pick.agent or "")
@@ -1268,7 +1274,7 @@ async def _checked_role(
     # As principal resolution reads them: suspended or deleted refuses.
     if not await parties_active(session, analysis.submitted_by, credential.user_id):
         raise PluginRunUnavailable("the run's launcher or payer is suspended")
-    return cli.run, credential
+    return _CheckedRole(role, pick, cli.run, credential)
 
 
 def _unrotated(
@@ -1290,15 +1296,15 @@ async def _activate_role(
     deps: PluginRunDeps,
     session: AsyncSession,
     analysis: Analysis,
-    role: str,
-    pick: FrozenPick,
-    run: PluginRun,
-    credential: UserCredential,
+    checked: _CheckedRole,
 ) -> _RoleLaunch:
     """Mint a checked role's gateway key when its credential is an API key, as launch
     needs it."""
+    credential = checked.credential
     route = await session.get(
-        PluginRunGatewayRoute, (analysis.analysis_id, role), with_for_update=True
+        PluginRunGatewayRoute,
+        (analysis.analysis_id, checked.role),
+        with_for_update=True,
     )
     if credential.kind is CredentialKind.API_KEY and route is None:
         raise PluginRunUnavailable(NO_ROUTE)
@@ -1312,9 +1318,9 @@ async def _activate_role(
         else None
     )
     return _RoleLaunch(
-        role,
-        pick,
-        run,
+        checked.role,
+        checked.pick,
+        checked.run,
         credential.kind,
         credential.provider,
         credential.credential_id,
