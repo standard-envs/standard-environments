@@ -158,6 +158,7 @@ test(
     assert.equal(campaignStanding([makeTile(0, "running", null), makeTile(1, "finished", null)], []).score, null);
 
     assert.equal(loopCrossfadeOpacity(222, 240), 0, "crossfade stays 0 at durationInFrames - 18");
+    assert.equal(loopCrossfadeOpacity(230, 240), 8 / 17, "interior frame 230 interpolates linearly to 8/17");
     assert.equal(loopCrossfadeOpacity(239, 240), 1, "last rendered frame 239 reaches full 1.0 opacity for a seamless wrap");
 
     const scriptAst = ts.createSourceFile(
@@ -171,12 +172,38 @@ test(
       "board-script.ts should export only boardAt and BoardTimes (no duplicate boardScore, boardTilesAt, or CONTRIBUTORS)",
     );
 
+    const fixtureSrc = readFileSync(new URL("../src/fixture.ts", import.meta.url), "utf8");
+    assert.match(fixtureSrc, /\bcampaignFromWire\(campaignWireSchema\.parse\(raw\.campaign\)\)/, "fixture.ts must parse raw.campaign through campaignWireSchema/campaignFromWire");
+
     const loopsSrc = readFileSync(new URL("../src/compositions/landing-loops.tsx", import.meta.url), "utf8");
-    assert.match(loopsSrc, /\bcampaignStanding\(tiles,\s*\[\]\)\.score\b/, "landing-loops should compute score via web campaignStanding");
+    assert.doesNotMatch(loopsSrc, /from "\.\.\/\.\.\/fixtures\//, "landing-loops.tsx should read recordedCampaign from fixture.ts rather than raw JSON");
+    assert.doesNotMatch(loopsSrc, /tile\.state === "finished"/, "landing-loops.tsx must take finished count from campaignStanding");
+    assert.match(loopsSrc, /\bstanding\.score\b/, "landing-loops should read score from campaignStanding");
+    assert.match(loopsSrc, /\bstanding\.finished\b/, "landing-loops should read finished count from campaignStanding");
     assert.match(loopsSrc, /\bloopCrossfadeOpacity\(frame,\s*durationInFrames\)/, "landing-loops should use loopCrossfadeOpacity");
+
+    const howSrc = readFileSync(new URL("../src/compositions/how-it-starts.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(howSrc, /tile\.state === "finished"/, "how-it-starts.tsx must take finished count from campaignStanding");
+    assert.match(howSrc, /\bstanding\.finished\b/, "how-it-starts should read finished count from campaignStanding");
+
+    const setupBandSrc = readFileSync(new URL("../src/parts/setup-band.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(setupBandSrc, /from "\.\.\/\.\.\/fixtures\//, "setup-band.tsx should read recordedCampaign from fixture.ts rather than raw JSON");
+
+    const motionPkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const webPkg = JSON.parse(readFileSync(new URL("../../web/package.json", import.meta.url), "utf8"));
+    assert.equal(
+      motionPkg.devDependencies?.["@types/node"],
+      webPkg.devDependencies?.["@types/node"],
+      "motion/package.json must declare @types/node at web's exact pin",
+    );
 
     const tsconfigText = readFileSync(new URL("../tsconfig.json", import.meta.url), "utf8");
     const { config } = ts.parseConfigFileTextToJson("tsconfig.json", tsconfigText);
     assert.ok(config?.include?.includes("tests"), "motion/tsconfig.json include must cover tests/");
+    assert.equal(
+      config?.compilerOptions?.typeRoots?.includes("../web/node_modules/@types") ?? false,
+      false,
+      "motion/tsconfig.json should resolve @types/node from motion's own devDependencies",
+    );
   },
 );

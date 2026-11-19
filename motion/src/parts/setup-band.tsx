@@ -1,6 +1,6 @@
 import { useCurrentFrame } from "remotion";
 import { CampaignSetupFields } from "@/components/campaign-board/campaign-setup";
-import raw from "../../fixtures/randombench-convert-filling.raw.json";
+import { recordedCampaign } from "../fixture";
 
 /** Setups that ran RandomBench, as its leaderboard lists them. */
 const SETUPS = [
@@ -19,10 +19,7 @@ export function SetupBand({ every = 22 }: { every?: number }) {
       <div className="rounded-lg border border-border bg-panel p-4">
         <CampaignSetupFields
           campaign={{
-            benchmark: raw.campaign.benchmark,
-            benchmarkOrg: raw.campaign.benchmark_org,
-            datasetId: raw.campaign.dataset_id,
-            customBenchmarkId: raw.campaign.custom_benchmark_id,
+            ...recordedCampaign,
             ...setup,
           }}
         />

@@ -10,10 +10,12 @@ const inputs = [
 const inRoute = (y: number) => `M184,${y} C210,${y} 206,154 232,154`;
 ---
 <figure class="diagram bespokeDiagram">
+  {/* Review (PR 2300, SVG mobile label size), shown invalid: matches HeroDiagram.astro:25-54 (10.5..14
+      units in a ~600-unit responsive viewBox), while aria-label and .bespokeCopy carry the full text. */}
   <svg
     viewBox="0 0 620 340"
     role="img"
-    aria-label="Production events, HAR API recordings, and SaaS or MCP tools feed an isolated agent sandbox paired with a network-isolated verifier and Harbor checks gate, synced to your repository benchmark."
+    aria-label="Production events, HAR API recordings, and SaaS or MCP tools feed an isolated agent sandbox paired with an isolated verifier VM and Harbor checks gate, synced to your repository benchmark."
   >
     <g font-size="10.5" font-weight="600" letter-spacing="0.9" fill="var(--muted)" text-anchor="middle">
       <text x="96" y="22">YOUR WORKFLOW</text>
@@ -45,17 +47,17 @@ const inRoute = (y: number) => `M184,${y} C210,${y} 206,154 232,154`;
       </g>
     ))}
 
-    <rect x="232" y="48" width="220" height="264" rx="14" fill="var(--code-bg)" stroke="var(--frame)" stroke-dasharray="4 3" />
+    <rect x="232" y="48" width="220" height="264" rx="14" fill="var(--bg)" stroke="var(--frame)" stroke-dasharray="4 3" />
 
     <rect x="248" y="66" width="188" height="126" rx="10" fill="var(--raised)" stroke="var(--frame)" />
     <text x="262" y="90" font-size="13.5" font-weight="650" fill="var(--fg)">Agent container</text>
     <text x="262" y="111" font-size="11.5" fill="var(--muted)">Replicated apps &amp; DB state</text>
     <text x="262" y="130" font-size="11.5" fill="var(--muted)">Mocked HTTP &amp; MCP servers</text>
     <rect x="262" y="146" width="160" height="28" rx="6" fill="var(--code-bg)" stroke="var(--rule)" />
-    <text x="342" y="164" font-size="11" font-weight="600" text-anchor="middle" fill="var(--blue)">Model × Harness × Skills</text>
+    <text x="342" y="164" font-size="11" font-weight="650" text-anchor="middle" fill="var(--blue)">Model × Harness × Skills</text>
 
     <rect x="248" y="226" width="188" height="72" rx="10" fill="var(--raised)" stroke="var(--frame)" />
-    <text x="262" y="250" font-size="13" font-weight="650" fill="var(--fg)">Offline verifier VM</text>
+    <text x="262" y="250" font-size="13" font-weight="650" fill="var(--fg)">Isolated verifier VM</text>
     <text x="262" y="269" font-size="11.5" fill="var(--muted)">Outcome + rubric judge</text>
     <text x="262" y="286" font-size="11" font-weight="600" fill="var(--lime)">Harbor checks · validity gate</text>
 

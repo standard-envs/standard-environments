@@ -85,7 +85,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">2 · Run</span>
             <h3>Compare the model and harness configurations you actually deploy</h3>
-            <p>Run repeated rounds across the harnesses, models, and reasoning levels you want to compare, local models included, with an isolated agent sandbox and a separate network-isolated grader. Pin exact releases on Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and Cursor, or push your own harness. Every run uses your own subscriptions, API keys or hardware.</p>
+            <p>Run repeated rounds across the harnesses, models, and reasoning levels you want to compare, local models included, with an isolated agent sandbox and a separate grader VM. Pin exact releases on Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and Cursor, or push your own harness. Every run uses your own subscriptions, API keys or hardware.</p>
           </div>
           <FeatureFrames kind="run" />
         </article>
@@ -122,7 +122,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">In-app plugins</span>
             <h3>Built-in agent plugins on the model and key you choose</h3>
-            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick. <b>Benchmark builder</b> and <b>SE Analyze</b> ship with their own evaluation suites so you can test which model runs them best on your own keys.</p>
+            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick, with per-role model and credential routing controlled in <b>Settings → Plugins</b>.</p>
           </div>
           <FeatureFrames kind="plugins" />
         </article>

@@ -6,10 +6,9 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { campaignStanding } from "@/lib/campaign-standing";
 import { campaignBenchmarkName } from "@/lib/campaign-target";
-import raw from "../../fixtures/randombench-convert-filling.raw.json";
 import { boardAt, type BoardTimes } from "../board-script";
 import { loopCrossfadeOpacity } from "../board-state";
-import { recordedTaskTotal } from "../fixture";
+import { recordedCampaign, recordedTaskTotal } from "../fixture";
 
 /** Canvas is 1280x800; rendering the 1152x720 app column at ~1.11x keeps antigravity/gemini-3.8-flash whole on one line. */
 const STAGE_WIDTH = 1152;
@@ -27,19 +26,6 @@ const CAMPAIGN_TIMES: BoardTimes = {
     ((inBand * 29 + band * 11) % bandSize) / bandSize,
 };
 
-/** Exact setup fields from the recorded RandomBench campaign so the displayed model matches the recorded rewards. */
-const CAMPAIGN_SETUP = {
-  benchmark: raw.campaign.benchmark,
-  benchmarkOrg: raw.campaign.benchmark_org,
-  datasetId: raw.campaign.dataset_id,
-  customBenchmarkId: raw.campaign.custom_benchmark_id,
-  provider: raw.campaign.provider,
-  model: raw.campaign.model,
-  harness: raw.campaign.harness,
-  harnessVersion: raw.campaign.harness_version,
-  reasoningEffort: raw.campaign.reasoning_effort,
-} as const;
-
 /** Render the real /campaigns/[id] top section at *atFrame* with locked section heights so nothing jumps. */
 function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number; readonly opacity?: number }) {
   const tiles = boardAt(atFrame, CAMPAIGN_TIMES);
@@ -47,8 +33,7 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
   const status = filling ? "filling" : "open";
   const pledged = tiles.filter(/** Count non-open tiles. */ (tile) => tile.state !== "open").length;
   const running = tiles.filter(/** Count running tiles. */ (tile) => tile.state === "running").length;
-  const finished = tiles.filter(/** Count finished tiles. */ (tile) => tile.state === "finished");
-  const score = campaignStanding(tiles, []).score;
+  const standing = campaignStanding(tiles, []);
   // Review (PR 2300, provisional badge under UI rule 3), shown invalid: as recorded in
   // okf/runbooks/motion-graphics.md, the principal requested this real /campaigns/[id] top section
   // (scoreboard.tsx:29-38), where provisional and running-now reflect the 6 still-running fixture
@@ -68,7 +53,7 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
       >
         <WorkspaceHeader
           sticky={false}
-          title={campaignBenchmarkName(CAMPAIGN_SETUP)}
+          title={campaignBenchmarkName(recordedCampaign)}
           meta={<CampaignStatusChip status={status} />}
           actions={
             <Button type="button" variant="ghost" size="sm">
@@ -79,7 +64,7 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
 
         <div className="flex flex-1 flex-col gap-3 px-5 py-3">
           <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-2.5">
-            <CampaignSetupFields campaign={CAMPAIGN_SETUP} />
+            <CampaignSetupFields campaign={recordedCampaign} />
           </section>
 
           <div className="grid [&>*]:col-start-1 [&>*]:row-start-1 [&>section]:flex [&>section]:h-full [&>section]:flex-col [&>section]:justify-center">
@@ -88,8 +73,8 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
             </div>
             {!filling ? (
               <CampaignScoreboard
-                score={score}
-                finished={finished.length}
+                score={standing.score}
+                finished={standing.finished}
                 running={running}
                 taskTotal={recordedTaskTotal}
                 provisional={provisional}
