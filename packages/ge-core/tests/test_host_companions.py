@@ -117,7 +117,9 @@ def test_huggingface_carries_its_cdn_hosts():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("parent", ["github.com", "huggingface.co"])
+@pytest.mark.parametrize(
+    "parent", ["github.com", "huggingface.co", "cdn.playwright.dev", "go.dev"]
+)
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
 ):

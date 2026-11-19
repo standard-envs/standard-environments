@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/build-companion-hosts"
+  at: "2026-11-19T02:35:17Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph against host_companions.COMPANIONS and with_companions; checked the two redirects with curl -sI on 2026-11-19 (cdn.playwright.dev 307 and proxy.golang.org 302, both to storage.googleapis.com); test_download_host_companions_reach_both_build_and_run_proxies passes for cdn.playwright.dev and go.dev. The rest of the note was not re-read."
+  details: "Companion paragraph names the cdn.playwright.dev, go.dev and proxy.golang.org rows and that storage.googleapis.com opens every bucket; host_companions.py joins the note's sources."

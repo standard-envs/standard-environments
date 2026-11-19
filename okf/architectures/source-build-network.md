@@ -14,6 +14,7 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "packages/ge-core/src/ge_core/harbor/host_companions.py"
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "scripts/build_egress_sidecar_image.py"
 verified:
@@ -63,6 +64,15 @@ cargo it installs reads `index.crates.io` and `static.crates.io`; a task that li
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
+`cdn.playwright.dev` sends Playwright 1.65's Chrome for Testing download to
+`storage.googleapis.com` with a 307 (job d25e6d04). `go.dev`'s row holds the hosts the `go`
+it installs reaches on its first build: `proxy.golang.org`, `sum.golang.org` and
+`storage.googleapis.com`, where `proxy.golang.org` sends module and toolchain zips with a 302
+(job 37f0ec2b). `proxy.golang.org` has its own row for that host, and `go.dev` repeats it
+because a listed host brings only its own row's companions. One hostname serves every Cloud
+Storage bucket, so these rows open all of it to a build that lists their parents, as
+`registry.gitlab.com`'s row already does. A host allowlist cannot narrow a CONNECT to one
+bucket path.
 `github.com` sends an archive, tarball or zipball to `codeload.github.com`, a release download to
 `release-assets.githubusercontent.com` and a `/raw/` link to `raw.githubusercontent.com`; every
 harness lists all three already, so no agent's setup hosts change. `huggingface.co` sends a
