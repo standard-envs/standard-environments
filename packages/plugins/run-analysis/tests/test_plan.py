@@ -389,6 +389,22 @@ def test_task_qa_scores_are_prose_in_the_existing_attempt_file(api, out, capsys)
     assert "Author note, remove before shipping" not in text
 
 
+def test_a_helper_brief_leaves_the_grader_result_for_the_facts_read(api, out, capsys):
+    """The attempt line shows the outcome before the recorded reward and pass flag are read."""
+    index = fetch(out, EARLY, RERUN)
+    execution = next(item for item in index["executions"] if item["task_id"] == TASK_PASSED_ONCE and item["passed"])
+    text = "\n".join(Path(path).read_text() for path in plan(out, capsys)["briefs"])
+    attempt = next(
+        line for line in text.splitlines() if line.startswith("- attempt ") and f"`{execution['execution_id']}`" in line
+    )
+    assert f"reward {execution['reward']}" not in attempt
+    assert "passed" not in attempt
+    assert attempt.endswith(f" {execution['outcome']}")
+    recorded = facts(out, index, TASK_PASSED_ONCE)["executions"][0]
+    assert recorded["execution_id"] == execution["execution_id"]
+    assert (recorded["reward"], recorded["passed"]) == (execution["reward"], True)
+
+
 def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):
     """The brief sets low attempts beside high ones, sends the analyst to the grader's own output
     for any attempt below full reward, and allows only counts whose items it lists."""

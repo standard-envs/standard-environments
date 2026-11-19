@@ -310,7 +310,6 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
         lines.append(f"- your previous analysis was refused; fix: {reasons}")
     for e in unit["executions"]:
-        result = f"{e['outcome']}, reward {e['reward']}, {'passed' if e['passed'] else 'did not pass'}"
         unread = (
             " (its files are not readable with this key: judge it from the facts only)"
             if e["files"].get("unreadable")
@@ -318,7 +317,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         )
         draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
         of = f" ({name[e['task_id']]})" if several else ""
-        lines.append(f"- attempt {e['attempt']}{of}: `{e['execution_id']}` {result}{draft}{unread}")
+        lines.append(f"- attempt {e['attempt']}{of}: `{e['execution_id']}` {e['outcome']}{draft}{unread}")
         lines.append(f"  - {tools_line(run.observed(e))}")
         lines.append(f"  - write: `{ra_common.draft(run.out / ra_common.attempt_path(run.index, unit, e))}`")
     lines.append("- summary of these attempts:")

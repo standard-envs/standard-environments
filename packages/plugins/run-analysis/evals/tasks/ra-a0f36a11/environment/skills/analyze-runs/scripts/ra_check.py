@@ -290,6 +290,7 @@ def check_summary(
 
 def check_attempt(text: str, execution: dict[str, Any], registry: dict[str, Any], *, out: Path) -> list[str]:
     """Every problem in one attempt's analysis; an empty list means it is valid."""
+    # Only the typed block governs attempt validation. The brief asks for both prose analyses.
     try:
         entry = parse_block(text)
     except ValueError as exc:
