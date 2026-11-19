@@ -65,9 +65,8 @@ def _fake_harbor(
     trial_exception: str | None = None,
     agent_ran: bool = True,
 ) -> Path:
-    """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env; each
-    trial's result.json carries *trial_exception* as Harbor's `exception_info`, and
-    an `agent_result` unless *agent_ran* is False."""
+    """Writes a Harbor job dir under `jobs_dir/job_name` with *trial_exception* in
+    `exception_info` and `agent_result` omitted when *agent_ran* is False."""
     agent_result = {"n_input_tokens": 10, "n_output_tokens": 2} if agent_ran else None
     exception = (
         {

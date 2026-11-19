@@ -379,6 +379,18 @@ def _has_verifier_reward_files(trial: TaskPath) -> bool:
     )
 
 
+def _has_started_verifier(payload: Mapping[str, Any]) -> bool:
+    """True when the trial or any step records a started verifier phase."""
+    steps = payload.get("step_results")
+    records = [payload, *(steps if isinstance(steps, list) else ())]
+    return any(
+        isinstance(record, Mapping)
+        and isinstance(verifier := record.get("verifier"), Mapping)
+        and verifier.get("started_at") is not None
+        for record in records
+    )
+
+
 def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | None:
     """Why an agent-only trial is unattested; settled jobs attest only failures."""
     payload = _read_json(trial / "result.json")
@@ -392,6 +404,7 @@ def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | Non
             or agent_outputs_recorded(payload)
             or _has_any_rewards(payload)
             or _has_verifier_reward_files(trial)
+            or _has_started_verifier(payload)
         )
     ):
         return "batch_grader_incomplete"

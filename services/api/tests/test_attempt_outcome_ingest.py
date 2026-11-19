@@ -2508,12 +2508,52 @@ def _batch_in_place_tree(tmp_path, *, result: dict, settled: bool):
             None,
             False,
         ),
+        (
+            "forged-timeout-verifier-started",
+            {
+                "agent_result": None,
+                "verifier": {"started_at": FINISHED["started_at"]},
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            "invalid",
+            "verifier_not_scored",
+            False,
+        ),
+        (
+            "forged-step-timeout-verifier-started",
+            {
+                "agent_result": None,
+                "step_results": [
+                    {
+                        "step_name": "judge",
+                        "verifier": {"started_at": FINISHED["started_at"]},
+                    }
+                ],
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            "invalid",
+            "verifier_not_scored",
+            False,
+        ),
+        (
+            "genuine-timeout-no-verifier",
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            "batch_attested",
+            None,
+            False,
+        ),
     ],
     ids=[
         "forged-no-output",
         "forged-step-results",
         "recorded-agent-output",
         "real-build-failure",
+        "forged-timeout-verifier-started",
+        "forged-step-timeout-verifier-started",
+        "genuine-timeout-no-verifier",
     ],
 )
 async def test_settled_at_agent_ingest_rejects_forged_or_recorded_trials(
@@ -2585,11 +2625,26 @@ async def test_settled_at_agent_ingest_rejects_forged_or_recorded_trials(
         session, [tree.trial_id]
     )
     failure = payload.get(ATTEMPT_FAILURE_KEY)
+    expected_exception = (
+        result["exception_info"]["exception_type"]
+        if expected_failure is None
+        else expected_failure
+    )
+    rows = await _rows(session, tree.trial_id)
+    assert all(value is None and status != "scored" for _, value, status, _ in rows)
     if expected_failure is None:
         assert failure is None
-        assert trial.exception_type == "TaskImageBuildError"
+        assert trial.exception_type == expected_exception
+        assert not payload.get(TIMEOUT_ZERO_KEY)
+        assert rows == []
     else:
         assert failure is not None and failure["code"] == expected_failure
+        assert not payload.get(TIMEOUT_ZERO_KEY)
+        if name in (
+            "forged-timeout-verifier-started",
+            "forged-step-timeout-verifier-started",
+        ):
+            assert rows == []
 
     detail_response = await client.get(
         f"/trials/{tree.trial_id}", headers=as_user(users["contributor"])

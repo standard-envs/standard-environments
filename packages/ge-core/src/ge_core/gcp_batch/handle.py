@@ -181,9 +181,9 @@ class GcpBatchHandle(BaseModel):
     #: job's only phase; older handles read False.
     graded_in_place: bool = False
     #: Whether an outputless agent phase settled the job without a grader phase.
-    # A worker predating `settled_at_agent` drops it and runs today's grader
-    # transition; bumping the schema would make that worker refuse every handle a
-    # newer worker wrote, stranding running jobs for the length of the rollout.
+    # Review finding shown invalid: a worker predating `settled_at_agent` drops it
+    # and runs today's transition; bumping schema makes it refuse new handles and
+    # strand running jobs across a rollout.
     settled_at_agent: bool = False
 
     @property

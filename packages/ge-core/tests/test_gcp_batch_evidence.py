@@ -757,6 +757,27 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
             },
             None,
         ),
+        (
+            {
+                "agent_result": None,
+                "verifier": {"started_at": "2026-11-18T22:41:00Z"},
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {
+                        "step_name": "judge",
+                        "verifier": {"started_at": "2026-11-18T22:41:00Z"},
+                    }
+                ],
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            None,
+        ),
         ({"agent_result": None}, None),
     ],
     ids=[
@@ -770,18 +791,35 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
         "forged-reward-errors",
         "recorded-agent-output",
         "recorded-step-agent-output",
+        "forged-timeout-verifier-started",
+        "forged-step-timeout-verifier-started",
         "missing-exception",
     ],
 )
 def test_settled_at_agent_rejects_rewards_files_or_recorded_output(
     tmp_path: Path, result: dict, extra_files: dict[str, bytes] | None
 ) -> None:
-    """A job settled at its agent phase has no grader: forged rewards, verifier
-    reward files, recorded agent output, or missing exceptions never attest."""
+    """Settled-at-agent jobs never attest rewards, output, or started verifiers."""
     tree = InPlaceTree(tmp_path, result=result, settled=True, extra_files=extra_files)
     assert tree.inspect() == FilesystemEvidence(
         "invalid", "batch_grader_incomplete", False
     )
+
+
+def test_settled_at_agent_keeps_genuine_timeout_without_verifier_start(
+    tmp_path: Path,
+) -> None:
+    """A genuine no-output agent timeout without a started verifier stays attested."""
+    tree = InPlaceTree(
+        tmp_path,
+        result={
+            "agent_result": None,
+            "agent_execution": {"finished_at": "2026-11-18T22:41:00Z"},
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+        },
+        settled=True,
+    )
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
 
 
 def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:
