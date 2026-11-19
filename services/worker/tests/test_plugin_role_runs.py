@@ -573,6 +573,9 @@ async def test_a_launch_on_another_deployment_refreshes_no_sign_in(
     assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
 
 
+# Review finding shown invalid (split this module past 1,000 lines): these tests share
+# its sign-in helpers (_seed_two_signin_roles, _due, _answer_refreshes); the repo sets
+# no file-length limit, and the owner ruled the same finding a nit on 2026-11-15.
 async def test_a_launch_of_a_stale_plugin_refreshes_no_sign_in(
     sessions, store, tmp_path, role_plugin, monkeypatch
 ) -> None:
@@ -605,6 +608,7 @@ async def test_a_launch_of_a_stale_plugin_refreshes_no_sign_in(
     assert (jobs.runs, asked) == ([], [])
     # Review finding shown invalid: `asked` sees only refreshes made through the
     # patched client; the stored token also catches a rotation made any other way.
+    # That preface is CLAUDE.md Code rule 2's marker for a refuted finding; it stays.
     assert stored["tokens"]["refresh_token"] == "rt-acct-reader"
 
 
