@@ -465,7 +465,7 @@ def _legacy_migrations_digest() -> str:
 def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
     migrated_database: str,
 ) -> None:
-    """Worker, session, and cloned databases keep autovacuum off and reltuples at -1."""
+    """Test databases disable autovacuum and reset stale stats on PG 18+."""
     _assert_autovacuum_disabled(migrated_database, require_unanalyzed=False)
 
     base = sa.engine.make_url(migrated_database)
@@ -590,9 +590,8 @@ def test_autovacuum_stats_reset_is_gated_on_server_version(
 
     executed: list[str] = []
 
-    # Review note (PR 2275, Git rule 8): method docstrings stay on _Connection
-    # and _Engine because Code rule 2 requires a docstring on every function,
-    # method, and class.
+    # Method docstrings stay on _Connection and _Engine: CLAUDE.md Code rule 2
+    # requires a docstring on every function, method, and class.
     class _Connection:
         """Fake connection recording executed statements."""
 
