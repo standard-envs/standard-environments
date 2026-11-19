@@ -37,6 +37,9 @@ GAP_RUNS = [
     for kind in GAP_KINDS
     for i in range(n)
 ]
+#: The shared seed builds one 330-task model batch at a time.
+SEED_BATCH_RUNS = 330
+SEED_ANALYZE_TABLES = ("job_submissions", "run_group_attempt_executions", "trials")
 
 
 def now_ms() -> float:
@@ -99,6 +102,35 @@ async def _serve_pass(url: str) -> None:
         await engine.dispose()
 
 
+async def _seed_with_batch_analyze(session: Any, models: int) -> None:
+    """Seed the usual fixture, analyzing the recursive CTE tables after each model."""
+    import leaderboard_groups_support
+    import sqlalchemy as sa
+
+    from scripts.time_score_write import seed_unprojected
+
+    original = leaderboard_groups_support._trial
+    inserted = 0
+
+    async def trial(*args: Any, **kwargs: Any) -> Any:
+        """Analyze and commit after each model's 330 seeded trials."""
+        nonlocal inserted
+        result = await original(*args, **kwargs)
+        inserted += 1
+        if inserted % SEED_BATCH_RUNS == 0:
+            for table in SEED_ANALYZE_TABLES:
+                await session.execute(sa.text(f"ANALYZE {table}"))
+            say(step="seed_batch_analyzed", runs=inserted)
+        return result
+
+    leaderboard_groups_support._trial = trial
+    try:
+        await seed_unprojected(session, models)
+    finally:
+        leaderboard_groups_support._trial = original
+    assert inserted == models * SEED_BATCH_RUNS, inserted
+
+
 async def _seed(factory: Any) -> dict[str, Any]:
     """The M6 seed plus one run per case; returns the case run ids and table sizes."""
     import sqlalchemy as sa
@@ -111,7 +143,6 @@ async def _seed(factory: Any) -> dict[str, Any]:
     from ge_api.services.run_list_rows import drain_run_asks
     from ge_api.services.run_visibility import store_viewer_keys
     from ge_core.models.task import TaskVisibility
-    from scripts.time_score_write import seed_unprojected
 
     async def run(session: Any, visibility: TaskVisibility) -> dict[str, Any]:
         """A graded run of a fresh benchmark's one task, by dev-contributor."""
@@ -124,7 +155,7 @@ async def _seed(factory: Any) -> dict[str, Any]:
     started = time.monotonic()
     async with factory() as session:
         await cast(Any, testing.users).__wrapped__(session)
-        await seed_unprojected(session, MODELS)
+        await _seed_with_batch_analyze(session, MODELS)
         await session.commit()
         cases = {
             "unshare": await run(session, TaskVisibility.PRIVATE),
