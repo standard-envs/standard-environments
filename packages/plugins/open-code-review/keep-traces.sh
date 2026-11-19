@@ -1,27 +1,34 @@
 #!/usr/bin/env bash
-# `keep-traces.sh OUT`: copy each review session's trace from HOME into OUT for upload, with every
-# credential this job holds blanked. A trace holds each turn, its tool calls and its token counts,
-# which the review result does not carry. Needs RUNNER_TEMP; never fails the job.
+# `keep-traces.sh OUT`: copy each session's trace from HOME into an emptied OUT with this job's
+# credentials blanked. `keep-traces.sh --logins`, before the session, saves the logins it checks.
 set -euo pipefail
-PYTHONPATH="$RUNNER_TEMP/review-tool/code-review/src" python3 -P - "$1" "$HOME" \
-  "$RUNNER_TEMP/open-code-review-order" <<'EOF' ||
+order="$RUNNER_TEMP/open-code-review-order"
+if [ "${1:-}" = --logins ]; then
+  # A CLI may refresh its login during the review, while a trace still holds the one it was given.
+  (umask 077 && python3 -P -c '
+import json, shutil, sys
+from pathlib import Path
+order, home = Path(sys.argv[1]), Path(sys.argv[2])
+for name in json.loads((order / "order.json").read_text(encoding="utf-8")).get("files") or []:
+    (order / "logins" / name).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(home / name, order / "logins" / name)
+' "$order" "$HOME") ||
+    echo "::warning title=Open Code Review traces::the logins were not saved (exit $?), so no trace will be kept"
+  exit 0
+fi
+# The upload takes all of OUT, and a session could have left files there.
+rm -rf -- "$1"
+PYTHONPATH="$RUNNER_TEMP/review-tool/code-review/src" python3 -P - "$1" "$HOME" "$order" \
+  "$(dirname "$0")/agent-cli.toml" <<'EOF' ||
 import json
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 from review_core.ci.github import CredentialInOutput, credentials
 
-# Where each CLI writes a session's turns, under the HOME the session ran with: Claude Code's
-# transcripts, Codex's rollouts, agy's `brain` (the folder rollout.py reads for its activity) and
-# the fork's own session files (its internal/session/list.go).
-SOURCES = {
-    "claude-code": ".claude/projects",
-    "codex": ".codex/sessions",
-    "antigravity-cli": ".gemini/antigravity-cli/brain",
-    "open-code-review": ".opencodereview/sessions",
-}
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
 BLANK = b"[credential removed]"
@@ -32,7 +39,10 @@ def warn(text):
     print(f"::warning title=Open Code Review traces::{' '.join(str(text).split())}")
 
 
-out, home, order = (Path(arg) for arg in sys.argv[1:4])
+out, home, order, table = (Path(arg) for arg in sys.argv[1:5])
+# Each CLI's trace globs under HOME, as its agent-cli.toml row names them, and the fork's own.
+sources = {name: row["traces"] for name, row in tomllib.loads(table.read_text(encoding="utf-8")).items()}
+sources["open-code-review"] = [".opencodereview/sessions/**/*"]
 try:
     facts = json.loads((order / "order.json").read_text(encoding="utf-8"))
     ordered = (order / "env-names").read_text(encoding="utf-8").split()
@@ -40,7 +50,7 @@ try:
     # address and model name are not, and only its key variable is.
     named = [name for name in [*ordered, *os.environ] if SECRET_NAME.search(name)]
     names = (ordered if facts.get("credential") == "sign_in" else []) + named
-    logins = [home / name for name in facts.get("files") or []]
+    logins = [base / name for base in (order / "logins", home) for name in facts.get("files") or []]
     secrets = credentials(logins, names)
     # credentials() drops strings under 16 characters, its floor for a login file's ids and
     # modes; a variable named as a credential counts from 8, so `1` or `true` stay.
@@ -53,29 +63,28 @@ except (OSError, ValueError, AttributeError, CredentialInOutput) as exc:
 # contains another is blanked whole.
 forms = {f for s in secrets for f in (s, json.dumps(s)[1:-1], json.dumps(s, ensure_ascii=False)[1:-1])}
 needles = sorted((f.encode() for f in forms), key=len, reverse=True)
+real = home.resolve()
 kept = {}
-for label, folder in SOURCES.items():
-    root = home / folder
-    if not root.is_dir() or root.is_symlink():
-        continue
-    for path in sorted(root.rglob("*")):
-        # A link could point at a login outside the folder; only the CLI's own files are copied.
-        if path.is_symlink() or not path.is_file():
+for label, patterns in sources.items():
+    for path in sorted({path for pattern in patterns for path in home.glob(pattern)}):
+        rel = path.relative_to(home)
+        # A link could point at a login elsewhere; only a file reached through no link is copied.
+        if not path.is_file() or path.resolve() != real / rel:
             continue
-        target = out / label / path.relative_to(root)
         try:
             data = path.read_bytes()
             for needle in needles:
                 data = data.replace(needle, BLANK)
+            target = out / label / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
         except OSError as exc:
-            warn(f"{label} file {path.relative_to(root)} not kept: {type(exc).__name__}")
+            warn(f"{label} file {rel} not kept: {type(exc).__name__}")
             continue
         kept[label] = kept.get(label, 0) + 1
 if kept:
     print("traces kept: " + ", ".join(f"{label} {n} file(s)" for label, n in kept.items()))
 else:
-    warn(f"no session trace was found under {', '.join(SOURCES.values())}")
+    warn(f"no session trace was found under {', '.join(p for ps in sources.values() for p in ps)}")
 EOF
   echo "::warning title=Open Code Review traces::keeping the traces stopped (exit $?); what was copied is still uploaded"

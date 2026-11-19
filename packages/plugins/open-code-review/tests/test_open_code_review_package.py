@@ -84,6 +84,18 @@ def test_the_cards_effort_reaches_the_session_command_as_one_shell_word(tmp_path
     assert agent_cli.main([str(facts)]) == 0
 
 
+def test_each_session_command_names_the_traces_the_platform_pins_for_its_cli():
+    """keep-traces.sh copies the files each row's `traces` names, which are pinned_clis.toml's."""
+    import tomllib
+
+    pins = tomllib.loads((REPO / "packages/ge-core/src/ge_core/pinned_clis.toml").read_text())
+    runs = [row.get("run", {}) for row in pins["cli"]]
+    pinned = {run["harbor_agent"]: run.get("traces") for run in runs if "harbor_agent" in run}
+    table = tomllib.loads((PLUGINS / "open-code-review/agent-cli.toml").read_text())
+
+    assert {name: row["traces"] for name, row in table.items()} == {name: pinned[name] for name in table}
+
+
 def test_the_antigravity_row_installs_the_release_the_platform_pins():
     """The review tool carries its own copy of the pin, so it must name the platform's."""
     import tomllib
@@ -149,13 +161,17 @@ def test_the_shared_action_runs_the_workflows_steps():
     for step in (shared_sandbox, shared_review):
         assert step["if"] == "steps.card.outputs.off != 'true'"
     assert shared_keep["run"] == keep["run"] and shared_upload == upload
+    assert keep["id"] == shared_keep["id"] == "keep"
     # The job's GitHub token is blanked in the traces too.
     assert keep["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
     assert shared_keep["env"] == {"GITHUB_TOKEN": "${{ inputs.github-token }}"}
-    # The traces matter most when the job is cancelled at its time limit, so they run then too.
-    for step in (keep, upload):
-        assert step["if"].startswith("${{ always() && steps.card.outcome == 'success'")
-        assert step["if"] == shared_keep["if"]
+    # The traces matter most when the job is cancelled at its time limit, so they run then too;
+    # the upload only once the keep step emptied the folder and blanked what it copied in.
+    assert keep["if"] == shared_keep["if"]
+    assert keep["if"].startswith("${{ always() && steps.card.outcome == 'success'")
+    assert upload["if"] == "${{ always() && steps.keep.outcome == 'success' }}"
+    # Each kept file sits under its CLI's dot folder, such as `.claude/projects`.
+    assert upload["with"]["include-hidden-files"] is True
     assert upload["with"]["path"] == "${{ runner.temp }}/open-code-review-traces"
     assert keep["run"].endswith('"$RUNNER_TEMP/open-code-review-traces"')
 
@@ -424,9 +440,9 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
     assert not (workspace / ".review-tool").exists()
 
 
-def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=None, tool=True):  # noqa: ANN001, ANN202
-    """Run keep-traces.sh as the job runs it, after read-card.sh wrote `order`'s facts and the
-    names of `env`: (completed process, the folder it fills)."""
+def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=None, tool=True, during=None):  # noqa: ANN001, ANN202
+    """keep-traces.sh as the job runs it: `--logins` in read-card.sh, which wrote `order` and `env`'s
+    names, then `during()` as the session, then the copy: (completed process, the folder it fills)."""
     import json
     import os
     import subprocess
@@ -440,21 +456,19 @@ def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=Non
     (folder / "order.json").write_text(json.dumps({"status": "ok", **order}))
     (folder / "env-names").write_text("".join(f"{name}\n" for name in env))
     out = temp / "open-code-review-traces"
-    job_env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp)}
-    done = subprocess.run(
-        ["bash", str(REPO / "packages/plugins/open-code-review/keep-traces.sh"), str(out)],
-        env={**job_env, **env, **(inherited or {})},
-        capture_output=True,
-        text=True,
-    )
+    job_env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp), **env, **(inherited or {})}
+    script = str(REPO / "packages/plugins/open-code-review/keep-traces.sh")
+    saved = subprocess.run(["bash", script, "--logins"], env=job_env, capture_output=True, text=True)
+    assert saved.returncode == 0, saved.stderr
+    if during:
+        during()
+    done = subprocess.run(["bash", script, str(out)], env=job_env, capture_output=True, text=True)
     return done, out
 
 
 def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(tmp_path):
-    """Claude Code's and agy's session files are copied with the key, the GitHub token and an
-    inherited token blanked, a short one named as a credential too, while the model name and
-    token counts stay; a linked folder and an unreadable file are left out with a warning, and
-    the job goes on."""
+    """Claude Code's and agy's traces are copied with every credential blanked and the model and
+    token counts kept; a file left in the folder, a linked folder and an unreadable file are not."""
     import json
     import os
 
@@ -472,57 +486,69 @@ def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(
     (claude / "locked.jsonl").chmod(0)
     brain = home / ".gemini/antigravity-cli/brain/c1"
     brain.mkdir(parents=True)
-    (brain / "steps.json").write_text(json.dumps({"out": key}))
+    (brain / "transcript_full.jsonl").write_text(json.dumps({"out": key}))
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     (elsewhere / "other.jsonl").write_text("{}\n")
     (home / ".opencodereview").mkdir()
     (home / ".opencodereview/sessions").symlink_to(elsewhere)
+    left = tmp_path / "temp/open-code-review-traces/claude-code/left.jsonl"  # by the session
+    left.parent.mkdir(parents=True)
+    left.write_text(key)
     env = {"ANTHROPIC_API_KEY": key, "ANTHROPIC_MODEL": model, "GITHUB_TOKEN": token}
-
     inherited = {"ACTIONS_RUNTIME_TOKEN": runtime, "DEPLOY_PASSWORD": short}
 
     done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, env, inherited)
 
     assert done.returncode == 0, done.stderr
-    kept = (out / "claude-code/-ws/s1.jsonl").read_text()
+    kept = (out / "claude-code/.claude/projects/-ws/s1.jsonl").read_text()
     assert key not in kept and token not in kept and runtime not in kept and short not in kept
     assert json.loads(kept)["message"] == {"model": model, "usage": usage}
-    assert key not in (out / "antigravity-cli/c1/steps.json").read_text()
-    assert not (out / "open-code-review").exists()
+    agy = out / "antigravity-cli/.gemini/antigravity-cli/brain/c1/transcript_full.jsonl"
+    assert key not in agy.read_text()
+    assert not (out / "open-code-review").exists() and not left.exists()
     if os.geteuid() != 0:  # root reads a file whatever its mode
-        assert not (out / "claude-code/-ws/locked.jsonl").exists()
-        assert "claude-code file -ws/locked.jsonl not kept: PermissionError" in done.stdout
+        assert not (out / "claude-code/.claude/projects/-ws/locked.jsonl").exists()
+        assert "claude-code file .claude/projects/-ws/locked.jsonl not kept: PermissionError" in done.stdout
         assert "traces kept: claude-code 1 file(s), antigravity-cli 1 file(s)" in done.stdout
 
 
-def test_a_sign_in_is_blanked_also_where_a_trace_holds_it_as_json(tmp_path):
-    """A login string with a quote or backslash is stored escaped in a JSONL trace, and that form
-    is blanked too; a sign-in's variables all count as credentials; a link to the login is not
-    copied."""
+def test_a_sign_in_is_blanked_as_written_and_as_refreshed_also_in_its_json_form(tmp_path):
+    """A sign-in's login as written and as its CLI refreshed it, its variables and their JSONL-escaped
+    forms are blanked; a link to the login, also one left at the folder, is not followed."""
     import json
 
-    refresh = 'rt_"' + "r" * 20 + "\\" + "r" * 20
+    written = 'rt_"' + "r" * 20 + "\\" + "r" * 20
+    refreshed = "rt_" + "f" * 40
     home = tmp_path / "home"
     login = home / ".codex/auth.json"
     (home / ".codex/sessions/2026").mkdir(parents=True)
-    login.write_text(json.dumps({"tokens": {"refresh_token": refresh}}))
+    login.write_text(json.dumps({"tokens": {"refresh_token": written}}))
     rollout = home / ".codex/sessions/2026/rollout.jsonl"
     account = "chatgpt-account-0042"  # a sign-in variable whose name says nothing of a secret
-    rollout.write_text(json.dumps({"cmd": f"cat auth.json -> {refresh}", "env": account}) + "\n")
-    (home / ".codex/sessions/2026/login").symlink_to(login)
+    turn = {"cmd": f"cat auth.json -> {written}", "env": account, "later": refreshed}
+    rollout.write_text(json.dumps(turn) + "\n")
+    (home / ".codex/sessions/2026/login.jsonl").symlink_to(login)
+    (tmp_path / "temp").mkdir()
+    (tmp_path / "temp/open-code-review-traces").symlink_to(home / ".codex")
     order = {"credential": "sign_in", "files": [".codex/auth.json"]}
 
-    done, out = _keep_traces(tmp_path, order, {"CHATGPT_ACCOUNT": account})
+    def refresh():
+        """The session's CLI swaps its login for a new one."""
+        login.write_text(json.dumps({"tokens": {"refresh_token": refreshed}}))
+
+    done, out = _keep_traces(tmp_path, order, {"CHATGPT_ACCOUNT": account}, during=refresh)
 
     assert done.returncode == 0, done.stderr
-    kept = (out / "codex/2026/rollout.jsonl").read_text()
-    assert refresh not in kept and json.dumps(refresh)[1:-1] not in kept
+    kept = (out / "codex/.codex/sessions/2026/rollout.jsonl").read_text()
+    assert written not in kept and json.dumps(written)[1:-1] not in kept
     assert json.loads(kept) == {
         "cmd": "cat auth.json -> [credential removed]",
         "env": "[credential removed]",
+        "later": "[credential removed]",
     }
-    assert not (out / "codex/2026/login").exists()
+    assert not (out / "codex/.codex/sessions/2026/login.jsonl").exists()
+    assert login.is_file() and not out.is_symlink()
 
 
 def test_no_trace_is_kept_when_a_login_cannot_be_checked_against(tmp_path):

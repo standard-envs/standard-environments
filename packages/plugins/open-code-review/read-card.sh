@@ -26,6 +26,8 @@ if [ -z "$session" ]; then
   rm -f "$order/run.env"
   echo "::error title=Open Code Review::the card's pick gave no session command" && exit 1
 fi
+# The logins as written, which keep-traces.sh blanks after the review even if a CLI refreshed one.
+bash "$tool/open-code-review/keep-traces.sh" --logins
 # Only the variables' names are written to disk; keep-traces.sh reads their values from the job's
 # environment and blanks them in the traces it keeps.
 cut -d= -f1 "$order/run.env" > "$order/env-names"

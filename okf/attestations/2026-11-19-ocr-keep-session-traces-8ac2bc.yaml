@@ -26,3 +26,17 @@
   status: pass
   method: "Re-read the Its traces bullet's credential sentences against keep-traces.sh's new 8-character floor for name-matched variables and MIN_CREDENTIAL (16) in review_core.ci.github; the api-key trace test now holds a 10-character DEPLOY_PASSWORD and fails on the prior script (checked by stashing it); rest of the note not re-read."
   details: "PR review (Gitar): a variable named as a credential is blanked from 8 characters; the 16-character floor is named for login files and sign-in variables."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-keep-session-traces"
+  at: "2026-11-19T03:34:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet against the reworked keep-traces.sh (OUT emptied with rm -rf before the copy, globs from agent-cli.toml rows' traces plus .opencodereview/sessions, the resolve check for links, the --logins snapshot read-card.sh runs before the session), the workflow and action.yml keep/upload steps (id keep, upload gated on steps.keep.outcome, include-hidden-files), and the new registry test that holds agent-cli.toml traces equal to pinned_clis.toml run.traces; each fix's test fails with that fix removed (checked one at a time); rest of the note not re-read."
+  details: "PR review (Greptile, Devin): trace globs come from agent-cli.toml rows copied from pinned_clis.toml; the folder is emptied first and uploaded with dot folders only after the keep step succeeds; logins are blanked as written and as refreshed."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-keep-session-traces"
+  at: "2026-11-19T03:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: the workflow's keep and upload steps changed (id keep, upload gated on the keep step, include-hidden-files); no eval file changed."
+  details: "Dependency only."

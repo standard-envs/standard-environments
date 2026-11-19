@@ -83,17 +83,19 @@ jobs:
       - name: Report unreviewed files
         if: ${{ !cancelled() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
         run: bash "$RUNNER_TEMP/review-tool/open-code-review/report-unreviewed.sh"
-      # The Batch VM is deleted when the job ends, and each session's trace with it: every turn, its
-      # tool calls and its token counts. These steps keep it, also when the job fails or is
-      # cancelled at its time limit.
+      # The Batch VM goes with the job, and each session's trace (turns, tool calls, token counts)
+      # with it; these keep it, also when the job fails or is cancelled at its time limit.
       - name: Keep the session traces
+        id: keep
         if: ${{ always() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash "$RUNNER_TEMP/review-tool/open-code-review/keep-traces.sh" "$RUNNER_TEMP/open-code-review-traces"
+      # Only once that step emptied the folder and blanked what it copied in, dot folders included.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
+        if: ${{ always() && steps.keep.outcome == 'success' }}
         with:
           name: open-code-review-traces-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/open-code-review-traces
           if-no-files-found: warn
+          include-hidden-files: true
