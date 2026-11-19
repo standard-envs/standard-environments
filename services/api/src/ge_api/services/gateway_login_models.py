@@ -222,7 +222,9 @@ async def sweep_stale_login_models(
                 UserCredential.secret_ref != GatewayLoginModel.credential_secret_ref,
             ),
             # Review: a run using a revoked login's entry keeps it; a job route holds
-            # until released, as it has no minted-at column to bound it.
+            # until released, as it has no minted-at column to bound it. The revoke
+            # cancels a launched plugin run too, and the worker's next look stops it
+            # (`test_revoking_the_credential_stops_a_run_already_executing`).
             ~in_use,
             GatewayLoginModel.removed_at.is_(None),
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
