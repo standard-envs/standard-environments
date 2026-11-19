@@ -432,6 +432,13 @@ class GatewayCallRecord(Base):
     __table_args__ = (
         sa.Index("ix_gateway_call_records_user_started", "user_id", "started_at"),
         sa.Index("ix_gateway_call_records_user_session", "user_id", "session"),
+        sa.Index(
+            "ix_gateway_call_records_user_se_key_started",
+            "user_id",
+            "se_key_prefix",
+            "started_at",
+            postgresql_where=sa.text("se_key_prefix IS NOT NULL"),
+        ),
     )
 
     #: The object under `users/<user>/sessions/<session>/` in the call-records bucket.
@@ -440,20 +447,29 @@ class GatewayCallRecord(Base):
     user_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: `se` for an SE key's call, `job` for a job's.
     key_kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Public prefix of the SE key that made the call; NULL for job keys or older rows.
+    se_key_prefix: Mapped[str | None] = mapped_column(sa.Text)
     job_id: Mapped[str | None] = mapped_column(sa.Text)
     trial_id: Mapped[str | None] = mapped_column(sa.Text)
     saved_key: Mapped[str | None] = mapped_column(sa.Text)
     session: Mapped[str | None] = mapped_column(sa.Text)
     agent: Mapped[str | None] = mapped_column(sa.Text)
     parent_agent: Mapped[str | None] = mapped_column(sa.Text)
+    trace_id: Mapped[str | None] = mapped_column(sa.Text)
+    traceparent: Mapped[str | None] = mapped_column(sa.Text)
     model: Mapped[str | None] = mapped_column(sa.Text)
     provider: Mapped[str | None] = mapped_column(sa.Text)
     #: `success`, `failure` or `client_disconnected`.
     status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(sa.Text)
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    first_token_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
     duration_ms: Mapped[int | None] = mapped_column(sa.BigInteger)
     prompt_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     completion_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cache_read_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     created_at: Mapped[datetime] = created_at()

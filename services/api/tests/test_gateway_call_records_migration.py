@@ -74,3 +74,76 @@ def test_the_downgrade_drops_the_switch_and_its_waiting_asks(database_url):
     assert "gateway_call_records" not in tables
     assert asks == []
     assert trigger == 0
+
+
+BEFORE_TRACE_FIELDS = "1c7f0a59e8b4"
+TRACE_FIELD_COLUMNS = {
+    "se_key_prefix",
+    "trace_id",
+    "traceparent",
+    "error_code",
+    "first_token_at",
+    "ended_at",
+    "cache_read_tokens",
+    "cache_write_tokens",
+}
+
+
+def test_the_trace_fields_migration_round_trips_and_indexes_se_key_calls(database_url):
+    """The trace-field columns and partial SE-key index upgrade cleanly, survive
+    nullable rows, and drop cleanly on downgrade without losing existing records."""
+    with temporary_migrated_database(database_url, purpose="call-record-fields") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                columns = {
+                    c["name"]
+                    for c in sa.inspect(conn).get_columns("gateway_call_records")
+                }
+                indexes = {
+                    idx["name"]: idx
+                    for idx in sa.inspect(conn).get_indexes("gateway_call_records")
+                }
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO gateway_call_records "
+                        "(object_name, call_id, user_id, key_kind, status, "
+                        "se_key_prefix, trace_id, cache_read_tokens) VALUES "
+                        "('users/u/se.json.gz', 'c1', 'u', 'se', 'success', "
+                        "'fdf8c44318fa', 't-1', 12), "
+                        "('users/u/job.json.gz', 'c2', 'u', 'job', 'success', "
+                        "NULL, NULL, NULL)"
+                    )
+                )
+            assert columns >= TRACE_FIELD_COLUMNS
+            se_idx = indexes["ix_gateway_call_records_user_se_key_started"]
+            assert se_idx["column_names"] == ["user_id", "se_key_prefix", "started_at"]
+            assert "se_key_prefix IS NOT NULL" in (
+                (se_idx.get("dialect_options") or {}).get("postgresql_where") or ""
+            )
+
+            command.downgrade(config, BEFORE_TRACE_FIELDS)
+            with engine.connect() as conn:
+                down_cols = {
+                    c["name"]
+                    for c in sa.inspect(conn).get_columns("gateway_call_records")
+                }
+                down_indexes = {
+                    idx["name"]
+                    for idx in sa.inspect(conn).get_indexes("gateway_call_records")
+                }
+                kept = conn.scalar(sa.text("SELECT count(*) FROM gateway_call_records"))
+            assert TRACE_FIELD_COLUMNS.isdisjoint(down_cols)
+            assert "ix_gateway_call_records_user_se_key_started" not in down_indexes
+            assert kept == 2
+
+            command.upgrade(config, "head")
+            with engine.connect() as conn:
+                up_cols = {
+                    c["name"]
+                    for c in sa.inspect(conn).get_columns("gateway_call_records")
+                }
+            assert up_cols >= TRACE_FIELD_COLUMNS
+        finally:
+            engine.dispose()

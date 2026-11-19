@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "gemini/2339-call-record-se-key-index"
+  at: "2026-11-19T22:15:53Z"
+  kind: reread
+  status: pass
+  method: "Read the Call records section against ge_call_records.py, gateway_routes.py, batch_events.py and migration 9a3c7e51d2f4; verified with test_ge_call_records.py, test_batch_events.py and test_gateway_call_records_migration.py. Rest of note not re-read."
+  details: "Call records (2026-11-19): object_metadata and gateway_call_records add nullable se_key_prefix, trace_id, traceparent, error_code, first_token_at, ended_at, cache_read_tokens and cache_write_tokens plus partial SE-key index ix_gateway_call_records_user_se_key_started (migration 9a3c7e51d2f4); pre-rollout notices index as NULL."
+- note: "okf/runbooks/worker-loop.md"
+  by: "gemini/2339-call-record-se-key-index"
+  at: "2026-11-19T22:15:54Z"
+  kind: reread
+  status: pass
+  method: "Read the GATEWAY_CALL_EVENTS passage against batch_events.py and test_batch_events.py; rest of note not re-read."
+  details: "Call records (2026-11-19): GATEWAY_CALL_EVENTS indexes optional se_key_prefix, trace_id, traceparent, error_code, first_token_at, ended_at, cache_read_tokens and cache_write_tokens, storing NULL on pre-rollout notices."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/2339-call-record-se-key-index"
+  at: "2026-11-19T22:15:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for gateway_call_records, GatewayCallRecord, GATEWAY_CALL_EVENTS, call_record and object_metadata (0 matches); rest of both notes not read."
+  details: "Only GatewayCallRecord columns/index and GATEWAY_CALL_EVENTS call-record metadata fields changed; run submission and browser live events are unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "gemini/2339-call-record-se-key-index"
+  at: "2026-11-19T22:15:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for gateway_call_records, GatewayCallRecord, GATEWAY_CALL_EVENTS, call_record and object_metadata (0 matches); rest of both notes not read."
+  details: "Only GatewayCallRecord columns/index and GATEWAY_CALL_EVENTS call-record metadata fields changed; run submission and browser live events are unchanged."

@@ -298,8 +298,10 @@ drops every object that is not a trial's live-relay object before any database w
 `live_relay:<job>:<trial>` on `ge_worker_queues` in the commit that precedes its ack. The same
 consumer reads gateway call-record notices (`batch_events.GATEWAY_CALL_EVENTS`,
 `GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`, 2026-11-10) and adds one `gateway_call_records` row per
-object from the notice's metadata and size, in the commit before its ack; it never reads the
-object, and a redelivered notice adds nothing. The worker's
+object from the notice's metadata and size (including optional `se_key_prefix`, `trace_id`,
+`traceparent`, `error_code`, `first_token_at`, `ended_at`, `cache_read_tokens` and
+`cache_write_tokens`, stored as NULL on pre-rollout notices lacking them), in the commit before its
+ack; it never reads the object, and a redelivered notice adds nothing. The worker's
 relay pull, its rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the

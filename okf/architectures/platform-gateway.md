@@ -48,6 +48,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/ledger.py"
   - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
   - resource: "services/api/migrations/versions/20261114_serving_provider_calls_only.py"
+  - resource: "services/api/migrations/versions/20261119_gateway_call_record_trace_fields.py"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
@@ -1232,8 +1233,15 @@ notice's metadata and size alone, never reading the object, with `on conflict do
 unindexed. No page reads records yet, and nothing deletes them.
 
 **Reading records.** Find a person's calls in `gateway_call_records` by `user_id`, `key_kind`,
-`job_id`, `trial_id`, `saved_key`, `session`, `model`, `status` or `started_at` (it also holds token
-counts, `duration_ms` and `cost_usd`); `object_name` is the object to fetch. Objects are written with
+`se_key_prefix` (partial index `ix_gateway_call_records_user_se_key_started` on
+`(user_id, se_key_prefix, started_at)` where `se_key_prefix IS NOT NULL`), `job_id`, `trial_id`,
+`saved_key`, `session`, `model`, `status` or `started_at`. Each row also holds `trace_id`,
+`traceparent`, `error_code`, `first_token_at`, `ended_at`, `duration_ms`, token counts
+(`prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_write_tokens`) and `cost_usd`;
+`object_name` is the object to fetch. Migration `9a3c7e51d2f4` added the nullable SE-key, trace,
+timing, cache-token and error-code columns (`object_metadata` emits them from `owner.se_key`,
+`ids`, `error.code`, top-level or `prompt_tokens_details` cache counts, and timestamps), and
+`batch_events.py` indexes pre-rollout notices without those keys as NULL. Objects are written with
 `Content-Encoding: gzip`, so `gcloud storage cat` and `cp` return plain JSON (GCS decompressive
 transcoding) and a downloaded copy is read as JSON, not with `gzip.open`. The first records come from
 PR 1745's release on 2026-11-11. An earlier call is only in LiteLLM's `LiteLLM_SpendLogs`, which keeps
