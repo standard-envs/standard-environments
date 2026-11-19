@@ -490,7 +490,7 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
         testing.migrate_test_database(sa.engine.make_url(worker_url))
         expected_tuples = _assert_autovacuum_disabled(worker_url)
 
-        # Simulate a reused non-xdist DB that was vacuumed/analyzed on an older run.
+        # Simulate a reused test database that was vacuumed/analyzed on an earlier run.
         reused_engine = sa.create_engine(
             worker_url.replace("+asyncpg", "+psycopg"),
             isolation_level="AUTOCOMMIT",
@@ -540,3 +540,57 @@ def test_autovacuum_disable_refuses_non_test_databases(migrated_database: str) -
     for name in ("postgres", "ge", "ge_production", "ge_test-x"):
         with pytest.raises(ValueError, match="only a ge_test database"):
             testing._disable_autovacuum(url.set(database=name))
+
+
+@pytest.mark.parametrize(
+    ("version_info", "clears_stats"),
+    [((17, 6), False), ((18, 0), True)],
+)
+def test_autovacuum_stats_reset_is_gated_on_server_version(
+    monkeypatch: pytest.MonkeyPatch,
+    version_info: tuple[int, ...],
+    clears_stats: bool,
+) -> None:
+    """Only servers at PostgreSQL 18 or newer run `pg_clear_relation_stats`."""
+    from types import SimpleNamespace
+
+    executed: list[str] = []
+
+    class _Connection:
+        """Fake connection recording executed statements."""
+
+        def __enter__(self):
+            """Enter context manager."""
+            return self
+
+        def __exit__(self, *_args) -> None:
+            """Exit context manager."""
+            return None
+
+        def execute(self, statement) -> None:
+            """Record *statement*'s SQL string."""
+            executed.append(str(statement))
+
+    class _Engine:
+        """Fake engine exposing a fixed server version."""
+
+        dialect = SimpleNamespace(server_version_info=version_info)
+
+        def connect(self) -> _Connection:
+            """Return a recording connection."""
+            return _Connection()
+
+        def dispose(self) -> None:
+            """No-op dispose."""
+            return None
+
+    monkeypatch.setattr(testing.sa, "create_engine", lambda *_a, **_kw: _Engine())
+    testing._disable_autovacuum(
+        sa.engine.make_url("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_18")
+    )
+    expected = (
+        [testing._DISABLE_AUTOVACUUM_SQL, testing._CLEAR_STALE_STATS_SQL]
+        if clears_stats
+        else [testing._DISABLE_AUTOVACUUM_SQL]
+    )
+    assert executed == expected

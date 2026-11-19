@@ -208,6 +208,12 @@ _DISABLE_AUTOVACUUM_SQL = (
     "'ALTER TABLE %I.%I SET (autovacuum_enabled = false)', "
     "rec.nspname, rec.relname); "
     "END LOOP; "
+    "END $$;"
+)
+_CLEAR_STALE_STATS_SQL = (
+    "DO $$ "
+    "DECLARE rec record; "
+    "BEGIN "
     "FOR rec IN "
     "SELECT n.nspname, c.relname "
     "FROM pg_class c "
@@ -249,6 +255,8 @@ def _disable_autovacuum(url: sa.URL) -> None:
     try:
         with engine.connect() as connection:
             connection.execute(sa.text(_DISABLE_AUTOVACUUM_SQL))
+            if (engine.dialect.server_version_info or ()) >= (18,):
+                connection.execute(sa.text(_CLEAR_STALE_STATS_SQL))
     finally:
         engine.dispose()
 
@@ -338,6 +346,7 @@ def _migrations_digest() -> str:
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
     digest.update(_DISABLE_AUTOVACUUM_SQL.encode() + b"\0")
+    digest.update(_CLEAR_STALE_STATS_SQL.encode() + b"\0")
     return digest.hexdigest()[:12]
 
 
