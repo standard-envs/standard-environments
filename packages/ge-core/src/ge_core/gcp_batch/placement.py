@@ -555,22 +555,22 @@ def _at_lead(
     lead: str | None,
 ) -> Mapping[LaunchNeed, int] | None:
     """*needs* with each CPU sibling the runner places from the candidate's own list
-    (unnamed, not launched, not sized past the default) counted at *lead*."""
+    (not named, not launched, no larger than the default) counted at *lead* as it is."""
     if cpu_settings is None or not needs:
         return needs
     base = cpu_settings.machine_type
     counts: Counter[LaunchNeed] = Counter()
     for need, siblings in needs.items():
-        # Review finding shown invalid: a listed need fits the default type, and every
-        # sized family holds it at its lead too (450 such needs against 45 leads, none
-        # unsized); one sized past the default is never remapped.
         listed = (
             need.own_type == base
             and need.floor is None
             and need.submitted_on is None
             and launch_type(need, base) == base
         )
-        counts[replace(need, own_type=lead) if listed else need] += siblings
+        # The runner records no type for one the default holds (`_derived_shape`), so
+        # its declared size goes: only the lead's own type is launched.
+        sibling = replace(need, own_type=lead, cpus=0, memory_mib=0) if listed else need
+        counts[sibling] += siblings
     return counts
 
 
@@ -766,18 +766,17 @@ async def eligible_candidates(
     # An unmapped family or malformed shape is refused before any read (KTD10).
     quota_metric_for(machine_type, provisioning_model)
     machine_vcpus(machine_type)
-    _gpu_of(machine_type)
-    # Each candidate's own first CPU type prices its unnamed CPU siblings (#2326).
-    leads = [_lead(cpu_settings, i) for i in range(len(settings.placements))]
+    # Each candidate's own first CPU type prices a GPU-led group's unnamed CPU siblings
+    # (#2326); a CPU group sizes them on its own type.
+    cpu = cpu_settings if _gpu_of(machine_type) is not None else None
+    leads = [_lead(cpu, i) for i in range(len(settings.placements))]
     disk = boot_disk_gb or settings.boot_disk_gb
-    # Review finding shown invalid: a CPU group's leads give equal lists, a few pure
-    # sums per candidate; branching on the group's kind would add a second path.
     by_lead = {
         lead: launches(
             machine_type,
             disk,
             vm_count,
-            _at_lead(needs, cpu_settings, lead),
+            _at_lead(needs, cpu, lead),
             resolve=_resolve,
         )
         for lead in dict.fromkeys(leads)
@@ -977,14 +976,14 @@ async def binding_metric(
     for index, (candidate, shapes) in enumerate(
         zip(settings.placements, tried, strict=True)
     ):
-        candidate_needs = _at_lead(needs, cpu_settings, _lead(cpu_settings, index))
         for machine_type in shapes:
+            cpu = cpu_settings if _gpu_of(machine_type) is not None else None
             # Zero means no sibling fits alone: the row refusing the smallest binds.
             siblings = launches(
                 machine_type,
                 boot_disk_gb or settings.boot_disk_gb,
                 1,
-                candidate_needs,
+                _at_lead(needs, cpu, _lead(cpu, index)),
                 resolve=resolve,
             )
             if not siblings:
