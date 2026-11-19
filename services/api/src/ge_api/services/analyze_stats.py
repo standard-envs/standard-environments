@@ -1528,6 +1528,10 @@ async def store_model_setup(
     table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
     assert owner_id is not None
+    # Review (#2315, two overlapping first builds read `kept=None` and skip `_document`
+    # `SCORED` hold checks) does not hold: every setup mark (`mark_setups` ->
+    # `setup_boards`) inserts the placeholder row with its `board_id` in the marking
+    # commit before any rebuild starts, so a marked setup with groups has `kept` here.
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
         table, settings.id, options=undeferred_page(table)
     )

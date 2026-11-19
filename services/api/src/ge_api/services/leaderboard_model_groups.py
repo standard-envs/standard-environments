@@ -892,6 +892,10 @@ async def model_group_page(
             .cte("model_group_samples")
         )
         scored = await score_samples(session, samples, task_keys)
+        # Review (#2315, `root_rank == 1` in `score_samples` drops a second digest on
+        # one `root_trial_id`) does not hold: `eligible_round_trials` emits at most one
+        # row per `root_trial_id` and `model_group_definitions` keys each group once, so
+        # `row.samples` retains every matched `(original_config_digest, config)` pair.
         for key, row in scored.items():
             merged[key] = [
                 (sample["original_config_digest"], sample["config"])

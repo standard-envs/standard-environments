@@ -257,15 +257,13 @@ async def test_model_group_page_classifies_all_groups_in_one_evidence_pass(
     session, users
 ):
     """`model_group_page` classifies every group against one bound definitions relation
-    in a single scorer query, without N `model_group_filtered_*` CTEs or a second
-    `SELECT DISTINCT` over `model_group_samples`, while preserving exact figures and
-    board-wide `_selection` windows."""
+    in one scorer pass while preserving per-group filters and `_selection` windows."""
     from ge_api.services import analyze_stats
     from ge_api.testing import statement_log
 
     benchmark, versions, runs = await seed_comparison_evidence(session)
-    # Add an ungraded failed attempt in run 2 on version 2 to exercise
-    # Counterexample C's board-wide `sampled` window coupling in `_selection`.
+    # Add an ungraded failed attempt in run 2 on version 2 to exercise board-wide
+    # `sampled` window coupling in `_selection`.
     _, failed_trial = await _trial(
         session, runs[1], versions[2][0], reward=None, failed=True
     )
@@ -318,9 +316,11 @@ async def test_model_group_page_classifies_all_groups_in_one_evidence_pass(
     ]
     assert "model_group_filtered_" not in scorer_sql[0]
     assert "model_group_definitions" in scorer_sql[0]
-    # Counterexample C parity: Group "Window 1 Only" only sampled v1 directly, but its
-    # window is (1, 2) and "Windowed A" sampled v2 in run 2, so board-wide `_selection`
-    # still admits v2 errors for "Window 1 Only".
+    rows_by_name = {row.model_group_name: row for row in page.items}
+    assert {e.task_version for e in rows_by_name["Window 1 Only"].evidence} == {1}
+    assert {e.task_version for e in rows_by_name["Windowed A"].evidence} == {1, 2}
+    # "Window 1 Only" only sampled v1 directly, but its window is (1, 2) and
+    # "Windowed A" sampled v2 in run 2, so `_selection` admits v2 errors for it.
     windows = {
         g.group_id: (g.task_version_from, g.task_version_to) for g in body.groups
     }
