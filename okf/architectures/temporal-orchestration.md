@@ -686,11 +686,16 @@ A local supervisor's exit uses no sweep: `_local_runners` is empty when `host` i
 and on a `host` worker the waiter thread `LocalHarborRunner` starts at launch sets `look_at` and
 signals the workflow at once (`watch_supervisors`, which reads the default lane's runner as well
 as `Services.runners`), retrying a failed `mark_looks` commit with `retry_beside`. At startup, a
-`host` worker runs `wake_exited_beside` (`mark_exited_supervisors`, retried on a failed read)
-once: `LocalHarborRunner.adopt_or_exited` arms a kernel process-exit waiter (`pidfd_open` on
-Linux, `kqueue` `NOTE_EXIT` on macOS, handing off to `on_supervisor_exit`) before the dead-pid
-check on each live supervisor and marks and wakes any supervisor that ended while no worker ran,
-leaving a row with a `due_at` to its own retry.
+`host` worker runs `wake_exited_beside` (`mark_exited_supervisors`, retried on a failed read or
+row adoption) once across every running local row (`workflow_run_id IS NOT NULL`), closing the
+read session before adopting each row off the event loop (`asyncio.to_thread`) and setting
+`look_at` in a short follow-up session only on exited rows that carry neither `look_at` nor
+`due_at` (committing and waking healthy exited siblings even if another row's adoption fails).
+When a supervisor disappears without an exit code while its separately-sessioned Harbor runtime
+lives, `_watch_surviving_runtime` (shared by `_status_sync` and `adopt_or_exited`) arms a kernel
+exit waiter on a non-zombie runtime group member (verifying start identity after arming and
+handing zombie-only groups to `retry_beside`) or sets a one-shot `due_at` for an expiring
+dead-owner launch intent.
 
 ## Errors and history
 

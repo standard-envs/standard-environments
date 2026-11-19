@@ -863,11 +863,18 @@ authorization and durable evidence rules.
    receipt and runtime changes before cancellation and waits for a receipt or its
    six-second deadline. On a `host`-queue worker, the exit callback wakes active
    workflows (retrying a failed `mark_looks` on failure-only backoff), and
-   `wake_exited_beside` (`mark_exited_supervisors`) runs once at worker start to arm
-   kernel exit waiters (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS) before
-   the dead-pid check on live supervisors and to mark and wake any that ended while no
-   worker ran; a worker without `host` scope keeps no local runner. Existing
-   process-group cleanup, receipt authority and macOS process handling remain.
+   `wake_exited_beside` (`mark_exited_supervisors`) runs once at worker start across all
+   running local rows with per-row error handling (marking and waking healthy exited
+   siblings that have neither `look_at` nor `due_at`, while `retry_beside` retries any
+   row whose adoption raised) to arm kernel exit waiters (`pidfd_open` on Linux,
+   `kqueue` `NOTE_EXIT` on macOS) before the dead-pid check on live supervisors. When a
+   supervisor dies without an exit receipt while its separate Harbor runtime group
+   remains active, `_watch_surviving_runtime` (called from `_status_sync` and
+   `adopt_or_exited`) arms a kernel exit waiter on a live non-zombie group member
+   (verifying start identity after arming, never re-arming a waited PID, and handing a
+   zombie-only group to `retry_beside`), or sets a one-shot `due_at` for an unclaimed
+   dead-owner launch intent; a worker without `host` scope keeps no local runner.
+   Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
     runtime state every 200 ms; cancellation writes a marker file. The vendored

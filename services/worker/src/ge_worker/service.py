@@ -7104,10 +7104,13 @@ class JobService:
         loop: asyncio.AbstractEventLoop,
         wake: Callable[[list[UUID]], Awaitable[int]],
     ) -> None:
-        """Have each local runner wake its job's workflow when its supervisor exits."""
+        """Wire each local runner's exit and unwatchable-runtime callbacks to *wake*."""
         for runner in self._local_runners().values():
             runner.on_supervisor_exit = functools.partial(
                 self._supervisor_exited, loop, wake
+            )
+            runner.on_unwatchable_runtime = functools.partial(
+                self._unwatchable_runtime, loop, runner, wake
             )
 
     def _supervisor_exited(
@@ -7118,6 +7121,39 @@ class JobService:
     ) -> None:
         """From a waiter thread: hand the exit to the worker's event loop."""
         asyncio.run_coroutine_threadsafe(self._wake_exited(wake, job_id), loop)
+
+    def _unwatchable_runtime(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        runner: LocalHarborRunner,
+        wake: Callable[[list[UUID]], Awaitable[int]],
+        job_id: UUID,
+    ) -> None:
+        """Schedule failure-only backoff on *loop* for a zombie-only runtime group."""
+        loop.call_soon_threadsafe(
+            retry_beside,
+            functools.partial(self._retry_unwatchable_runtime, runner, wake, job_id),
+            f"unwatchable runtime {job_id}",
+            ("unwatchable_runtime", job_id),
+        )
+
+    async def _retry_unwatchable_runtime(
+        self,
+        runner: LocalHarborRunner,
+        wake: Callable[[list[UUID]], Awaitable[int]],
+        job_id: UUID,
+    ) -> None:
+        """Retry an unwatchable runtime group until armed or gone, then wake."""
+        if not await self._job_is_live(job_id):
+            return
+        settled = await asyncio.to_thread(runner.recheck_unwatchable_runtime, job_id)
+        if settled is None:
+            return
+        if not settled:
+            raise RuntimeError(f"runtime group for {job_id} remains unwatchable")
+        if not await self.mark_looks([job_id]):
+            raise RuntimeError(f"marking {job_id} due failed")
+        await self._signal_exited(wake, job_id)
 
     async def _wake_exited(
         self, wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
@@ -7172,30 +7208,60 @@ class JobService:
         return True
 
     async def mark_exited_supervisors(self) -> list[UUID]:
-        """Running local rows without a look or retry: arm exit waiters on live
-        supervisors and set `look_at` on those whose supervisor already ended."""
+        """Adopt every running local row's live supervisor or runtime, and set `look_at`
+        on exited rows that have neither `look_at` nor `due_at`."""
         local = self._local_runners()
         if not local:
             return []
+        due: list[UUID] = []
+        failed = 0
+        first_error: Exception | None = None
         async with self._sessionmaker() as session:
-            rows = await session.execute(
-                sa.select(JobSubmission.job_id, JobSubmission.environment).where(
-                    JobSubmission.deployment == self.deployment,
-                    JobSubmission.environment.in_(list(local)),
-                    JobSubmission.status == RunStatus.RUNNING,
-                    JobSubmission.workflow_run_id.is_not(None),
-                    JobSubmission.look_at.is_(None),
-                    JobSubmission.due_at.is_(None),
-                )
-            )
-            due = [job_id for job_id, env in rows if local[env].adopt_or_exited(job_id)]
-            if due:
+            rows = (
                 await session.execute(
-                    sa.update(JobSubmission)
-                    .where(JobSubmission.job_id.in_(due))
-                    .values(look_at=sa.func.now())
+                    sa.select(
+                        JobSubmission.job_id,
+                        JobSubmission.environment,
+                        JobSubmission.look_at,
+                        JobSubmission.due_at,
+                    ).where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.environment.in_(list(local)),
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                    )
+                )
+            ).all()
+        for job_id, env, look_at, due_at in rows:
+            try:
+                exited = await asyncio.to_thread(local[env].adopt_or_exited, job_id)
+            except Exception as exc:  # noqa: BLE001 -- mark healthy siblings first
+                logger.exception("adopting local supervisor for %s failed", job_id)
+                failed += 1
+                first_error = first_error or exc
+                continue
+            if exited and look_at is None and due_at is None:
+                due.append(job_id)
+        if due:
+            async with self._sessionmaker() as session:
+                due = list(
+                    await session.scalars(
+                        sa.update(JobSubmission)
+                        .where(
+                            JobSubmission.job_id.in_(due),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.look_at.is_(None),
+                            JobSubmission.due_at.is_(None),
+                        )
+                        .values(look_at=sa.func.now())
+                        .returning(JobSubmission.job_id)
+                    )
                 )
                 await session.commit()
+        if first_error is not None:
+            raise _PartialSupervisorAdoptionError(
+                due, failed, first_error
+            ) from first_error
         return due
 
     async def sweep_automatic_retries(self) -> int:
@@ -7586,22 +7652,37 @@ def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -
 EXITED_SUPERVISORS_PASS = "exited supervisors start pass"
 
 
+class _PartialSupervisorAdoptionError(RuntimeError):
+    """Raised after committing exited `due` rows when another row's adoption failed."""
+
+    def __init__(self, due: list[UUID], failed: int, cause: Exception) -> None:
+        """Record committed `due` job ids alongside the first row adoption failure."""
+        super().__init__(f"{failed} local supervisor adoption(s) failed: {cause}")
+        self.due = due
+
+
 async def _wake_exited_once(
     service: JobService, wake: Callable[[list[UUID]], Awaitable[int]]
 ) -> None:
     """Adopt live local supervisors and mark and signal those already ended."""
     if any(
-        runner.on_supervisor_exit is None
+        runner.on_supervisor_exit is None or runner.on_unwatchable_runtime is None
         for runner in service._local_runners().values()
     ):
         service.watch_supervisors(asyncio.get_running_loop(), wake)
-    exited = await service.mark_exited_supervisors()
-    if not exited:
-        return
+    partial_error: _PartialSupervisorAdoptionError | None = None
     try:
-        await wake(exited)
-    except Exception:  # noqa: BLE001 -- the looks stand for the dispatcher's pass
-        logger.exception("waking %s at worker start failed", exited)
+        exited = await service.mark_exited_supervisors()
+    except _PartialSupervisorAdoptionError as exc:
+        exited = exc.due
+        partial_error = exc
+    if exited:
+        try:
+            await wake(exited)
+        except Exception:  # noqa: BLE001 -- the looks stand for the dispatcher's pass
+            logger.exception("waking %s at worker start failed", exited)
+    if partial_error is not None:
+        raise partial_error
 
 
 def wake_exited_beside(

@@ -145,3 +145,31 @@
   status: pass
   method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks, wake_exited_beside and adopt_or_exited passages against pass_timing.py, activities.py, service.py, main.py and local_runner.py; the rest of both notes was not re-read."
   details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, arm kernel exit waiters (pidfd_open / kqueue NOTE_EXIT) before the dead-pid check on live adopted supervisors, and retry failed mark_looks."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:15:22Z"
+  kind: reread
+  status: pass
+  method: "Read the updated local supervisor adoption, per-row start-pass handling, surviving-runtime exit-waiter arming, zombie-group retry_beside handoff and launch-intent deadline passages against harbor_runtime.py, local_runner.py and service.py; the rest of both notes was not re-read."
+  details: "Round 1 fixes: adopt live supervisors on rows with look_at/due_at, per-row error handling in mark_exited_supervisors, _watch_surviving_runtime for active Harbor groups and dead-owner launch intents, and non-zombie group member selection."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:15:22Z"
+  kind: reread
+  status: pass
+  method: "Read the updated local supervisor adoption, per-row start-pass handling, surviving-runtime exit-waiter arming, zombie-group retry_beside handoff and launch-intent deadline passages against harbor_runtime.py, local_runner.py and service.py; the rest of both notes was not re-read."
+  details: "Round 1 fixes: adopt live supervisors on rows with look_at/due_at, per-row error handling in mark_exited_supervisors, _watch_surviving_runtime for active Harbor groups and dead-owner launch intents, and non-zombie group member selection."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:40:42Z"
+  kind: reread
+  status: pass
+  method: "Read the updated off-session asyncio.to_thread adoption in mark_exited_supervisors and the surviving-runtime / zombie-group / launch-intent passages against service.py, local_runner.py and harbor_runtime.py; the rest of both notes was not re-read."
+  details: "Close mark_exited_supervisors read session before running adopt_or_exited via asyncio.to_thread and commit look_at in a short follow-up session."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:40:42Z"
+  kind: reread
+  status: pass
+  method: "Read the updated off-session asyncio.to_thread adoption in mark_exited_supervisors and the surviving-runtime / zombie-group / launch-intent passages against service.py, local_runner.py and harbor_runtime.py; the rest of both notes was not re-read."
+  details: "Close mark_exited_supervisors read session before running adopt_or_exited via asyncio.to_thread and commit look_at in a short follow-up session."

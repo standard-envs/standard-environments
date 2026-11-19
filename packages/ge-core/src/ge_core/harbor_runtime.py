@@ -93,6 +93,63 @@ def process_start_identity(pid: int) -> str | None:
     return None
 
 
+def non_zombie_group_members(pgid: int) -> list[int]:
+    """Return live non-zombie PIDs belonging to process group *pgid*."""
+    if pgid <= 0:
+        return []
+    if sys.platform.startswith("linux"):
+        members: list[int] = []
+        try:
+            entries = list(Path("/proc").iterdir())
+        except OSError:
+            return []
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat_text = (entry / "stat").read_text()
+                fields = stat_text[stat_text.rfind(")") + 2 :].split()
+                if int(fields[2]) == pgid and fields[0] not in {"Z", "X", "x"}:
+                    members.append(int(entry.name))
+            except (OSError, UnicodeError, IndexError, ValueError):
+                continue
+        return members
+    if sys.platform == "darwin":
+        ps = Path("/bin/ps")
+        if not ps.exists():
+            ps = Path("/usr/bin/ps")
+        try:
+            process = _SYSTEM_POPEN(
+                [str(ps), "-axo", "pid=,pgid=,state="],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+            stdout, _ = process.communicate(timeout=5)
+        except (OSError, UnicodeError, ValueError):
+            return []
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            return []
+        if process.returncode != 0:
+            return []
+        members = []
+        for line in stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            try:
+                pid, group = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            if group == pgid and not parts[2].upper().startswith("Z"):
+                members.append(pid)
+        return members
+    return []
+
+
 def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
     """Atomically publish one owner-only, fsynced runtime state payload."""
     staged = path.with_name(f".{path.name}.{run_id}.tmp")
