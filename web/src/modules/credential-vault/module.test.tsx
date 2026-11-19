@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -101,11 +101,13 @@ function VaultHarness({
   usage,
   vaultConfig,
   actions,
+  capabilities = CAPS,
 }: {
   credentials: readonly Credential[];
   credentialOptions: readonly CredentialOption[];
   usage: readonly CredentialUsage[];
   vaultConfig: CredentialVaultConfig;
+  capabilities?: ModuleCapabilities;
   actions: Required<
     Pick<
       ActionMap,
@@ -115,6 +117,7 @@ function VaultHarness({
       | "credentials.update"
       | "credentials.checkUsage"
       | "credentials.refreshModels"
+      | "credentials.refreshCatalog"
       | "ui.openGuide"
     >
   >;
@@ -133,17 +136,19 @@ function VaultHarness({
           return reported;
         },
       }}
-      capabilities={CAPS}
+      capabilities={capabilities}
     />
   );
 }
 
+/** Render the vault with the default fixtures, letting a test replace any input. */
 function renderVault(
   credentials: readonly Credential[] = fixtures.credentials,
   overrides: Partial<CredentialVaultConfig> = {},
   actions: Partial<ActionMap> = {},
   offered: readonly CredentialOption[] | readonly AgentRosterEntry[] = OPTIONS,
   usage: readonly CredentialUsage[] = [],
+  capabilities: ModuleCapabilities = CAPS,
 ) {
   const credentialOptions =
     offered.length > 0 && "name" in offered[0]
@@ -157,6 +162,7 @@ function renderVault(
   const update = actions["credentials.update"] ?? vi.fn(async () => {});
   const checkUsage = actions["credentials.checkUsage"] ?? vi.fn(async () => []);
   const refreshModels = actions["credentials.refreshModels"] ?? vi.fn(async () => []);
+  const refreshCatalog = actions["credentials.refreshCatalog"] ?? vi.fn(async () => []);
   const openGuide = actions["ui.openGuide"] ?? vi.fn();
   const result = render(
     <VaultHarness
@@ -164,6 +170,7 @@ function renderVault(
       credentialOptions={credentialOptions}
       usage={usage}
       vaultConfig={config(overrides)}
+      capabilities={capabilities}
       actions={{
         "credentials.add": add,
         "credentials.revoke": revoke,
@@ -171,86 +178,13 @@ function renderVault(
         "credentials.update": update,
         "credentials.checkUsage": checkUsage,
         "credentials.refreshModels": refreshModels,
+        "credentials.refreshCatalog": refreshCatalog,
         "ui.openGuide": openGuide,
       }}
     />,
   );
-  return { ...result, add, revoke, setDefault, update, checkUsage, refreshModels, openGuide };
+  return { ...result, add, revoke, setDefault, update, checkUsage, refreshModels, refreshCatalog, openGuide };
 }
-
-describe("refresh models", () => {
-  const listed = credential({ id: "lists", label: "codex key", provider: "openai", listsModels: true });
-
-  it("offers Refresh models only on a live key a CLI lists models with", async () => {
-    const user = userEvent.setup();
-    const gone = credential({
-      id: "gone",
-      label: "old codex key",
-      provider: "openai",
-      listsModels: true,
-      revokedAt: "2026-11-01T00:00:00Z",
-      usable: false,
-      health: "revoked",
-    });
-    const { refreshModels } = renderVault([listed, credential({ id: "plain" }), gone]);
-    await user.click(screen.getByRole("button", { name: "Show revoked (1)" }));
-
-    const [only, ...others] = screen.getAllByRole("button", { name: "Refresh models" });
-    await user.click(only);
-
-    expect(others).toHaveLength(0);
-    expect(refreshModels).toHaveBeenCalledExactlyOnceWith("lists");
-  });
-
-  it("says which CLIs list the key's models again", async () => {
-    const user = userEvent.setup();
-    const refreshModels = vi.fn(async () => [{ harness: "codex", version: "0.159.3" }]);
-    renderVault([listed], {}, { "credentials.refreshModels": refreshModels });
-
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
-
-    expect(await screen.findByText("Listing models again: codex")).toBeInTheDocument();
-  });
-
-  it("says in its own color when no release of its CLI can list it yet", async () => {
-    const user = userEvent.setup();
-    renderVault([listed], {}, { "credentials.refreshModels": vi.fn(async () => []) });
-
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
-
-    // Review (2026-11-18): a refresh that queued nothing must not read as a success,
-    // and it takes the vault's notice color, as the card's unusable reason does.
-    const notice = await screen.findByText("No release of its CLI to list with yet");
-    expect(notice).toHaveClass("text-warn");
-    expect(notice).not.toHaveClass("text-ok");
-  });
-
-  it("says nothing when its host no-oped the refresh", async () => {
-    const user = userEvent.setup();
-    renderVault([listed], {}, { "credentials.refreshModels": vi.fn(async () => {}) });
-
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
-
-    // Review (2026-11-18): `void` means the host queued nothing, not that no CLI release exists.
-    expect(await screen.findByRole("button", { name: "Refresh models" })).toBeEnabled();
-    expect(screen.queryByText("No release of its CLI to list with yet")).toBeNull();
-    expect(screen.queryByText(/Listing models again/)).toBeNull();
-  });
-
-  it("shows why a refresh was refused", async () => {
-    const user = userEvent.setup();
-    const refused = vi.fn(async () => {
-      throw new Error("Too many listings; retry in 30 seconds.");
-    });
-    renderVault([listed], {}, { "credentials.refreshModels": refused });
-
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Too many listings; retry in 30 seconds.",
-    );
-  });
-});
 
 describe("what the vault shows", () => {
   it("hides check usage until the layout asks, and then checks once", async () => {
@@ -385,6 +319,7 @@ describe("what the vault shows", () => {
       "credentials.update": vi.fn(async () => {}),
       "credentials.checkUsage": checkUsage,
       "credentials.refreshModels": vi.fn(async () => []),
+      "credentials.refreshCatalog": vi.fn(async () => []),
       "ui.openGuide": vi.fn(),
     };
     const view = render(
@@ -437,7 +372,6 @@ describe("what the vault shows", () => {
     ]);
     renderVault([credential()], { allowUsageCheck: true }, {
       "credentials.checkUsage": checkUsage,
-      "credentials.refreshModels": vi.fn(async () => []),
       "ui.openGuide": vi.fn(),
     });
     await user.click(screen.getByRole("button", { name: "Check usage" }));
@@ -496,6 +430,7 @@ describe("what the vault shows", () => {
           "credentials.update": vi.fn(async () => {}),
           "credentials.checkUsage": checkUsage,
           "credentials.refreshModels": vi.fn(async () => []),
+          "credentials.refreshCatalog": vi.fn(async () => []),
           "ui.openGuide": vi.fn(),
         }}
         capabilities={CAPS}
@@ -1246,6 +1181,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.update": vi.fn(async () => {}),
         "credentials.checkUsage": vi.fn(async () => []),
         "credentials.refreshModels": vi.fn(async () => []),
+        "credentials.refreshCatalog": vi.fn(async () => []),
         "ui.openGuide": vi.fn(),
       },
       capabilities: CAPS,
@@ -1304,6 +1240,7 @@ describe("a roster that arrives after the form is open", () => {
         "credentials.update": vi.fn(async () => {}),
         "credentials.checkUsage": vi.fn(async () => []),
         "credentials.refreshModels": vi.fn(async () => []),
+        "credentials.refreshCatalog": vi.fn(async () => []),
         "ui.openGuide": vi.fn(),
       },
       capabilities: CAPS,
@@ -1933,5 +1870,233 @@ describe("admin keys", () => {
     await user.selectOptions(kinds, "Admin key");
     expect(screen.queryByLabelText("admin key")).not.toBeInTheDocument();
     expect(screen.getByText(/used only by Check usage to read billing/)).toBeInTheDocument();
+  });
+});
+
+describe("refresh models and catalog", () => {
+  const refreshConfig = { allowModelsRefresh: true, allowCatalogRefresh: true };
+
+  it("names each sign-in's model refresh by that sign-in", () => {
+    renderVault(
+      [
+        credential({ id: "cred-a", label: "alpha" }),
+        credential({ id: "cred-b", label: "beta" }),
+      ],
+      refreshConfig,
+    );
+    expect(screen.getByRole("button", { name: "Refresh models for alpha" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh models for beta" })).toBeInTheDocument();
+  });
+
+  it("does not also offer the unnamed refresh on a key a CLI lists", () => {
+    renderVault(
+      [credential({ id: "lists", label: "codex key", provider: "openai", listsModels: true })],
+      refreshConfig,
+    );
+    expect(screen.getByRole("button", { name: "Refresh models for codex key" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh models" })).toBeNull();
+  });
+
+  it("hides both refresh controls until the layout asks", () => {
+    renderVault([credential()]);
+    expect(screen.queryByRole("button", { name: /^Refresh models/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh catalog" })).toBeNull();
+  });
+
+  it("keeps each sign-in's refresh spinning and both statuses", async () => {
+    const user = userEvent.setup();
+    let resolveA: (queued: { harness: string; version: string }[]) => void = () => {};
+    let resolveB: (queued: { harness: string; version: string }[]) => void = () => {};
+    const refreshModels = vi.fn((id: string) => {
+      if (id === "cred-a") {
+        return new Promise<{ harness: string; version: string }[]>((resolve) => {
+          resolveA = resolve;
+        });
+      }
+      return new Promise<{ harness: string; version: string }[]>((resolve) => {
+        resolveB = resolve;
+      });
+    });
+    renderVault(
+      [
+        credential({ id: "cred-a", label: "alpha" }),
+        credential({ id: "cred-b", label: "beta" }),
+      ],
+      refreshConfig,
+      { "credentials.refreshModels": refreshModels },
+    );
+    /** Queries scoped to one credential row, found by that row's label. */
+    const row = (label: string) => {
+      const node = screen.getByText(label).closest(".border-b");
+      if (!(node instanceof HTMLElement)) throw new Error(`no row for ${label}`);
+      return within(node);
+    };
+
+    await user.click(row("alpha").getByRole("button", { name: "Refresh models for alpha" }));
+    await user.click(row("beta").getByRole("button", { name: "Refresh models for beta" }));
+
+    expect(row("alpha").getByRole("button", { name: "Refreshing models for alpha" })).toBeDisabled();
+    expect(row("beta").getByRole("button", { name: "Refreshing models for beta" })).toBeDisabled();
+    await act(async () => {
+      resolveA([{ harness: "codex", version: "0.159.3" }]);
+    });
+    expect(row("alpha").getByText("Queued codex 0.159.3.")).toBeInTheDocument();
+    expect(row("beta").getByRole("button", { name: "Refreshing models for beta" })).toBeDisabled();
+    await act(async () => {
+      resolveB([]);
+    });
+    expect(row("alpha").getByText("Queued codex 0.159.3.")).toBeInTheDocument();
+    expect(row("beta").getByText("No stored list to refresh.")).toBeInTheDocument();
+    expect(row("alpha").queryByRole("button", { name: "Refreshing models for alpha" })).toBeNull();
+    expect(row("beta").queryByRole("button", { name: "Refreshing models for beta" })).toBeNull();
+  });
+
+  it("refreshes a live sign-in and leaves a revoked one alone", async () => {
+    const user = userEvent.setup();
+    const refreshModels = vi.fn(async () => [{ harness: "codex", version: "0.159.3" }]);
+    renderVault(
+      [
+        credential(),
+        credential({
+          id: "gone",
+          revokedAt: "2026-11-06T00:00:00Z",
+          usable: false,
+          health: "revoked",
+          label: "old",
+        }),
+      ],
+      refreshConfig,
+      { "credentials.refreshModels": refreshModels },
+    );
+
+    expect(screen.getAllByRole("button", { name: /^Refresh models for / })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    expect(refreshModels).toHaveBeenCalledWith("cred");
+    const status = screen.getByText("Queued codex 0.159.3.");
+    expect(status).toHaveAttribute("role", "status");
+    expect(status.className).toContain("text-ok");
+    await user.click(screen.getByRole("button", { name: /Show revoked/ }));
+    expect(screen.getAllByRole("button", { name: /^Refresh models for / })).toHaveLength(1);
+  });
+
+  it("hides catalog refresh from a non-admin", () => {
+    renderVault(
+      [credential()],
+      refreshConfig,
+      {},
+      OPTIONS,
+      [],
+      { ...CAPS, isAdmin: false },
+    );
+    expect(screen.queryByRole("button", { name: "Refresh catalog" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh models for a key" })).toBeInTheDocument();
+  });
+
+  it("says when a sign-in has no stored list, and names the catalogs an admin cleared", async () => {
+    const user = userEvent.setup();
+    const refreshCatalog = vi.fn(async () => ["openai"]);
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshModels": vi.fn(async () => []),
+      "credentials.refreshCatalog": refreshCatalog,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    const empty = screen.getByText("No stored list to refresh.");
+    expect(empty.className).toContain("text-ok");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(refreshCatalog).toHaveBeenCalledWith();
+    const cleared = screen.getByText("Cleared openai.");
+    expect(cleared.className).toContain("text-ok");
+  });
+
+  it("says when an admin refresh cleared no catalog", async () => {
+    const user = userEvent.setup();
+    const refreshCatalog = vi.fn(async () => []);
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshCatalog": refreshCatalog,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(refreshCatalog).toHaveBeenCalledWith();
+    const status = screen.getByText("No catalog was cleared.");
+    expect(status).toHaveAttribute("role", "status");
+    expect(status.className).toContain("text-ok");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a refused refresh as an alert", async () => {
+    const user = userEvent.setup();
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshModels": vi.fn(async () => {
+        throw new Error("the main VM refused");
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("the main VM refused");
+    expect(alert.className).toContain("text-warn");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows a refused catalog refresh as an alert", async () => {
+    const user = userEvent.setup();
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshCatalog": vi.fn(async () => {
+        throw new Error("the main VM refused");
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("the main VM refused");
+    expect(alert.className).toContain("text-warn");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeEnabled();
+  });
+
+  it("treats a host that no-oped the write as no status", async () => {
+    const user = userEvent.setup();
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshModels": async () => undefined,
+      "credentials.refreshCatalog": async () => undefined,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a previous refresh note when the host returns nothing", async () => {
+    const user = userEvent.setup();
+    const refreshModels = vi
+      .fn()
+      .mockResolvedValueOnce([{ harness: "codex", version: "0.159.3" }])
+      .mockResolvedValueOnce(undefined);
+    const refreshCatalog = vi.fn().mockResolvedValueOnce(["openai"]).mockResolvedValueOnce(undefined);
+    renderVault([credential()], refreshConfig, {
+      "credentials.refreshModels": refreshModels,
+      "credentials.refreshCatalog": refreshCatalog,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    expect(screen.getByText("Queued codex 0.159.3.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
+    expect(screen.queryByText("Queued codex 0.159.3.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(screen.getByText("Cleared openai.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    expect(screen.queryByText("Cleared openai.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers catalog refresh with no live credentials", () => {
+    renderVault([], { allowCatalogRefresh: true, allowAdd: false });
+    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Refresh models/ })).toBeNull();
   });
 });

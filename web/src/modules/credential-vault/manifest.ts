@@ -23,6 +23,10 @@ export const credentialVaultConfigSchema = z.object({
   allowEdit: z.boolean().default(false),
   /** Off unless a layout asks. The settings page is the one that does. */
   allowUsageCheck: z.boolean().default(false),
+  /** Off unless a layout asks. Settings turns this on for each live sign-in. */
+  allowModelsRefresh: z.boolean().default(false),
+  /** Off unless a layout asks. The settings layout sets this; the module shows it to an admin. */
+  allowCatalogRefresh: z.boolean().default(false),
   /**
    * Narrows what the add form offers, so a deployment that has verified only
    * some providers' terms can offer only those without a code change (SPEC
@@ -54,6 +58,7 @@ export const credentialVaultManifest = defineModule({
     "credentials.update",
     "credentials.checkUsage",
     "credentials.refreshModels",
+    "credentials.refreshCatalog",
     "ui.openGuide",
   ],
   load: () => import("./module"),

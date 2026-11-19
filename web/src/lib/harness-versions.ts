@@ -81,7 +81,7 @@ export function listingStalledMessage(harness: string): string {
 }
 
 /** True when the row's own catalog or any credential choice's is still being listed. */
-function rowIsListing(row: AgentRosterEntry): boolean {
+export function rowIsListing(row: AgentRosterEntry): boolean {
   return (
     row.modelCatalog.reason === "listing" ||
     (row.credentialChoices ?? []).some((choice) => choice.modelCatalog.reason === "listing")

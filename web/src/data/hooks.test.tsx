@@ -20,10 +20,7 @@ import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
-import {
-  LISTING_DEADLINE_MS,
-  listingStalledMessage,
-} from "@/lib/harness-versions";
+import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { MODULE_REGISTRY } from "@/modules/registry";
 
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
@@ -1233,6 +1230,30 @@ describe("useVault", () => {
 
     expect(rows).toEqual(reported);
     await waitFor(() => expect(loads.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("queues one sign-in's model refresh and re-reads the agent roster", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const queued = [{ harness: "codex", version: "0.159.3" }];
+    const refresh = vi.spyOn(api, "refreshCredentialModels").mockResolvedValue(queued);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useVault("dev-contributor", { agentRoster: true }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(api.fetchAgentVerdicts).toHaveBeenCalled());
+    const before = vi.mocked(api.fetchAgentVerdicts).mock.calls.length;
+
+    let rows: unknown;
+    await act(async () => {
+      rows = await mounted.result.current.actions["credentials.refreshModels"]?.("cred-1");
+    });
+
+    expect(refresh).toHaveBeenCalledWith("cred-1");
+    expect(rows).toEqual(queued);
+    await waitFor(() =>
+      expect(vi.mocked(api.fetchAgentVerdicts).mock.calls.length).toBeGreaterThan(before),
+    );
   });
 
   it("shows the server's stored answers after a check, not the check's own reply", async () => {
@@ -4609,355 +4630,16 @@ describe("usePickerRoster", () => {
     expect(client.getQueryData<AgentRosterEntry>(ownKey)?.modelCatalog.choices).toEqual(["new"]);
   });
 
-  it("keeps relist stable when the picks are rebuilt with the same cards (#1784 review)", async () => {
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [verdict("codex")], unreadable: [] });
-    vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => row(name, ["one"]) as never);
+  it("does not return relist; Settings queues the listing", () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
     const { Wrapper } = wrapper();
-    // A fresh array each render, as the launcher's `rawTargets` is.
     const mounted = renderHook(
       () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "sign-in-a" }]),
       { wrapper: Wrapper },
     );
-    const first = mounted.result.current.relist;
 
-    mounted.rerender();
-
-    expect(mounted.result.current.relist).toBe(first);
+    expect(mounted.result.current).not.toHaveProperty("relist");
   });
-
-  it("relists a stalled card: asks the main VM, then waits afresh from the new read", async () => {
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-      verdicts: [verdict("codex")],
-      unreadable: [],
-    });
-    const listing = {
-      ...row("codex"),
-      listedVersion: "0.158.0",
-      modelCatalog: {
-        state: "credential_derived" as const,
-        choices: [],
-        freshness: "unavailable" as const,
-        reason: "listing" as const,
-        userListed: true,
-      },
-    };
-    vi.spyOn(api, "fetchAgentModels").mockResolvedValue(listing as never);
-    const refresh = vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
-    const pick = { harness: "codex", harnessVersion: "0.158.0" };
-    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
-    const key = queryKeys.agentModels("dev-contributor", "codex", "0.158.0");
-    client.setQueryData(key, { ...listing, listingWait: { since: 0, stalled: true } });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-      wrapper: Wrapper,
-    });
-    expect(mounted.result.current.rows.get("codex@0.158.0")?.listingWait?.stalled).toBe(true);
-
-    await act(async () => {
-      await mounted.result.current.relist(pick, "cred-1");
-    });
-
-    expect(refresh).toHaveBeenCalledWith("cred-1");
-    await waitFor(() =>
-      expect(mounted.result.current.rows.get("codex@0.158.0")?.listingWait).toMatchObject({
-        stalled: false,
-      }),
-    );
-    expect(
-      mounted.result.current.rows.get("codex@0.158.0")?.listingWait?.since,
-    ).toBeGreaterThan(0);
-  });
-
-  it("relists a good list and waits until the new list lands", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-      verdicts: [verdict("antigravity-cli")],
-      unreadable: [],
-    });
-    /** An agy row whose stored list was taken at `observedAt`. */
-    const listed = (observedAt: string, choices: string[]) => ({
-      ...row("antigravity-cli"),
-      modelCatalog: {
-        state: "credential_derived" as const,
-        choices,
-        freshness: "fresh" as const,
-        observedAt,
-        userListed: true,
-        listedRelease: "1.3.6",
-      },
-    });
-    const before = listed("2026-10-15T19:42:39Z", ["antigravity/gemini-3.8-flash"]);
-    const after = listed("2026-10-15T23:20:00Z", [
-      "antigravity/gemini-4-argon",
-      "antigravity/gemini-3.8-flash",
-    ]);
-    // The old list serves until the main VM stores the new one and its listing event arrives.
-    const models = vi
-      .spyOn(api, "fetchAgentModels")
-      .mockResolvedValueOnce(before as never)
-      .mockResolvedValueOnce(before as never)
-      .mockResolvedValue(after as never);
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([{ harness: "antigravity-cli", version: "1.3.6" }]);
-    const pick = { harness: "antigravity-cli" };
-    const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-      wrapper: Wrapper,
-    });
-    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
-
-    let done = false;
-    const relisted = mounted.result.current.relist(pick, "cred-1").then(() => {
-      done = true;
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    expect(done).toBe(false);
-    expect(models).toHaveBeenCalledTimes(2);
-    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor", "platform_models"]);
-    await act(async () => {
-      emitChange(["listings:dev-contributor"]);
-      await relisted;
-    });
-
-    expect(models).toHaveBeenCalledTimes(3);
-    await waitFor(() =>
-      expect(mounted.result.current.rows.get("antigravity-cli")?.modelCatalog.choices).toContain(
-        "antigravity/gemini-4-argon",
-      ),
-    );
-    vi.useRealTimers();
-  });
-
-  it("waits on the refreshed sign-in's own list when the row offers several", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-      verdicts: [verdict("antigravity-cli")],
-      unreadable: [],
-    });
-    /** One sign-in's stored list, taken at `observedAt`. */
-    const catalog = (observedAt: string, choices: string[]) => ({
-      state: "credential_derived" as const,
-      choices,
-      freshness: "fresh" as const,
-      observedAt,
-      userListed: true,
-      listedRelease: "1.3.6",
-    });
-    // Two sign-ins: the row's own catalog is empty and each choice carries its list
-    // (dev-admin's AGY 1 and AGY 2, 2026-10-15).
-    /** The agy row with AGY 1 holding `agyOne` and AGY 2 its old list. */
-    const twoSignIns = (agyOne: ReturnType<typeof catalog>) => ({
-      ...row("antigravity-cli"),
-      modelCatalog: { state: "credential_derived" as const, choices: [] },
-      credentialChoices: [
-        { credentialId: "agy-1", kind: "oauth_subscription", source: "byo_oauth", label: "AGY 1", preferred: false, modelCatalog: agyOne },
-        { credentialId: "agy-2", kind: "oauth_subscription", source: "byo_oauth", label: "AGY 2", preferred: false, modelCatalog: catalog("2026-10-15T19:42:38Z", ["antigravity/gemini-3.8-flash"]) },
-      ],
-    });
-    const before = twoSignIns(catalog("2026-10-15T19:42:39Z", ["antigravity/gemini-3.8-flash"]));
-    const after = twoSignIns(
-      catalog("2026-10-15T23:45:11Z", ["antigravity/gemini-4-argon", "antigravity/gemini-3.8-flash"]),
-    );
-    const models = vi
-      .spyOn(api, "fetchAgentModels")
-      .mockResolvedValueOnce(before as never)
-      .mockResolvedValueOnce(before as never)
-      .mockResolvedValue(after as never);
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([{ harness: "antigravity-cli", version: "1.3.6" }]);
-    const pick = { harness: "antigravity-cli" };
-    const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-      wrapper: Wrapper,
-    });
-    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
-
-    const relisted = mounted.result.current.relist(pick, "agy-1");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-      emitChange(["listings:dev-contributor"]);
-      await relisted;
-    });
-
-    expect(models).toHaveBeenCalledTimes(3);
-    vi.useRealTimers();
-  });
-
-    it("does not wait on a card pinned to a release the refresh did not list again", async () => {
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-      verdicts: [verdict("antigravity-cli")],
-      unreadable: [],
-    });
-    const pinned = {
-      ...row("antigravity-cli"),
-      listedVersion: "1.3.4",
-      modelCatalog: {
-        state: "credential_derived" as const,
-        choices: ["antigravity/gemini-3.8-flash"],
-        freshness: "fresh" as const,
-        observedAt: "2026-10-14T02:30:36Z",
-        userListed: true,
-        listedRelease: "1.3.4",
-      },
-    };
-    const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValue(pinned as never);
-    // `request_sign_in_listings` lists the group's newest listed release again, not the pick's.
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
-      { harness: "antigravity-cli", version: "1.3.6" },
-    ]);
-    const pick = { harness: "antigravity-cli", harnessVersion: "1.3.4" };
-    const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-      wrapper: Wrapper,
-    });
-    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
-
-    await act(async () => {
-      await expect(mounted.result.current.relist(pick, "cred-1")).rejects.toThrow(
-        "The platform lists antigravity-cli 1.3.6 again, not 1.3.4; pick 1.3.6 for its new models.",
-      );
-    });
-
-    expect(models).toHaveBeenCalledTimes(2);
-  });
-
-  it("says so when the refreshed list has not landed by the deadline", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-      verdicts: [verdict("antigravity-cli")],
-      unreadable: [],
-    });
-    const unchanged = {
-      ...row("antigravity-cli"),
-      modelCatalog: {
-        state: "credential_derived" as const,
-        choices: ["antigravity/gemini-3.8-flash"],
-        freshness: "fresh" as const,
-        observedAt: "2026-10-15T19:42:39Z",
-        userListed: true,
-        listedRelease: "1.3.6",
-      },
-    };
-    vi.spyOn(api, "fetchAgentModels").mockResolvedValue(unchanged as never);
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
-      { harness: "antigravity-cli", version: "1.3.6" },
-    ]);
-    const pick = { harness: "antigravity-cli" };
-    const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-      wrapper: Wrapper,
-    });
-    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
-
-    const models = vi.mocked(api.fetchAgentModels);
-    const relisted = mounted.result.current.relist(pick, "cred-1");
-    const settled = expect(relisted).rejects.toThrow(listingStalledMessage("antigravity-cli"));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + 1);
-    });
-    await settled;
-    // The wait read nothing between the relist and its deadline.
-    expect(models).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
-  });
-
-  it("ends a relist's wait, and its listings subscription, when the picker unmounts", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-      verdicts: [verdict("antigravity-cli")],
-      unreadable: [],
-    });
-    vi.spyOn(api, "fetchAgentModels").mockResolvedValue({
-      ...row("antigravity-cli"),
-      modelCatalog: {
-        state: "credential_derived" as const,
-        choices: ["antigravity/gemini-3.8-flash"],
-        freshness: "fresh" as const,
-        observedAt: "2026-10-15T19:42:39Z",
-        userListed: true,
-        listedRelease: "1.3.6",
-      },
-    } as never);
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
-      { harness: "antigravity-cli", version: "1.3.6" },
-    ]);
-    const pick = { harness: "antigravity-cli" };
-    const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-      wrapper: Wrapper,
-    });
-    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
-
-    let outcome = "waiting";
-    void mounted.result.current.relist(pick, "cred-1").then(
-      () => { outcome = "ended"; },
-      () => { outcome = "rejected"; },
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_000);
-    });
-    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor", "platform_models"]);
-    mounted.unmount();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(outcome).toBe("ended");
-    vi.useRealTimers();
-  });
-
-  it.each(["the relisting request", "the re-read"] as const)(
-    "starts no listing wait when the picker unmounts during %s",
-    async (pending) => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
-        verdicts: [verdict("antigravity-cli")],
-        unreadable: [],
-      });
-      const listed = {
-        ...row("antigravity-cli"),
-        modelCatalog: {
-          state: "credential_derived" as const,
-          choices: ["antigravity/gemini-3.8-flash"],
-          freshness: "fresh" as const,
-          observedAt: "2026-10-15T19:42:39Z",
-          userListed: true,
-          listedRelease: "1.3.6",
-        },
-      };
-      let answer: () => void = () => undefined;
-      /** A request that answers only when the test says so. */
-      const held = <T,>(value: T) => new Promise<T>((resolve) => { answer = () => resolve(value); });
-      const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValueOnce(listed as never);
-      if (pending === "the re-read") models.mockImplementationOnce(() => held(listed as never));
-      models.mockResolvedValue(listed as never);
-      const queued = [{ harness: "antigravity-cli", version: "1.3.6" }];
-      const refresh = vi.spyOn(api, "refreshCredentialModels");
-      if (pending === "the relisting request") refresh.mockImplementationOnce(() => held(queued));
-      else refresh.mockResolvedValue(queued);
-      const pick = { harness: "antigravity-cli" };
-      const { Wrapper } = wrapper({ gcTime: 60_000 });
-      const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
-        wrapper: Wrapper,
-      });
-      await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
-
-      let outcome = "waiting";
-      void mounted.result.current.relist(pick, "cred-1").then(
-        () => { outcome = "ended"; },
-        () => { outcome = "rejected"; },
-      );
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10);
-      });
-      mounted.unmount();
-      await act(async () => {
-        answer();
-        await vi.advanceTimersByTimeAsync(10);
-      });
-      expect(outcome).toBe("ended");
-      expect(streamSubjects()).toEqual([]);
-      vi.useRealTimers();
-    },
-  );
 
   it("re-reads a card waiting on a listing when the sign-in's listing is stored, and stalls it at the deadline", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -5115,6 +4797,159 @@ const listingRow = () => ({
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("restarts a stalled listing for the sign-in a non-empty refresh queued", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex"), verdict("claude")],
+      unreadable: [],
+    });
+    let codexStored = false;
+    vi.spyOn(api, "fetchAgentModels").mockImplementation(async (name) => {
+      if (name === "codex" && codexStored) {
+        return { ...row("codex", ["gpt"]), satisfyingCredentialId: "cred-1" } as never;
+      }
+      return {
+        ...row(name),
+        satisfyingCredentialId: name === "claude" ? "other-cred" : "cred-1",
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: [],
+          freshness: "unavailable" as const,
+          reason: "listing" as const,
+          userListed: true,
+        },
+      } as never;
+    });
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
+      { harness: "codex", version: "0.159.3" },
+    ]);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const stalled = (name: string, credentialId: string) =>
+      ({
+        ...row(name),
+        satisfyingCredentialId: credentialId,
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: [],
+          freshness: "unavailable" as const,
+          reason: "listing" as const,
+          userListed: true,
+        },
+        listingWait: { since: 0, stalled: true },
+      }) as AgentRosterEntry;
+    const codexKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "cred-1");
+    const claudeKey = queryKeys.agentModels("dev-contributor", "claude", "", false, "other-cred");
+    const unnamedKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "");
+    const prefixKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "cred-10");
+    client.setQueryData(codexKey, stalled("codex", "cred-1"));
+    client.setQueryData(claudeKey, stalled("claude", "other-cred"));
+    client.setQueryData(unnamedKey, stalled("codex", "cred-1"));
+    client.setQueryData(prefixKey, stalled("codex", "cred-10"));
+    const vault = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+    const picker = renderHook(
+      () =>
+        usePickerRoster("dev-contributor", [
+          { harness: "codex", credentialId: "cred-1" },
+          { harness: "claude", credentialId: "other-cred" },
+        ]),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => {
+      expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+      expect(picker.result.current.rows.get("claude")?.listingWait?.stalled).toBe(true);
+    });
+    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+
+    await act(async () => {
+      await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
+    });
+
+    await waitFor(() =>
+      expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
+    );
+    expect(streamSubjects()).toContain("listings:dev-contributor");
+    const unnamed = client.getQueryData<AgentRosterEntry>(unnamedKey);
+    expect(unnamed?.listingWait?.stalled).toBe(false);
+    expect(unnamed?.listingWait?.since).not.toBe(0);
+    expect(client.getQueryData<AgentRosterEntry>(prefixKey)?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+    expect(picker.result.current.rows.get("claude")?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+
+    codexStored = true;
+    await act(async () => {
+      emitChange(["listings:dev-contributor"]);
+    });
+    await waitFor(() =>
+      expect(picker.result.current.rows.get("codex")?.modelCatalog.choices).toEqual(["gpt"]),
+    );
+    expect(picker.result.current.rows.get("codex")).not.toHaveProperty("listingWait");
+    expect(picker.result.current.rows.get("claude")?.listingWait?.stalled).toBe(true);
+  });
+
+  it("leaves a stalled listing stalled when the refresh queue is empty", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("codex")],
+      unreadable: [],
+    });
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue({
+      ...row("codex"),
+      satisfyingCredentialId: "cred-1",
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: [],
+        freshness: "unavailable" as const,
+        reason: "listing" as const,
+        userListed: true,
+      },
+    } as never);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    const { client, Wrapper } = wrapper({ gcTime: 60_000 });
+    const codexKey = queryKeys.agentModels("dev-contributor", "codex", "", false, "cred-1");
+    client.setQueryData(codexKey, {
+      ...row("codex"),
+      satisfyingCredentialId: "cred-1",
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: [],
+        freshness: "unavailable" as const,
+        reason: "listing" as const,
+        userListed: true,
+      },
+      listingWait: { since: 0, stalled: true },
+    } as AgentRosterEntry);
+    const vault = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+    const picker = renderHook(
+      () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "cred-1" }]),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true),
+    );
+    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+
+    await act(async () => {
+      await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
+    });
+
+    expect(client.getQueryData<AgentRosterEntry>(codexKey)?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+    expect(picker.result.current.rows.get("codex")?.listingWait).toEqual({
+      since: 0,
+      stalled: true,
+    });
+    expect(streamSubjects()).not.toContain("listings:dev-contributor");
   });
 });
 

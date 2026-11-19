@@ -1,0 +1,112 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:14:51Z"
+  kind: reread
+  status: pass
+  method: "Read credential-vault/module.tsx (Refresh models on each live non-revoked row; Refresh catalog only for an admin, between Check usage and Add credential), hooks.ts refreshModels (POST then invalidate agents, no wait) and refreshCatalog (POST, no provider), client.ts both helpers, layouts.ts settings flags, agent-selector.tsx (no refresh control), settings.py refresh_credential_models and refresh_credential_catalog, and the self-hosted Refresh models probe. Those three notes match that code. The rest of each note was not re-read."
+  details: "Settings credentials gained Refresh models and an admin Refresh catalog. The launcher card no longer offers that control."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:14:51Z"
+  kind: reread
+  status: pass
+  method: "Read credential-vault/module.tsx (Refresh models on each live non-revoked row; Refresh catalog only for an admin, between Check usage and Add credential), hooks.ts refreshModels (POST then invalidate agents, no wait) and refreshCatalog (POST, no provider), client.ts both helpers, layouts.ts settings flags, agent-selector.tsx (no refresh control), settings.py refresh_credential_models and refresh_credential_catalog, and the self-hosted Refresh models probe. Those three notes match that code. The rest of each note was not re-read."
+  details: "Settings credentials gained Refresh models and an admin Refresh catalog. The launcher card no longer offers that control."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:14:51Z"
+  kind: reread
+  status: pass
+  method: "Read credential-vault/module.tsx (Refresh models on each live non-revoked row; Refresh catalog only for an admin, between Check usage and Add credential), hooks.ts refreshModels (POST then invalidate agents, no wait) and refreshCatalog (POST, no provider), client.ts both helpers, layouts.ts settings flags, agent-selector.tsx (no refresh control), settings.py refresh_credential_models and refresh_credential_catalog, and the self-hosted Refresh models probe. Those three notes match that code. The rest of each note was not re-read."
+  details: "Settings credentials gained Refresh models and an admin Refresh catalog. The launcher card no longer offers that control."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/run-submission.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T01:15:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these eight notes for a launcher Refresh models control or for Check usage sitting immediately left of Add credential. The only hit is self-hosted-model-relay.md describing endpoint probe and re-probe. That claim did not move. The notes were not re-read."
+  details: "Named because covered web and seed files changed. Their claims about launch, workbench, usage readers, and self-hosted probe stay as written."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T06:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read the imperative-wait paragraph against web/src. readUntil is called from agent-selector.tsx (first pick) and studio-load-form.tsx. waitForQuery is defined in live-events.tsx and named only in eslint.config.mjs; a grep of web/src found no caller. The rest of the note was not re-read."
+  details: "The card relist left, so waitForQuery has no caller. readUntil still serves the first pick and the Studio load form."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T06:54:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for waitForQuery, relist, readUntil, and listing. No hits. Its sources frontmatter names live-events.md, which is why impact named it. The note body was not re-read."
+  details: "Named because live-events.md changed. Its docs-persistence claims do not mention the card relist or waitForQuery."
+- note: "okf/architectures/live-events.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T07:16:22Z"
+  kind: reread
+  status: pass
+  method: "Read the imperative-wait paragraph against readUntil in web/src/lib/live-events.tsx (deadlineMs, oneAtATime, no interval), its first-pick call in agent-selector.tsx, and studio-load-form.tsx readUntil plus its progress oneAtATime. waitForQuery is gone from live-events.tsx and the eslint messages. The rest of the note was not re-read."
+  details: "The card relist left waitForQuery unused, so the helper is removed. readUntil still serves the first pick and the Studio load form, with its own deadline and no timer re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T09:01:55Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraph against the vault and self-hosted Refresh models buttons. Each button's accessible name now includes credential.label or endpoint.label and changes while pending (Refreshing models for / Probing models for). Visible text stays Refresh models. The rest of the note was not re-read."
+  details: "Each Refresh models control's accessible name includes the sign-in or server label."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "agent10/q-refresh"
+  at: "2026-11-19T10:26:34Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models button in web/src/modules/self-hosted-servers/module.tsx (idle accessible name Refresh models for the server label, probing name Probing models for that label, visible text Refresh models or Probing\u2026) against step 5 of this runbook. The rest of the runbook was not re-read."
+  details: "The self-hosted Refresh models button's accessible name now includes the server label."

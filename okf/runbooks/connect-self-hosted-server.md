@@ -105,7 +105,9 @@ context and build for the model that is loaded, so load it before you press
    is missing `ge-relay-ca.pem` or was started from another folder. One that
    exits with a login failure has a token that no longer matches: revoke the
    server and add it again.
-5. Press **Refresh models**. The platform detects the server kind, lists
+5. Press **Refresh models**. Its accessible name is "Refresh models for"
+   the server's label, and "Probing models for" that label while the probe
+   runs. The platform detects the server kind, lists
    its models with capability chips (tools, vision, reasoning, context,
    loaded), and registers each one with the gateway. For llama.cpp GGUF
    servers, the model row also records the active format, exact quantization,

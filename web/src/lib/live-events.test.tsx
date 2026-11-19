@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 
 import { LiveEvents, LiveEventsProvider, readUntil, useBuildingWake, useLiveSubjects } from "./live-events";
+import * as liveEvents from "./live-events";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "./live-events.test-support";
 
 /** Wait one microtask, the tick in which `LiveEvents` reopens its stream. */
@@ -469,6 +470,10 @@ describe("LiveEvents reads", () => {
     await settled();
     expect(reads).toHaveLength(2);
   });
+});
+
+it("is not exported once the card relist is gone", () => {
+  expect("waitForQuery" in liveEvents).toBe(false);
 });
 
 describe("readUntil", () => {

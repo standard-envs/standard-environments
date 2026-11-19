@@ -59,7 +59,7 @@ import {
   studioLoadRefusal,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
-import { type CardPick, cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
+import { cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
 import { launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
@@ -749,7 +749,6 @@ export function useRunSetupController(
     agentsLoading: agents.isPending,
     agentsError: agents.error,
     loadAgentModels: agents.loadAgentModels,
-    relistCard: agents.relist,
     ...judge,
     chosenTargets,
     selectedTargets,
@@ -1153,7 +1152,6 @@ export function EmptyRun({
   agentsLoading,
   agentsError,
   loadAgentModels,
-  relistCard,
   target,
   onTargetChange,
   onCredentialListingsChange,
@@ -1206,8 +1204,6 @@ export function EmptyRun({
     credentialId?: string,
     version?: string,
   ) => Promise<AgentRosterEntry>;
-  /** Asks the main VM to list a card's sign-in again (`usePickerRoster`). */
-  relistCard?: (pick: CardPick, credentialId: string) => Promise<void>;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
   credentials?: readonly Credential[];
@@ -1322,7 +1318,6 @@ export function EmptyRun({
               maxTargets={1}
               onCredentialListingsChange={onCredentialListingsChange}
               onLoadAgentModels={loadAgentModels}
-              onRelist={relistCard}
             />
           </fieldset>
           <fieldset data-docs-target="run-grading" tabIndex={-1} className="min-w-0 grid gap-3">

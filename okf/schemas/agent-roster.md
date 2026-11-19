@@ -281,12 +281,13 @@ is stored. Before 2026-11-17 the replacement dropped the sign-in's lists, and th
 read `listing`.
 `POST /settings/credentials/{id}/models/refresh` returns `{requested: [{harness, version}]}`,
 one entry per group of the sign-in that the call queued, at the group's newest listed release,
-else the newest cataloged one; a revoked sign-in queues none. Since 2026-10-15 the
-launcher offers "refresh models" on every stored-list card, a good one included, so a
-model the account gained since its last listing appears; the card then re-reads when the
-group's listing is stored (a `listings:` live event) until the catalog's `observed_at`
-moves or `LISTING_DEADLINE_MS` passes (`usePickerRoster.relist`). Since 2026-11-17 Settings
-offers the same Refresh models on each live key whose row reads `lists_models: true`.
+else the newest cataloged one; a revoked sign-in queues none. Since
+2026-11-18 Settings credentials offers Refresh models on each live sign-in, a good
+list included. The launcher card does not offer that control. The click queues the
+listing and does not wait for it; a listing already in progress still updates the
+card from a `listings:` live event. An empty queue is status: that sign-in has no
+stored list. Each Refresh models control's accessible name includes the
+sign-in or server label.
 `se models refresh [--credential <id>]` calls the same route for each of the caller's
 sign-ins, or the one named.
 

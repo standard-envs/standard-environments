@@ -290,7 +290,6 @@ function DraftRunControls({
     agentsLoading,
     agentsError,
     loadAgentModels,
-    relistCard,
     vaultCredentials,
     endpoints,
     judgeChoices,
@@ -482,7 +481,6 @@ function DraftRunControls({
         onTargetChange={setTarget}
         onCredentialListingsChange={setCredentialListings}
         loadAgentModels={loadAgentModels}
-        relistCard={relistCard}
         devUserId={identity.userId}
         credentials={vaultCredentials}
         endpoints={endpoints}

@@ -8,7 +8,7 @@ import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
-import { liveSubject, useLiveEvents, useLiveSubjects, waitForQuery } from "@/lib/live-events";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 /**
  * The host's data layer: TanStack Query over `client.ts`, assembled into the
@@ -52,11 +52,10 @@ import {
   type CardPick,
   cardRowKey,
   LISTING_DEADLINE_MS,
-  listingStalledMessage,
   rowCredentials,
+  rowIsListing,
   stalledIfOverdue,
   withListingWait,
-  withoutListingWait,
 } from "@/lib/harness-versions";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
@@ -865,7 +864,6 @@ async function readCardRow(
 /** The picker's roster: verdicts for options and each picked card's full row at its release,
  *  re-read as listings land; `pluginPicks` reads the roster a plugin's pick is judged by. */
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[], pluginPicks = false) {
-  const live = useLiveEvents();
   const list = useAgentRoster(devUserId, pluginPicks);
   const queryClient = useQueryClient();
   // Only picked cards stay observed, so a roster invalidation never re-reads
@@ -939,83 +937,10 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     },
     [devUserId, queryClient, pluginPicks],
   );
-  // The picks a relist names its read by; a ref keeps `relist` stable across renders.
-  const latestPicks = useRef(picks);
-  useEffect(() => {
-    latestPicks.current = picks;
-  }, [picks]);
-  // Ends each relist's wait, and its live subscription, when the picker unmounts.
-  const relistWaits = useRef(new Set<AbortController>());
-  useEffect(() => {
-    const waits = relistWaits.current;
-    return () => {
-      for (const wait of waits) wait.abort();
-    };
-  }, []);
-  const relist = useCallback(
-    // The card waits afresh from the re-read, so it listens again instead of
-    // staying stalled on the wait that ran out.
-    async (pick: CardPick, credentialId: string) => {
-      const queryKey = queryKeys.agentModels(
-        devUserId, pick.harness, pick.harnessVersion, pluginPicks,
-        rowCredentials(latestPicks.current, cardRowKey(pick)));
-      /** This sign-in's stored list: a row offering several carries each on its choice. */
-      const catalog = () => {
-        const row = queryClient.getQueryData<AgentRosterEntry>(queryKey);
-        const choice = row?.credentialChoices?.find((c) => c.credentialId === credentialId);
-        return choice?.modelCatalog ?? row?.modelCatalog;
-      };
-      /** When that list was taken; a new listing moves it. */
-      const listedAt = () => catalog()?.observedAt;
-      const before = listedAt();
-      const release = catalog()?.listedRelease;
-      // Registered before the first request, so an unmount during any step ends the relist.
-      const wait = new AbortController();
-      relistWaits.current.add(wait);
-      let stop: (() => void) | undefined;
-      try {
-        const queued = await api.refreshCredentialModels(credentialId);
-        if (wait.signal.aborted) return;
-        // The sign-in's newest release is listed again; a card reading another one waits on nothing.
-        const relisted = queued.some(
-          (listing) =>
-            listing.harness === pick.harness && (release === undefined || listing.version === release),
-        );
-        queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
-          row ? withoutListingWait(row) : row,
-        );
-        await queryClient.refetchQueries({ queryKey, exact: true });
-        if (wait.signal.aborted) return;
-        const other = queued.find((listing) => listing.harness === pick.harness);
-        if (!relisted && other && release !== undefined) {
-          throw new Error(
-            `The platform lists ${pick.harness} ${other.version} again, not ${release}; pick ${other.version} for its new models.`,
-          );
-        }
-        if (!relisted || before === undefined) return;
-        // A good list keeps serving until the new one lands: wait for its stored listing.
-        const listings = liveSubject.listings(devUserId);
-        stop = listings ? live?.add([listings], queryKey) : undefined;
-        await waitForQuery(queryClient, queryKey, {
-          done: () => listedAt() !== before,
-          deadlineMs: LISTING_DEADLINE_MS,
-          timeout: () => new Error(listingStalledMessage(pick.harness)),
-          signal: wait.signal,
-        });
-      } catch (error) {
-        if (!wait.signal.aborted) throw error;
-      } finally {
-        relistWaits.current.delete(wait);
-        stop?.();
-      }
-    },
-    [devUserId, queryClient, live, pluginPicks],
-  );
   return {
     verdicts: list.data?.verdicts ?? NO_VERDICTS,
     unreadable: list.data?.unreadable ?? NO_UNREADABLE,
     rows: picked.rows,
-    relist,
     rowErrors: picked.rowErrors,
     error: list.error,
     isError: list.isError,
@@ -2332,6 +2257,32 @@ function clip(text: string, max: number): string {
 
 /* ── the credential vault (SPEC §5.3c, §8.4j) ─────────────────────────── */
 
+/** Restart stalled listing waits for the sign-in this refresh queued, so those
+ *  cards hear the listing. An empty queue restarts nothing. */
+function restartQueuedListingWaits(
+  queryClient: QueryClient,
+  devUserId: string,
+  credentialId: string,
+  queued: readonly { harness: string; version: string }[],
+): void {
+  if (queued.length === 0) return;
+  const harnesses = new Set(queued.map((item) => item.harness));
+  const now = Date.now();
+  for (const [key, row] of queryClient.getQueriesData<AgentRosterEntry>({
+    queryKey: ["agents", devUserId, "models"],
+  })) {
+    if (!row?.listingWait?.stalled || !rowIsListing(row)) continue;
+    if (!Array.isArray(key) || typeof key[3] !== "string" || !harnesses.has(key[3])) continue;
+    const suffix = typeof key[5] === "string" ? key[5] : "";
+    const named = suffix.length > 0 && suffix.split(",").includes(credentialId);
+    if (!named && row.satisfyingCredentialId !== credentialId) continue;
+    queryClient.setQueryData(key, {
+      ...row,
+      listingWait: { since: now, stalled: false },
+    });
+  }
+}
+
 export interface Vault {
   isLoading: boolean;
   error: Error | null;
@@ -2453,9 +2404,22 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
-      // A good list keeps serving until the new one lands, so nothing here re-reads.
-      "credentials.refreshModels": (credentialId: string) =>
-        api.refreshCredentialModels(credentialId),
+      // Review 2026-11-19: the agents invalidation refetches picked cards. A good
+      // stored list drops its stall. A still-listing stalled card for that sign-in
+      // restarts its wait when the queue is non-empty, so `listings:` can update it.
+      // The click does not wait.
+      "credentials.refreshModels": async (credentialId: string) => {
+        const queued = await api.refreshCredentialModels(credentialId);
+        if (queued && queued.length > 0) {
+          restartQueuedListingWaits(queryClient, devUserId, credentialId, queued);
+        }
+        await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
+        return queued;
+      },
+      // Review 2026-11-19: `clear_cache` drops the server cache and returns the cleared
+      // ids; it does not notify `platform_models`. The next catalog read re-fetches.
+      // Agent and judge lists keep their client copy until their own refetch or event.
+      "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
       "endpoints.create": async (draft: EndpointDraft) => {
@@ -2535,7 +2499,7 @@ export function useVault(
         return progress;
       },
     }),
-    [credentialKey, invalidatePrivateMetadata, queryClient],
+    [credentialKey, devUserId, invalidatePrivateMetadata, queryClient],
   );
 
   const resources: ResourceEnvelope = useMemo(

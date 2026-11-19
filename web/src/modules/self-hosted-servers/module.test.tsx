@@ -263,10 +263,21 @@ describe("what the servers panel shows", () => {
 });
 
 describe("what the servers panel does", () => {
+  it("names each server's model refresh by that server", () => {
+    renderModule([
+      endpoint({ id: "1a2b3c4d-0000-4000-8000-000000000001", label: "workstation" }),
+      endpoint({ id: "1a2b3c4d-0000-4000-8000-000000000002", label: "spare box" }),
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Refresh models for workstation" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh models for spare box" })).toBeInTheDocument();
+  });
+
   it("refreshes, revokes, and certifies through the declared actions", async () => {
     const user = userEvent.setup();
     const { refresh, revoke, certify } = renderModule();
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models for workstation" }));
     expect(refresh).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
     await user.click(screen.getByRole("button", { name: "Models" }));
     await user.click(screen.getByRole("button", { name: "Certify as judge" }));
@@ -289,17 +300,17 @@ describe("what the servers panel does", () => {
       "endpoints.refresh": refresh,
       "endpoints.revoke": revoke,
     });
-    const refreshButton = screen.getByRole("button", { name: "Refresh models" });
+    const refreshButton = screen.getByRole("button", { name: "Refresh models for workstation" });
     await user.click(refreshButton);
-    expect(screen.getByRole("button", { name: "Probing…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Probing models for workstation" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Revoke" }));
     expect(revoke).toHaveBeenCalledTimes(1);
     // The revoke finishing must not re-enable the refresh still in flight.
-    expect(screen.getByRole("button", { name: "Probing…" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Probing…" }));
+    expect(screen.getByRole("button", { name: "Probing models for workstation" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Probing models for workstation" }));
     expect(refresh).toHaveBeenCalledTimes(1);
     finishRefresh();
-    expect(await screen.findByRole("button", { name: "Refresh models" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Refresh models for workstation" })).toBeEnabled();
   });
 
   it("surfaces a failed action's message verbatim", async () => {
@@ -309,7 +320,7 @@ describe("what the servers panel does", () => {
         throw new Error("public host resolved to a private address");
       }),
     });
-    await user.click(screen.getByRole("button", { name: "Refresh models" }));
+    await user.click(screen.getByRole("button", { name: "Refresh models for workstation" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "public host resolved to a private address",
     );

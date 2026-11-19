@@ -41,7 +41,6 @@ import {
   CREDENTIAL_NAME_RULE,
   MAX_CREDENTIAL_LABEL_LENGTH,
   MIN_CREDENTIAL_LENGTH,
-  type CliListing,
   type Credential,
   type CredentialDraft,
   type CredentialKind,
@@ -81,19 +80,30 @@ type Props = ModuleProps<
   | "credentials.update"
   | "credentials.checkUsage"
   | "credentials.refreshModels"
+  | "credentials.refreshCatalog"
   | "ui.openGuide"
 >;
 
+/** Stored sign-ins. Layout flags and admin capability gate the refresh controls. */
 export default function CredentialVault({
   instanceId,
   config,
   data,
   actions,
+  capabilities,
 }: Props) {
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
+  // Review 2026-11-19 (file size): refresh state stays here. A row component and
+  // a catalog-header split would not change what a click does.
+  const [modelsPending, setModelsPending] = useState<ReadonlySet<string>>(() => new Set());
+  const [modelsNotes, setModelsNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [modelsErrors, setModelsErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [catalogPending, setCatalogPending] = useState(false);
+  const [catalogNote, setCatalogNote] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   // Stored rows read their task marker here too: only `providers` narrows this list,
   // and no layout sets it (settings-credentials in layouts.ts), so no row loses it.
   const options = useMemo(
@@ -122,6 +132,67 @@ export default function CredentialVault({
     }
   }
 
+  /** Queue a fresh listing for one sign-in. An empty queue is status, not an error. */
+  // Review 2026-11-19: the clears stay written out. Each one returns the
+  // same map or set when that sign-in is absent, so a helper would not change it.
+  async function refreshModels(credentialId: string) {
+    setModelsPending((current) => new Set(current).add(credentialId));
+    setModelsErrors((current) => {
+      if (!current.has(credentialId)) return current;
+      const next = new Map(current);
+      next.delete(credentialId);
+      return next;
+    });
+    setModelsNotes((current) => {
+      if (!current.has(credentialId)) return current;
+      const next = new Map(current);
+      next.delete(credentialId);
+      return next;
+    });
+    try {
+      const queued = await actions["credentials.refreshModels"](credentialId);
+      if (queued) {
+        setModelsNotes((current) => new Map(current).set(credentialId, modelsRefreshNote(queued)));
+      }
+    } catch (error) {
+      setModelsNotes((current) => {
+        if (!current.has(credentialId)) return current;
+        const next = new Map(current);
+        next.delete(credentialId);
+        return next;
+      });
+      setModelsErrors((current) =>
+        new Map(current).set(
+          credentialId,
+          error instanceof Error ? error.message : "Refresh failed.",
+        ),
+      );
+    } finally {
+      setModelsPending((current) => {
+        if (!current.has(credentialId)) return current;
+        const next = new Set(current);
+        next.delete(credentialId);
+        return next;
+      });
+    }
+  }
+
+  /** Clear every cached catalog. A missing result drops the previous note. */
+  async function refreshCatalog() {
+    setCatalogPending(true);
+    setCatalogError(null);
+    setCatalogNote(null);
+    try {
+      const cleared = await actions["credentials.refreshCatalog"]();
+      if (cleared) setCatalogNote(catalogRefreshNote(cleared));
+    } catch (error) {
+      setCatalogNote(null);
+      setCatalogError(error instanceof Error ? error.message : "Refresh failed.");
+    } finally {
+      setCatalogPending(false);
+    }
+  }
+
   return (
     <div>
       <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
@@ -146,6 +217,16 @@ export default function CredentialVault({
             onClick={() => void checkUsage()}
           >
             {checking ? "Checking…" : "Check usage"}
+          </Button>
+        ) : null}
+        {config.allowCatalogRefresh && capabilities.isAdmin ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={catalogPending}
+            onClick={() => void refreshCatalog()}
+          >
+            {catalogPending ? "Refreshing…" : "Refresh catalog"}
           </Button>
         ) : null}
         {config.allowAdd ? (
@@ -180,6 +261,24 @@ export default function CredentialVault({
           {usageError}
         </p>
       ) : null}
+      {catalogError ? (
+        <p
+          className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-warn"
+          role="alert"
+        >
+          {catalogError}
+        </p>
+      ) : null}
+      {catalogNote ? (
+        <p
+          // Review 2026-11-19: empty status stays text-ok. text-faint is the usage
+          // line and would blend into the row; status keeps its own color.
+          className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-ok"
+          role="status"
+        >
+          {catalogNote}
+        </p>
+      ) : null}
       {usageRows.length > 0 ? (
         <p className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-faint">
           {usageSummary(usageRows)}
@@ -210,6 +309,11 @@ export default function CredentialVault({
             }
             allowRevoke={config.allowRevoke}
             allowEdit={config.allowEdit}
+            allowModelsRefresh={config.allowModelsRefresh}
+            refreshingModels={modelsPending.has(credential.id)}
+            modelsNote={modelsNotes.get(credential.id) ?? null}
+            modelsError={modelsErrors.get(credential.id) ?? null}
+            onRefreshModels={() => void refreshModels(credential.id)}
             usage={credential.revokedAt ? undefined : usageById.get(credential.id)}
             adminKeys={
               offersAdminKey(options, credential.provider)
@@ -228,7 +332,6 @@ export default function CredentialVault({
               void actions["credentials.setDefault"](credential.id)
             }
             onRevoke={() => void actions["credentials.revoke"](credential.id)}
-            onRefreshModels={() => actions["credentials.refreshModels"](credential.id)}
             onOpenGuide={/** Ask the host to open the call-models section of the API keys guide. */ () =>
               actions["ui.openGuide"](API_KEYS_GUIDE, CALL_MODELS_BLOCK)}
             onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
@@ -292,6 +395,18 @@ function allowanceLeft(percent: number): string {
   return `${rounded}% left`;
 }
 
+/** Status for a models refresh: an empty queue is a stored-list gap, not an error. */
+function modelsRefreshNote(queued: readonly { harness: string; version: string }[]): string {
+  if (queued.length === 0) return "No stored list to refresh.";
+  return `Queued ${queued.map((pair) => `${pair.harness} ${pair.version}`).join(", ")}.`;
+}
+
+/** Status for a catalog clear: names every id the server dropped. */
+function catalogRefreshNote(cleared: readonly string[]): string {
+  if (cleared.length === 0) return "No catalog was cleared.";
+  return `Cleared ${cleared.join(", ")}.`;
+}
+
 /** The chips for one credential's windows, money, and detail. */
 function UsageLine({ usage }: { usage: CredentialUsage }) {
   const tone = usage.status === "ok" ? "text-faint" : "text-warn";
@@ -323,18 +438,23 @@ function UsageLine({ usage }: { usage: CredentialUsage }) {
   );
 }
 
+/** One stored sign-in, including its model-list refresh when the layout allows it. */
 function CredentialRow({
   credential,
   taskSecretEnv,
   allowRevoke,
   allowEdit,
+  allowModelsRefresh,
+  refreshingModels,
+  modelsNote,
+  modelsError,
+  onRefreshModels,
   usage,
   adminKeys,
   assignedTo,
   adminLabel,
   checking,
   onRevoke,
-  onRefreshModels,
   onSetDefault,
   onOpenGuide,
   onUpdate,
@@ -343,6 +463,12 @@ function CredentialRow({
   taskSecretEnv: readonly string[];
   allowRevoke: boolean;
   allowEdit: boolean;
+  /** Settings layout only: queue a fresh listing for this sign-in. */
+  allowModelsRefresh: boolean;
+  refreshingModels: boolean;
+  modelsNote: string | null;
+  modelsError: string | null;
+  onRefreshModels: () => void;
   usage: CredentialUsage | undefined;
   /** Live admin keys this row's provider offers, for an API key's Edit form. */
   adminKeys: readonly Credential[];
@@ -352,8 +478,6 @@ function CredentialRow({
   adminLabel: string | undefined;
   checking: boolean;
   onRevoke: () => void;
-  /** Queues each model list this sign-in joins; resolves to the releases queued. */
-  onRefreshModels: () => Promise<readonly CliListing[] | void>;
   onSetDefault: () => void;
   /** Opens the guide section that says how to call models on this key. */
   onOpenGuide: () => void;
@@ -362,31 +486,7 @@ function CredentialRow({
   const [editing, setEditing] = useState(false);
   // The row's Close would unmount a pending save and hide its refusal.
   const [saving, setSaving] = useState(false);
-  // The last Refresh models: in flight, the CLIs it queued, or why it failed.
-  const [relist, setRelist] = useState<
-    | { state: "asking" }
-    | { state: "asked"; harnesses: readonly string[] }
-    | { state: "failed"; message: string }
-    | null
-  >(null);
   const revoked = Boolean(credential.revokedAt);
-
-  /** Ask the main VM to list again each model list this sign-in belongs to. */
-  async function refreshModels() {
-    setRelist({ state: "asking" });
-    try {
-      const queued = await onRefreshModels();
-      // A host that no-oped the write resolves `void`: it queued nothing to report.
-      setRelist(
-        queued ? { state: "asked", harnesses: queued.map((listing) => listing.harness) } : null,
-      );
-    } catch (error) {
-      setRelist({
-        state: "failed",
-        message: error instanceof Error ? error.message : "Refresh models failed.",
-      });
-    }
-  }
   /* An OAuth bundle's embedded expiry is the ACCESS token's (about an hour);
      the refresh token renews it, so recording that timestamp as the
      credential's expiry would mark a healthy credential expired within the
@@ -462,6 +562,21 @@ function CredentialRow({
             </p>
           ) : null}
           {usage ? <UsageLine usage={usage} /> : null}
+          {modelsNote ? (
+            <p
+              // Review 2026-11-19: empty status stays text-ok. text-faint is the usage
+              // line and would blend into the row; status keeps its own color.
+              className="mt-1 font-mono text-[10.5px] text-ok"
+              role="status"
+            >
+              {modelsNote}
+            </p>
+          ) : null}
+          {modelsError ? (
+            <p className="mt-1 font-mono text-[10.5px] text-warn" role="alert">
+              {modelsError}
+            </p>
+          ) : null}
           {credential.gatewayEnv && !revoked ? (
             <details className="mt-1">
               <summary className="cursor-pointer font-mono text-[10.5px] text-faint">
@@ -482,36 +597,28 @@ function CredentialRow({
           {!usage && checking && !revoked ? (
             <p className="mt-1 font-mono text-[10.5px] text-faint">Checking…</p>
           ) : null}
-          {relist?.state === "asked" && relist.harnesses.length > 0 && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-ok" role="status">
-              Listing models again: {relist.harnesses.join(", ")}
-            </p>
-          ) : null}
-          {relist?.state === "asked" && relist.harnesses.length === 0 && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-warn" role="status">
-              No release of its CLI to list with yet
-            </p>
-          ) : null}
-          {relist?.state === "failed" && !revoked ? (
-            <p className="mt-1 font-mono text-[10.5px] text-warn" role="alert">
-              {relist.message}
-            </p>
-          ) : null}
         </div>
 
-        {credential.usable && !credential.isDefault && !revoked ? (
-          <Button variant="ghost" size="sm" onClick={onSetDefault}>
-            Make default
-          </Button>
-        ) : null}
-        {credential.listsModels && !revoked ? (
+        {/* Review 2026-11-19: a live admin key keeps Refresh models. The guide
+            gives every live sign-in the button, and an empty queue is status. */}
+        {allowModelsRefresh && !revoked ? (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => void refreshModels()}
-            disabled={relist?.state === "asking"}
+            disabled={refreshingModels}
+            onClick={onRefreshModels}
+            aria-label={
+              refreshingModels
+                ? `Refreshing models for ${credential.label}`
+                : `Refresh models for ${credential.label}`
+            }
           >
-            {relist?.state === "asking" ? "Asking…" : "Refresh models"}
+            {refreshingModels ? "Refreshing…" : "Refresh models"}
+          </Button>
+        ) : null}
+        {credential.usable && !credential.isDefault && !revoked ? (
+          <Button variant="ghost" size="sm" onClick={onSetDefault}>
+            Make default
           </Button>
         ) : null}
         {/* Revoked rows stay read-only as before (main had no rename control);
