@@ -115,9 +115,8 @@ def check(pr: int, remote: str) -> int:
     merged.check_returncode()
     tree = merged.stdout.split()[0]
     commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
-    # What the merge changes on the branch: an edit moved to a file the branch renamed
-    # counts at its new path, and a deleted file still selects its package's suite.
-    # NUL-separated, since git quotes a name with non-ASCII characters otherwise.
+    # What the merge changes on the branch, renamed edits and deletions included, read
+    # NUL-separated since git quotes a non-ASCII name otherwise.
     names = _git("diff", "--name-only", "-z", "--no-renames", tip, commit)
     paths = [path for path in names.split("\0") if path]
     # Review finding shown invalid (T35): these helpers are private, but both scripts
