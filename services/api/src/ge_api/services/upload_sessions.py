@@ -101,6 +101,9 @@ class UploadSessionNotFound(LookupError):
     """No open session of the caller's has this id."""
 
 
+# Review finding declined (PR 2340): no per-principal open or byte budget here. The
+# removed 1,000-an-hour count was per process and reset on restart, so it never bounded
+# the open, sign, cancel loop; Code rule 12 needs a dated incident before a cap returns.
 class UploadSessionLimit(RuntimeError):
     """The caller has `MAX_OPEN_SESSIONS` uploads open and none idle; `retry_after`
     is the seconds to wait."""
