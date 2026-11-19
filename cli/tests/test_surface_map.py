@@ -177,8 +177,8 @@ def test_a_file_most_tests_link_to_is_scaffolding_unless_a_test_is_named_for_it(
 
 
 def test_a_named_source_stays_in_aim_beside_three_rarer_links() -> None:
-    """PR 2317's shape: `test_leaderboard_model_groups.py` links to one rarer named
-    table and two rarer imports while other tests import its named service."""
+    """`test_leaderboard_model_groups.py` links to one rarer named table and two
+    rarer imports while other tests import its named service."""
     table = "services/api/src/ge_api/db/tables/leaderboard_model_groups.py"
     usage = "services/api/src/ge_api/services/leaderboard_usage.py"
     schemas = "services/api/src/ge_api/leaderboard_model_schemas.py"

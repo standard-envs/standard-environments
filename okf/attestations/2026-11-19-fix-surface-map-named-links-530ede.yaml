@@ -4,3 +4,10 @@
   kind: reread
   status: pass
   method: "Read okf/runbooks/pre-push-reviews.md lines 1-550 against scripts/surface_map.py (SurfaceMap.aimed, AIM=3, SCAFFOLD=100) and cli/tests/test_surface_map.py (test_a_named_source_stays_in_aim_beside_three_rarer_links), and updated item 2 of the map selection list (lines 190-193)."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "gemini-4-argon-high"
+  at: "2026-11-19T20:41:12Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/agent-and-review.md lines 162-190 against scripts/surface_map.py (SurfaceMap.aimed) and okf/runbooks/pre-push-reviews.md, updating line 172 so a test is aimed at every file it is named after plus the three files it links to that the fewest other tests link to."
+  details: "Updated line 172 to state that a test is aimed at every file it is named after, plus the three files it links to that the fewest other tests link to."
