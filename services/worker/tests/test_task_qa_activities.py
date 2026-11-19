@@ -1247,11 +1247,14 @@ async def test_a_key_live_at_the_release_steps_ceiling_logs_one_error(
     assert str(session_id) in error.getMessage()
 
 
-async def test_a_conversations_release_removes_the_entry_of_a_revoked_login(
-    sessions, store, tmp_path
+async def test_a_conversations_release_asks_for_the_cleanup_of_a_revoked_logins_entry(
+    sessions, store, tmp_path, cleanup_asks
 ) -> None:
-    """The generation that held a revoked login's entry last removes it as its key is
-    revoked, as a plugin run does."""
+    """The generation that held a revoked login's entry last deletes none as its key is
+    revoked and asks for a cleanup, as a plugin run does; the sweep removes it."""
+    from ge_api.db.background import drain_beside
+    from ge_api.services.gateway_login_models import sweep_stale_login_models
+
     gateway = FakeGateway()
     activities, session_id, launched = await _launched_generation(
         sessions, store, tmp_path, gateway
@@ -1260,11 +1263,17 @@ async def test_a_conversations_release_removes_the_entry_of_a_revoked_login(
         credential_id = await db.scalar(sa.select(Analysis.credential_id))
         credential = await db.get(UserCredential, credential_id)
         credential.revoked_at = datetime.now(UTC)
+    cleanup_asks.clear()
 
     await activities.finish(str(session_id), 1, launched, "")
     await activities.release_gateway(str(session_id), 1)
+    await drain_beside()
+    assert cleanup_asks
+    assert gateway.forgotten == []
+    async with sessions() as db, db.begin():
+        removed = await sweep_stale_login_models(db, gateway)
 
-    assert gateway.forgotten == ["ge-own-test-gpt-6-luna"]
+    assert (removed, gateway.forgotten) == (1, ["ge-own-test-gpt-6-luna"])
 
 
 async def test_the_release_step_leaves_a_newer_generations_key_alone(

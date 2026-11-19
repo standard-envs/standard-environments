@@ -8230,22 +8230,6 @@ async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass
     assert row is not None and row.removed_at is not None
 
 
-@pytest.fixture
-async def cleanup_asks():
-    """Record each gateway cleanup ask the worker's commits send."""
-    from ge_api.services.gateway_cleanup import set_gateway_cleanup_starter
-
-    asked: list[int] = []
-
-    async def start() -> None:
-        """Record one ask."""
-        asked.append(1)
-
-    set_gateway_cleanup_starter(start)
-    yield asked
-    set_gateway_cleanup_starter(None)
-
-
 async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:
