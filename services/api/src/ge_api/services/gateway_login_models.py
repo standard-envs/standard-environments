@@ -187,12 +187,13 @@ async def sweep_stale_login_models(
     *,
     alias: str | None = None,
 ) -> int:
-    """Delete the gateway entries of revoked logins and replaced keys that no run
-    still uses (only *alias*'s when given); a failed delete waits for the next pass."""
+    """Delete the gateway entries of revoked logins and replaced keys that no run on
+    their gateway still uses (only *alias*'s when given); a failed delete retries."""
     in_use = sa.or_(
         sa.select(JobGatewayRoute.secret_ref)
         .where(
             JobGatewayRoute.deployment_alias == GatewayLoginModel.deployment_alias,
+            JobGatewayRoute.gateway_id == GatewayLoginModel.gateway_id,
             JobGatewayRoute.released_at.is_(None),
         )
         .exists(),
@@ -202,6 +203,7 @@ async def sweep_stale_login_models(
         .where(
             PluginRunGatewayRoute.deployment_alias
             == GatewayLoginModel.deployment_alias,
+            PluginRunGatewayRoute.gateway_id == GatewayLoginModel.gateway_id,
             PluginRunGatewayRoute.released_at.is_(None),
             PluginRunGatewayRoute.minted_at
             > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),

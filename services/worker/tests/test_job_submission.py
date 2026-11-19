@@ -8152,12 +8152,13 @@ async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
     assert await sweep_stale_login_models(session, lifecycle) == 0
 
 
+@pytest.mark.parametrize("gateway", ["current", "retired"])
 @pytest.mark.parametrize("holder", ["job", "plugin_run"])
-async def test_a_revoked_logins_entry_stays_until_its_last_run_releases(
-    session, users, bundle_storage, tmp_path, holder
+async def test_a_revoked_logins_entry_stays_until_its_last_run_on_its_gateway_releases(
+    session, users, bundle_storage, tmp_path, holder, gateway
 ) -> None:
-    """A run still holding a revoked login's entry keeps it on the gateway, or the
-    run falls through to the operator's key; the entry goes once the run releases."""
+    """A run on the entry's gateway holds a revoked login's entry until it releases, or
+    it falls through to the operator's key; a retired gateway's run holds nothing."""
     from ge_api.db.tables import PluginRunGatewayRoute
 
     lifecycle, service, credential = await _own_key_service(
@@ -8190,6 +8191,8 @@ async def test_a_revoked_logins_entry_stays_until_its_last_run_releases(
             minted_at=datetime.now(UTC),
         )
         session.add(route)
+    if gateway == "retired":
+        route.gateway_id = "retired-gateway"
     await session.flush()
     await revoke_credential(
         session,
@@ -8198,11 +8201,12 @@ async def test_a_revoked_logins_entry_stays_until_its_last_run_releases(
         user_id="dev-contributor",
     )
 
-    assert await sweep_stale_login_models(session, lifecycle) == 0
-    assert lifecycle.forgotten == []
+    if gateway == "current":
+        assert await sweep_stale_login_models(session, lifecycle) == 0
+        assert lifecycle.forgotten == []
 
-    route.released_at = datetime.now(UTC)
-    await session.flush()
+        route.released_at = datetime.now(UTC)
+        await session.flush()
 
     assert await sweep_stale_login_models(session, lifecycle) == 1
     assert lifecycle.forgotten == [alias]

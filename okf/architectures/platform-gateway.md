@@ -351,10 +351,12 @@ bare name is spread across every login's entry.
 
 Terminal release revokes the key and deletes its stored copy, then deletes the entries the
 released keys held that their login no longer needs (`forget_released_login_models`, the sweep
-below limited to those aliases). An entry waits for the last run that names it to release,
-whether its login was revoked or its key replaced; until 2026-11-19 a revoked login's entry went
-at the first release that touched it, so a run still using it fell through to the operator's key
-(below). The revoke already asked each run on the login to cancel, and the cancel-to-release
+below limited to those aliases). An entry waits for the last run on its gateway that names it to
+release, whether its login was revoked or its key replaced; until 2026-11-19 a revoked login's
+entry went at the first release that touched it, so a run still using it fell through to the
+operator's key (below). A route counts only on the entry's own gateway: the alias omits the
+gateway, and until 2026-11-19 an unreleased route on a retired gateway held a replaced key's
+current entry. The revoke already asked each run on the login to cancel, and the cancel-to-release
 time is not measured. Two releases that commit together may each count the other as in use; the
 entry then waits for the next sweep pass.
 
@@ -367,7 +369,7 @@ calls over 15 s all did, and the login's key answered again once its entry was w
 Neither a gateway with several pods nor the real OpenRouter was measured.
 
 `sweep_stale_login_models` runs with the gateway-route sweep and deletes the same two kinds of
-entry once no unreleased run still names it, marking each row removed: those of revoked
+entry once no unreleased run on its gateway still names it, marking each row removed: those of revoked
 logins, and those whose key was replaced in Stored Credentials. An unreleased job route holds
 the entry with no time bound, a plugin run's only while its key could still live
 (`VIRTUAL_KEY_DAYS`). A failed delete stays
