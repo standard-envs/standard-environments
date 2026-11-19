@@ -576,10 +576,8 @@ OWN_EVENT_ROWS = frozenset(
     {
         "batch-status-sweep",
         "campaign-reconcile",
-        "gateway-route-sweep",
         "gateway-sync-asks",
         "image-build-progress",
-        "log-context-purge",
         "round-registry",
         "usage-close",
     }

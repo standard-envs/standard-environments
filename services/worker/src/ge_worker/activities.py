@@ -21,6 +21,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.gateway_cleanup import start_gateway_cleanup
 from ge_api.services.pass_timing import pass_count, pass_lap, timed_row
 from ge_api.services.run_group_retries import automatic_retry_due
 from ge_core.config import TemporalSettings
@@ -576,6 +577,8 @@ class JobActivities:
         another deployment's workflows live on a server this one cannot see."""
         released = terminal_seen = terminal_released = 0
         after: UUID | None = None
+        # A dead process may have lost its cleanup ask; each reconcile asks once more.
+        start_gateway_cleanup()
 
         async def release(row: sa.Row[tuple[UUID, str | None, RunStatus]]) -> bool:
             """Count terminal retry rows separately from other orphan releases."""

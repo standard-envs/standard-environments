@@ -719,6 +719,25 @@ async def test_a_gpu_job_allowing_two_types_keeps_both_for_a_larger_cpu_group(
     assert launched_on(need, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:2"
 
 
+async def test_a_gpu_job_naming_no_types_keeps_any_and_follows_its_cpu_group(
+    tmp_path, monkeypatch
+):
+    """Omitted `types` mean any type, kept as `""`: a CPU group prices the first host
+    `gpu_shapes` finds for its vCPUs, as `submit` does."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(gpus={"agent": {"count": 1}})
+    need = await h.runner.launch_need(spec)
+    assert need is not None and need.own_gpu_types == ""
+    assert launched_on(need, "e2-standard-4") == "n1-standard-4+nvidia-tesla-t4:1"
+    assert launched_on(need, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:1"
+
+
 async def test_a_gpu_job_naming_its_shape_keeps_it_as_the_needs_floor(
     tmp_path, monkeypatch
 ):

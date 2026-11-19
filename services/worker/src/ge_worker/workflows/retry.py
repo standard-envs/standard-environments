@@ -80,6 +80,10 @@ RESTART_EXEMPT: dict[str, str] = {
         "a board that fails keeps its rebuild mark, and the workflow runs the pass "
         "again after a wait that doubles"
     ),
+    "gateway_cleanup_pass": (
+        "a refused key, entry or context stays unreleased, and the workflow runs the "
+        "pass again after a wait that doubles"
+    ),
     "score_drain_pass": (
         "a failed family keeps its queued row, and the next score change asks for "
         "a drain again"

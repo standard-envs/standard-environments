@@ -161,7 +161,7 @@ def launch_type(need: LaunchNeed, base: str) -> str | None:
 
 def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
     """The type a sibling launches when its group is of the other kind of shape than
-    it is; None when no type of its CPU family holds it."""
+    it is; None when no type of its CPU family holds a CPU sibling."""
     launched = need.submitted_on
     gpu = gpu_of(own)
     if gpu is None:
@@ -174,6 +174,7 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
     if need.floor is not None or (launched is not None and gpu_of(launched)):
         return own  # a named shape, or one it launched on, stays as it is
     # An unnamed GPU job takes the host `phase_shapes` sizes to its CPU group's vCPUs.
+    # One already submitted follows by candidate instead; the need cannot say (#2322).
     kept = need.own_gpu_types
     types = (gpu.gpu_type,) if kept is None else tuple(filter(None, kept.split(",")))
     try:
@@ -182,8 +183,11 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
             vcpus=machine_vcpus(launched or machine_type),
         )[0]
     except GpuUnavailable:
-        # Kept types with no such host mean `submit` refuses it; an old row cannot say.
-        return own if kept is None else None
+        # Review finding shown invalid: a GPU sibling with no host at the group's vCPUs
+        # counts as stored, so its GPU row is checked. A fresh submit refuses it loudly,
+        # an already-submitted sibling just follows, and the need cannot say which.
+        # Dropping it would lose its quota check silently (#2322).
+        return own
 
 
 def launched_on(need: LaunchNeed, machine_type: str) -> str | None:

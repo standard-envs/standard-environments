@@ -347,6 +347,19 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             start_signal="ask",
         )
 
+    async def start_gateway_cleanup(self) -> None:
+        """Start the deployment's gateway cleanup, or signal the running one for one
+        more pass, so any number of commits cost one pass and none is missed."""
+        client = await self._client()
+        await client.start_workflow(
+            "GatewayCleanupWorkflow",
+            {},
+            id=self._settings.gateway_cleanup_workflow_id,
+            task_queue=self._settings.control_task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            start_signal="ask",
+        )
+
     async def wake_dispatcher(self) -> None:
         """Ask the job dispatcher for a pass now (a row was added or changed)."""
         client = await self._client()

@@ -81,9 +81,6 @@ class WorkerSettings(BaseSettings):
     max_launches_per_tick: int = 4
     #: Failed group source jobs evaluated atomically per tick.
     max_run_group_retry_sources_per_tick: int = Field(default=16, gt=0, le=100)
-    #: Bound and parallelize terminal key cleanup so one proxy outage cannot
-    #: stall cancellation, polling, and launch lanes for a whole tick.
-    max_gateway_releases_per_tick: int = Field(default=8, gt=0, le=32)
     #: Escalate repeated revocation failures without abandoning cleanup: the terminal
     #: ack's and finish's tries, then the release step's until its wait stops growing.
     gateway_release_escalation_attempts: int = Field(

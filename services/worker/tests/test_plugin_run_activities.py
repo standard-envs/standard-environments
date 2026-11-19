@@ -2868,21 +2868,29 @@ async def _launched_run_on_a_login(sessions, store, tmp_path, gateway, *, revoke
     return activities, analysis_id
 
 
-async def test_a_finish_removes_the_entry_of_a_login_revoked_while_the_run_ran(
-    sessions, store, tmp_path
+async def test_a_finish_asks_for_the_cleanup_that_removes_a_revoked_logins_entry(
+    sessions, store, tmp_path, cleanup_asks
 ) -> None:
-    """The run holding a revoked login's entry removes it as its key is revoked,
-    with no sweep to wait for."""
+    """A run's release deletes no entry and asks for a cleanup; the pass's sweep then
+    removes the entry of a login revoked while the run ran."""
+    from ge_api.db.background import drain_beside
+    from ge_api.services.gateway_login_models import sweep_stale_login_models
+
     gateway = FakeGateway()
     activities, analysis_id = await _launched_run_on_a_login(
         sessions, store, tmp_path, gateway, revoked=True
     )
+    cleanup_asks.clear()
 
     await activities.finish(
         str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
     )
+    await drain_beside()
+    assert (cleanup_asks, gateway.forgotten) == ([1], [])
+    async with sessions() as session, session.begin():
+        removed = await sweep_stale_login_models(session, gateway)
 
-    assert gateway.forgotten == ["ge-own-test-gpt-6-luna"]
+    assert (removed, gateway.forgotten) == (1, ["ge-own-test-gpt-6-luna"])
     async with sessions() as session:
         entry = await session.get(GatewayLoginModel, "ge-own-test-gpt-6-luna")
     assert entry is not None and entry.removed_at is not None

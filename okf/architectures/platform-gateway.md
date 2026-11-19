@@ -349,16 +349,20 @@ deleted-entry result differs on 1.100.4 for names an operator route matches (bel
 Letting logins share one `model_name` was measured too and rejected: a key granted the
 bare name is spread across every login's entry.
 
-Terminal release revokes the key and deletes its stored copy, then deletes the entries the
-released keys held that their login no longer needs (`forget_released_login_models`, the sweep
-below limited to those aliases). An entry waits for the last run on its gateway that names it to
+Terminal release revokes the key and deletes its stored copy, then asks for a gateway cleanup
+pass (`request_gateway_cleanup`), which deletes the entries the released keys held that their
+login no longer needs. An entry waits for the last run on its gateway that names it to
 release, whether its login was revoked or its key replaced; until 2026-11-19 a revoked login's
 entry went at the first release that touched it, so a run still using it fell through to the
-operator's key (below). A route counts only on the entry's own gateway: the alias omits the
-gateway, and until 2026-11-19 an unreleased route on a retired gateway held a replaced key's
-current entry. The revoke already asked each run on the login to cancel, and the cancel-to-release
-time is not measured. Two releases that commit together may each count the other as in use; the
-entry then waits for the next sweep pass.
+operator's key (below). The pass leaves a running run its key at its login's revoke, since an
+entry deleted under a live key falls through; the run's own release asks for the pass, which
+then deletes the entry. A refused release fails the pass and reruns it after a wait. A route
+counts only on the entry's own gateway: the alias omits the gateway, and
+until 2026-11-19 an unreleased route on a retired gateway held a replaced key's current entry.
+The revoke asks each job whose agent route or live judge route spends the login to cancel; until
+2026-11-19 only the agent route counted, so a job whose grader alone used the login was never
+asked and its judge key lived to the job's end. The cancel-to-release time is not measured. Two releases that commit together no longer hold each other's entry: the pass runs
+after both commits.
 
 What a run gets on an entry deleted under it was measured on LiteLLM 1.100.4 on 2026-11-18 (one
 proxy process, the production config's catch-all routes, a local upstream). A canonical name no
@@ -368,12 +372,14 @@ name an operator route matches, such as `openrouter/<vendor>/<model>` under the 
 calls over 15 s all did, and the login's key answered again once its entry was written back.
 Neither a gateway with several pods nor the real OpenRouter was measured.
 
-`sweep_stale_login_models` runs with the gateway-route sweep and deletes the same two kinds of
-entry once no unreleased run on its gateway still names it, marking each row removed: those of revoked
-logins, and those whose key was replaced in Stored Credentials. An unreleased job route holds
-the entry with no time bound, a plugin run's only while its key could still live
-(`VIRTUAL_KEY_DAYS`). A failed delete stays
-pending for the next pass. The login's next run on that model writes the entry with the new
+`sweep_stale_login_models` runs in the gateway cleanup pass, after the keys are released, and
+deletes the same two kinds of entry once no unreleased run on its gateway still names it,
+marking each row removed: those of revoked logins, and those whose key was replaced in Stored
+Credentials. An unreleased job route holds the entry with no time bound, a plugin run's only
+while its key could still live (`VIRTUAL_KEY_DAYS`). A failed delete is skipped for the rest of
+the pass and fails the pass once the rest is done; the workflow runs it again after a wait
+(`okf/architectures/temporal-orchestration.md`, Gateway cleanup). The login's next run on that
+model writes the entry with the new
 key and price, and any of its runs still in flight then finish on them: the entry is one
 per login and model, not per run. The sweep covers the current gateway only; before a
 gateway is retired, its `ge-own-*` entries are deleted by hand. Terminal ingest exact-scrubs both
@@ -759,7 +765,7 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
   and OpenAI keys keep the live probe they had.
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).
-- **Plugin runs (2026-11-07).** A plugin run on an API key takes the own-key route, and only that route: a key of any provider with an upstream row reaches any CLI whose row takes a key, the CLI speaking its own protocol (`gateway_channel`, from the row's `api_key_env`) and the key's provider being the upstream, as for a job. The settings page saves such a pick by the roster's gateway selection id (`openai/gpt-6-luna`, or OpenRouter's bare id), and `plugin_runs.picked_model` reads it as a job does (`own_key_model`): the route's model is `<prefix>/<id>`, the run and its key use `<id>`. A CLI row's `gateway_files` (path under HOME to text with `{base_url}`) are written beside its env; Codex's is a named-provider `.codex/config.toml`, since its built-in provider sends a compaction item gateways reject (Harbor `codex.py`, harbor-patches#38). A deployment with no gateway, or user-funded routing off, refuses the run (`gateway_required`); a sign-in is the only plugin credential that stays direct. `freeze_gateway_route` prices it with `admit_own_key_price` (the job admission's own check) into `plugin_run_gateway_routes`, and the plugin worker calls `ensure_login_model` and `prepare` at launch and `release` at finish. Its key's only model is the CLI's own id, aliased to the login's entry, and a CLI row's `gateway_env` pins the CLI's other model settings to it. The stale-entry sweep treats an unreleased plugin route as in use while its current key's 16-day lifetime lasts, aged from `minted_at`, which each activation sets, so a conversation's old row with a fresh key still holds its entry. A plugin that declares roles has one route per role, keyed (run, role): each route's `route_id` (`role_route_id`) is the run's own id for the `default` role and an id derived from the run and the role otherwise, and the gateway names the key alias (`ge-job-<route_id>`), the secret and the revoke backoff by it, so two roles never share a key. Task QA conversations take the same route, keyed on the session and minted per generation (`okf/architectures/task-qa.md`). Activation honours the user-funded routing switch as job activation does, and prices a route again with `admit_own_key_price` when its frozen price is past the freshness limit or the credential's key was replaced since, rather than refusing it. Finish marks the route `ended_at` before it revokes. The worker's gateway reconcile (`_sweep_ended_plugin_routes`, beside the job-route sweep and under its per-tick cap) retries an ended route whose revoke failed. `PluginRunGatewayRoute` references are in the vault registry the orphan sweep and `migrate_secret_store` read; a route owns material only once `minted_at` is set (`_SECRET_OWNER_WRITTEN`), so an unminted route never blocks a migration. The reconcile revokes ended routes concurrently and on any gateway the lifecycle reaches, within the per-tick budget the job sweep leaves.
+- **Plugin runs (2026-11-07).** A plugin run on an API key takes the own-key route, and only that route: a key of any provider with an upstream row reaches any CLI whose row takes a key, the CLI speaking its own protocol (`gateway_channel`, from the row's `api_key_env`) and the key's provider being the upstream, as for a job. The settings page saves such a pick by the roster's gateway selection id (`openai/gpt-6-luna`, or OpenRouter's bare id), and `plugin_runs.picked_model` reads it as a job does (`own_key_model`): the route's model is `<prefix>/<id>`, the run and its key use `<id>`. A CLI row's `gateway_files` (path under HOME to text with `{base_url}`) are written beside its env; Codex's is a named-provider `.codex/config.toml`, since its built-in provider sends a compaction item gateways reject (Harbor `codex.py`, harbor-patches#38). A deployment with no gateway, or user-funded routing off, refuses the run (`gateway_required`); a sign-in is the only plugin credential that stays direct. `freeze_gateway_route` prices it with `admit_own_key_price` (the job admission's own check) into `plugin_run_gateway_routes`, and the plugin worker calls `ensure_login_model` and `prepare` at launch and `release` at finish. Its key's only model is the CLI's own id, aliased to the login's entry, and a CLI row's `gateway_env` pins the CLI's other model settings to it. The stale-entry sweep treats an unreleased plugin route as in use while its current key's 16-day lifetime lasts, aged from `minted_at`, which each activation sets, so a conversation's old row with a fresh key still holds its entry. A plugin that declares roles has one route per role, keyed (run, role): each route's `route_id` (`role_route_id`) is the run's own id for the `default` role and an id derived from the run and the role otherwise, and the gateway names the key alias (`ge-job-<route_id>`), the secret and the revoke backoff by it, so two roles never share a key. Task QA conversations take the same route, keyed on the session and minted per generation (`okf/architectures/task-qa.md`). Activation honours the user-funded routing switch as job activation does, and prices a route again with `admit_own_key_price` when its frozen price is past the freshness limit or the credential's key was replaced since, rather than refusing it. Finish marks the route `ended_at` before it revokes. The gateway cleanup pass (`_release_plugin_routes`, beside the job-route release) retries an ended route whose revoke failed; a live route keeps its key until it ends, even when its login was revoked. `PluginRunGatewayRoute` references are in the vault registry the orphan sweep and `migrate_secret_store` read; a route owns material only once `minted_at` is set (`_SECRET_OWNER_WRITTEN`), so an unminted route never blocks a migration. The pass revokes a page of routes concurrently and on any gateway the lifecycle reaches.
 - **Own-key judges (2026-11-09).** A judge on a saved API key goes through the gateway like
   every other own-key spend, and its provider key never reaches a grader. The selector is one
   namespace for every provider with an upstream row: `openai/byok/<harbor prefix>/<model>`

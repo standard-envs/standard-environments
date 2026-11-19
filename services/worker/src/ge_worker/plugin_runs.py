@@ -53,10 +53,8 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.gateway_login_models import (
-    ensure_login_model,
-    forget_released_login_models,
-)
+from ge_api.services.gateway_cleanup import request_gateway_cleanup
+from ge_api.services.gateway_login_models import ensure_login_model
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import (
@@ -990,12 +988,9 @@ async def release_route(
             live.append(route.role)
             continue
         route.released_at = datetime.now(UTC)
-    # The login's entry goes with its last key once its login is revoked or re-keyed.
-    # Review: not moved out of this transaction; `release` above already holds these
-    # route rows across a gateway call, the client ends each call within its timeout,
-    # and a launch writing the same login's entry waits at most one such call.
-    if deps.gateway is not None:
-        await forget_released_login_models(session, deps.gateway, routes)
+    # The cleanup pass deletes a stale login's entry and retries a refused revoke.
+    if routes:
+        request_gateway_cleanup(session)
     return live
 
 
