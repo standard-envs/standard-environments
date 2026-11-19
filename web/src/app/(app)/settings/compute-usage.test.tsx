@@ -480,6 +480,21 @@ describe("ComputeUsage", () => {
     expect(await within(close).findByText("David")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close month" })).toBeNull();
   });
+
+  it("shows the Cloud Run error when an empty day list is cached and a refresh fails", async () => {
+    const daysKey = [...computeUsageKeys.month("2026-09"), "cloud-run-days"];
+    serve(failAfterFirst("GET /months/2026-09/cloud-run-days", () => response([])));
+    const { ui, client } = open();
+    render(ui);
+    await screen.findByText("Lines for 2026-09");
+    await waitFor(() => expect(client.getQueryState(daysKey)?.status).toBe("success"));
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: daysKey });
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server error");
+  });
 });
 
 /** Fail *path*'s read the second time it is asked and answer it as *answer* the first. */

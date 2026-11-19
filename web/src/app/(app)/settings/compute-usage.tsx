@@ -510,7 +510,7 @@ function Accuracy({ month }: { month: string }) {
 /** Cloud Run is billed as a daily pool, so a pool well above its estimates flags an unmetered execution. */
 function CloudRunDays({ month }: { month: string }) {
   const rows = useCloudRunDays(month);
-  if (rows.data?.length === 0) return null;
+  if (rows.data?.length === 0 && !rows.error) return null;
   return (
     <Section label="Cloud Run days" title="Cloud Run by day" description="Each day's Cloud Run jobs pool beside the executions metered in it; a pool well above its estimates means an unmetered execution.">
     <div className="surface-card overflow-x-auto">

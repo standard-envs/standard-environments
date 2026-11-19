@@ -132,6 +132,7 @@ export function Plugins() {
         <button type="button" className="font-mono text-[11px] text-accent hover:underline" onClick={() => router.push(pluginSettingsHref())}>
           ← All plugins
         </button>
+        {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
         <header className="flex items-start gap-3">
           <PluginBadge plugin={opened} large />
           <div className="min-w-0 space-y-1">
@@ -238,10 +239,12 @@ function HarborChecksPickForm() {
   const { identity, capabilities } = useIdentity();
   const saved = useQuery({ queryKey: harborChecksPickKey(identity.userId), queryFn: ({ signal }) => fetchHarborChecksPick(signal) });
   useMarkContent(queryView(saved, { keepsData: true }) === "content");
-  if (!saved.data) {
-    return saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks settings.</p> : null;
-  }
-  return <HarborChecksSettingsForm key={saved.data.launch} saved={saved.data} admin={capabilities.isAdmin} />;
+  return (
+    <>
+      {saved.isError ? <p role="alert" className="text-err">Could not read your Harbor checks settings.</p> : null}
+      {saved.data ? <HarborChecksSettingsForm key={saved.data.launch} saved={saved.data} admin={capabilities.isAdmin} /> : null}
+    </>
+  );
 }
 
 /** An admin's switch for Harbor checks and the pick presses run on; anyone else reads

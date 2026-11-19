@@ -1095,6 +1095,26 @@ it("offers an external plugin only the launch levels its card names, and lists n
   expect(runs).not.toHaveBeenCalled();
 });
 
+it("keeps cached Harbor checks settings and shows an alert when a refresh fails", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  vi.spyOn(pluginsApi, "fetchHarborChecksPick")
+    .mockResolvedValueOnce(NO_CHECKER)
+    .mockRejectedValue(new Error("pick unavailable"));
+  nav.go(`/settings?${HARBOR}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+
+  await screen.findByRole("form", { name: "Harbor checks settings" });
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ["settings", "harbor-checks"] });
+  });
+
+  expect(screen.getByRole("form", { name: "Harbor checks settings" })).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not read your Harbor checks settings.",
+  );
+});
+
 /** The Plugins page at *search* in a fresh query client, as each mark row opens it. */
 function pluginsAt(search: string) {
   nav.go(`/settings?${search}`);

@@ -117,11 +117,14 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
               <span title={manifest.data.reason ?? undefined}>
                 {MANIFEST_TEXT[manifest.data.status]}
               </span>
-            ) : manifest.error ? (
-              <span className="text-warn">{manifest.error.message}</span>
-            ) : (
+            ) : !manifest.error ? (
               <span className="text-faint">reading…</span>
-            )}
+            ) : null}
+            {index === 0 && manifest.error ? (
+              <p role="alert" className="text-[11px] text-err">
+                {manifest.error.message}
+              </p>
+            ) : null}
           </td>
           <td className="px-3 py-1.5">
             {set ? (
@@ -144,7 +147,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
                 Remove
               </Button>
               {remove.error ? (
-                <p role="alert" className="text-[11px] text-warn">
+                <p role="alert" className="text-[11px] text-err">
                   {remove.error.message}
                 </p>
               ) : null}
@@ -278,7 +281,7 @@ export function Repositories() {
         <Button onClick={() => void connect()}>Connect GitHub</Button>
       </div>
       {error ? (
-        <p role="alert" className="text-[12px] text-warn">
+        <p role="alert" className="text-[12px] text-err">
           {error}
         </p>
       ) : null}
@@ -322,12 +325,13 @@ export function Repositories() {
             {`Showing the newest ${MAX_REPO_SOURCES} repositories; remove some to see older ones.`}
           </p>
         ) : null}
-        {sources.data && sources.data.length > 0 ? null : sources.data ? (
+        {sources.data && sources.data.length === 0 ? (
           <p className="font-mono text-[11px] text-faint">
             No repositories connected yet.
           </p>
-        ) : sources.error ? (
-          <p role="alert" className="text-[12px] text-warn">
+        ) : null}
+        {sources.error ? (
+          <p role="alert" className="text-[12px] text-err">
             {sources.error.message}
           </p>
         ) : null}
