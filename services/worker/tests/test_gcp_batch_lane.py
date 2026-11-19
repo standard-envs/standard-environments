@@ -419,13 +419,15 @@ async def test_a_lane_reconcile_calls_its_provider_with_no_transaction_open(
             return SimpleNamespace(deleted_jobs=[], deleted_secrets=[])
 
     service = make_service(session, FakeRunner(), WorkerSettings())
+    # Two lanes, as production registers: each lane's reads begin a new transaction.
     service._services = replace(
-        service._services, runners={"gcpbatch": SweepingRunner()}
+        service._services,
+        runners={"gcpbatch": SweepingRunner(), "other": SweepingRunner()},
     )
 
     await service._maybe_reconcile_remote_lanes(session)
 
-    assert open_during_reconcile == [False]
+    assert open_during_reconcile == [False, False]
 
 
 async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> None:
