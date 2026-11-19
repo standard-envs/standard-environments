@@ -26,6 +26,7 @@ covers:
   - "motion/src/parts/*.tsx"
   - "motion/src/compositions/*.tsx"
   - "motion/src/stubs/*"
+  - "motion/tests/*"
   - "motion/fixtures/*"
   - "motion/public/screens/*"
 ---
@@ -42,9 +43,9 @@ and `campaigns-v3-poster.webp`.
 ## How it is built
 
 - `remotion.config.ts` aliases `@` to `web/src`, replaces `next/navigation` and `next/link` with
-  the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's.
-- A change to a web file motion imports must keep `pnpm run typecheck` green here: the pre-push hook runs
-  it for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` passes the fixture's
+  the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's; `tsconfig.json` enables `allowImportingTsExtensions` because transitive `services/zero/src/*.ts` imports carry `.ts` specifiers.
+- A change to a web file motion imports must keep `pnpm run typecheck` and `pnpm test` green here: the pre-push hook runs
+  them for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` passes the fixture's
   `dataset_id` and `custom_benchmark_id`, which the board's Benchmark button needs for its link.
 - `src/style.css` imports `web/src/app/globals.css`, adds web's components as Tailwind sources and
   turns off CSS transitions and animations, because each scene is drawn from the frame number alone.

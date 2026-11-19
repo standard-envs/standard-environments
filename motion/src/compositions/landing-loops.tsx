@@ -4,79 +4,53 @@ import { CampaignPledgeProgress, CampaignScoreboard } from "@/components/campaig
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import type { CampaignTask } from "@/data/campaigns-client";
 import { campaignBenchmarkName } from "@/lib/campaign-target";
 import raw from "../../fixtures/randombench-convert-filling.raw.json";
-import { CONTRIBUTORS } from "../board-script";
-import { recordedTaskTotal, recordedTiles } from "../fixture";
+import { boardAt, boardScore, type BoardTimes } from "../board-script";
+import { recordedTaskTotal } from "../fixture";
 
-/** Canvas is 1280x800; rendering the 928x580 app column at ~1.38x keeps half-card text crisp and fits 330 tiles cleanly. */
-const STAGE_WIDTH = 928;
-const STAGE_HEIGHT = 580;
+/** Canvas is 1280x800; rendering the 1152x720 app column at ~1.11x keeps antigravity/gemini-3.8-flash whole on one line. */
+const STAGE_WIDTH = 1152;
+const STAGE_HEIGHT = 720;
 const STAGE_SCALE = 1280 / STAGE_WIDTH;
-const BAND_SIZE = Math.ceil(recordedTaskTotal / CONTRIBUTORS.length);
-const FIRE_AT = 96;
 
+/** Frame schedule for the 8 s (240-frame) loop: staggered band pledges, all-at-once launch, and parallel slice finishes. */
+const CAMPAIGN_TIMES: BoardTimes = {
+  pledgeAt: /** Frame when contributor band *band* begins pledging tasks. */ (band) => 8 + band * 15,
+  pledgeFrames: 16,
+  fireAt: 96,
+  finishFrom: 108,
+  finishFrames: 102,
+  finishProgress: /** Deterministic per-slice finish offset so all five contributors score concurrently. */ (_tile, band, inBand, bandSize) =>
+    ((inBand * 29 + band * 11) % bandSize) / bandSize,
+};
+
+/** Exact setup fields from the recorded RandomBench campaign so the displayed model matches the recorded rewards. */
 const CAMPAIGN_SETUP = {
   benchmark: raw.campaign.benchmark,
   benchmarkOrg: raw.campaign.benchmark_org,
   datasetId: raw.campaign.dataset_id,
   customBenchmarkId: raw.campaign.custom_benchmark_id,
-  provider: "openai",
-  model: "gpt-6.1-terra",
-  harness: "codex",
-  harnessVersion: "0.165.0",
-  reasoningEffort: "high",
+  provider: raw.campaign.provider,
+  model: raw.campaign.model,
+  harness: raw.campaign.harness,
+  harnessVersion: raw.campaign.harness_version,
+  reasoningEffort: raw.campaign.reasoning_effort,
 } as const;
-
-/** Compute each recorded RandomBench tile's state at *frame* as five contributors pledge slices and run in parallel. */
-function parallelBoardAt(frame: number): CampaignTask[] {
-  return recordedTiles.map(/** Map one recorded tile to its open, claimed, running, or finished state at *frame*. */ (tile) => {
-    const band = Math.floor(tile.ordinal / BAND_SIZE);
-    const inBand = tile.ordinal % BAND_SIZE;
-    const open: CampaignTask = {
-      ...tile,
-      state: "open",
-      contributorRef: null,
-      contributorLabel: null,
-      jobId: null,
-      trialId: null,
-      reward: null,
-      finishedAt: null,
-    };
-    const pledgeFrame = 8 + band * 15 + (inBand / BAND_SIZE) * 16;
-    if (frame < pledgeFrame) return open;
-    const held: CampaignTask = {
-      ...open,
-      contributorRef: CONTRIBUTORS[band],
-      contributorLabel: `Contributor ${band + 1}`,
-    };
-    if (frame < FIRE_AT) return { ...held, state: "claimed" };
-    const slotProgress = ((inBand * 29 + band * 11) % BAND_SIZE) / BAND_SIZE;
-    const finishFrame = FIRE_AT + 12 + slotProgress * 102;
-    if (tile.state !== "finished" || frame < finishFrame) return { ...held, state: "running" };
-    return {
-      ...held,
-      state: "finished",
-      reward: tile.reward,
-      trialId: tile.trialId,
-      finishedAt: tile.finishedAt,
-    };
-  });
-}
 
 /** Render the real /campaigns/[id] top section at *atFrame* with locked section heights so nothing jumps. */
 function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number; readonly opacity?: number }) {
-  const tiles = parallelBoardAt(atFrame);
-  const filling = atFrame < FIRE_AT;
+  const tiles = boardAt(atFrame, CAMPAIGN_TIMES);
+  const filling = atFrame < CAMPAIGN_TIMES.fireAt;
   const status = filling ? "filling" : "open";
   const pledged = tiles.filter(/** Count non-open tiles. */ (tile) => tile.state !== "open").length;
   const running = tiles.filter(/** Count running tiles. */ (tile) => tile.state === "running").length;
   const finished = tiles.filter(/** Count finished tiles. */ (tile) => tile.state === "finished");
-  const score =
-    finished.length > 0
-      ? finished.reduce(/** Sum finished rewards. */ (sum, tile) => sum + (tile.reward ?? 0), 0) / finished.length
-      : null;
+  const score = boardScore(tiles);
+  // Review (PR 2300, provisional badge under UI rule 3), shown invalid: CampaignScoreboard is the
+  // unmodified app component (campaign-board.tsx:202, how-it-starts.tsx:36), where provisional
+  // marks a live run with tasks still running rather than an author note added around a figure.
+  const provisional = filling || running > 0;
 
   return (
     <AbsoluteFill className="bg-bg font-sans text-text" style={{ opacity }}>
@@ -115,7 +89,7 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
                 finished={finished.length}
                 running={running}
                 taskTotal={recordedTaskTotal}
-                provisional
+                provisional={provisional}
               />
             ) : null}
           </div>

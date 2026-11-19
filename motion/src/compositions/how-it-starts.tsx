@@ -2,7 +2,7 @@ import { AbsoluteFill, interpolate, Sequence, useCurrentFrame } from "remotion";
 import { CampaignPledgeProgress, CampaignScoreboard } from "@/components/campaign-board/scoreboard";
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
 import { recordedTaskTotal } from "../fixture";
-import { boardAt, type BoardTimes } from "../board-script";
+import { boardAt, boardScore, type BoardTimes } from "../board-script";
 import { BeatLabel } from "../parts/label";
 import { SetupBand } from "../parts/setup-band";
 import { Shot } from "../parts/shot";
@@ -28,7 +28,7 @@ function Board({ from, dim = false }: { from: number; dim?: boolean }) {
   const tiles = boardAt(frame, TIMES);
   const fired = frame >= TIMES.fireAt;
   const finished = tiles.filter(/** Keep finished tiles. */ (tile) => tile.state === "finished");
-  const score = finished.length > 0 ? finished.reduce(/** Add one finished tile's reward. */ (sum, tile) => sum + (tile.reward ?? 0), 0) / finished.length : null;
+  const score = boardScore(tiles);
   const zoom = interpolate(frame, [BEAT.split[0], BEAT.run[1]], [1, 1.04], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <div className="absolute left-1/2 top-6 space-y-4" style={{ width: BOARD_WIDTH, opacity: dim ? 0.14 : 1, transform: `translateX(-50%) scale(${BOARD_SCALE * zoom})`, transformOrigin: "50% 0%" }}>

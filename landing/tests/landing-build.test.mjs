@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
+import { parseHTML } from "linkedom";
+import { mountFeatureFrames } from "../src/lib/feature-frames.ts";
 import { fillCounts } from "../worker/counts.ts";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
@@ -119,9 +121,11 @@ test("the landing feature cards render 16:10 real-app slideshows, customer-only 
   assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
   assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
   assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
+  assert.doesNotMatch(index, /<figure class="diagram heroDiagram">(?:(?!<\/figure>)[\s\S])*?<figcaption>/, "HeroDiagram renders a visitor-facing figcaption (UI rule 3)");
   assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
   assert.doesNotMatch(index, /<img[^>]*\bloading="eager"[^>]*\bslideImg\b|<img[^>]*\bslideImg\b[^>]*\bloading="eager"/, "below-the-fold slideshow images load eagerly");
   assert.doesNotMatch(index, /<button[^>]*\bdata-slide-btn=[^>]*\baria-pressed=/, "unpicked auto-advancing slide buttons announce a static aria-pressed state");
+  assert.match(index, /<button[^>]*\bdata-video-toggle\b/, "the looping campaign video has no user pause control");
   assert.equal(index.match(/<source[^>]*\bmedia="\(prefers-reduced-motion:\s*no-preference\)"/g)?.length, 2, "video sources still download under prefers-reduced-motion");
 
   assert.match(index, /Build realistic business environments from your repo, or fork open benchmarks/);
@@ -167,12 +171,14 @@ test("the landing feature cards render 16:10 real-app slideshows, customer-only 
   const css = readAssets(site.out, ".css");
   assert.doesNotMatch(css, /\.(?:howGrid|pillar)\b/, "orphaned .howGrid or .pillar rules remain in built CSS");
   assert.match(css, /\.deckCard\{[^}]*grid-template-rows:\s*subgrid/, "paired feature cards do not align their media frames across each row");
-  assert.doesNotMatch(css, /(?:slideBtn|btn[24]Slide\d)[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
+  assert.doesNotMatch(css, /slideBtn[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
   assert.match(css, /\.slideBtn\[aria-pressed=["']?true["']?\][^{]*\{[^}]*color-mix\(in srgb,\s*var\(--lime\)/, "picked slideshow button does not use the light lime tint");
-  assert.match(css, /\.slideBtn\[data-slide-btn=["']?0["']?\]:not\(:hover\):not\(:focus-visible\)/, "hovering an unpicked slideshow button is overridden by its keyframe animation");
+  assert.match(css, /\.slideStage\s+\.slideImg\{[^}]*visibility:\s*hidden/, "inactive stacked slideshow images remain exposed to assistive technology");
+  assert.match(css, /\.slideshow:hover\s+\.slideImg[^{]*\{[^}]*animation-play-state:\s*paused\s*!important/, "slideshow hover rule loses specificity against keyframe shorthand");
+  assert.match(css, /\.slideBtn\[data-slide-btn=["']?0["']?\]:{1,2}before[^{]*\{[^}]*animation:\s*(?:11s\s+infinite\s+)?fade[24]Slide0/, "button highlight does not share the slide keyframe timeline");
   const reduced = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join("");
-  assert.match(reduced, /\.flowVideo\s*\{\s*display:\s*none/, "reduced motion does not hide Remotion loops inside @media (prefers-reduced-motion: reduce)");
-  assert.match(reduced, /\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn\s*\{\s*animation:\s*none/, "reduced motion does not stop slideshow auto-advance inside @media (prefers-reduced-motion: reduce)");
+  assert.match(reduced, /\.flowVideo,\s*\.videoControls\s*\{\s*display:\s*none/, "reduced motion does not hide Remotion loops inside @media (prefers-reduced-motion: reduce)");
+  assert.match(reduced, /\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn:{1,2}before\s*\{\s*animation:\s*none/, "reduced motion does not stop slideshow auto-advance inside @media (prefers-reduced-motion: reduce)");
 });
 
 test("the se.toml example is a manifest the platform accepts, read from the repository root", () => {
@@ -258,4 +264,91 @@ test("the tab icon is generated from the app's brand mark, geometry included", a
 test("without JavaScript the contact form posts to the endpoint, never into the URL", () => {
   const html = readBuilt(site.out, "contact/index.html");
   assert.match(html, /<form class="contactForm"[^>]* method="post" action="\/api\/contact"/);
+});
+
+/** Mount built index.html with controllable matchMedia and stubbed video load/play/pause calls. */
+function mountIndexFrames(initialReduced = false) {
+  const { document } = parseHTML(readBuilt(site.out, "index.html"));
+  const listeners = [];
+  const mediaList = {
+    matches: initialReduced,
+    /** Record reduced-motion change listeners. */
+    addEventListener(_event, fn) {
+      listeners.push(fn);
+    },
+  };
+  const calls = [];
+  const video = document.querySelector(".flowVideo");
+  video.currentSrc = initialReduced ? "" : "/assets/features/campaigns-v3.mp4";
+  /** Stub HTMLMediaElement.load() and mark currentSrc populated once motion is allowed. */
+  video.load = () => {
+    calls.push("load");
+    if (!mediaList.matches) video.currentSrc = "/assets/features/campaigns-v3.mp4";
+  };
+  /** Stub HTMLMediaElement.play(). */
+  video.play = () => {
+    calls.push("play");
+    return Promise.resolve();
+  };
+  /** Stub HTMLMediaElement.pause(). */
+  video.pause = () => {
+    calls.push("pause");
+  };
+  mountFeatureFrames(document, /** Return controllable MediaQueryList. */ () => mediaList);
+  return {
+    document,
+    calls,
+    /** Flip reduced-motion preference to *next* and notify listeners. */
+    setReduced(next) {
+      mediaList.matches = next;
+      for (const fn of listeners) fn();
+    },
+  };
+}
+
+test("clicking a slide selector pins that slide, sets aria-pressed, and marks inactive slides aria-hidden", () => {
+  const { document } = mountIndexFrames(false);
+  const explore = document.querySelectorAll("[data-slideshow='4']")[0];
+  const buttons = [...explore.querySelectorAll("[data-slide-btn]")];
+  const slides = [...explore.querySelectorAll("[data-slide]")];
+
+  assert.equal(explore.dataset.picked, undefined);
+  buttons[2].click();
+
+  assert.equal(explore.dataset.picked, "2");
+  assert.deepEqual(
+    buttons.map(/** Read aria-pressed from one button. */ (b) => b.getAttribute("aria-pressed")),
+    ["false", "false", "true", "false"],
+  );
+  assert.deepEqual(
+    slides.map(/** Read aria-hidden from one slide. */ (s) => s.getAttribute("aria-hidden")),
+    ["true", "true", "false", "true"],
+  );
+});
+
+test("video pause button stops and resumes playback, and turning off reduced motion reloads sources before play", () => {
+  const { document, calls, setReduced } = mountIndexFrames(true);
+  assert.deepEqual(calls, ["pause"], "initial reduced-motion mount should pause without loading video");
+
+  calls.length = 0;
+  setReduced(false);
+  assert.deepEqual(calls, ["load", "play"], "disabling reduced motion after initial load must call load() before play()");
+
+  calls.length = 0;
+  const toggle = document.querySelector("[data-video-toggle]");
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.equal(toggle.textContent, "Play");
+  assert.deepEqual(calls, ["pause"]);
+
+  calls.length = 0;
+  setReduced(true);
+  setReduced(false);
+  assert.deepEqual(calls, ["pause", "pause"], "preference changes must not auto-resume a video the reader paused");
+
+  calls.length = 0;
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  assert.equal(toggle.textContent, "Pause");
+  assert.deepEqual(calls, ["play"]);
 });

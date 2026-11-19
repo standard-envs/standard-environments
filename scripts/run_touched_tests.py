@@ -1130,6 +1130,7 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("make", "web/node_modules"),
         ("pnpm", "--dir", "motion", "install", "--frozen-lockfile"),
         ("pnpm", "--dir", "motion", "run", "typecheck"),
+        ("pnpm", "--dir", "motion", "test"),
     ),
 }
 
@@ -1149,7 +1150,10 @@ NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
         "web/src/components/campaign-board/campaign-setup.tsx",
         "web/src/components/campaign-board/scoreboard.tsx",
         "web/src/components/campaign-board/task-grid.tsx",
+        "web/src/components/ui/button.tsx",
+        "web/src/components/workspace-header.tsx",
         "web/src/data/campaigns-client.ts",
+        "web/src/lib/campaign-target.ts",
     ),
 }
 
