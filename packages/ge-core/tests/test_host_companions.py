@@ -45,6 +45,31 @@ def test_rustup_carries_the_cargo_registry_hosts():
     assert "index.crates.io" not in with_companions(["github.com"])
 
 
+def test_playwright_cdn_carries_the_chrome_for_testing_host():
+    """Job d25e6d04: Playwright 1.65's Chromium download 307s to GCS, which was 403."""
+    assert with_companions(["cdn.playwright.dev"]) == (
+        "cdn.playwright.dev",
+        "storage.googleapis.com",
+    )
+    assert "storage.googleapis.com" in with_platform_hosts(["cdn.playwright.dev"])
+    assert "storage.googleapis.com" not in with_companions(["github.com"])
+
+
+def test_go_download_carries_the_module_proxy_hosts():
+    """Job 37f0ec2b: `go build` after a go.dev install got 403 on proxy.golang.org."""
+    assert with_companions(["go.dev"]) == (
+        "go.dev",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "storage.googleapis.com",
+    )
+    assert with_companions(["proxy.golang.org"]) == (
+        "proxy.golang.org",
+        "storage.googleapis.com",
+    )
+    assert "proxy.golang.org" not in with_companions(["github.com"])
+
+
 def test_nodesource_carries_the_node_header_host():
     """Job 422cf04d: node-gyp's header tarball on nodejs.org was 403."""
     assert with_companions(["deb.nodesource.com"]) == (
@@ -92,7 +117,9 @@ def test_huggingface_carries_its_cdn_hosts():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("parent", ["github.com", "huggingface.co"])
+@pytest.mark.parametrize(
+    "parent", ["github.com", "huggingface.co", "cdn.playwright.dev", "go.dev"]
+)
 async def test_download_host_companions_reach_both_build_and_run_proxies(
     tmp_path, parent
 ):
