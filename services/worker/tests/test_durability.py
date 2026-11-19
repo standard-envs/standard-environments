@@ -5943,7 +5943,9 @@ async def test_repeated_preview_retirement_failures_use_the_job_retry_window(
     assert wait.done()
     assert watcher.attempts == 9
     assert _STEP_RETRY.maximum_interval is not None
-    assert max(delays) <= _STEP_RETRY.maximum_interval.total_seconds()
+    maximum = _STEP_RETRY.maximum_interval.total_seconds()
+    assert max(delays) <= maximum
+    assert delays[-2:] == [maximum, maximum]
 
 
 async def test_notice_during_failed_retirement_rechecks_a_requeued_job(
