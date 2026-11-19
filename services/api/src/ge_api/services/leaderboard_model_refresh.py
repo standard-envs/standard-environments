@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from typing import Any, cast
@@ -17,6 +18,7 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
+from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.services.analyze_parts import (
     DATA,
     HELD,
@@ -38,8 +40,10 @@ from ge_api.services.leaderboard_model_groups import store_model_group_settings
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
     lock_setup,
+    setup_kind,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.run_groups import canonical_run_group_digest
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +244,115 @@ async def _stamp_built(
         await ask_setup_listing(session, settings_id, final=not left)
 
 
+async def setup_definition_digest(
+    session: AsyncSession, settings_id: UUID
+) -> str | None:
+    """The canonical digest of a saved setup's task definition and ordered groups."""
+    rows = (
+        await session.execute(
+            sa.select(
+                LeaderboardModelSettings.definition,
+                LeaderboardModelGroup.definition,
+            )
+            .outerjoin(
+                LeaderboardModelGroup,
+                LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
+            )
+            .where(LeaderboardModelSettings.id == settings_id)
+            .order_by(LeaderboardModelGroup.position)
+        )
+    ).all()
+    if not rows:
+        return None
+    groups = [
+        LeaderboardModelGroupDefinition.model_validate(group).model_dump(mode="json")
+        for _, group in rows
+        if group is not None
+    ]
+    return canonical_run_group_digest({**rows[0][0], "groups": groups})
+
+
+@dataclass(frozen=True)
+class SetupBuildSnapshot:
+    """A setup's pre-compute stamps, stored page digest and definition digest."""
+
+    kind: str
+    definition_digest: str | None
+    settings_computed_at: datetime | None
+    board_computed_at: datetime | None
+    page_digest: str | None
+
+
+async def read_setup_build_snapshot(
+    session: AsyncSession, settings_row: LeaderboardModelSettings
+) -> SetupBuildSnapshot:
+    """Snapshot a setup's kind, `computed_at` stamps and stored page md5."""
+    kind = setup_kind(settings_row)
+    table = SETUP_KINDS[kind].table
+    board_row = (
+        await session.execute(
+            sa.select(
+                table.computed_at,
+                sa.func.md5(sa.cast(table.page, sa.Text)),
+            ).where(table.settings_id == settings_row.id)
+        )
+    ).one_or_none()
+    board_computed_at, page_digest = (
+        (board_row[0], board_row[1]) if board_row is not None else (None, None)
+    )
+    return SetupBuildSnapshot(
+        kind=kind,
+        definition_digest=None,
+        settings_computed_at=settings_row.computed_at,
+        board_computed_at=board_computed_at,
+        page_digest=page_digest,
+    )
+
+
+async def lock_and_verify_setup(
+    session: AsyncSession,
+    settings_id: UUID,
+    snapshot: SetupBuildSnapshot,
+) -> bool:
+    """Take a setup's lock to store and verify its pre-compute snapshot."""
+    with pass_lap("setup_wait"):
+        await lock_setup(session, settings_id)
+    if snapshot.definition_digest is None:
+        return False
+    # Read only `computed_at` so `settings.updated_at` in `session.identity_map`
+    # stays at the pre-compute value `_stamp_built` compares against.
+    settings_row = (
+        await session.execute(
+            sa.select(LeaderboardModelSettings.computed_at).where(
+                LeaderboardModelSettings.id == settings_id
+            )
+        )
+    ).one_or_none()
+    if settings_row is None or settings_row[0] != snapshot.settings_computed_at:
+        return False
+    table = SETUP_KINDS[snapshot.kind].table
+    board_row = (
+        await session.execute(
+            sa.select(
+                table.computed_at,
+                sa.func.md5(sa.cast(table.page, sa.Text)),
+            ).where(table.settings_id == settings_id)
+        )
+    ).one_or_none()
+    board_computed_at, page_digest = (
+        (board_row[0], board_row[1]) if board_row is not None else (None, None)
+    )
+    if (board_computed_at, page_digest) != (
+        snapshot.board_computed_at,
+        snapshot.page_digest,
+    ):
+        return False
+    return (
+        await setup_definition_digest(session, settings_id)
+        == snapshot.definition_digest
+    )
+
+
 async def rebuild_model_group_settings(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> RebuildPass:
@@ -262,13 +375,10 @@ async def rebuild_model_group_settings(
             ).all()
         }
     failed = False
+    discarded: set[UUID] = set()
     for settings_id in sorted(seen):
         try:
             async with sessions() as session, session.begin():
-                # Builds take turns on the setup's lock and never hold its row, which
-                # each scoring commit marks: 419 s an hour waited there (2026-11-12).
-                with pass_lap("setup_wait"):
-                    await lock_setup(session, settings_id)
                 # A build's page and board both come from `model_group_context`'s one
                 # read (populate_existing), and `stamp` below is that read's updated_at.
                 settings = await session.scalar(
@@ -289,10 +399,13 @@ async def rebuild_model_group_settings(
                 kept: set[UUID] = set()
                 holding = HELD.set(kept)
                 try:
-                    await store_model_group_settings(session, settings)
+                    stored = await store_model_group_settings(session, settings)
                 finally:
                     HELD.reset(holding)
                     SCORED.reset(token)
+                if stored is False:
+                    discarded.add(settings_id)
+                    continue
                 # A held board keeps its mark and is not left over: its setup is built.
                 left = [
                     board
@@ -322,7 +435,8 @@ async def rebuild_model_group_settings(
             ).where(owned, LeaderboardModelSettings.dirty.is_(True))
         )
         again = any(
-            updated != seen.get(settings_id) for settings_id, updated in pending
+            settings_id in discarded or updated != seen.get(settings_id)
+            for settings_id, updated in pending
         )
     return RebuildPass(again, failed)
 

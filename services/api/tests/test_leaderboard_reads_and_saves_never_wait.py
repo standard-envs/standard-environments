@@ -45,7 +45,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsWrite,
 )
-from ge_api.services import analyze_stats, leaderboard_groups
+from ge_api.services import analyze_parts, analyze_stats, leaderboard_groups
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.custom_benchmarks import load_owned
@@ -486,3 +486,280 @@ async def test_two_saves_of_one_setup_still_take_turns(
         await saving
     held = "FOR UPDATE" if audience == "benchmark" else "pg_advisory_xact_lock"
     assert held in str(waited.value.statement)
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_rebuild_computes_without_lock_and_discards_stale_definition_at_store(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """A rebuild computes `model_group_page` and `_document` without holding
+    `lock_setup`, and if a save changes the definition before store, writes nothing."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    table = analyze_stats.SETUP_KINDS[kind].table
+    async with factory() as seed:
+        await seed.execute(sa.delete(table).where(table.settings_id == row.id))
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+        body = await _renamed(seed, principal, row, audience, "Saved")
+    started, release = asyncio.Event(), asyncio.Event()
+    lock_free_during_compute: list[bool] = []
+    document = analyze_stats._document
+
+    async def pause_in_document(
+        session, source, items, incomplete, group, windows=None, board=None
+    ):
+        """Pause inside `_document` while another session probes `lock_setup`."""
+        computed = await document(
+            session, source, items, incomplete, group, windows, board
+        )
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return computed
+
+    monkeypatch.setattr(analyze_stats, "_document", pause_in_document)
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, kind, owner_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with factory() as probe, probe.begin():
+            acquired = await probe.scalar(
+                sa.select(
+                    sa.func.pg_try_advisory_xact_lock(
+                        sa.func.hashtext(f"analyze-setup:{row.id}")
+                    )
+                )
+            )
+            lock_free_during_compute.append(bool(acquired))
+        async with _impatient(isolated_engine) as impatient, impatient() as saver:
+            await _save(saver, principal, row, audience, body)
+    finally:
+        release.set()
+        [result] = await asyncio.gather(building, return_exceptions=True)
+    assert lock_free_during_compute == [True]
+    assert result == RebuildPass(again=True, failed=False)
+    async with factory() as after:
+        stored = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert stored is None
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and stamped.dirty
+    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass()
+    async with factory() as after:
+        page = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert page is not None
+        assert [item["model_group_name"] for item in page["items"]] == ["Saved 0"]
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_stale_empty_rebuild_does_not_delete_a_stored_page_after_a_save(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """A rebuild that read no groups (`page=None`) does not delete an existing stored
+    row if a concurrent save restores a group before store time."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    table = analyze_stats.SETUP_KINDS[kind].table
+    async with factory() as seed:
+        body = await _renamed(seed, principal, row, audience, "Restored")
+        await seed.execute(
+            sa.delete(LeaderboardModelGroup).where(
+                LeaderboardModelGroup.settings_id == row.id
+            )
+        )
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+    started, release = asyncio.Event(), asyncio.Event()
+    read_context = groups.model_group_context
+
+    async def pause_empty_context(session, owner):
+        """Pause the first rebuild after it reads the empty group list (`page=None`)."""
+        context = await read_context(session, owner)
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return context
+
+    monkeypatch.setattr(groups, "model_group_context", pause_empty_context)
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, kind, owner_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with _impatient(isolated_engine) as impatient, impatient() as saver:
+            if audience == "benchmark":
+                current = await model_group_routes.benchmark_settings(
+                    owner_id, principal, saver
+                )
+            else:
+                current = await model_group_routes.dataset_settings(
+                    owner_id, principal, saver, kind=audience
+                )
+            await saver.rollback()
+            await _save(
+                saver,
+                principal,
+                row,
+                audience,
+                body.model_copy(update={"version": current.version}),
+            )
+    finally:
+        release.set()
+        [result] = await asyncio.gather(building, return_exceptions=True)
+    assert result == RebuildPass(again=True, failed=False)
+    async with factory() as after:
+        stored = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert stored is not None
+    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass()
+    async with factory() as after:
+        page = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert page is not None
+        assert [item["model_group_name"] for item in page["items"]] == ["Restored 0"]
+
+
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("window", ["after_stamp", "before_stamp"])
+async def test_an_overlapping_older_rebuild_does_not_overwrite_a_newer_build(
+    isolated_engine: AsyncEngine, monkeypatch, window: str, held: bool
+) -> None:
+    """When two rebuilds of the same definition overlap, the older build discards its
+    stale output under `lock_setup` across full and held (`document=None`) builds."""
+    from ge_api.services import leaderboard_model_refresh as refresh
+
+    factory, _principal, row = await _built_setup(isolated_engine, "benchmark")
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    table = analyze_stats.SETUP_KINDS[kind].table
+    async with factory() as seed:
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+    a_started, release_a = asyncio.Event(), asyncio.Event()
+    b_stored, release_b = asyncio.Event(), asyncio.Event()
+    calls = 0
+    real_page = groups.model_group_page
+    real_document = analyze_stats._document
+    real_stamp = refresh._stamp_built
+
+    async def tagged_page(session, context, **kwargs):
+        """Tag build A's and build B's pages so an out-of-order write is observable."""
+        nonlocal calls
+        calls += 1
+        call_no = calls
+        page = await real_page(session, context, **kwargs)
+        label = "Stale build A" if call_no == 1 else "Fresh build B"
+        page.items[0].model_group_name = label
+        if call_no == 1:
+            a_started.set()
+            await release_a.wait()
+        return page
+
+    async def maybe_held_document(
+        session, source, items, incomplete, group, windows=None, board=None
+    ):
+        """Optionally simulate a held board (`document=None`)."""
+        trials, runs, document, inputs = await real_document(
+            session, source, items, incomplete, group, windows, board
+        )
+        if held:
+            if board is not None and (kept := analyze_parts.HELD.get()) is not None:
+                kept.add(board)
+            return trials, runs, None, inputs
+        return trials, runs, document, inputs
+
+    async def pause_before_stamp(sessions, settings_id, stamp, left):
+        """Optionally hold build B after its board commit and before `_stamp_built`."""
+        if window == "before_stamp" and not b_stored.is_set():
+            b_stored.set()
+            await release_b.wait()
+        await real_stamp(sessions, settings_id, stamp, left)
+
+    monkeypatch.setattr(groups, "model_group_page", tagged_page)
+    monkeypatch.setattr(analyze_stats, "_document", maybe_held_document)
+    monkeypatch.setattr(refresh, "_stamp_built", pause_before_stamp)
+    build_a = asyncio.create_task(rebuild_model_group_settings(factory, kind, owner_id))
+    build_b: asyncio.Task[RebuildPass] | None = None
+    try:
+        await asyncio.wait_for(a_started.wait(), timeout=5)
+        if window == "after_stamp":
+            assert (
+                await rebuild_model_group_settings(factory, kind, owner_id)
+                == RebuildPass()
+            )
+            release_a.set()
+            res_a = await build_a
+        else:
+            build_b = asyncio.create_task(
+                rebuild_model_group_settings(factory, kind, owner_id)
+            )
+            await asyncio.wait_for(b_stored.wait(), timeout=5)
+            release_a.set()
+            res_a = await build_a
+            release_b.set()
+            res_b = await build_b
+    finally:
+        release_a.set()
+        release_b.set()
+        if not build_a.done():
+            await asyncio.gather(build_a, return_exceptions=True)
+        if build_b is not None and not build_b.done():
+            await asyncio.gather(build_b, return_exceptions=True)
+    async with factory() as after:
+        page = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert page is not None
+        assert [item["model_group_name"] for item in page["items"]] == ["Fresh build B"]
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and not stamped.dirty
+    if window == "after_stamp":
+        assert res_a == RebuildPass(again=False, failed=False)
+    else:
+        assert res_b == RebuildPass(again=False, failed=False)
+
+
+async def test_a_run_end_mark_after_a_held_board_decision_keeps_the_setup_dirty(
+    isolated_engine: AsyncEngine, monkeypatch
+) -> None:
+    """A run-end `mark_setups` after `_document` holds a board advances `updated_at`
+    without moving `computed_at`; `lock_and_verify_setup` must not overwrite `stamp`."""
+    factory, _principal, row = await _built_setup(isolated_engine, "benchmark")
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    async with factory() as seed:
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+    real_document = analyze_stats._document
+    marked = False
+
+    async def hold_then_mark_run_end(
+        session, source, items, incomplete, group, windows=None, board=None
+    ):
+        """Hold the board for an active run, then commit a run-end DATA mark."""
+        nonlocal marked
+        trials, runs, _document, inputs = await real_document(
+            session, source, items, incomplete, group, windows, board
+        )
+        if not marked:
+            marked = True
+            if board is not None and (kept := analyze_parts.HELD.get()) is not None:
+                kept.add(board)
+            async with factory() as other:
+                await mark_setups(other, kind, [row.id], analyze_parts.DATA)
+                await other.commit()
+            return trials, runs, None, inputs
+        return trials, runs, _document, inputs
+
+    monkeypatch.setattr(analyze_stats, "_document", hold_then_mark_run_end)
+    result = await rebuild_model_group_settings(factory, kind, owner_id)
+    assert marked
+    assert result == RebuildPass(again=True, failed=False)
+    async with factory() as after:
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and stamped.dirty

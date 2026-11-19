@@ -103,6 +103,7 @@ async def test_model_query_shares_one_family_parameter(session, users, monkeypat
         groups=[_group(f"Model {i}") for i in range(32)],
     )
     seen = []
+    group_binds = []
 
     class Captured(Exception):
         """Stop after building the complete production scorer query."""
@@ -118,6 +119,14 @@ async def test_model_query_shares_one_family_parameter(session, users, monkeypat
             and isinstance(value[0], dict)
             and "org" in value[0]
         )
+        group_binds.extend(
+            value
+            for value in compiled.params.values()
+            if isinstance(value, list)
+            and value
+            and isinstance(value[0], dict)
+            and "config_key" in value[0]
+        )
         raise Captured
 
     monkeypatch.setattr(groups, "score_samples", capture)
@@ -127,6 +136,7 @@ async def test_model_query_shares_one_family_parameter(session, users, monkeypat
     assert seen[0] == [
         {"org": tasks[0].org, "name": tasks[0].name, "alias": str(tasks[0].task_id)}
     ]
+    assert len(group_binds) == 1 and len(group_binds[0]) == 32
 
 
 async def test_null_identity_remains_empty_under_existing_admission(
@@ -173,6 +183,10 @@ async def test_shared_family_relation_preserves_complete_page(
     session, users, monkeypatch
 ):
     """Reusing family rows preserves scores, pass@k, ranks and complete provenance."""
+    from uuid import UUID
+
+    from ge_api.services.leaderboard_groups import classify_executions
+
     benchmark, _, _ = await seed_comparison_evidence(session)
     await drain_score_queue(session)
     context = await groups.model_group_context(
@@ -201,13 +215,41 @@ async def test_shared_family_relation_preserves_complete_page(
     shared = await groups.model_group_page(
         session, context, body=body, include_usage=False
     )
-    original = groups.classify_executions
+    families = groups._families(context, groups.validate_model_settings(context, body))
+    task_ids = [UUID(key) for key in families.values()]
+    real_score_samples = groups.score_samples
 
-    def unshared(evidence, families, group, selected_runs, **kwargs):
-        """Reproduce the previous per-group family relation on the same evidence."""
-        return original(evidence, families, group, selected_runs)
+    async def per_group_score_samples(inner, _samples, keys):
+        """Score against the reference N-way `classify_executions` union."""
+        selects = []
+        for index, group in enumerate(body.groups):
+            filtered = classify_executions(
+                context.evidence,
+                families,
+                groups.group_comparison(group, task_ids),
+                None,
+            ).cte(f"model_group_filtered_{index}")
+            config = filtered.c.config
+            selects.append(
+                sa.select(
+                    filtered,
+                    sa.literal(str(group.group_id)).label("config_key"),
+                    filtered.c.task_id.label("executed_task_id"),
+                    filtered.c.config_digest.label("original_config_digest"),
+                    sa.literal(0).label("match_order"),
+                ).where(
+                    filtered.c.exclusion.is_(None),
+                    config["model_provider"].astext == group.model_provider,
+                    config["model_name"].astext == group.model_name,
+                    config["reasoning_effort"].astext.is_not_distinct_from(
+                        group.reasoning_effort
+                    ),
+                )
+            )
+        reference = sa.union_all(*selects).cte("model_group_samples")
+        return await real_score_samples(inner, reference, keys)
 
-    monkeypatch.setattr(groups, "classify_executions", unshared)
+    monkeypatch.setattr(groups, "score_samples", per_group_score_samples)
     baseline = await groups.model_group_page(
         session, context, body=body, include_usage=False
     )
@@ -219,3 +261,96 @@ async def test_shared_family_relation_preserves_complete_page(
     assert len(rows["Model A"].evidence) == 6
     assert len(rows["Model A"].original_configurations) == 3
     assert rows["Future"].mean_score is None
+
+
+async def test_model_group_page_classifies_all_groups_in_one_evidence_pass(
+    session, users, monkeypatch
+):
+    """`model_group_page` classifies every group against one bound definitions relation
+    in one scorer pass while preserving per-group filters and `_selection` windows."""
+    from ge_api.services import analyze_stats
+    from ge_api.testing import statement_log
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    # Add an ungraded failed attempt in run 2 on version 2 to exercise board-wide
+    # `sampled` window coupling in `_selection`.
+    _, failed_trial = await _trial(
+        session, runs[1], versions[2][0], reward=None, failed=True
+    )
+    failed_trial.evaluation_config = {
+        **failed_trial.evaluation_config,
+        "harness": "codex",
+        "harness_version": "1.0.0",
+        "reasoning_effort": "high",
+    }
+    failed_trial.evaluation_config_digest = canonical_run_group_digest(
+        {k: v for k, v in failed_trial.evaluation_config.items() if k != "judge"}
+    )
+    await session.flush()
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    choices = await groups.read_model_settings(session, context)
+    body = LeaderboardModelSettingsWrite(
+        version=choices.version,
+        task_ids=[t.task_id for t in choices.tasks],
+        groups=[
+            _group("Windowed A", task_version_from=1, task_version_to=2),
+            _group(
+                "Window 1 Only",
+                task_version_from=1,
+                task_version_to=2,
+                harness_versions={"codex": ["1.0.0"]},
+            ),
+            _group("Medium", reasoning_effort="medium"),
+            _group(
+                "Future",
+                model_provider="future-provider",
+                model_name="future-model",
+                reasoning_effort=None,
+            ),
+        ],
+    )
+    captured_merged: dict[str, list[tuple[str, dict[str, object]]]] = {}
+    real_model_rows = groups._model_rows
+
+    def spy_model_rows(group_defs, task_keys, scored, merged, *, round_group=None):
+        """Record the deduplicated `(original_config_digest, config)` pairs."""
+        captured_merged.update(merged)
+        return real_model_rows(
+            group_defs, task_keys, scored, merged, round_group=round_group
+        )
+
+    monkeypatch.setattr(groups, "_model_rows", spy_model_rows)
+    with statement_log(session) as statements:
+        page = await groups.model_group_page(
+            session, context, body=body, include_usage=False, use_prepared=False
+        )
+    scorer_sql = [s for s in statements if "model_group_samples" in s]
+    assert len(scorer_sql) == 2
+    assert not [
+        s for s in scorer_sql if "SELECT DISTINCT model_group_samples.config_key" in s
+    ]
+    assert "model_group_filtered_" not in scorer_sql[0]
+    assert "model_group_definitions" in scorer_sql[0]
+    rows_by_name = {row.model_group_name: row for row in page.items}
+    assert len(rows_by_name["Windowed A"].evidence) == 6
+    assert len(captured_merged[str(body.groups[0].group_id)]) == 3
+    assert {e.task_version for e in rows_by_name["Window 1 Only"].evidence} == {1}
+    assert {e.task_version for e in rows_by_name["Windowed A"].evidence} == {1, 2}
+    # "Window 1 Only" only sampled v1 directly, but its window is (1, 2) and
+    # "Windowed A" sampled v2 in run 2, so `_selection` admits v2 errors for it.
+    windows = {
+        g.group_id: (g.task_version_from, g.task_version_to) for g in body.groups
+    }
+    ranked = [row for row in page.items if row.completed_rounds]
+    incomplete = [row for row in page.items if not row.completed_rounds]
+    chosen = analyze_stats._selection(ranked, incomplete, windows)
+    window_1_key = next(
+        meta["key"] for meta in chosen["meta"] if meta["name"] == "Window 1 Only"
+    )
+    assert (versions[2][0].task_id, 2) in chosen["versions"][window_1_key]
