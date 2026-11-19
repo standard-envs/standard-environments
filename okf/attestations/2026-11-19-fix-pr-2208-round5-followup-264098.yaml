@@ -11,13 +11,13 @@
   kind: reread
   status: pass
   method: "Read the Refresh models and editing paragraphs (lines 155-200) against web/src/modules/credential-vault/module.tsx, web/src/data/hooks.ts, and web/src/components/ui/button.tsx; the rest of the note was not re-read."
-  details: "PR 2208 follow-up: Refresh models shows 'Refresh queued: ...', alert uses text-err while no-release status uses text-warn, empty refresh re-reads GET /settings/credentials, and vault buttons use visible border/fill styling instead of ghost."
+  details: "PR 2208 follow-up (rebased onto PR 2297): Refresh models shows 'Queued <harness> <version>.', alert uses text-err while empty queue status uses text-warn, empty refresh re-reads GET /settings/credentials, and vault buttons (including Refresh catalog and Make default) use visible border/fill styling instead of ghost."
 - note: "okf/architectures/docs-authoring.md"
   by: "gemini/agent9"
   at: "2026-11-19T15:20:51Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because docs_seed/settings-credentials.json changed ('Refresh queued' wording). Searched docs-authoring.md for settings-credentials, docs_seed, credentials, refreshModels, listing and Refresh models: lines 17-22 list seed paths and lines 51-115 cover guide structure and Credentials lead/gateway checks, none naming the Refresh models row status; the rest was not read."
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed (reconciling Model lists paragraph with Refresh a stored model list). Searched docs-authoring.md for settings-credentials, docs_seed, credentials, refreshModels, listing and Refresh models: lines 17-22 list seed paths and lines 51-115 cover guide structure and Credentials lead/gateway checks, none naming the Refresh models row status; the rest was not read."
   details: "No text change."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "gemini/agent9"
