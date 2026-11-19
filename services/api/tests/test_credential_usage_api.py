@@ -726,23 +726,20 @@ async def test_one_reader_failing_leaves_the_other_rows(
     assert "café" not in response.text
 
 
-async def test_the_usage_window_refuses_the_next_check(
+async def test_31_usage_checks_in_a_minute_all_answer(
     client: httpx.AsyncClient,
     users: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A principal's next check inside the window is a 429."""
-    from ge_api.routers import settings as settings_router
-
-    settings_router._USAGE_RECENT.clear()
-    monkeypatch.setattr(settings_router, "_USAGE_WINDOW_LIMIT", 1)
+    """41: no per-process window counts checks (Code rules 12, 13); one in flight per
+    principal bounds them. Red before: the 31st in a minute was a 429."""
     headers = as_user(users["contributor"])
 
-    first = await client.post("/settings/credentials/usage", headers=headers)
-    second = await client.post("/settings/credentials/usage", headers=headers)
+    statuses = [
+        (await client.post("/settings/credentials/usage", headers=headers)).status_code
+        for _ in range(31)
+    ]
 
-    assert first.status_code == 200, first.text
-    assert second.status_code == 429, second.text
+    assert statuses == [200] * 31
 
 
 # --- Admin keys, assignment, and stored reads (shapes probed 2026-11-11) ---

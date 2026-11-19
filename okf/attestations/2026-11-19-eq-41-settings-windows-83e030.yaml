@@ -1,0 +1,32 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the row at line 449 against routers/settings.py after the change: _LISTING_RECENT, _USAGE_RECENT, _admit_window/_admit_listing/_admit_usage and _VALIDATION_CACHE with its lock, TTL and limit are gone; _LISTING_*, _USAGE_* and _VALIDATION_* semaphores remain (one per user, four per process); refresh calls request_listing in services/user_cli_models.py, which keeps one waiting request per group. Tests: test_credential_models_answers_31_listings_in_a_minute, test_31_usage_checks_in_a_minute_all_answer, test_31_refreshes_in_a_minute_queue_one_request, test_a_rejected_key_sent_twice_asks_the_provider_twice and test_cheaperinference_validation_is_one_per_user_and_process_bounded pass. The rest of the note was not re-read."
+  details: "The listing row now says listing, usage checks and key validation are bounded by in-flight slots, refresh by its stored queue, and that the 30-a-minute windows and the 15 s validation cache were removed on 2026-11-19 (ticket 41), turning a rate limit into a concurrency limit."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:23Z"
+  kind: reread
+  status: pass
+  method: "Read lines 262-268 against refresh_credential_models in routers/settings.py and request_listing in services/user_cli_models.py: the route no longer calls _admit_listing, and request_listing returns False and joins the waiting request when one already waits for the group. test_31_refreshes_in_a_minute_queue_one_request passes (31 answers of 200, one stored request). The rest of the note was not re-read."
+  details: "The refresh paragraph no longer says it shares a per-process listing window that returns 429; it says no window counts refreshes and a group keeps one waiting request."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-41-settings-windows"
+  at: "2026-11-19T17:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md and test_credentials.py changed. Searched each note for _LISTING, _USAGE_, _VALIDATION, _admit_listing, _admit_usage, listing window, usage window, validation cache, 429, Retry-After, 30 listings and per-minute wording: the only 429s are skill2env's own upload-slot and quota refusals, and the oidc-byok matches are credential_usage_reads, both unrelated. The rest of each note was not read."

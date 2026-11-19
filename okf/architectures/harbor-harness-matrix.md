@@ -263,8 +263,8 @@ A sign-in in the group's `unusable` reads `credential_unusable`, or `listing` wh
 the group is queued, and the group's other sign-ins read its list. `claude-code`
 keeps one unversioned (`*`) list per group. `POST
 /settings/credentials/{id}/models/refresh` queues a listing of each group a live
-sign-in belongs to, tried with it first, and shares the per-process listing admission
-window with the models read. A full window returns 429 with `Retry-After`. The durable worker queue permits
+sign-in belongs to, tried with it first. No window counts refreshes (removed 2026-11-19,
+ticket 41): a group keeps one waiting request however often it is asked. The durable worker queue permits
 one active listing lease per principal across all stored CLI harnesses; it serves
 other principals while that lease runs. Settings credentials offers Refresh models on each live sign-in, including one whose list is already good, and the launcher card does not. `se models refresh` calls the same route. The in-process CLI catalogs (`CLI_CATALOG_ADAPTERS`, the darwin
 rows of `pinned_clis.toml`, `mise run clis` and the API's `cli:*` capabilities) are

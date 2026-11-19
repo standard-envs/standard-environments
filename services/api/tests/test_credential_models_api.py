@@ -736,36 +736,6 @@ async def test_credential_models_uses_the_users_key_not_the_platform_key(
     assert [item["provider_model_id"] for item in items] == ["gpt-5.4"]
 
 
-def test_admit_listing_keeps_a_live_window_when_the_principal_table_is_full() -> None:
-    """CodeRabbit (PR 423 r9): a principal past the retained-user cap must not
-    get a fresh window by being evicted. Red before: the oldest entry was
-    dropped live, and its next request started at zero."""
-    from fastapi import HTTPException
-
-    from ge_api.routers import settings as settings_router
-
-    settings_router._LISTING_RECENT.clear()
-    original = (
-        settings_router._LISTING_RECENT_USERS,
-        settings_router._LISTING_WINDOW_LIMIT,
-    )
-    settings_router._LISTING_RECENT_USERS = 1
-    settings_router._LISTING_WINDOW_LIMIT = 2
-    try:
-        settings_router._admit_listing("user-a")
-        settings_router._admit_listing("user-a")
-        settings_router._admit_listing("user-b")  # a second live principal
-        with pytest.raises(HTTPException) as refused:
-            settings_router._admit_listing("user-a")
-        assert refused.value.status_code == 429
-        assert "user-a" in settings_router._LISTING_RECENT
-    finally:
-        settings_router._LISTING_RECENT_USERS, settings_router._LISTING_WINDOW_LIMIT = (
-            original
-        )
-        settings_router._LISTING_RECENT.clear()
-
-
 async def test_credential_models_queues_before_touching_the_database(
     client: httpx.AsyncClient,
     api_app,
@@ -802,7 +772,6 @@ async def test_credential_models_queues_before_touching_the_database(
         return await real_read(session, credential_id=credential_id, user_id=user_id)
 
     monkeypatch.setattr(settings_router, "read_credential", counting_read)
-    settings_router._LISTING_RECENT.clear()
     slot = _ParkingSlot()
     await slot.acquire()  # the test holds the principal's one slot
     slot.parked.clear()  # only the request's own wait counts
@@ -824,23 +793,20 @@ async def test_credential_models_queues_before_touching_the_database(
         response = await asyncio.wait_for(request, timeout=10)
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
-        settings_router._LISTING_RECENT.clear()
         settings_router._LISTING_TENANT_SLOTS.pop(users["contributor"], None)
 
     assert response.status_code == 200, response.text
     assert reads == [credential_id]
 
 
-async def test_credential_models_bounds_listings_per_principal(
+async def test_credential_models_answers_31_listings_in_a_minute(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """Codex security (PR 423): a user cannot turn the endpoint into sustained
-    outbound provider traffic; past the window the answer is 429 with
-    Retry-After. Red before: every request went through."""
-    from ge_api.routers import settings as settings_router
+    """41: no per-process window counts listings (Code rules 12, 13); one in flight per
+    principal bounds them. Red before: the 31st in a minute was a 429."""
 
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=_recorded_catalog_now())
@@ -848,8 +814,6 @@ async def test_credential_models_bounds_listings_per_principal(
     credential_id = await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app
     )
-    monkeypatch.setattr(settings_router, "_LISTING_WINDOW_LIMIT", 3)
-    settings_router._LISTING_RECENT.clear()
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
     )
@@ -860,22 +824,13 @@ async def test_credential_models_bounds_listings_per_principal(
                     f"/settings/credentials/{credential_id}/models",
                     headers=as_user(users["contributor"]),
                 )
-            )
-            for _ in range(4)
+            ).status_code
+            for _ in range(31)
         ]
-        # Another principal is not throttled by this one's window.
-        other = await client.get(
-            f"/settings/credentials/{credential_id}/models",
-            headers=as_user(users["admin"]),
-        )
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
-        settings_router._LISTING_RECENT.clear()
 
-    assert [r.status_code for r in statuses] == [200, 200, 200, 429]
-    assert int(statuses[3].headers["Retry-After"]) >= 1
-    assert "credential listings per" in statuses[3].json()["detail"]
-    assert other.status_code in (403, 404)  # not 429: it is not their credential
+    assert statuses == [200] * 31
 
 
 class _EditDuringFetch:

@@ -776,7 +776,7 @@ describe("AgentSelector", () => {
         credentialId: OTHER_CREDENTIAL_ID,
         credentialSource: "byo_api_key",
       };
-      // What `fetchCredentialModels` throws for the router's 429 (`_admit_listing`).
+      // A refused listing, as `fetchCredentialModels` throws for an HTTP 429.
       const loadCredentialModels = vi
         .fn()
         .mockRejectedValueOnce(
