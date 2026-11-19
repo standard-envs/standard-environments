@@ -213,8 +213,8 @@ test(
     assert.match(index, /Harbor verifier/);
     assert.match(index, /2 · Outcome &amp; intervals|2 · Outcome & intervals/);
     assert.match(index, /Outcome and quality section ranking nine model groups/);
-    assert.match(index, /Claude Code judge, and GCP Batch execution/);
-    assert.match(index, /Codex GPT-6\.1 Terra judge/);
+    assert.match(index, /reasoning effort, judge, and rounds on GCP Batch/);
+    assert.match(index, /agent, judge, and execution settings on GCP Batch/);
     assert.match(index, /Campaigns/);
     assert.match(index, /In-app plugins/);
     assert.match(index, /Bespoke environments/);
@@ -234,7 +234,7 @@ test(
     for (const asset of [
       "assets/features/shots/create-1.webp",
       "assets/features/shots/create-2.webp",
-      "assets/features/shots/run.webp",
+      "assets/features/shots/run-v2.webp",
       "assets/features/shots/explore-1.webp",
       "assets/features/shots/explore-2.webp",
       "assets/features/shots/explore-3.webp",
@@ -242,13 +242,16 @@ test(
       "assets/features/shots/refine-1.webp",
       "assets/features/shots/refine-2.webp",
       "assets/features/shots/refine-3.webp",
-      "assets/features/shots/refine-4.webp",
+      "assets/features/shots/refine-4-v2.webp",
       "assets/features/shots/plugins.webp",
       "assets/features/campaigns-v3.mp4",
       "assets/features/campaigns-v3.webm",
       "assets/features/campaigns-v3-poster.webp",
     ]) {
       assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
+    }
+    for (const retired of ["assets/features/shots/run.webp", "assets/features/shots/refine-4.webp"]) {
+      assert.equal(readBuilt(site.out, retired), null, `retired judge-less ${retired} still ships in dist/`);
     }
   },
 );

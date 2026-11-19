@@ -5,3 +5,10 @@
   status: pass
   method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/pages/index.astro, landing/src/components/FeatureFrames.astro, landing/public/assets/features/shots/{run,refine-4}.webp and landing/tests/landing-build.test.mjs; walked http://localhost:4321/ in headless Chrome. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
   details: "Re-captured run.webp and refine-4.webp with configured Judge backends/models/efforts and GCP Batch lane, updated FeatureFrames alt text, and removed the redundant Next reruns line from 4 \u00b7 Refine."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-grader-screenshot"
+  at: "2026-11-19T16:11:14Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/pages/index.astro, landing/src/components/FeatureFrames.astro, landing/public/assets/features/shots/{run-v2,refine-4-v2}.webp and landing/tests/landing-build.test.mjs; walked http://localhost:4321/ in headless Chrome. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Renamed judge-populated captures to run-v2.webp and refine-4-v2.webp, removed retired run.webp and refine-4.webp, aligned refine-4-v2.webp scroll to LAUNCH BENCHMARK, and tightened alt text and build assertions."
