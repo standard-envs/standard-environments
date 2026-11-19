@@ -576,7 +576,9 @@ A need kept before the column, and a regrade child, which launches no agent, hav
 and count at the candidate's type as before. Left out: a GPU sibling against a GPU
 candidate of another shape counts at the candidate, only a GPU sibling's first shape is
 priced, a GPU grader is not, and the fit reads quota only, not whether the shape is
-offered in the candidate's zones. Before any count, both the pick (`group_eligible_candidates`) and the waiting
+offered in the candidate's zones.
+
+Before any count, both the pick (`group_eligible_candidates`) and the waiting
 verdict (`binding_metric`) keep each candidate's try list to the types that hold every
 sibling some configured type holds (`machine_types.hosting`, through `_group_shapes`):
 a family that can never launch one of them is not eligible, even with more room, since

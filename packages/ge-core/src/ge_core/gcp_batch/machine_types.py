@@ -159,7 +159,9 @@ def launched_on(need: LaunchNeed, machine_type: str) -> str | None:
     own = need.own_type
     if own is not None and (gpu_of(own) is None) != (gpu_of(machine_type) is None):
         # The runner follows a group of the other kind of shape as a candidate only, so
-        # this sibling keeps its own type; `submitted_on` is the group's, so dropped.
+        # this sibling relaunches sized from `own_type`, launched or not, and its
+        # `submitted_on` is the group's. A review finding that it counts at the type it
+        # runs on was shown invalid: `_fitted` hands that follow no group type.
         return launched_on(replace(need, own_type=None, submitted_on=None), own)
     # A GPU shape keeps its own size, as the runner never sizes one.
     if gpu_of(machine_type) is not None:
