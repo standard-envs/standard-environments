@@ -867,9 +867,19 @@ tests, and `packages/rewardkit` is identical at both commits.
   that carries no `base_url`, `env_key` or `api_backend` no longer counts as a custom route, so a
   `context_window` alone keeps native xAI routing (GE#1544).
 - `test_the_pin_regrades_a_shared_step_under_an_allowlist` in
-  `packages/ge-core/tests/test_harbor_pin.py` builds a two-step task on an allowlist environment (one
+  `packages/ge-core/tests/test_harbor_pin_regrade.py` builds a two-step task on an allowlist environment (one
   separate step, one shared), calls `Trial.create` for a regrade of a recorded source trial with
   `extra_allowed_hosts=["judge.example"]`, and asserts the agent environment gets the allowlist
   baseline and exactly one phase, the shared step's verifier phase (`pypi.org` and `judge.example`).
   It fails on `7f93db4f`, where the agent environment gets no network policy, and passes on
   `64d7feea`.
+- `test_grok_build_offers_a_context_window_in_whole_tokens` in
+  `packages/ge-core/tests/test_launch_options.py` asserts `user_facing_launch_options("grok-build")`
+  carries `context_window` as an `int` the adapter reads itself (`agent_option`, no default, not
+  catalog-bound), and that `admit_launch_options` refuses `0` and a boolean. It fails on `7f93db4f`,
+  whose adapter lacks the option, and passes on `64d7feea`.
+- The Run setup guide (`services/api/src/ge_api/docs_seed/run-setup.json`, "Harness options" under
+  Agent) lists every pinned harness's user-facing launch options with their values, read from
+  `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` takes a whole
+  number of tokens and needs a picked model. A later pin move that changes a harness's options
+  updates that table.

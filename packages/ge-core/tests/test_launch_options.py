@@ -127,6 +127,24 @@ def test_claude_code_options_come_straight_from_harbor() -> None:
     assert "max_budget_usd" not in options  # cost limits wait for the meter rule
 
 
+def test_grok_build_offers_a_context_window_in_whole_tokens() -> None:
+    """The pinned grok-build adapter declares `context_window` (harbor-patches#103,
+    GE#2361): an int the adapter reads itself, refused below 1 and as a bool."""
+    options = {o.name: o for o in user_facing_launch_options("grok-build")}
+
+    window = options["context_window"]
+    assert (window.kind, window.source) == ("int", "agent_option")
+    assert window.default is None
+    assert window.required is False
+    assert window.catalog_field is None
+    assert admit_launch_options("grok-build", {"context_window": 200_000}) == {
+        "context_window": 200_000
+    }
+    for refused in (0, True):
+        with pytest.raises(LaunchOptionRefused):
+            admit_launch_options("grok-build", {"context_window": refused})
+
+
 #: Harnesses that forward a free-string `reasoning_effort` to the model untouched.
 _PASSTHROUGH_EFFORT_HARNESSES = (
     "mini-swe-agent",

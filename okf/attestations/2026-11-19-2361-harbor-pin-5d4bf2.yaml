@@ -42,3 +42,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (7f93db4f -> 64d7feea, same versions), with revision and every other entry unchanged. Searched the five notes for harbor, rewardkit, 7f93db4f, 3aa7ede3, 64d7feea and pin; none records the Harbor commit (their harbor and pin hits concern Node, uv, Pillow and image pins, the egress sidecar image and the Pants lock, not this commit); none was re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T22:18:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-19 regrade section after the round-1 review edits: the regrade test now cited at packages/ge-core/tests/test_harbor_pin_regrade.py (file exists, test defined there, removed from test_harbor_pin.py); the new test_launch_options.py bullet checked against the installed grok_build adapter (options_model context_window: int | None, ge=1, agent_option, default None; ValueError without a model) and user_facing_launch_options output, and run red on a temporary copy of the 7f93db4f adapter (KeyError: context_window) and green on 64d7feea; the guide bullet checked against run-setup.json 'Harness options' and the option table generated from user_facing_launch_options per pinned harness. Earlier sections of the note were not re-read."
+  details: "Pointed the regrade test at its new module; added the Grok context_window test and the Run setup guide section (GE#2361, PR #2387 round 1)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T22:20:46Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence about Run setup's Harness options section against services/api/src/ge_api/docs_seed/run-setup.json (the Harness options heading, the gateway and Grok Build paragraphs and the table) and against web/src/lib/launch-options.ts offeredLaunchOptions (gateway route offers only reasoning effort) and grok_build.py (context_window needs a model). Searched services/api/tests for a test that reads the table: none. The rest of the note was not re-read."
+  details: "Added the Run setup Harness options section to the guide inventory (GE#2361)."
