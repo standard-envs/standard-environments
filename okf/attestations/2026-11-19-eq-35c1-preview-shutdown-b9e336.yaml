@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35c1-preview-shutdown"
+  at: "2026-11-19T02:08:40Z"
+  kind: reread
+  status: pass
+  method: "review"
+  details: "Read the preview-wait shutdown and failure-wait behavior against the worker runbook."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-35c1-preview-shutdown"
+  at: "2026-11-19T03:01:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the added shutdown test and preview-wait comment with the poll-order fixture and searched Skill2Env source and preview references; neither full implementation was reverified."
+  details: "The new live-preview waiter shutdown regression does not change Skill2Env conversion or the rollback and capacity-lock tests."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "codex/eq-35c1-preview-shutdown"
+  at: "2026-11-19T03:01:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the added shutdown test and preview-wait comment with the poll-order fixture and searched Skill2Env source and preview references; neither full implementation was reverified."
+  details: "The new live-preview waiter shutdown regression does not change Skill2Env conversion or the rollback and capacity-lock tests."

@@ -2328,6 +2328,8 @@ async def test_concurrent_retry_replay_creates_one_physical_replacement(
         )
 
 
+# These integration tests use API-created rows to exercise worker recovery
+# against the same run-group retry contract as the scheduler.
 async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
     api_app, isolated_engine
 ) -> None:

@@ -444,6 +444,8 @@ async def _notice_or_backoff(
     and the next wait, doubled on a timeout up to the job step's retry maximum."""
     assert STEP_RETRY.maximum_interval is not None
     # polling-allowed: retry _notice_or_backoff failure-only backoff
+    # The job-step ceiling bounds each failure wait; expiry retries the operation
+    # without abandoning work or limiting attempts.
     try:
         await asyncio.wait_for(changed.wait(), timeout=retry)
     except TimeoutError:

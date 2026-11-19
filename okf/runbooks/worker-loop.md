@@ -1714,6 +1714,8 @@ The `child exception was never retrieved` ERROR line from `temporalio.worker._wo
 
 A control worker logs `automatic retry startup drain complete` with source decisions,
 held retry observations, batch count and elapsed seconds when its start drain finishes.
+On service shutdown, tracked live-preview waits are cancelled; a worker durability
+test covers a wait parked on a live job.
 `automatic retry startup progress_past_held` counts sources processed while others are held.
 `orphan reconcile complete` reports each deployment's total released and terminal retry
 candidates seen and released. Batch failures and held sources wait on the existing worker
