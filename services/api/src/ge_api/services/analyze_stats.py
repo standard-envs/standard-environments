@@ -1535,6 +1535,8 @@ async def store_model_setup(
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
         table, settings.id, options=undeferred_page(table)
     )
+    before_computed_at = settings.computed_at
+    before_board_computed_at = kept.computed_at if kept is not None else None
     if page is not None:
         if kind == "benchmark":
             assert viewer is not None
@@ -1572,7 +1574,9 @@ async def store_model_setup(
         )
         covered, named = _carried(trials, page.items)
         tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
-    if not await lock_and_verify_setup(session, settings.id, definition_digest):
+    if not await lock_and_verify_setup(
+        session, settings.id, definition_digest, before_computed_at
+    ):
         return False
     kept = await session.get(
         table,
@@ -1580,6 +1584,11 @@ async def store_model_setup(
         options=undeferred_page(table),
         populate_existing=True,
     )
+    if (
+        definition_digest is not None
+        and (kept.computed_at if kept is not None else None) != before_board_computed_at
+    ):
+        return False
     if page is None:
         if kept is not None:
             await session.delete(kept)

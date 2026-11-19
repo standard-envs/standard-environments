@@ -1129,10 +1129,11 @@ stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_r
 Its builds compute `model_group_page`, `_document` and `_trial_tasks` without holding the
 setup's advisory lock, then take `lock_setup` (`analyze-setup:<id>`, via
 `lock_and_verify_setup`) only to store and never hold the setup's row. Under `lock_setup`,
-`store_model_setup` checks that `setup_definition_digest` still matches the definition
-digest read before compute; if a save changed the definition while the build computed, it
-writes neither the stale page nor the board, leaves the board marks and `dirty` in place,
-and sets `RebuildPass.again`. `model_group_page` materializes the setup's selected-family
+`store_model_setup` checks that `setup_definition_digest` and the setup and board
+`computed_at` stamps still match those read before compute; if a save changed the
+definition or an overlapping build already stored a newer result while the build computed,
+it writes neither the stale page nor the board, leaves the board marks and `dirty` in
+place, and sets `RebuildPass.again` when the setup remains dirty. `model_group_page` materializes the setup's selected-family
 evidence once (`model_group_evidence`) and classifies all saved groups in a single join
 against one bound `jsonb_to_recordset` relation (`model_group_definitions`,
 `_group_definition_rows`), deriving each group's merged original configurations directly

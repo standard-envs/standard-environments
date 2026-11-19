@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
+from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.services.analyze_parts import (
     DATA,
     HELD,
@@ -40,6 +41,7 @@ from ge_api.services.model_setup_tables import (
     lock_setup,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.run_groups import canonical_run_group_digest
 
 logger = logging.getLogger(__name__)
 
@@ -240,18 +242,53 @@ async def _stamp_built(
         await ask_setup_listing(session, settings_id, final=not left)
 
 
-async def lock_and_verify_setup(
-    session: AsyncSession, settings_id: UUID, definition_digest: str | None
-) -> bool:
-    """Take a setup's lock to store and check its saved definition digest matches."""
-    from ge_api.services.leaderboard_model_groups import setup_definition_digest
+async def setup_definition_digest(
+    session: AsyncSession, settings_id: UUID
+) -> str | None:
+    """The canonical digest of a saved setup's task definition and ordered groups."""
+    rows = (
+        await session.execute(
+            sa.select(
+                LeaderboardModelSettings.definition,
+                LeaderboardModelGroup.definition,
+            )
+            .outerjoin(
+                LeaderboardModelGroup,
+                LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
+            )
+            .where(LeaderboardModelSettings.id == settings_id)
+            .order_by(LeaderboardModelGroup.position)
+        )
+    ).all()
+    if not rows:
+        return None
+    groups = [
+        LeaderboardModelGroupDefinition.model_validate(group).model_dump(mode="json")
+        for _, group in rows
+        if group is not None
+    ]
+    return canonical_run_group_digest({**rows[0][0], "groups": groups})
 
+
+async def lock_and_verify_setup(
+    session: AsyncSession,
+    settings_id: UUID,
+    definition_digest: str | None,
+    before_computed_at: datetime | None = None,
+) -> bool:
+    """Take a setup's lock to store and check its definition and build stamp match."""
     with pass_lap("setup_wait"):
         await lock_setup(session, settings_id)
-    return (
-        definition_digest is None
-        or await setup_definition_digest(session, settings_id) == definition_digest
+    if definition_digest is None:
+        return True
+    current_computed_at = await session.scalar(
+        sa.select(LeaderboardModelSettings.computed_at).where(
+            LeaderboardModelSettings.id == settings_id
+        )
     )
+    if current_computed_at != before_computed_at:
+        return False
+    return await setup_definition_digest(session, settings_id) == definition_digest
 
 
 async def rebuild_model_group_settings(
@@ -276,7 +313,7 @@ async def rebuild_model_group_settings(
             ).all()
         }
     failed = False
-    skipped = False
+    discarded: set[UUID] = set()
     for settings_id in sorted(seen):
         try:
             async with sessions() as session, session.begin():
@@ -305,7 +342,7 @@ async def rebuild_model_group_settings(
                     HELD.reset(holding)
                     SCORED.reset(token)
                 if stored is False:
-                    skipped = True
+                    discarded.add(settings_id)
                     continue
                 # A held board keeps its mark and is not left over: its setup is built.
                 left = [
@@ -335,8 +372,9 @@ async def rebuild_model_group_settings(
                 LeaderboardModelSettings.id, LeaderboardModelSettings.updated_at
             ).where(owned, LeaderboardModelSettings.dirty.is_(True))
         )
-        again = skipped or any(
-            updated != seen.get(settings_id) for settings_id, updated in pending
+        again = any(
+            settings_id in discarded or updated != seen.get(settings_id)
+            for settings_id, updated in pending
         )
     return RebuildPass(again, failed)
 

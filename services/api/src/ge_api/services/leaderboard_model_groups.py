@@ -243,56 +243,16 @@ def _definition(context: ModelGroupContext) -> dict[str, Any]:
     }
 
 
-async def setup_definition_digest(
-    session: AsyncSession, settings_id: UUID
-) -> str | None:
-    """The canonical digest of a saved setup's task definition and ordered groups."""
-    rows = (
-        await session.execute(
-            sa.select(
-                LeaderboardModelSettings.definition,
-                LeaderboardModelGroup.definition,
-            )
-            .outerjoin(
-                LeaderboardModelGroup,
-                LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
-            )
-            .where(LeaderboardModelSettings.id == settings_id)
-            .order_by(LeaderboardModelGroup.position)
-        )
-    ).all()
-    if not rows:
-        return None
-    groups = [
-        LeaderboardModelGroupDefinition.model_validate(group).model_dump(mode="json")
-        for _, group in rows
-        if group is not None
-    ]
-    return canonical_run_group_digest({**rows[0][0], "groups": groups})
-
-
 def _group_definition_rows(
     groups: Sequence[LeaderboardModelGroupDefinition],
 ) -> sa.TableValuedAlias:
     """Bind all model-group definitions once for single-pass evidence classification."""
+    rows = [
+        group.model_dump(mode="json") | {"config_key": str(group.group_id)}
+        for group in groups
+    ]
     return (
-        sa.func.jsonb_to_recordset(
-            sa.literal(
-                [
-                    {
-                        "config_key": str(group.group_id),
-                        "model_provider": group.model_provider,
-                        "model_name": group.model_name,
-                        "reasoning_effort": group.reasoning_effort,
-                        "task_version_from": group.task_version_from,
-                        "task_version_to": group.task_version_to,
-                        "harness_versions": group.harness_versions,
-                    }
-                    for group in groups
-                ],
-                JSONB,
-            )
-        )
+        sa.func.jsonb_to_recordset(sa.literal(rows, JSONB))
         .table_valued(
             sa.column("config_key", sa.Text),
             sa.column("model_provider", sa.Text),
@@ -1006,6 +966,8 @@ async def store_model_group_settings(
             except BenchmarkRevisionNotFound:
                 page = None
     if definition_digest is None:
+        from ge_api.services.leaderboard_model_refresh import setup_definition_digest
+
         definition_digest = await setup_definition_digest(session, settings_row.id)
     return await store_model_setup(
         session,

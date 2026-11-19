@@ -554,3 +554,73 @@ async def test_a_rebuild_computes_without_lock_and_discards_stale_definition_at_
         )
         assert page is not None
         assert [item["model_group_name"] for item in page["items"]] == ["Saved 0"]
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_stale_empty_rebuild_does_not_delete_a_stored_page_after_a_save(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """A rebuild that read no groups (`page=None`) does not delete an existing stored
+    row if a concurrent save restores a group before store time."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    table = analyze_stats.SETUP_KINDS[kind].table
+    async with factory() as seed:
+        body = await _renamed(seed, principal, row, audience, "Restored")
+        await seed.execute(
+            sa.delete(LeaderboardModelGroup).where(
+                LeaderboardModelGroup.settings_id == row.id
+            )
+        )
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+    started, release = asyncio.Event(), asyncio.Event()
+    read_context = groups.model_group_context
+
+    async def pause_empty_context(session, owner):
+        """Pause the first rebuild after it reads the empty group list (`page=None`)."""
+        context = await read_context(session, owner)
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return context
+
+    monkeypatch.setattr(groups, "model_group_context", pause_empty_context)
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, kind, owner_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with _impatient(isolated_engine) as impatient, impatient() as saver:
+            if audience == "benchmark":
+                current = await model_group_routes.benchmark_settings(
+                    owner_id, principal, saver
+                )
+            else:
+                current = await model_group_routes.dataset_settings(
+                    owner_id, principal, saver, kind=audience
+                )
+            await saver.rollback()
+            await _save(
+                saver,
+                principal,
+                row,
+                audience,
+                body.model_copy(update={"version": current.version}),
+            )
+    finally:
+        release.set()
+        [result] = await asyncio.gather(building, return_exceptions=True)
+    assert result == RebuildPass(again=True, failed=False)
+    async with factory() as after:
+        stored = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert stored is not None
+    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass()
+    async with factory() as after:
+        page = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert page is not None
+        assert [item["model_group_name"] for item in page["items"]] == ["Restored 0"]

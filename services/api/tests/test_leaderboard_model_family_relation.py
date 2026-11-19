@@ -103,6 +103,7 @@ async def test_model_query_shares_one_family_parameter(session, users, monkeypat
         groups=[_group(f"Model {i}") for i in range(32)],
     )
     seen = []
+    group_binds = []
 
     class Captured(Exception):
         """Stop after building the complete production scorer query."""
@@ -118,6 +119,14 @@ async def test_model_query_shares_one_family_parameter(session, users, monkeypat
             and isinstance(value[0], dict)
             and "org" in value[0]
         )
+        group_binds.extend(
+            value
+            for value in compiled.params.values()
+            if isinstance(value, list)
+            and value
+            and isinstance(value[0], dict)
+            and "config_key" in value[0]
+        )
         raise Captured
 
     monkeypatch.setattr(groups, "score_samples", capture)
@@ -127,6 +136,7 @@ async def test_model_query_shares_one_family_parameter(session, users, monkeypat
     assert seen[0] == [
         {"org": tasks[0].org, "name": tasks[0].name, "alias": str(tasks[0].task_id)}
     ]
+    assert len(group_binds) == 1 and len(group_binds[0]) == 32
 
 
 async def test_null_identity_remains_empty_under_existing_admission(
