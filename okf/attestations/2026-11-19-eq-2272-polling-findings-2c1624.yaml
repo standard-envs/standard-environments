@@ -82,3 +82,24 @@
   status: pass
   method: "Re-read 'Startup retry drain observation' after review round 2 against _drain_automatic_retries's except branch (held set cleared, waiting mode left) and its log lines; other sections not re-read."
   details: "A lock wait past the 2 s lock_timeout is a batch failure, after which a skip-locked batch decides the sources whose locks freed and holds the rest."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T07:06:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's startup-drain and automatic-retry sentences against _drain_automatic_retries (the failure counters now reset only after a successful waiting call or a batch that leaves held_sources empty; the drain continues on decided_elsewhere) and schedule_automatic_run_group_retries (decided_elsewhere holds unnamed candidates _still_due_sources drops and every named candidate left unsettled). Checked against test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates (waits 5, 10, 20, 30, 30 and ERROR on the fifth) and test_startup_drain_continues_after_another_finish_decides_its_batch. Did not re-read sections outside the automatic-retry passages."
+  details: "Rebase onto #2299: the drain's failure backoff resets only once nothing is held, so a lock that stays stuck reaches ERROR; a candidate another call decided first is reported in AutomaticRetryBatchResult.decided_elsewhere and the drain counts it as progress instead of stopping."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T07:06:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's startup-drain and automatic-retry sentences against _drain_automatic_retries (the failure counters now reset only after a successful waiting call or a batch that leaves held_sources empty; the drain continues on decided_elsewhere) and schedule_automatic_run_group_retries (decided_elsewhere holds unnamed candidates _still_due_sources drops and every named candidate left unsettled). Checked against test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates (waits 5, 10, 20, 30, 30 and ERROR on the fifth) and test_startup_drain_continues_after_another_finish_decides_its_batch. Did not re-read sections outside the automatic-retry passages."
+  details: "Rebase onto #2299: the drain's failure backoff resets only once nothing is held, so a lock that stays stuck reaches ERROR; a candidate another call decided first is reported in AutomaticRetryBatchResult.decided_elsewhere and the drain counts it as progress instead of stopping."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T07:06:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's startup-drain and automatic-retry sentences against _drain_automatic_retries (the failure counters now reset only after a successful waiting call or a batch that leaves held_sources empty; the drain continues on decided_elsewhere) and schedule_automatic_run_group_retries (decided_elsewhere holds unnamed candidates _still_due_sources drops and every named candidate left unsettled). Checked against test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates (waits 5, 10, 20, 30, 30 and ERROR on the fifth) and test_startup_drain_continues_after_another_finish_decides_its_batch. Did not re-read sections outside the automatic-retry passages."
+  details: "Rebase onto #2299: the drain's failure backoff resets only once nothing is held, so a lock that stays stuck reaches ERROR; a candidate another call decided first is reported in AutomaticRetryBatchResult.decided_elsewhere and the drain counts it as progress instead of stopping."

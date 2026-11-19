@@ -197,10 +197,10 @@ async def _drain_automatic_retries(
                 held_sources.clear()
                 waiting = False
             continue
-        failed_wait = failed_attempt = 0
         batches += 1
         decided += len(result.sources)
         if waiting:
+            failed_wait = failed_attempt = 0
             # Review: no hot loop. That call ran once its sources' locks were free.
             # A batch holds back a due source only for a lock it skipped, and the next
             # waiting call queues on that lock. A source decided elsewhere is no longer
@@ -210,13 +210,21 @@ async def _drain_automatic_retries(
             waiting = False
             continue
         held_sources.update(result.held)
+        if not held_sources:
+            # Reset only once nothing is held, so a lock that stays stuck reaches ERROR.
+            failed_wait = failed_attempt = 0
         if result.sources and held_sources:
             logger.info(
                 "automatic retry startup progress_past_held=%s held=%s",
                 len(result.sources),
                 len(held_sources),
             )
-        if result.evaluated or result.sources or result.held:
+        if (
+            result.evaluated
+            or result.sources
+            or result.held
+            or result.decided_elsewhere
+        ):
             continue
         if held_sources:
             waiting = True

@@ -613,8 +613,10 @@ failed sources no `finish` decided, which come from before the move or from a wo
 first. Its batches skip locked sources and decide the others. Once nothing else is due, a call
 names the skipped sources, up to a batch's source limit, and waits for their locks the same way.
 A wait past the timeout is a failed batch the drain backs off on; a skip-locked batch then decides
-the sources whose locks freed and holds the rest for the next waiting call. A source decided
-concurrently is no longer due, and no call reports it as its own decision. A supervisor restarts a failed drain, and a restart resumes unfinished
+the sources whose locks freed and holds the rest for the next waiting call. The failure backoff
+resets only after a call that leaves no source held, so the drain waits longer after each timeout
+on a lock that stays stuck. A candidate another call decided first is no longer due. A call reports
+it in `decided_elsewhere`, never as its own decision, and the drain counts it as progress. A supervisor restarts a failed drain, and a restart resumes unfinished
 work. The existing deployment orphan reconcile also checks failed
 retry-eligible jobs with undecided current slots: a workflow that is no longer running loses
 its owner, and the dispatcher starts a new one to finish it. The drain logs completion counts,

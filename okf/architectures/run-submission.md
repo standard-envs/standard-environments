@@ -997,7 +997,10 @@ since in production they were mostly quotas that reset hours later.
   (`temporal-orchestration.md`). A slot whose decision is already recorded no longer counts toward
   a source's completeness (since 2026-11-18), so a packed job with one decided slot gets its other
   slots decided, not held. A source left with no undecided slot, because another call decided it
-  while this one waited, is not among the call's decided `sources`. The startup drain skips held
+  while this one waited, is not among the call's decided `sources`. The call reports it in
+  `decided_elsewhere`, with every other candidate that stopped being due before the call reached
+  it. The startup drain counts those as progress, so a batch made only of them does not end the
+  drain. The startup drain skips held
   sources while deciding later eligible sources, then names the held ones, a batch's source limit
   at a time, in calls that wait for their locks. After such a call times out, a skip-locked batch
   decides the held sources whose locks freed. The deployment orphan reconcile recovers a failed job with an undecided retry if

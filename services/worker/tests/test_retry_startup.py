@@ -137,6 +137,38 @@ async def test_a_timed_out_waiting_call_backs_off_then_a_batch_decides_a_freed_s
     )
 
 
+async def test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates(
+    caplog,
+) -> None:
+    """A batch that re-holds a stuck source does not reset the failure backoff, so the
+    waits grow and the drain logs ERROR past the step's maximum retry interval."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    stuck = uuid4()
+    held = AutomaticRetryBatchResult(0, 0, 0, 0, held=(stuck,))
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    timed_out_cycles = [
+        step for _ in range(5) for step in (lock_timeout(), held, empty)
+    ]
+    decided = AutomaticRetryBatchResult(1, 0, 1, 0, sources=(stuck,))
+    batch = AsyncMock(side_effect=[held, empty, *timed_out_cycles, decided, empty])
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+
+    assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 20, 30, 30]
+    assert [
+        record.levelname
+        for record in caplog.records
+        if "batch failed" in record.getMessage()
+    ] == ["WARNING"] * 4 + ["ERROR"]
+
+
 async def test_repeated_drain_crashes_escalate_after_backoff(
     monkeypatch, caplog
 ) -> None:

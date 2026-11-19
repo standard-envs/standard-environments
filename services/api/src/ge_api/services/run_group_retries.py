@@ -768,6 +768,9 @@ class AutomaticRetryBatchResult:
     #: Eligible sources a batch skipped for a lock and left undecided; a call that
     #: names its sources waits for their locks instead, so its `held` is empty.
     held: tuple[UUID, ...] = field(default=(), compare=False)
+    #: Candidates no longer due when this call reached them, because another call
+    #: decided or replaced them first; the startup drain counts them as progress.
+    decided_elsewhere: tuple[UUID, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2870,7 +2873,16 @@ async def schedule_automatic_run_group_retries(
         # Review: a named call waited for these groups, so a source dropped here lost
         # its group or slots meanwhile. Nothing is left to decide, so `held` is empty.
         held = () if named else await _still_due_sources(session, eligible)
-        return AutomaticRetryBatchResult(0, 0, 0, 0, held=held)
+        return AutomaticRetryBatchResult(
+            0,
+            0,
+            0,
+            0,
+            held=held,
+            decided_elsewhere=tuple(
+                job_id for job_id in eligible if job_id not in held
+            ),
+        )
     # Undecided rows only, so a slot an earlier refusal decided cannot hold a source.
     authoritative_counts = dict(
         (
@@ -3087,14 +3099,9 @@ async def schedule_automatic_run_group_retries(
     from ge_api.services.watched_groups import ask_after_retry_decisions
 
     await ask_after_retry_decisions(session, settled)
+    unsettled = [job_id for job_id in eligible if job_id not in settled]
     # A named source left unsettled was decided or replaced while this call waited.
-    held = (
-        ()
-        if named
-        else await _still_due_sources(
-            session, [job_id for job_id in eligible if job_id not in settled]
-        )
-    )
+    held = () if named else await _still_due_sources(session, unsettled)
     return AutomaticRetryBatchResult(
         evaluated,
         created,
@@ -3102,4 +3109,5 @@ async def schedule_automatic_run_group_retries(
         refused,
         sources=tuple(settled),
         held=held,
+        decided_elsewhere=tuple(job_id for job_id in unsettled if job_id not in held),
     )

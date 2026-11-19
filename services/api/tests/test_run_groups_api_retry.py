@@ -1332,11 +1332,12 @@ async def test_a_named_retry_decision_waits_for_a_locked_slot_and_decides_on_com
         )
     assert decisions and None not in decisions
     # One evaluation per slot execution the source ran, all in this one call.
-    assert (result.evaluated, result.sources, result.held) == (
-        len(decisions),
-        (source_id,),
-        (),
-    )
+    assert (
+        result.evaluated,
+        result.sources,
+        result.held,
+        result.decided_elsewhere,
+    ) == (len(decisions), (source_id,), (), ())
 
 
 async def test_a_named_retry_decision_fails_once_a_lock_outlasts_its_timeout(
@@ -1378,7 +1379,7 @@ async def test_a_named_retry_decision_reports_no_source_another_call_decided_fir
     api_app, isolated_engine
 ) -> None:
     """A source its own `finish` decides while a named call queues on the group lock
-    leaves that call nothing to decide, so it reports no source as decided."""
+    leaves nothing to decide, so the call reports it as decided elsewhere."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["decided-first"])
 
@@ -1393,7 +1394,12 @@ async def test_a_named_retry_decision_reports_no_source_another_call_decided_fir
         await finishing.commit()
     result = await asyncio.wait_for(waiter, 30)
 
-    assert (result.evaluated, result.sources, result.held) == (0, (), ())
+    assert (
+        result.evaluated,
+        result.sources,
+        result.held,
+        result.decided_elsewhere,
+    ) == (0, (), (), (source_id,))
 
 
 async def test_a_named_retry_decision_writes_past_its_lock_timeout_once_rows_free(
@@ -3234,3 +3240,4 @@ async def test_concurrently_decided_source_is_excluded_from_held(
     assert decided_concurrently
     assert batch == AutomaticRetryBatchResult(0, 0, 0, 0)
     assert batch.held == ()
+    assert batch.decided_elsewhere == (source_id,)
