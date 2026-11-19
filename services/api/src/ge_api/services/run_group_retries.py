@@ -136,7 +136,7 @@ _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
 _REFUSAL_TEXT_LIMIT = 300
 #: A named decision waits this long per lock, then fails for its caller to retry
-#: (2026-10-27: `job_finish` attempts piled up behind leaked sessions for hours).
+#: (2026-10-27, main-vm.md "Lock pile-ups": timed-out `job_finish` attempts piled up).
 _DECISION_LOCK_TIMEOUT_SECONDS = 2
 
 
@@ -2771,6 +2771,13 @@ async def _still_due_sources(
     return tuple(job_id for job_id in candidates if job_id in due)
 
 
+async def _set_lock_timeout(session: AsyncSession, value: str) -> str:
+    """Set this transaction's `lock_timeout` to *value*; return the one it replaces."""
+    replaced = await session.scalar(sa.select(sa.func.current_setting("lock_timeout")))
+    await session.execute(sa.select(sa.func.set_config("lock_timeout", value, True)))
+    return str(replaced)
+
+
 async def schedule_automatic_run_group_retries(
     session: AsyncSession,
     *,
@@ -2808,11 +2815,12 @@ async def schedule_automatic_run_group_retries(
     )
     if not source_job_ids:
         return AutomaticRetryBatchResult(0, 0, 0, 0)
+    unbounded: str | None = None
     if named:
         # Every lock below is taken in one order (groups, slots, then sources, each
         # sorted), so two named calls queue on a shared row instead of deadlocking.
-        await session.execute(
-            sa.text(f"SET LOCAL lock_timeout = '{_DECISION_LOCK_TIMEOUT_SECONDS}s'")
+        unbounded = await _set_lock_timeout(
+            session, f"{_DECISION_LOCK_TIMEOUT_SECONDS}s"
         )
     eligible = source_job_ids
     source_group_pairs = tuple(
@@ -2835,6 +2843,9 @@ async def schedule_automatic_run_group_retries(
         .all()
     )
     candidate_group_ids = sorted({group_id for _, group_id in source_group_pairs})
+    # Review: no other locker can deadlock with these waits. Slot writers lock the group
+    # first, and KEY SHARE waits only on a job row's FOR UPDATE, which no code takes.
+    # A deadlock Postgres still finds (40P01) fails the call like a lock timeout.
     locked_group_ids = set(
         await session.scalars(
             sa.select(RunGroup.group_id)
@@ -2853,6 +2864,10 @@ async def schedule_automatic_run_group_retries(
         and group_ids <= locked_group_ids
     )
     if not source_job_ids:
+        if unbounded is not None:
+            await _set_lock_timeout(session, unbounded)
+        # Review: a named call waited for these groups, so a source dropped here lost
+        # its group or slots meanwhile. Nothing is left to decide, so `held` is empty.
         held = () if named else await _still_due_sources(session, eligible)
         return AutomaticRetryBatchResult(0, 0, 0, 0, held=held)
     # Undecided rows only, so a slot an earlier refusal decided cannot hold a source.
@@ -2985,6 +3000,9 @@ async def schedule_automatic_run_group_retries(
             .with_for_update(key_share=True, skip_locked=not named)
         )
     )
+    if unbounded is not None:
+        # Only the three waits above are bounded; the writes below wait as before.
+        await _set_lock_timeout(session, unbounded)
     for source_job_id in source_job_ids:
         source_rows = rows_by_source.get(source_job_id, [])
         if source_job_id not in locked_source_ids:

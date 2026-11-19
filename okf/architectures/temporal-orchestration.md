@@ -605,15 +605,16 @@ has no row since ticket 35c1 (2026-11-18): each failed job's `job_finish` decide
 Since ticket 2272-polling-findings (2026-11-19) a call that names its sources locks their run
 groups, then their current-execution rows, then the source rows, each sorted and none with
 `skip_locked`. The decision therefore waits in Postgres for a holder to commit instead of reading
-the rows again on a timer. Each lock wait has a 2 s `lock_timeout`. A wait that runs past it fails
-the step after the earlier steps' commit and before the trial copies and reviews, and the
-activity's retry (no attempt cap, 2 s doubling to 1 min) runs the step again. At start, a control
-worker drains the failed sources no `finish` decided, which come from before the move or from a
-workflow that ended first. Its batches skip locked sources and decide the others. Once nothing else is due, one call
-names the skipped sources and waits for their locks the same way, and a wait past the timeout is a
-failed batch the drain backs off on. A candidate decided concurrently still counts as processed.
-A supervisor restarts a failed drain, and a
-restart resumes unfinished work. The existing deployment orphan reconcile also checks failed
+the rows again on a timer. Each of those three lock waits has a 2 s `lock_timeout`. A wait
+that runs past it fails the step after the earlier steps' commit and before the trial copies and
+reviews, and the activity's retry (no attempt cap, 2 s doubling to 1 min) runs the step again.
+The writes that follow those locks wait with no timeout. At start, a control worker drains the
+failed sources no `finish` decided, which come from before the move or from a workflow that ended
+first. Its batches skip locked sources and decide the others. Once nothing else is due, a call
+names the skipped sources, up to a batch's source limit, and waits for their locks the same way.
+A wait past the timeout is a failed batch the drain backs off on. A candidate decided concurrently
+still counts as processed. A supervisor restarts a failed drain, and a restart resumes unfinished
+work. The existing deployment orphan reconcile also checks failed
 retry-eligible jobs with undecided current slots: a workflow that is no longer running loses
 its owner, and the dispatcher starts a new one to finish it. The drain logs completion counts,
 progress past held sources and persistent failures; the reconcile logs terminal rows seen and

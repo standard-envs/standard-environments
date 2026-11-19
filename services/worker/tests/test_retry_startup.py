@@ -60,6 +60,32 @@ async def test_a_held_source_is_decided_by_one_waiting_call_and_never_a_sleep(
     )
 
 
+async def test_a_waiting_call_that_decides_nothing_reports_no_held_source_retried(
+    caplog,
+) -> None:
+    """When a held source's own `finish` decides it first, the waiting call decides
+    nothing, so the completion log counts it in neither `decided` nor `held_retried`."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    held = AutomaticRetryBatchResult(0, 0, 0, 0, held=(uuid4(),))
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    service: Any = SimpleNamespace(
+        automatic_retry_batch=AsyncMock(side_effect=[held, empty, empty, empty])
+    )
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=AsyncMock())
+    assert any(
+        "decided=0" in record.message
+        and "held_retried=0" in record.message
+        and "batches=4" in record.message
+        for record in caplog.records
+    )
+
+
 async def test_a_waiting_call_past_its_lock_timeout_backs_off_and_waits_again() -> None:
     """A lock wait that times out is a failed batch: the drain backs off once, then
     names the held source again rather than going back to skipping it."""

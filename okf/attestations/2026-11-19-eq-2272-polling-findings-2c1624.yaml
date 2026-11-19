@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: Named because test_durability.py, a listed source, replaced its two RetryDecisionHeld finish tests with test_a_timed_out_retry_decision_fails_the_finish_and_its_retry_repeats_it; searched both notes for automatic retry, retry decision, RetryDecisionHeld, lock_timeout, lock timeout, skip_locked, startup drain, held source and job_finish, with no hits outside stamp records. Neither note was re-read."
   details: "test_durability.py's held-decision finish tests became one lock-timeout finish test; no test or behaviour these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T05:53:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the automatic-retry passage after the review fixes against schedule_automatic_run_group_retries (_set_lock_timeout set before the group lock and restored after the job-row lock and on the early return), _drain_automatic_retries's waiting call and its limit from max_run_group_retry_sources_per_tick; other passages not re-read."
+  details: "Only the three lock waits carry the 2 s lock_timeout and the writes after them have none; a waiting call names up to a batch's source limit of held sources; the paragraph is re-wrapped."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T05:53:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A decision a lock skipped is reported' bullet after the review fixes against _drain_automatic_retries and the named call's limit; other bullets not re-read."
+  details: "The startup drain names held sources a batch's source limit at a time."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-2272-polling-findings"
+  at: "2026-11-19T05:53:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Startup retry drain observation' after the review fixes against _drain_automatic_retries (held_retried now counts held sources a waiting call decided) and the named call's limit; other sections not re-read."
+  details: "Each waiting call names up to a batch's source limit of held sources; held_retried counts only those a waiting call decided."

@@ -1374,6 +1374,52 @@ async def test_a_named_retry_decision_fails_once_a_lock_outlasts_its_timeout(
     assert decisions == {None}
 
 
+async def test_a_named_retry_decision_writes_past_its_lock_timeout_once_rows_free(
+    api_app, isolated_engine
+) -> None:
+    """Only the group, slot and source lock waits are bounded, so the decision's write
+    waits on a held execution row past the timeout and runs when the holder commits."""
+    from ge_api.services.run_group_retries import _DECISION_LOCK_TIMEOUT_SECONDS
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    ((_, source_id),) = await _failed_retry_sources(api_app, factory, ["named-write"])
+
+    async with factory() as blocker:
+        await blocker.begin()
+        assert (
+            await blocker.scalar(
+                sa.select(RunGroupAttemptExecution)
+                .where(RunGroupAttemptExecution.job_id == source_id)
+                .limit(1)
+                .with_for_update()
+            )
+            is not None
+        )
+        waiter = asyncio.create_task(_named_decision(factory, [source_id]))
+        await _until_lock_waits(factory, 1, waiter)
+        done, _ = await asyncio.wait(
+            {waiter}, timeout=_DECISION_LOCK_TIMEOUT_SECONDS + 1
+        )
+        assert not done, f"ended while the row was held: {waiter.exception()!r}"
+        await blocker.commit()
+    result = await asyncio.wait_for(waiter, 30)
+
+    async with factory() as check:
+        decisions = list(
+            await check.scalars(
+                sa.select(RunGroupAttemptExecution.automatic_retry_decision).where(
+                    RunGroupAttemptExecution.job_id == source_id
+                )
+            )
+        )
+    assert decisions and None not in decisions
+    assert (result.evaluated, result.sources, result.held) == (
+        len(decisions),
+        (source_id,),
+        (),
+    )
+
+
 async def test_named_retry_decisions_over_two_groups_take_their_locks_in_one_order(
     api_app, isolated_engine
 ) -> None:

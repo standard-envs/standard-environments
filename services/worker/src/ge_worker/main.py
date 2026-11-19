@@ -195,7 +195,10 @@ async def _drain_automatic_retries(
         if waiting:
             # That call ran once its sources' locks were free; batches resume over every
             # due source, and a source locked again waits again.
-            held_retried += len(held_sources)
+            # Review: each round decides or waits. A batch holds back a due source only
+            # for a lock it skipped, and the next waiting call queues on that lock.
+            # A source decided elsewhere is no longer due, so neither call selects it.
+            held_retried += len(held_sources.intersection(result.sources))
             held_sources.clear()
             waiting = False
             continue
