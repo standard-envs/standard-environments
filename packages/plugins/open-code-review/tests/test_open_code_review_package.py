@@ -452,18 +452,21 @@ def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=Non
 
 def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(tmp_path):
     """Claude Code's and agy's session files are copied with the key, the GitHub token and an
-    inherited token blanked, while the model name and token counts stay; a linked folder and an
-    unreadable file are left out with a warning, and the job goes on."""
+    inherited token blanked, a short one named as a credential too, while the model name and
+    token counts stay; a linked folder and an unreadable file are left out with a warning, and
+    the job goes on."""
     import json
     import os
 
     key, token, runtime = "ge-sk-" + "k" * 30, "ghs_" + "t" * 36, "rt." + "x" * 40
+    short = "hunter2-ab"  # 10 characters: under the login files' 16-character floor
     model = "claude-haiku-5-5"  # 16 characters: as long as the shortest credential
     home = tmp_path / "home"
     claude = home / ".claude/projects/-ws"
     claude.mkdir(parents=True)
     usage = {"input_tokens": 1200, "output_tokens": 340}
-    turn = {"message": {"model": model, "usage": usage}, "tool": f"env: {key} {token} {runtime}"}
+    tool = f"env: {key} {token} {runtime} {short}"
+    turn = {"message": {"model": model, "usage": usage}, "tool": tool}
     (claude / "s1.jsonl").write_text(json.dumps(turn) + "\n")
     (claude / "locked.jsonl").write_text(key)
     (claude / "locked.jsonl").chmod(0)
@@ -477,11 +480,13 @@ def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(
     (home / ".opencodereview/sessions").symlink_to(elsewhere)
     env = {"ANTHROPIC_API_KEY": key, "ANTHROPIC_MODEL": model, "GITHUB_TOKEN": token}
 
-    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, env, {"ACTIONS_RUNTIME_TOKEN": runtime})
+    inherited = {"ACTIONS_RUNTIME_TOKEN": runtime, "DEPLOY_PASSWORD": short}
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, env, inherited)
 
     assert done.returncode == 0, done.stderr
     kept = (out / "claude-code/-ws/s1.jsonl").read_text()
-    assert key not in kept and token not in kept and runtime not in kept
+    assert key not in kept and token not in kept and runtime not in kept and short not in kept
     assert json.loads(kept)["message"] == {"model": model, "usage": usage}
     assert key not in (out / "antigravity-cli/c1/steps.json").read_text()
     assert not (out / "open-code-review").exists()

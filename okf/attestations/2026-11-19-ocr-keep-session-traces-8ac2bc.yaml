@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the Its traces bullet against the fixed keep-traces.sh (agy's brain folder from rollout.py's AgyActivity at line 268, the name rule against order.py's masking of sign-in variables only, the JSON-string forms, the per-file and whole-script fallbacks) and the four keep-traces tests, three of which fail on the pre-fix script (checked by stashing it); rest of the note not re-read."
   details: "Pre-push review (Sonnet): agy's session folder is kept; credentials are found by sign-in or by variable name, so a model name is no longer blanked; JSON-escaped forms are blanked; an unreadable file or a script crash warns and the job stays green."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-keep-session-traces"
+  at: "2026-11-19T03:15:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's credential sentences against keep-traces.sh's new 8-character floor for name-matched variables and MIN_CREDENTIAL (16) in review_core.ci.github; the api-key trace test now holds a 10-character DEPLOY_PASSWORD and fails on the prior script (checked by stashing it); rest of the note not re-read."
+  details: "PR review (Gitar): a variable named as a credential is blanked from 8 characters; the 16-character floor is named for login files and sign-in variables."

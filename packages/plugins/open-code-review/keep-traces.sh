@@ -38,10 +38,13 @@ try:
     ordered = (order / "env-names").read_text(encoding="utf-8").split()
     # As order.py masks them: a sign-in's variables are all secret; an API-key pick's gateway
     # address and model name are not, and only its key variable is.
-    names = ordered if facts.get("credential") == "sign_in" else []
-    names += [name for name in [*ordered, *os.environ] if SECRET_NAME.search(name)]
+    named = [name for name in [*ordered, *os.environ] if SECRET_NAME.search(name)]
+    names = (ordered if facts.get("credential") == "sign_in" else []) + named
     logins = [home / name for name in facts.get("files") or []]
     secrets = credentials(logins, names)
+    # credentials() drops strings under 16 characters, its floor for a login file's ids and
+    # modes; a variable named as a credential counts from 8, so `1` or `true` stay.
+    secrets += [value for name in named if len(value := os.environ.get(name, "")) >= 8]
 except (OSError, ValueError, AttributeError, CredentialInOutput) as exc:
     # Anyone with read access can download the artifact, so traces that went unchecked stay out.
     warn(f"no traces kept: this job's credentials could not be read ({type(exc).__name__})")
