@@ -1,0 +1,178 @@
+---
+/** Real-app 16:10 (1600x1000) feature media frames: 3 real-screenshot slideshows, 2 static screenshots, and 1 CampaignBoard Remotion loop. */
+interface Props {
+  kind: "create" | "run" | "explore" | "refine" | "campaigns" | "plugins";
+}
+
+interface Slide {
+  readonly src: string;
+  readonly label: string;
+  readonly alt: string;
+}
+
+const { kind } = Astro.props;
+
+const SLIDESHOWS: Record<"create" | "explore" | "refine", readonly Slide[]> = {
+  create: [
+    {
+      src: "/assets/features/shots/create-1.webp",
+      label: "1 · Workbench & checks",
+      alt: "Task Workbench showing an isolated multi-container task with a passing 5-line Harbor checks report card.",
+    },
+    {
+      src: "/assets/features/shots/create-2.webp",
+      label: "2 · Benchmark builder",
+      alt: "Build with agent workspace where Benchmark builder searched open suites and forked 25 cybersecurity tasks.",
+    },
+  ],
+  explore: [
+    {
+      src: "/assets/features/shots/explore-1.webp",
+      label: "1 · Cost & tokens",
+      alt: "RandomBench Analyze board comparing nine model groups on per-round cost and shared-task cost ratios.",
+    },
+    {
+      src: "/assets/features/shots/explore-2.webp",
+      label: "2 · Cost frontier",
+      alt: "RandomBench Analyze board plotting mean reward against per-trial cost with a Pareto frontier and ranked intervals.",
+    },
+    {
+      src: "/assets/features/shots/explore-3.webp",
+      label: "3 · Significance",
+      alt: "RandomBench Head to head and significance panel showing Friedman omnibus p-value and Holm-adjusted pairwise gaps.",
+    },
+    {
+      src: "/assets/features/shots/explore-4-v2.webp",
+      label: "4 · SE Analyze",
+      alt: "SE Analyze master summary article separating model misses from broken task graders with capability sections and concrete prompt or verifier fixes.",
+    },
+  ],
+  refine: [
+    {
+      src: "/assets/features/shots/refine-1.webp",
+      label: "1 · Repo sync",
+      alt: "Support Escalation & Refund Triage benchmark synced from acme/support-agent se.toml with commit history.",
+    },
+    {
+      src: "/assets/features/shots/refine-2.webp",
+      label: "2 · Task QA & diff",
+      alt: "Task QA conversation explaining split-shipment failures and displaying a unified SKILL.md refinement diff.",
+    },
+    {
+      src: "/assets/features/shots/refine-3.webp",
+      label: "3 · Prompts editor",
+      alt: "Prompts workspace editing refund-policy/SKILL.md alongside Push edits to GitHub and pull request #184.",
+    },
+    {
+      src: "/assets/features/shots/refine-4.webp",
+      label: "4 · Edited vs Committed",
+      alt: "Prompts benchmark launcher running Committed prompts and Edited prompts side by side on GCP Batch.",
+    },
+  ],
+};
+
+const slides = kind === "create" || kind === "explore" || kind === "refine" ? SLIDESHOWS[kind] : null;
+---
+
+{slides && (
+  <div class="slideshow" data-slideshow={String(slides.length)}>
+    <figure class="mediaFrame mediaDark slideStage">
+      {slides.map(/** Render one stacked real-app screenshot slide. */ (slide, idx) => (
+        <img
+          loading={idx === 0 ? "eager" : "lazy"}
+          decoding="async"
+          class="mediaShot slideImg"
+          data-slide={String(idx)}
+          src={slide.src}
+          alt={slide.alt}
+          width="1600"
+          height="1000"
+        />
+      ))}
+    </figure>
+    <div class="slideControls" role="group" aria-label="Choose screenshot">
+      {slides.map(/** Render one bordered slide selector button. */ (slide, idx) => (
+        <button
+          type="button"
+          class="slideBtn"
+          data-slide-btn={String(idx)}
+          aria-pressed={idx === 0 ? "true" : "false"}
+        >
+          {slide.label}
+        </button>
+      ))}
+    </div>
+  </div>
+)}
+
+{kind === "run" && (
+  <figure class="mediaFrame mediaDark">
+    <img
+      loading="lazy"
+      decoding="async"
+      class="mediaShot"
+      src="/assets/features/shots/run.webp"
+      alt="Launch benchmark screen configuring pinned harness version, saved credential, model, reasoning effort, and rounds."
+      width="1600"
+      height="1000"
+    />
+  </figure>
+)}
+
+{kind === "campaigns" && (
+  <figure class="mediaFrame mediaDark">
+    <video
+      class="mediaVideo flowVideo"
+      autoplay
+      loop
+      muted
+      playsinline
+      preload="metadata"
+      poster="/assets/features/campaigns-v3-poster.webp"
+      width="1280"
+      height="800"
+      aria-label="RandomBench campaign board for one locked model, harness, and reasoning setup: contributors pledge slices of 330 tasks, every pledge fires at once, and tiles score live."
+    >
+      <source src="/assets/features/campaigns-v3.webm" type="video/webm" />
+      <source src="/assets/features/campaigns-v3.mp4" type="video/mp4" />
+    </video>
+    <img
+      loading="lazy"
+      decoding="async"
+      class="mediaShot reducedOnly"
+      src="/assets/features/campaigns-v3-poster.webp"
+      alt="RandomBench campaign board showing contributor slices and live scored task tiles under one locked model, harness, and reasoning setup."
+      width="1280"
+      height="800"
+    />
+  </figure>
+)}
+
+{kind === "plugins" && (
+  <figure class="mediaFrame mediaDark">
+    <img
+      loading="lazy"
+      decoding="async"
+      class="mediaShot"
+      src="/assets/features/shots/plugins.webp"
+      alt="Settings Plugins screen showing Benchmark builder, Run analysis, Task QA, Skill refinement, and Harbor checks in the 4-column grid."
+      width="1600"
+      height="1000"
+    />
+  </figure>
+)}
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>("[data-slideshow]")) {
+    const buttons = root.querySelectorAll<HTMLButtonElement>("[data-slide-btn]");
+    for (const btn of buttons) {
+      btn.addEventListener("click", /** Pin the clicked screenshot slide on user interaction. */ () => {
+        const picked = btn.dataset.slideBtn ?? "0";
+        root.dataset.picked = picked;
+        for (const other of buttons) {
+          other.setAttribute("aria-pressed", other === btn ? "true" : "false");
+        }
+      });
+    }
+  }
+</script>

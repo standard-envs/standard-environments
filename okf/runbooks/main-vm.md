@@ -270,8 +270,8 @@ re-mints every client.
   builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`
   (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
   then `corepack pnpm exec wrangler deploy`), and which claims `standardenvs.com` as its
-  custom domain. It serves the landing page (an early-access form that posts to the contact
-  endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published,
+  custom domain. It serves the landing page (the 6-card feature showcase, bespoke environments
+  band and folded early-access form that posts to the contact endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published,
   `/benchmarks/` (the listed benchmark, read over a signed-out socket to `ZERO_ORIGIN`, a
   `wrangler.jsonc` var) and `/contact/`. The header shows the brand mark on its dark tile in both themes; the blog
   features the agent illustration and keeps its RSS feed available without displaying RSS links. Its script answers

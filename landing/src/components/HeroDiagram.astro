@@ -1,5 +1,5 @@
 ---
-/** Hero illustration: one task fans out to every harness, each harness drives its models, results come back and the refinement returns. */
+/** Hero illustration: tasks fan out across chosen harness and model combinations, results come back and the refinement returns. */
 const harnesses = [
   { name: "Claude Code", y: 60 },
   { name: "Codex", y: 140 },
@@ -22,7 +22,7 @@ const route = (h: number, m: number) =>
   `M140,186 C156,186 152,${h} 168,${h} L284,${h} C302,${h} 302,${m} 320,${m} L444,${m} C462,${m} 460,186 478,186`;
 ---
 <figure class="diagram heroDiagram">
-  <svg viewBox="0 0 600 420" role="img" aria-label="One task runs on every harness and the models each harness drives, all at once; score, spread and cost come back, and the refinement returns to your repository as a pull request.">
+  <svg viewBox="0 0 600 420" role="img" aria-label="Tasks run across the harness and model combinations you choose; score, spread and cost come back, and the refinement returns to your repository as a pull request.">
     <g font-size="10.5" letter-spacing="1" fill="var(--muted)" text-anchor="middle">
       <text x="226" y="16">HARNESS</text><text x="382" y="16">MODEL</text><text x="535" y="16">RESULT</text>
     </g>
@@ -59,5 +59,5 @@ const route = (h: number, m: number) =>
       <circle r="4"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#heroReturn" /></animateMotion></circle>
     </g>
   </svg>
-  <figcaption>Illustration: one task on every harness and model at once, and the refinement coming back.</figcaption>
+  <figcaption>Illustration: your tasks across chosen harness and model setups, and the refinement coming back.</figcaption>
 </figure>

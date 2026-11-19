@@ -1,28 +1,35 @@
 ---
 import { SITE_NAME } from "../lib/brand";
 /** The public landing page at the site origin. */
+import BespokeDiagram from "../components/BespokeDiagram.astro";
 import ContactForm from "../components/ContactForm.astro";
+import FeatureFrames from "../components/FeatureFrames.astro";
 import Header from "../components/Header.astro";
 import HeroDiagram from "../components/HeroDiagram.astro";
 import LoopDiagram from "../components/LoopDiagram.astro";
 import Base from "../layouts/Base.astro";
 import { hasPublicBlog } from "../lib/posts";
 import "../styles/blog.css";
+import "../styles/features.css";
 
 const harbor = "https://github.com/laude-institute/harbor";
 const hasBlog = await hasPublicBlog();
 /** Each count's slot and label; the Worker (worker/counts.ts) fills the slots from the app on every request. */
 const counts = [
-  ["benchmarks", "open benchmarks, in Harbor format"],
+  ["benchmarks", "open benchmarks"],
   ["tasks", "tasks you can fork and run"],
   ["harnesses", "harnesses, pinned by version"],
 ];
+/** Preview counts shown only during local astro dev; production builds ship empty slots for the Worker. */
+const devCounts: Record<string, string> = import.meta.env.DEV
+  ? { benchmarks: "306", tasks: "183,375", harnesses: "72" }
+  : {};
 ---
 <Base
   title={`${SITE_NAME} · Evaluate and refine agentic workflows`}
-  description="Evaluate and refine agentic workflows for any business outcome. Create evals of any complexity or fork open tasks, run them on every model and harness at once with the subscriptions or API keys you already have, and refine the harness."
+  description="Evaluate and refine agentic workflows for any business outcome. Build realistic business environments or fork open benchmarks, compare your chosen model and harness configurations on your own keys, and ship verified skill fixes as pull requests."
   ogTitle={SITE_NAME}
-  ogDescription="Evaluate and refine agentic workflows for any business outcome. Every model and harness at once, with the subscriptions or API keys you already have."
+  ogDescription="Evaluate and refine agentic workflows for any business outcome. Compare the model and harness configurations you deploy side by side, with the subscriptions or API keys you already have."
 >
   <Header />
 
@@ -30,7 +37,7 @@ const counts = [
     <section class="hero" aria-labelledby="hero-title">
       <div class="heroText">
         <h1 id="hero-title">Evaluate and refine agentic workflows for any business outcome.</h1>
-        <p>Create evals of any complexity, or fork open tasks into a custom benchmark for your use case. Run them on every model and harness at once, for any business workflow, <b>with the subscriptions or API keys you already have</b>. Explore cost and advanced analytics, then refine the harness until it delivers the outcome you expect.</p>
+        <p>Build realistic business environments for your workflow, or fork open tasks into a custom benchmark in minutes. Test the model and harness configurations you deploy side by side, <b>with the subscriptions or API keys you already have</b>. Separate real gains from run-to-run noise, see what each point costs, and ship winning skill changes as a pull request.</p>
         <div class="ctas">
           <a class="button" href="#access">Get early access</a>
         </div>
@@ -38,49 +45,96 @@ const counts = [
       <HeroDiagram />
     </section>
 
-    <div class="counts" role="list" aria-label="Platform counts" data-counts hidden>
-      {counts.map(/** One empty count slot and the label under it. */ ([key, label]) => (
-        <div role="listitem"><strong data-count={key}></strong><span>{label}</span></div>
+    <div class="counts" role="list" aria-label="Platform counts" data-counts hidden={!import.meta.env.DEV || undefined}>
+      {counts.map(/** One empty count slot in builds (preview-filled in local dev) and the label under it. */ ([key, label]) => (
+        <div role="listitem"><strong data-count={key}>{devCounts[key] ?? ""}</strong><span>{label}</span></div>
       ))}
     </div>
 
     <section id="problem" class="block" aria-labelledby="problem-title">
       <p class="eyebrow">The problem</p>
-      <h2 id="problem-title">You built an agentic workflow to deliver an outcome. How do you know it still does?</h2>
-      <p>Prompts change, harnesses update and new models ship, and every change moves both the result and the bill. Public benchmarks don't test your work. One run of your own proves little either: two runs of the same setup often differ by more than two different setups do.</p>
-      <p>So the test has to be your own work, with every setup side by side, each one repeated, and the cost next to the score. When a change helps, it goes back into your code and gets tested again.</p>
+      <div class="problemGrid">
+        <div class="problemCopy">
+          <h2 id="problem-title">You built an agentic workflow to deliver an outcome. How do you know it still does?</h2>
+          <p>Prompts change, harnesses update and new models ship, and every change moves both the result and the bill. Public benchmarks don't test your work. One run of your own proves little either: two runs of the same setup often differ by more than two different setups do.</p>
+          <p>So the test has to be your own work, with the setups you use compared side by side, each one repeated, and the cost next to the score. When a change helps, it goes back into your code and gets tested again.</p>
+        </div>
+        <LoopDiagram />
+      </div>
     </section>
 
     <section id="how" class="block" aria-labelledby="how-title">
       <p class="eyebrow">How it works</p>
       <h2 id="how-title">Create, run, explore, refine. Then go around again.</h2>
-      <div class="howGrid">
-      <LoopDiagram />
-      <div class="pillars">
-        <div class="pillar">
-          <p class="k">1 · Create</p>
-          <h3>Evals of any complexity, or a benchmark forked from open tasks</h3>
-          <p>A task can be one question with a known answer or a multi-step job with its own machine, files and tools, plus a grader that scores the result. Write tasks in the browser, connect the evals already in your repo, or fork tasks from <span data-count="benchmarks"></span> open benchmarks into a custom benchmark for your use case. Every task is checked before it counts: the reference solution must score full marks and an agent that does nothing must score zero.</p>
-          <p class="next"><b>Next</b> Pick tasks from the library to build a benchmark, with nothing to write.</p>
-        </div>
-        <div class="pillar">
-          <p class="k">2 · Run</p>
-          <h3>Every model and harness at once, for any business use case</h3>
-          <p>Run the same tasks on Claude Code, Codex, Grok Build, Antigravity and more at the same time, each pinned to a version and repeated, on the models each harness can drive, local models included. Every run uses your own subscriptions, API keys or hardware.</p>
-          <p class="next"><b>Next</b> Campaigns: anyone posts a new model or harness, and others run the comparison on their own subscriptions.</p>
-        </div>
-        <div class="pillar">
-          <p class="k">3 · Explore</p>
-          <h3>Explore cost and advanced analytics</h3>
-          <p>One table shows every setup's score with a 95% confidence range, cost per run, tokens and time. Analyze reads every run and reports where the agent fell short, with the full trajectory behind every grade.</p>
-        </div>
-        <div class="pillar">
-          <p class="k">4 · Refine</p>
-          <h3>Refine the harness toward the outcome you expect</h3>
-          <p>Edit the prompts and skills your harness uses in the browser, test them against the version in your repo, and send the better one back as a pull request. Rerun any comparison, or pull in your newest commit, in one click.</p>
-          <p class="next"><b>Next</b> Reruns that start on their own when you commit or a new model ships.</p>
-        </div>
+
+      <div class="deckGrid">
+        <article class="deckCard">
+          <div class="deckHead">
+            <span class="deckK">1 · Create</span>
+            <h3>Build realistic business environments from your repo, or fork open benchmarks</h3>
+            <p>Reproduce your own apps, data, MCP tools, and recorded API replicas in containers synced from your repo with the <code>se</code> CLI, or work with our forward-deployed engineering on complex enterprise workflows. To start in minutes with nothing to write, fork tasks from <span data-count="benchmarks">{devCounts.benchmarks ?? ""}</span> open benchmarks through <b>Benchmark builder</b> on your own model and key. Every evaluation is checked before it counts: an idle agent must score zero, the reference solution must score full marks, and <b>Harbor checks</b> screen for leaked answers, spec gaps, and reward hacking.</p>
+            <p class="next"><b>Next</b> Guided environment builder turning traces into skills (<code>trace-to-skill</code>) and skills into runnable environments (<code>skill-to-env</code>).</p>
+          </div>
+          <FeatureFrames kind="create" />
+        </article>
+
+        <article class="deckCard">
+          <div class="deckHead">
+            <span class="deckK">2 · Run</span>
+            <h3>Compare the model and harness configurations you actually deploy</h3>
+            <p>Run repeated rounds across the harnesses, models, and reasoning levels you want to compare, local models included, with an isolated agent sandbox and a separate network-isolated grader. Pin exact releases on Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and Cursor, or push your own harness. Every run uses your own subscriptions, API keys or hardware.</p>
+          </div>
+          <FeatureFrames kind="run" />
+        </article>
+
+        <article class="deckCard">
+          <div class="deckHead">
+            <span class="deckK">3 · Explore</span>
+            <h3>Separate real model gains from run-to-run noise, and see what each point costs</h3>
+            <p>Compare up to 20 model and harness configurations on shared tasks across cost and token splits, reward-versus-cost frontiers, rerun consistency (<code>pass@k</code> and <code>pass^k</code>), paired significance tests, tool behavior, and grader agreement. <b>SE Analyze</b> reads the trajectories behind every grade to separate broken task graders from real agent misses.</p>
+          </div>
+          <FeatureFrames kind="explore" />
+        </article>
+
+        <article class="deckCard">
+          <div class="deckHead">
+            <span class="deckK">4 · Refine</span>
+            <h3>Connect your full workflow, refine the skills with an agent, and ship a PR</h3>
+            <p>Link your repository's task generator, pipeline, evals, and skills through <code>se.toml</code>. Use <b>Task QA</b> and <b>Skill refinement</b> to draft targeted prompt and skill fixes from failing traces, edit them in <b>Prompts</b>, run Edited versus Committed prompts head to head on your chosen model, and open a pull request with the winner.</p>
+            <p class="next"><b>Next</b> Reruns that start automatically when you commit or a new model ships.</p>
+          </div>
+          <FeatureFrames kind="refine" />
+        </article>
+
+        <article id="features" class="deckCard">
+          <div class="deckHead">
+            <span class="deckK">Campaigns</span>
+            <h3>Split the cost of a public benchmark across contributors</h3>
+            <p>Start a campaign on one locked model, harness, reasoning level, and judge, or convert an incomplete leaderboard round. Contributors pledge slices of open tasks on their own API keys or CLI sign-ins, watch every tile score live, and publish the completed run together.</p>
+          </div>
+          <FeatureFrames kind="campaigns" />
+        </article>
+
+        <article class="deckCard">
+          <div class="deckHead">
+            <span class="deckK">In-app plugins</span>
+            <h3>Built-in agent plugins on the model and key you choose</h3>
+            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick. Each plugin ships with its own evaluation suite so you can test which model runs it best for your workload, with zero token markup and cloud compute metered at 2× cost.</p>
+          </div>
+          <FeatureFrames kind="plugins" />
+        </article>
       </div>
+
+      <div id="bespoke" class="bespokeBand" aria-labelledby="bespoke-title">
+        <div class="bespokeCopy">
+          <p class="eyebrow">Bespoke environments</p>
+          <h3 id="bespoke-title">We build environments to address any business outcome or objective.</h3>
+          <p>We work with your team to put your applications, data, and tools into isolated sandboxes, replay real events, and stand up SaaS replicas over MCP or recorded APIs. Each task grades the outcome you care about, lives in your repository, and runs on your own keys.</p>
+          <div class="bespokeActions">
+            <a class="button" href="/contact/?type=workflow">Scope a custom environment</a>
+          </div>
+        </div>
+        <BespokeDiagram />
       </div>
 
       <div class="connect">

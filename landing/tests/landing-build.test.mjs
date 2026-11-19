@@ -102,9 +102,67 @@ test("the diagrams' moving dots stop for readers who ask for reduced motion", ()
   assert.doesNotMatch(html, /<style>\{`/, "a style block holds a JS expression, which Astro emits as literal text");
 });
 
-test("the about page marks composing from the library as next, not shipped", () => {
+test("the about page names Benchmark builder, Campaigns and 2x cloud compute as shipped", () => {
   const html = readBuilt(site.out, "about/index.html");
-  assert.match(html, /Composing a benchmark straight from the library is next/, "composition reads as shipped");
+  assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
+  assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
+  assert.match(html, /Campaigns let contributors split a run across their own credentials/);
+  assert.match(html, /metered at 2× our cloud compute cost/);
+});
+
+test("the landing feature cards render 16:10 real-app slideshows, customer-only plugins, and the bespoke environments band", () => {
+  const index = readBuilt(site.out, "index.html");
+  assert.doesNotMatch(index, /every model and harness at once/i, "retired 'every model and harness at once' copy remains");
+  assert.doesNotMatch(index, /every harness at once/i, "retired 'every harness at once' copy remains");
+  assert.doesNotMatch(index, /write tasks in the browser/i, "retired browser task authoring copy remains");
+  assert.doesNotMatch(index, /whether a lead is real/i, "retired ambiguous 'lead' copy remains");
+  assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
+  assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
+  assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
+
+  assert.match(index, /Build realistic business environments from your repo, or fork open benchmarks/);
+  assert.match(index, /Harbor checks/);
+  assert.match(index, /trace-to-skill/);
+  assert.match(index, /skill-to-env/);
+  assert.match(index, /Compare the model and harness configurations you actually deploy/);
+  assert.match(index, /Separate real model gains from run-to-run noise, and see what each point costs/);
+  assert.match(index, /Connect your full workflow, refine the skills with an agent, and ship a PR/);
+  assert.match(index, /its own evaluation suite/);
+  assert.match(index, /Benchmark builder/);
+  assert.match(index, /Campaigns/);
+  assert.match(index, /SE Analyze/);
+  assert.match(index, /In-app plugins/);
+  assert.match(index, /cloud compute metered at 2× cost/);
+  assert.match(index, /Bespoke environments/);
+  assert.match(index, /We build environments to address any business outcome or objective\./);
+  assert.match(index, /href="\/contact\/\?type=workflow"/);
+
+  assert.match(index, /data-slideshow="2"/, "Create is not a 2-slide real-screenshot slideshow");
+  assert.equal(index.match(/data-slideshow="4"/g)?.length, 2, "Explore and Refine are not 4-slide real-screenshot slideshows");
+  assert.equal(index.match(/<video\b/g)?.length, 1, "only Campaigns should render a Remotion <video> loop");
+
+  for (const asset of [
+    "assets/features/shots/create-1.webp",
+    "assets/features/shots/create-2.webp",
+    "assets/features/shots/run.webp",
+    "assets/features/shots/explore-1.webp",
+    "assets/features/shots/explore-2.webp",
+    "assets/features/shots/explore-3.webp",
+    "assets/features/shots/explore-4-v2.webp",
+    "assets/features/shots/refine-1.webp",
+    "assets/features/shots/refine-2.webp",
+    "assets/features/shots/refine-3.webp",
+    "assets/features/shots/refine-4.webp",
+    "assets/features/shots/plugins.webp",
+    "assets/features/campaigns-v3.mp4",
+    "assets/features/campaigns-v3.webm",
+    "assets/features/campaigns-v3-poster.webp",
+  ]) {
+    assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
+  }
+  const styles = readAssets(site.out, ".css") + index;
+  assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.flowVideo\s*\{\s*display:\s*none/, "reduced motion does not replace Remotion loops with stills");
+  assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn\s*\{\s*animation:\s*none/, "reduced motion does not stop slideshow auto-advance");
 });
 
 test("the se.toml example is a manifest the platform accepts, read from the repository root", () => {

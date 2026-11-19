@@ -1,0 +1,14 @@
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/feat-landing-feature-showcase"
+  at: "2026-11-19T03:00:54Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md against motion/remotion.config.ts, motion/src/root.tsx, motion/src/compositions/landing-loops.tsx, motion/src/board-script.ts, motion/src/fixture.ts and landing/src/components/FeatureFrames.astro; pnpm --dir motion typecheck passed and remotion render produced campaigns-v3.{mp4,webm} and campaigns-v3-poster.webp."
+  details: "Added the landing-campaigns (1280x800, 8 s) Remotion composition rendering the scaled-up real CampaignBoard top section (WorkspaceHeader, CampaignSetupFields, CampaignPledgeProgress/CampaignScoreboard, CampaignTaskGrid) on one locked RandomBench setup for landing/public/assets/features/campaigns-v3.{mp4,webm} and campaigns-v3-poster.webp."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/feat-landing-feature-showcase"
+  at: "2026-11-19T03:00:55Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against .github/workflows/deploy-landing.yml, landing/README.md, landing/worker/counts.ts, landing/src/pages/index.astro, landing/src/pages/about.astro, landing/src/components/FeatureFrames.astro, landing/src/components/BespokeDiagram.astro and landing/tests/landing-build.test.mjs. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "The landing page at / now serves the 6-card shipped feature showcase (16:10 real-app screenshot slideshows, static captures and the CampaignBoard Remotion loop), the bespoke environments band linking to /contact/?type=workflow, and the folded early-access form; counts remain hidden with empty slots in builds and filled from KV by worker/counts.ts."
