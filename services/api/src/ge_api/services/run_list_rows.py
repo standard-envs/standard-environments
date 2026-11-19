@@ -853,27 +853,26 @@ async def calculate_runs(
                         or key in (held := readers.get(t) or set())
                         or EVIDENCE_KEY in held
                     )
-                    if plus_ids != key_ids:
-                        if plus_ids not in by_subset:
-                            by_subset[plus_ids] = subset_run_read(
-                                row, plus_ids, rewards, trial_rows
-                            )
-                        share_ids = tuple(
-                            t
-                            for t in all_ids
-                            if t in open_set or EVIDENCE_KEY in (readers.get(t) or ())
+                    if plus_ids not in by_subset:
+                        by_subset[plus_ids] = subset_run_read(
+                            row, plus_ids, rewards, trial_rows
                         )
-                        plus = by_subset[plus_ids]
-                        after_share = {**by_subset.get(share_ids, base_derived), **diff}
-                        extra = {
-                            name: plus[name]
-                            for name in DERIVED_RUN_FIELDS
-                            if plus[name] != after_share[name]
-                        }
-                        if extra:
-                            diff["_shared"] = extra
-                            for k in (*share_set, EVIDENCE_KEY):
-                                parts.setdefault(k, {})
+                    share_ids = tuple(
+                        t
+                        for t in all_ids
+                        if t in open_set or EVIDENCE_KEY in (readers.get(t) or ())
+                    )
+                    plus = by_subset[plus_ids]
+                    after_share = {**by_subset.get(share_ids, base_derived), **diff}
+                    extra = {
+                        name: plus[name]
+                        for name in DERIVED_RUN_FIELDS
+                        if plus[name] != after_share[name]
+                    }
+                    if extra:
+                        diff["_shared"] = extra
+                        for k in (*share_set, EVIDENCE_KEY):
+                            parts.setdefault(k, {})
                 if diff:
                     parts.setdefault(key, {}).update(diff)
         stored_parts = sorted(

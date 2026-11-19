@@ -801,6 +801,17 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
     )
     assert unmeasured_stored == unmeasured_live
     assert unmeasured_stored["cost_usd"] is None
+    shared_job_row.submitted_by = OWNER
+    shared_trial.submitted_by = STRANGER
+    await session.flush()
+    same_sub_live, same_sub_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert same_sub_stored == same_sub_live
+    assert same_sub_stored["cost_usd"] is None
+    shared_job_row.submitted_by = STRANGER
+    shared_trial.submitted_by = OWNER
+    await session.flush()
     await _grant_state(session, benchmark, task, "withdrawn")
     revoked_live, revoked_stored = await _both_reads(
         session, VIEWERS["benchmark grantee"], shared_job_row.job_id
