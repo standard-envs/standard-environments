@@ -1509,8 +1509,10 @@ the effort backfill rebuilds it.
 When Zero is enabled, Leaderboard draws a saved group's stored page from the
 `leaderboards.page` row, cut in the browser for one sort key and an offset. For a split
 Zero page, row evidence arrives while its Details panel is open, under the same
-coverage-versioned page authorization. Analyze reads the complete authorized REST page to
-derive its targets when that stored page has split evidence; older pages retain their inline evidence.
+coverage-versioned page authorization. When Details opens while the replica is disconnected,
+it reads the authorized REST page once; reconnect returns it to the live part. Analyze reads
+the complete authorized REST page to derive its targets when that stored page has split
+evidence; older pages retain their inline evidence.
 The page has the order of every sortable column and shows "Calculated <local time>"
 from its `computed_at` (hidden for a live computation). The groups summary is read over REST
 beside it; the REST page waits on the

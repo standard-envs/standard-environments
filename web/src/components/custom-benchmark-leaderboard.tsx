@@ -91,7 +91,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       ) : data.total === 0 ? (
         <p>No configuration has completed every task for this revision yet.</p>
       ) : (
-        <LeaderboardTable rows={data.items} benchmarkId={benchmarkId} sort={sort} setSort={setSort} />
+        <LeaderboardTable rows={data.items} benchmarkId={benchmarkId} offset={offset} sort={sort} setSort={setSort} />
       )}
       {data.total > data.limit || offset > 0 ? (
         <nav aria-label="Leaderboard pages">
@@ -112,7 +112,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
                 {row.pass_at_k["1"] != null ? ` · pass@1 ${(100 * row.pass_at_k["1"]).toFixed(2)}%` : ""}
               </p>
               {leaderboardCoveredUsageLine(row, row.usage) ? <p className={row.unfinished ? "text-muted" : undefined} title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
-              <Evidence row={row} benchmarkId={benchmarkId} />
+              <Evidence row={row} benchmarkId={benchmarkId} offset={offset} sort={sort} />
             </div>
           ))}
         </div>
