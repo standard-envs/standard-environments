@@ -211,7 +211,7 @@ for a REST read. The effort backfill marks every stored page and board that show
 
 ## Wire size
 
-The launcher turns on WebSocket compression in zero-cache (2026-11-19). Zero leaves it off, and `transportEnvironment` (`services/zero/src/config.ts`) gives the launcher's zero-cache child `ZERO_WEBSOCKET_COMPRESSION=true` and `ZERO_WEBSOCKET_COMPRESSION_OPTIONS={"zlibDeflateOptions":{"level":3}}` unless the operator's environment already sets either. Every Zero read gets it, whatever its page.
+The launcher turns on WebSocket compression in zero-cache (2026-11-19). Zero leaves it off, and `transportEnvironment` (`services/zero/src/config.ts`), which the launcher's `zeroEnvironment` includes, gives zero-cache `ZERO_WEBSOCKET_COMPRESSION=true` and `ZERO_WEBSOCKET_COMPRESSION_OPTIONS={"zlibDeflateOptions":{"level":3}}` unless the operator's environment already sets either. Every Zero read gets it, whatever its page.
 
 The measurements below were taken on 2026-11-18 on a local fixture shaped like the largest stored Analyze board reported in #1596 (1,749 parts, 10.83 MB, 6.2 KB per part). The repo's own seeding and rebuild made it, with each cells part widened by rows of the same schema. A cold client read of `analyzeBoards.parts` put 10.12 MB on the wire uncompressed and 0.67 MB compressed, with the same 1,749 rows and 9,673,341 content bytes. Time to the complete answer, in three runs each:
 

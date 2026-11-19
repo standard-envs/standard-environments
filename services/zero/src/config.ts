@@ -1,4 +1,6 @@
 import {dirname} from 'node:path';
+import {AUTH_RECHECK_SECONDS} from './auth-recheck.ts';
+import {PUBLICATION_NAME} from './publication.ts';
 
 /** The instance address to dial: private only when the environment says so. */
 export function cloudSqlIpType(env: NodeJS.ProcessEnv): 'PUBLIC' | 'PRIVATE' {
@@ -40,6 +42,18 @@ export function transportEnvironment(environment: NodeJS.ProcessEnv = process.en
     ZERO_WEBSOCKET_COMPRESSION: environment.ZERO_WEBSOCKET_COMPRESSION ?? 'true',
     ZERO_WEBSOCKET_COMPRESSION_OPTIONS: environment.ZERO_WEBSOCKET_COMPRESSION_OPTIONS ?? '{"zlibDeflateOptions":{"level":3}}',
   };
+}
+
+/** Build the environment both Zero children start with: the operator's values, then the launcher's fixed settings. */
+export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirectory: string, queryPort: number): NodeJS.ProcessEnv {
+  // Moved here from launcher.ts unchanged; both stay until a server-side invalidation hook replaces them (Code rule 11).
+  // polling-allowed: security ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS Zero's allow-list re-check
+  // polling-allowed: security ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS Zero's query re-transform
+  return {...environment, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
+    ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
+    ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
+    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',
+    ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
 }
 
 /** Keep SQLite spill files and operator databases on the replica disk. */

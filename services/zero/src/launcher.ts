@@ -2,8 +2,7 @@ import {spawn} from 'node:child_process';
 import {chmod, mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {AUTH_RECHECK_SECONDS} from './auth-recheck.ts';
-import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, storageEnvironment, transportEnvironment} from './config.ts';
+import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, zeroEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
 import {AuthTypes, Connector, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 import {PUBLICATION_NAME} from './publication.ts';
@@ -17,10 +16,7 @@ async function main(): Promise<void> {
   await mkdir(dataDirectory, {recursive: true, mode: 0o700});
   const operatorDirectory = await mkdtemp(join(dataDirectory, 'operators-'));
   // One env for both children: the query server never reads the ZERO_WEBSOCKET_* names.
-  const env = {...process.env, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
-    ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(process.env), ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
-    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',
-    ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
+  const env = zeroEnvironment(process.env, operatorDirectory, queryPort);
   let upstream: PublicationOptions;
   if (process.env.GE_API_CLOUD_SQL_INSTANCE) {
     const socketDir = process.env.GE_ZERO_SOCKET_DIR ?? '/run/ge-zero';

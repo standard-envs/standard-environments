@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import ts from 'typescript';
-import {transportEnvironment} from '../src/config.ts';
+import {transportEnvironment, zeroEnvironment} from '../src/config.ts';
 
 test('zero-cache deflates its WebSocket frames at level 3 unless the operator says otherwise', () => {
   const environment = transportEnvironment({});
@@ -18,26 +16,13 @@ test('an operator value for compression or its options wins over the default', (
   assert.equal(tuned.ZERO_WEBSOCKET_COMPRESSION, 'true');
 });
 
-/** Whether the launcher's `env` object literal spreads `transportEnvironment(process.env)`, whatever the comments or layout. */
-function spreadsTransportEnvironment(source: string): boolean {
-  const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  let found = false;
-  /** Find the `env` declaration and look for the transport spread among its properties. */
-  function visit(node: ts.Node): void {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'env' &&
-        node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-      found = node.initializer.properties.some(property => ts.isSpreadAssignment(property) &&
-        ts.isCallExpression(property.expression) && ts.isIdentifier(property.expression.expression) &&
-        property.expression.expression.text === 'transportEnvironment');
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(tree);
-  return found;
-}
-
-test('the launcher gives zero-cache the transport environment', () => {
-  const source = readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8');
-  assert.equal(spreadsTransportEnvironment(source), true);
-  assert.equal(spreadsTransportEnvironment(source.replace('...transportEnvironment(process.env),', '/* ...transportEnvironment(process.env), */')), false);
+test('the environment both Zero children start with carries the defaults and keeps the operator values', () => {
+  const defaults = zeroEnvironment({ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test'}, '/data/operators', 4870);
+  assert.equal(defaults.ZERO_WEBSOCKET_COMPRESSION, 'true');
+  assert.deepEqual(JSON.parse(defaults.ZERO_WEBSOCKET_COMPRESSION_OPTIONS!), {zlibDeflateOptions: {level: 3}});
+  assert.equal(defaults.ZERO_UPSTREAM_DB, 'postgresql://localhost/ge_test');
+  assert.equal(defaults.ZERO_QUERY_URL, 'http://127.0.0.1:4870/query');
+  const operator = zeroEnvironment({ZERO_WEBSOCKET_COMPRESSION: 'false', ZERO_WEBSOCKET_COMPRESSION_OPTIONS: '{"zlibDeflateOptions":{"level":1}}'}, '/data/operators', 4870);
+  assert.equal(operator.ZERO_WEBSOCKET_COMPRESSION, 'false');
+  assert.equal(operator.ZERO_WEBSOCKET_COMPRESSION_OPTIONS, '{"zlibDeflateOptions":{"level":1}}');
 });
