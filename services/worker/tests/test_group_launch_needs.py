@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ from test_placement_decision import (
 
 from ge_api.db.tables import (
     JobLaunchNeed,
+    JobProviderPhase,
     JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
@@ -40,7 +42,7 @@ from ge_core.gcp_batch.machine_types import launched_on
 from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
 from ge_core.gcp_batch.shape import LaunchNeed, at_once_of, trial_count
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.ports.runner import JobSpec
+from ge_core.ports.runner import JobSpec, PlacementObserver, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import _sibling_needs
 from ge_worker.studio_admission import reserve_lanes
@@ -889,3 +891,117 @@ async def test_a_sibling_still_publishing_images_is_priced_once_they_bind(
     await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
     fitted, *_ = await service._group_eligible_from(jobs[0], runner)(0, 2)
     assert fitted is not None and fitted.index == 1
+
+
+async def _phase(
+    session,
+    job: JobSubmission,
+    phase: str,
+    *,
+    secured: bool = True,
+    ended: bool = False,
+) -> None:
+    """Add *job*'s *phase* row as the poll writes it: its Batch job named, its VM
+    secured unless *secured* is False, and released when *ended*."""
+    now = datetime.now(UTC)
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase=phase,
+            provider="gcpbatch",
+            external_job_name=f"batch-{job.job_id}-{phase}",
+            capacity_acquired_at=now if secured else None,
+            ended_at=now if ended else None,
+        )
+    )
+    await session.flush()
+
+
+async def test_a_sibling_holding_a_secured_vm_is_not_counted_against_headroom(
+    session, users
+) -> None:
+    """Quota usage already holds a running sibling's live secured VM, so only the
+    siblings still needing one count; the launch-needs read counts the same set."""
+    group_id, jobs = await _seed_group(session, count=7)
+    agent_live, grader_live, agent_ended, waiting, claimed, pending, requeued = jobs
+    for job in jobs[:5]:
+        job.status = RunStatus.RUNNING
+    await _phase(session, agent_live, "agent")
+    await _phase(session, grader_live, "agent", ended=True)
+    await _phase(session, grader_live, "grader")
+    await _phase(session, agent_ended, "agent", ended=True)
+    await _phase(session, waiting, "agent", secured=False)
+    await _phase(session, requeued, "agent")
+    await session.commit()
+    assert pending.status is requeued.status is RunStatus.PENDING
+    assert await store.run_group_vm_count(session, group_id) == 5
+    assert await store.run_group_launch_needs(session, group_id) == (5, [])
+
+
+async def test_a_seed_does_not_ask_for_the_vms_quota_usage_already_holds(
+    session, users
+) -> None:
+    """Two siblings hold VMs in us-east1, whose 4 vCPUs left fit the one still to
+    launch, so the seed stays there instead of moving to us-east4's wider room."""
+    group_id, jobs = await _seed_group(session, count=3)
+    for job in jobs[:2]:
+        job.status = RunStatus.RUNNING
+        await _phase(session, job, "agent")
+    await session.commit()
+    runner = PlacementFakeRunner(
+        capacity=FakeCapacity({"us-east1": {"CPUS": 4.0}, "us-east4": {"CPUS": 12.0}})
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _launch(service, session, jobs[2])
+    decision = await _decision(session, group_id)
+    assert decision is not None
+    assert (decision.candidate_index, decision.region) == (0, "us-east1")
+    assert decision.quota_paced_group_size is None
+
+
+class SecuringRunner(PlacementFakeRunner):
+    """A gcpbatch fake whose next poll reports a moved handle and a secured VM."""
+
+    def __init__(self, *, capacity: FakeCapacity) -> None:
+        super().__init__(capacity=capacity)
+        self.polls = 0
+
+    async def status(
+        self, handle: RunHandle, *, observer: PlacementObserver | None = None
+    ) -> RunHandle:
+        self.polls += 1
+        current = await super().status(handle, observer=observer)
+        return current.model_copy(update={"external_ref": f"secured-{self.polls}"})
+
+    async def provider_metadata(self, job_id: UUID) -> dict[str, Any]:
+        """The poll's phase report: one agent VM secured, not yet released."""
+        return {
+            "provider": "gcpbatch",
+            "phases": {
+                "agent": {
+                    "job_name": f"batch-{job_id}-agent",
+                    "state": "RUNNING",
+                    "capacity_acquired_at": datetime.now(UTC).isoformat(),
+                }
+            },
+        }
+
+
+async def test_a_poll_records_a_secured_vm_and_stops_counting_the_sibling(
+    session, users
+) -> None:
+    """A sibling whose poll reports a secured VM keeps a phase row, so the next
+    placement counts only the siblings that still need one."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = SecuringRunner(capacity=FakeCapacity({"us-east1": {"CPUS": 8.0}}))
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, *jobs)
+    await _launch(service, session, jobs[0])
+    assert await store.run_group_vm_count(session, group_id) == 2
+    await service.poll(session, jobs[0])
+    await session.refresh(jobs[0], ["provider_phases"])
+    assert jobs[0].external_ref == "secured-1"
+    assert {row.phase for row in jobs[0].provider_phases} == {"agent"}
+    assert await store.run_group_vm_count(session, group_id) == 1
+    assert await store.run_group_launch_needs(session, group_id) == (1, [])

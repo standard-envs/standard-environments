@@ -652,8 +652,8 @@ async def task_org(session: AsyncSession, job: JobSubmission) -> str | None:
 
 
 async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:
-    """Distinct current sibling jobs still needing a VM (pending or running); finished
-    siblings no longer count against headroom (Devin r11). Never below one."""
+    """Distinct current sibling jobs still needing a VM, as `siblings_needing_vms` reads
+    them; finished siblings no longer count (Devin r11). Never below one."""
     count = await session.scalar(
         siblings_needing_vms(
             group_id,

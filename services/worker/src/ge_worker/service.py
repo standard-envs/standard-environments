@@ -5682,6 +5682,7 @@ class JobService:
             job.external_ref = (
                 current.external_ref
             )  # placement moved; survive a host loss
+            await self._record_provider_metadata(job)
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
             # A moved placement handle is durable before the next look.
             await session.flush()

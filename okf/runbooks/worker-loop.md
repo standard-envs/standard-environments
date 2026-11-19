@@ -554,7 +554,7 @@ records the group's type it launched on (`placement_machine_type`) in the row's
 writes only a changed value. When that note is missing (its write failed, or a worker
 without the note launched the child), the pick reads the launch from the child's
 handle instead. A second plain query (`run_group_unnoted_launches`) lists the
-launched siblings (`external_ref` set) whose kept need names no floor and no
+counted siblings that launched (`external_ref` set) whose kept need names no floor and no
 `submitted_on`, usually none, one row per sibling however many slots (one per target
 and sample) it holds, and the runner's `handle_launch_type` reads each one's
 `runner_handles` row. Both queries and the need writes (`record_launch_needs`,
@@ -639,9 +639,13 @@ non-200), or no task store to read from gives `launch_need` no need to keep, tho
 `submit` still launches the default.
 Before, the seed counted every sibling at the seeding job's derived disk
 (`launch_boot_disk`, 2026-11-14, #1890) and the re-pick every sibling at the deciding
-job's handle disk (`handle_boot_disk`), both on the group's machine type. The sibling set is still
-`run_group_vm_count`'s, pending and running, so a running sibling is counted in both
-quota usage and the fit (#2099).
+job's handle disk (`handle_boot_disk`), both on the group's machine type. Since
+2026-11-18 (#2099) the sibling set, `siblings_needing_vms` in `ge_worker.launch_needs`,
+is the pending siblings and the running ones with no provider phase whose VM is secured
+and not yet released (`capacity_acquired_at` set, `ended_at` null). Quota usage already
+holds that VM, so counting it too asked headroom for it twice. Each poll persists the
+phase rows when the handle moves, so a VM secured or released within the last poll is
+still read as it was before.
 
 The pick and the waiting verdict require each eligible zone to offer every
 distinct type the siblings would launch there (#2157). The quota wave estimates
