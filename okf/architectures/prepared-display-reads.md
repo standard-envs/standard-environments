@@ -136,7 +136,8 @@ queries are bounded by count, bytes and time, and keys include user and revision
 
 Zero is disabled unless both deployment configuration and the browser endpoint enable
 it. No database activation is needed: the permission endpoint writes nothing and no
-authorization trigger exists.
+authorization trigger exists for prepared task and trial reads. Runs use stored viewer
+keys and access-narrowing holds, described in [Zero display sync](zero-display-sync.md).
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.
@@ -154,7 +155,7 @@ reauthorizes after 30 seconds with a new client, and stale callbacks from the re
 client cannot invalidate that replacement.
 A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded), back to 30 once a client runs a whole 4-minute refresh unskewed, and never past the longest delay a timer takes (about 24.8 days), which would fire at once; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
-Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
+These named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.
 This includes benchmark grants, retry lineage, private drafts, generated tasks and
 owner-only evidence. The API answers which of the asked ids the viewer may read and

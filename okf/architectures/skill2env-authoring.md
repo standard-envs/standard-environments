@@ -452,7 +452,11 @@ An exact generated-task creation or validation receipt permits owner execution
 on Docker and GCP Batch. When the task store cannot be reached as a launch reads the creation
 receipt (`skill2env.runnable_generated_tasks`), the launch answers 503 with a retry message
 instead of a 500 (`services/task_storage.py`). The task remains private and draft; execution does not approve
-sharing. Edited versions require revalidation. A generated task's org is
+sharing. Edited versions require revalidation. Changing a generated task's security approval
+holds its existing run-list rows and deletes their Zero keys in the same transaction. After
+the delete replicates, Zero hides those rows from every viewer until the consumer rebuilds
+them under the new approval state. Unapproved generated tasks remain excluded on Docker, GKE
+and GCP Batch. A generated task's org is
 `skill2env-` plus a hash of its owner, and its first mint claims that org for the
 owner (`task-orgs.md`).
 

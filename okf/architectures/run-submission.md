@@ -3409,6 +3409,17 @@ shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:
 `run_list_asks`; the table's Publishable column below is the `PARTS` `published` flag (a part a
 filtering reader may publish per key), not what the replica holds.
 
+The 2026-11-19 run-access migration `5a1c0e15b7d2` adds `viewer_keys` and
+`run_list_holds`. `viewer_keys` stores each account's `viewer_run_keys`; Zero joins
+those rows to a run's `run_list_keys` when it answers `runs.list`, `runs.active` and
+`runs.byIds`. The migration backfills existing accounts, and identity, role, task,
+benchmark-share, publication and membership writes refresh affected viewer keys in
+their transaction. Triggers on access-narrowing writes acquire the worker's advisory
+lock, add each reached run to `run_list_holds`, and delete its `run_list_keys` in that
+same transaction. Once that delete reaches Zero, the query hides the run from every
+viewer until the consumer rewrites its row and keys and clears the hold in one commit.
+This keeps a replica from serving a stale row while a key rebuild waits.
+
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
 - key `(job_id, part, key)`, cascading from the run's row, indexed on `(key, job_id)`;
