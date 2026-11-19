@@ -47,30 +47,53 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import drive
 
+_LOCK_SETTLE_SECONDS = 0.25
+
 
 async def wait_until_blocked_or_done(
     engine: AsyncEngine, blocker_pid: int, waiter: asyncio.Task[object]
 ) -> bool:
-    """Poll `pg_blocking_pids` on an independent connection until *waiter* blocks on
-    *blocker_pid* or finishes unblocked."""
+    """Wait once for *waiter* to send its locking SQL and enter Postgres's lock wait,
+    then read `pg_blocking_pids` once; fail loudly if neither blocked nor done."""
+    locking_sent = asyncio.Event()
+
+    def on_execute(
+        _conn: object, _cursor: object, statement: str, *_rest: object
+    ) -> None:
+        """Note when *waiter*'s transaction begins sending its locking statements."""
+        upper = statement.upper()
+        if "FOR UPDATE" in upper or "PG_ADVISORY_XACT_LOCK" in upper:
+            locking_sent.set()
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", on_execute)
+    sent_task = asyncio.create_task(locking_sent.wait())
+    try:
+        await asyncio.wait({waiter, sent_task}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", on_execute)
+        sent_task.cancel()
+        await asyncio.gather(sent_task, return_exceptions=True)
+    if waiter.done():
+        return False
+    done, _ = await asyncio.wait({waiter}, timeout=_LOCK_SETTLE_SECONDS)
+    if done:
+        return False
     async with engine.connect() as probe:
-        while True:
-            blocked = bool(
-                await probe.scalar(
-                    sa.text(
-                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-                        "WHERE :pid = ANY(pg_blocking_pids(pid)))"
-                    ),
-                    {"pid": blocker_pid},
-                )
+        blocked = bool(
+            await probe.scalar(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                    "WHERE :pid = ANY(pg_blocking_pids(pid)))"
+                ),
+                {"pid": blocker_pid},
             )
-            # `pg_stat_activity` snapshots per transaction; end it before reading again.
-            await probe.rollback()
-            if blocked:
-                return True
-            if waiter.done():
-                return False
-            await asyncio.sleep(0.02)
+        )
+        await probe.rollback()
+    if not blocked:
+        raise AssertionError(
+            f"waiter neither finished nor blocked on backend {blocker_pid}"
+        )
+    return True
 
 
 async def _setup_judge_launch(

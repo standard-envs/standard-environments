@@ -314,6 +314,14 @@ async def test_a_run_recorded_before_the_asks_replays(recorded: str) -> None:
     await Replayer(workflows=[ScoreDrainWorkflow]).replay_workflow(history)
 
 
+async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> None:
+    """A run open past the server's suggestion (30 events, recorded before suggested
+    hand-over) replays the passes it took and does not hand over."""
+    recorded = DATA / "score_drain_past_suggestion_history.json"
+    history = WorkflowHistory.from_json("score-drain", recorded.read_text())
+    await Replayer(workflows=[ScoreDrainWorkflow]).replay_workflow(history)
+
+
 @workflow.defn(name="ScoreDrainWorkflow", sandboxed=False)
 class ScoreDrainBeforeAsks:
     """`ScoreDrainWorkflow` as `main` ran it at 3d5ea8f7e, for a run open at deploy."""

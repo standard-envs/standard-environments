@@ -11,20 +11,16 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import SecretStr
+from gateway_route_stubs import GatewayRouteLifecycleStubs
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
 from test_cli_model_listing import SALT, _access_expiry, _codex_auth
-
-if TYPE_CHECKING:
-    from ge_core.models.saved_key_routes import SavedKeyRoute
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
@@ -2449,7 +2445,7 @@ async def test_a_lost_notice_never_fails_a_launch(
     assert launched.execution
 
 
-class FakeGateway:
+class FakeGateway(GatewayRouteLifecycleStubs):
     """The gateway lifecycle as a plugin run uses it: entries, minted keys, revokes."""
 
     def __init__(self) -> None:
@@ -2480,25 +2476,6 @@ class FakeGateway:
     async def forget_login_model(self, alias: str) -> None:
         """Record the entry removed."""
         self.forgotten.append(alias)
-
-    async def hold_saved_key(
-        self, name: str, route: SavedKeyRoute, api_key: SecretStr
-    ) -> None:
-        """Unused saved-key registration stub on `GatewayRouteLifecycle`."""
-
-    async def retire_saved_key(self, name: str) -> None:
-        """Unused saved-key retirement stub on `GatewayRouteLifecycle`."""
-
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Unused call-record switch stub on `GatewayRouteLifecycle`."""
-
-    async def mint_se_key(
-        self, *, prefix: str, bearer: str, user_id: str, days: int | None
-    ) -> None:
-        """Unused SE-key mint stub on `GatewayRouteLifecycle`."""
-
-    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
-        """Unused SE-key revoke stub on `GatewayRouteLifecycle`."""
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         """Mint the run's key."""

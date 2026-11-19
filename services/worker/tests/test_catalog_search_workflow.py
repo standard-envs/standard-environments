@@ -7,10 +7,11 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 import test_analyze_rebuild as rebuild_tests
 from temporalio import activity
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import Client, WorkflowHandle, WorkflowHistory
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
@@ -178,3 +179,13 @@ async def test_asks_arriving_during_builds_end_the_run_on_the_servers_suggestion
     assert len(runs) > 1
     assert max(len(h.events) for h in histories) < 3 * rebuild_tests.SUGGEST_AT
     await Replayer(workflows=[CatalogSearchIndexWorkflow]).replay_workflow(histories[0])
+
+
+async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> None:
+    """A run open at deploy, past the server's suggestion (62 events, recorded before
+    suggested hand-over), replays its builds and does not hand over."""
+    recorded = (
+        Path(__file__).parent / "data" / "catalog_search_past_suggestion_history.json"
+    )
+    history = WorkflowHistory.from_json("catalog-search-index", recorded.read_text())
+    await Replayer(workflows=[CatalogSearchIndexWorkflow]).replay_workflow(history)

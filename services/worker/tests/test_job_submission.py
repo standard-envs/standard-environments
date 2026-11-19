@@ -32,19 +32,16 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import sqlalchemy as sa
+from gateway_route_stubs import GatewayRouteLifecycleStubs
 from harbor_fixtures import job_result, rung_trial, trial_result
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
-
-if TYPE_CHECKING:
-    from ge_core.models.saved_key_routes import SavedKeyRoute
 
 from ge_api.db.tables import (
     CostAttribution,
@@ -280,7 +277,7 @@ def make_service(
     )
 
 
-class RecordingGatewayRoutes:
+class RecordingGatewayRoutes(GatewayRouteLifecycleStubs):
     """In-memory `GatewayRouteLifecycle` recording prepares, entries and revokes."""
 
     def __init__(self, *, failed_releases: int = 0) -> None:
@@ -324,25 +321,6 @@ class RecordingGatewayRoutes:
     async def forget_login_model(self, alias: str) -> None:
         """Record one entry the worker asked the gateway to remove."""
         self.forgotten.append(alias)
-
-    async def hold_saved_key(
-        self, name: str, route: SavedKeyRoute, api_key: SecretStr
-    ) -> None:
-        """Unused saved-key registration stub on `GatewayRouteLifecycle`."""
-
-    async def retire_saved_key(self, name: str) -> None:
-        """Unused saved-key retirement stub on `GatewayRouteLifecycle`."""
-
-    async def set_record_switch(self, user_id: str, *, on: bool) -> None:
-        """Unused call-record switch stub on `GatewayRouteLifecycle`."""
-
-    async def mint_se_key(
-        self, *, prefix: str, bearer: str, user_id: str, days: int | None
-    ) -> None:
-        """Unused SE-key mint stub on `GatewayRouteLifecycle`."""
-
-    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
-        """Unused SE-key revoke stub on `GatewayRouteLifecycle`."""
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         """Return the runtime address and key for *route*."""
