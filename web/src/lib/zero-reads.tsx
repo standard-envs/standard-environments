@@ -313,6 +313,13 @@ function holds(keep: ZeroRowsOptions["keepWhilePending"], from: string, to: stri
   return typeof keep === "function" ? keep(from, to) : Boolean(keep);
 }
 
+/** The rows `read` leaves shown while `id` waits: its own held rows, or the last id's rows when `keep` holds them for `id`. */
+function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; held?: Row[] } | undefined, zero: Zero<Schema>, id: string, keep: ZeroRowsOptions["keepWhilePending"]): Row[] | undefined {
+  if (!keep || read?.zero !== zero) return undefined;
+  if (read.id === id) return read.held;
+  return holds(keep, read.id, id) ? read.rows ?? read.held : undefined;
+}
+
 /** The rows' answer before the deadline ends a pending one: rows, a revocation marker, pending or undefined. */
 function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
@@ -337,7 +344,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
         // With `keepWhilePending`, the id before's rows are kept until this id's first complete answer.
         // Review finding (#1932), shown invalid: holding follows the last id read, so a quick second Only mine change can show loading
         // where the first would hold; each path shows only the new submitter's rows or loading, never the other setting's.
-        const held = keepWhilePending && previous?.zero === zero ? (previous.id === id ? previous.held : holds(keepWhilePending, previous.id, id) ? previous.rows ?? previous.held : undefined) : undefined;
+        const held = heldRowsFor(previous, zero, id, keepWhilePending);
         if (!emptyIsAnswer && (seen || shown) && !picked.length && complete) return { zero, id, epoch, complete, held, revokedAt: Date.now() };
         return { zero, id, epoch, complete, held, rows: complete && (emptyIsAnswer || picked.length) ? picked : undefined };
       });
@@ -352,7 +359,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
     const mine = read?.zero === zero && read.id === id;
     // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
     if (mine && read.rows) return { answer: read.rows };
-    const heldRows = keepWhilePending && read?.zero === zero ? (read.id === id ? read.held : holds(keepWhilePending, read.id, id) ? read.rows ?? read.held : undefined) : undefined;
+    const heldRows = heldRowsFor(read, zero, id, keepWhilePending);
     const kept = heldRows && !heldRows.length ? KEPT_EMPTY : heldRows;
     if (!connected) return wait ? { answer: kept ?? ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
     if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING };

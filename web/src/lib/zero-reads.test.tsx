@@ -359,6 +359,8 @@ it("opens the runs list by its args, answers an empty window, and holds the last
   expect(screen.getByTestId("runs")).toHaveTextContent("empty");
 });
 
+// Review finding (#1932), shown invalid: `object` is the type the test below already passes to these hooks on main, and `tsc --noEmit`
+// over the web project is clean with it.
 it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set", (args: object) => useZeroActiveRuns(args, true)]])(
   "holds the %s's rows through a change that keeps its submitter and shows none while another submitter's first answer loads", async (_name, read) => {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
