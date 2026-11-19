@@ -1,0 +1,20 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-39-endpoint-reprobe-on-row"
+  at: "2026-11-19T15:39:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Endpoint service row and the model_endpoints column list against services/endpoints.py (reprobe_stale_endpoints, _reprobe, _unclaimed, _release_claim), db/tables/endpoints.py and migration 7c41e9a2d5b8; test_a_stored_reprobe_claim_holds_off_reads_until_the_backoff red then green, test_endpoints_api.py otherwise green. The rest of the note was not re-read."
+  details: "Ticket 39: the re-probe backoff moved from two per-process maps to model_endpoints.probe_requested_at; the Endpoint service row and the model_endpoints column list say how the claim is set, cleared and expired."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "gemini-4-argon-high"
+  at: "2026-11-19T16:32:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Endpoint service row and model_endpoints column list in okf/architectures/self-hosted-model-relay.md (lines 90-120) against services/api/src/ge_api/services/endpoints.py (_unclaimed review note), services/api/migrations/HEAD, and migration 7c41e9a2d5b8; the rest of the note was not re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/agent1-eq-39-round1"
+  at: "2026-11-19T18:20:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Endpoint service row's re-probe claim sentences against services/endpoints.py (_reprobe, _release_claim, _leave_for_owner, _lock); test_freeing_a_claim_never_waits_on_the_refresh_holding_the_endpoint red (TimeoutError) then green, the 20 re-probe and claim tests in test_endpoints_api.py green. The rest of the note was not re-read."
+  details: "PR 2354 round 1: a re-probe whose merge another request held frees its claim only if the endpoint lock is free by then, and otherwise leaves it to expire, rather than waiting on the held row."

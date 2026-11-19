@@ -2510,6 +2510,23 @@ async def _backdate_probe(session, endpoint_id: str, age: timedelta) -> None:
     session.expire_all()
 
 
+async def _claim_reprobe(session, endpoint_id: str, age: timedelta | None) -> None:
+    """Store a re-probe claim `age` old, as another API process or one before a
+    restart leaves it on the row; None clears it."""
+    import sqlalchemy as _sa
+
+    from ge_api.db.tables import ModelEndpoint
+
+    claimed = None if age is None else datetime.now(UTC) - age
+    await session.execute(
+        _sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+        .values(probe_requested_at=claimed)
+    )
+    await session.commit()
+    session.expire_all()
+
+
 def _probes(api_app) -> int:
     return sum(
         1 for call in api_app.state.endpoint_transport.calls if call[2] == "/v1/models"
@@ -2524,10 +2541,7 @@ async def beside(api_app, session):
 
     from ge_api.db.background import drain_beside
     from ge_api.db.session import SESSION_AUTOFLUSH
-    from ge_api.services import endpoints as endpoints_service
 
-    endpoints_service._reprobe_attempts.clear()
-    endpoints_service._reprobe_inflight.clear()
     api_app.state.sessionmaker = async_sessionmaker(
         bind=await session.connection(),
         expire_on_commit=False,
@@ -2626,6 +2640,31 @@ async def test_a_run_surface_read_reprobes_a_public_endpoint_past_the_fresh_wind
     assert _probes(api_app) == before + 1
 
 
+async def test_a_stored_reprobe_claim_holds_off_reads_until_the_backoff(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
+) -> None:
+    """Ticket 39: a claim another process left, or one from before a restart, stops
+    every read's probe until REPROBE_BACKOFF; a probe that died is retried after it."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    backoff = endpoints_service.REPROBE_BACKOFF
+    await _claim_reprobe(session, endpoint_id, backoff - timedelta(seconds=30))
+    before = _probes(api_app)
+
+    held = await client.get("/agents", headers=as_user(users["contributor"]))
+    await beside()
+    assert held.status_code == 200, held.text
+    assert _probes(api_app) == before
+
+    await _claim_reprobe(session, endpoint_id, backoff + timedelta(seconds=1))
+    retried = await client.get("/agents", headers=as_user(users["contributor"]))
+    await beside()
+    assert retried.status_code == 200, retried.text
+    assert _probes(api_app) == before + 1
+
+
 # Review (PR 1906), shown invalid: the source prefix is the suite's idiom (443 test
 # docstrings on main) and names the rule or finding each test holds (Code rule 1).
 @pytest.mark.parametrize("route", ["/agents", "/judges/models"])
@@ -2695,8 +2734,6 @@ async def test_a_dead_public_endpoint_waits_for_its_owner(
 ) -> None:
     """A failed re-probe leaves the endpoint disconnected, no later read probes it
     again, and its owner's refresh is what reconnects it."""
-    from ge_api.services import endpoints as endpoints_service
-
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     api_app.state.endpoint_transport = FakeServer({})
@@ -2705,7 +2742,8 @@ async def test_a_dead_public_endpoint_waits_for_its_owner(
 
     first = await client.get("/agents", headers=headers)
     await beside()
-    endpoints_service._reprobe_attempts.clear()
+    # With the claim cleared, only the stored status stops a second probe.
+    await _claim_reprobe(session, endpoint_id, None)
     second = await client.get("/judges/models", headers=headers)
     await beside()
 
@@ -2827,7 +2865,8 @@ async def test_a_gateway_that_does_not_confirm_a_reprobe_leaves_it_for_its_owner
         roster = await client.get("/agents", headers=headers)
         await beside()
         probes = _probes(api_app)
-        endpoints_service._reprobe_attempts.clear()
+        # With the claim cleared, only the stored reason stops a second probe.
+        await _claim_reprobe(session, endpoint_id, None)
         again = await client.get("/agents", headers=headers)
         await beside()
     finally:
@@ -2872,10 +2911,8 @@ async def test_a_broken_endpoint_never_fails_the_run_surface(
 async def test_an_in_flight_reprobe_is_neither_awaited_nor_repeated(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
 ) -> None:
-    """A second read while this process probes the endpoint answers at once and
-    starts no second probe (Codex P2, PR 419: never a duplicate)."""
-    from ge_api.services import endpoints as endpoints_service
-
+    """A second read while the endpoint's probe is held answers at once and starts no
+    second probe; the claim on its row stops it (Codex P2, PR 419; ticket 39)."""
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     server = GatedServer(LLAMA_CPP_ROUTES)
@@ -2887,9 +2924,8 @@ async def test_an_in_flight_reprobe_is_neither_awaited_nor_repeated(
             client.get("/agents", headers=as_user(users["contributor"])), timeout=10
         )
         await asyncio.wait_for(server.asked.wait(), timeout=10)
-        # With the backoff cleared, only the held in-flight probe stops a second one. A
-        # read that waited on it never answers; 10 s keeps that from hanging the suite.
-        endpoints_service._reprobe_attempts.clear()
+        # A read that waited on the held probe never answers; 10 s keeps that from
+        # hanging the suite.
         second = await asyncio.wait_for(
             client.get("/agents", headers=as_user(users["contributor"])), timeout=10
         )
@@ -2909,8 +2945,6 @@ async def test_an_on_read_reprobe_registers_only_what_changed(
     model costs one registration."""
     import dataclasses
 
-    from ge_api.services import endpoints as endpoints_service
-
     counting, registrations = _counting_proxy()
     services = api_app.state.services
     api_app.state.services = dataclasses.replace(services, litellm_proxy=counting)
@@ -2926,7 +2960,6 @@ async def test_an_on_read_reprobe_registers_only_what_changed(
         assert registrations == []
 
         api_app.state.endpoint_transport = _advertising("second-model")
-        endpoints_service._reprobe_attempts.clear()
         await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
 
         roster = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -3023,18 +3056,11 @@ async def test_a_partly_refused_registration_keeps_its_rows_for_cleanup(
     assert "third-model" not in live
 
 
-async def test_backoff_entries_do_not_accumulate(
+async def test_a_successful_reprobe_clears_its_claim(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
 ) -> None:
-    """Codex P2, PR 419: a success clears its entry; an expired failure is pruned."""
-    from uuid import uuid4
-
-    from ge_api.services import endpoints as endpoints_service
-
-    stale_failure = uuid4()
-    endpoints_service._reprobe_attempts[stale_failure] = (
-        datetime.now(UTC) - endpoints_service.REPROBE_BACKOFF - timedelta(seconds=1)
-    )
+    """Codex P2, PR 419, now on the row (ticket 39): a success clears its claim; an
+    expired one needs no pruning, because `_unclaimed` ignores it."""
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
 
@@ -3042,8 +3068,99 @@ async def test_backoff_entries_do_not_accumulate(
     await beside()
 
     assert roster.status_code == 200, roster.text
-    assert UUID(endpoint_id) not in endpoints_service._reprobe_attempts
-    assert stale_failure not in endpoints_service._reprobe_attempts
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.last_probe_at is not None
+    assert datetime.now(UTC) - held.last_probe_at < timedelta(minutes=1)
+    assert held.probe_requested_at is None
+
+
+async def test_a_write_another_request_holds_frees_the_claim(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
+) -> None:
+    """Ticket 39, as the in-process backoff did: a re-probe whose write another request
+    held frees its claim, so the next stale read may try again at once."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+
+    async def held_elsewhere(*args, **kwargs):
+        """Refuse the merge as an owner's refresh holding the endpoint's lock does."""
+        raise endpoints_service.ProbeSuperseded("another refresh holds the endpoint")
+
+    monkeypatch.setattr(endpoints_service, "refresh_endpoint", held_elsewhere)
+    before = _probes(api_app)
+
+    first = await client.get("/agents", headers=as_user(users["contributor"]))
+    await beside()
+    second = await client.get("/agents", headers=as_user(users["contributor"]))
+    await beside()
+
+    assert first.status_code == 200 and second.status_code == 200
+    assert _probes(api_app) == before + 2
+
+
+async def test_freeing_a_claim_never_waits_on_the_refresh_holding_the_endpoint(
+    isolated_engine,
+) -> None:
+    """greptile P2, PR 2354: freeing a claim returns at once while an owner's refresh
+    holds the endpoint and its row; the claim expires after REPROBE_BACKOFF."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services import endpoints as endpoints_service
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    claimed_at = datetime.now(UTC)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="held",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://models.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_probe_at=claimed_at - timedelta(minutes=31),
+            probe_requested_at=claimed_at,
+        )
+        setup.add(endpoint)
+
+    async with factory() as refresh:
+        try:
+            # As an owner's refresh does, lock the endpoint, then write and flush its
+            # row.
+            row = await endpoints_service.read_endpoint(
+                refresh, endpoint_id=endpoint.endpoint_id, user_id="owner"
+            )
+            await endpoints_service._lock(refresh, row)
+            row.probe_reason = "refreshing"
+            await refresh.flush()
+            # A release that waited on the row would not return until that refresh
+            # ended; the bound turns that wait into a failure instead of a hang.
+            await asyncio.wait_for(
+                endpoints_service._release_claim(
+                    factory, endpoint.endpoint_id, claimed_at, user_id="owner"
+                ),
+                timeout=5,
+            )
+        finally:
+            await refresh.rollback()
+
+    async with factory() as check:
+        left = await check.get(ModelEndpoint, endpoint.endpoint_id)
+        assert left is not None
+        assert left.probe_requested_at == claimed_at
 
 
 async def _date_probe(
@@ -3128,7 +3245,8 @@ async def test_a_probe_made_fresh_under_the_lock_is_not_repeated(
     )
     assert held.status == EndpointStatus.CONNECTED
     assert held.probe_reason is None
-    assert UUID(endpoint_id) not in endpoints_service._reprobe_attempts
+    # The re-probe stood down before claiming, so the next stale read may try at once.
+    assert held.probe_requested_at is None
 
 
 async def _second_public_endpoint(client, users, api_app) -> str:
@@ -3155,7 +3273,12 @@ async def _second_public_endpoint(client, users, api_app) -> str:
 
 
 async def test_a_hanging_endpoint_does_not_hold_up_a_stale_peer(
-    client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
 ) -> None:
     """Each stale endpoint is probed on its own, so a box that never answers cannot
     keep a peer off the run surface (Codex P2, PR 419 r2)."""
@@ -3182,15 +3305,23 @@ async def test_a_hanging_endpoint_does_not_hold_up_a_stale_peer(
         join_transaction_mode="rollback_only",
     )
 
-    async def peer_finished() -> None:
-        """The peer's re-probe ends while the hanging one is still held."""
-        while UUID(second_id) in endpoints_service._reprobe_inflight:
-            await asyncio.sleep(0.01)
+    original = endpoints_service._reprobe
+    peer_finished = asyncio.Event()
+
+    async def recording(*args, **kwargs) -> None:
+        """Run the real re-probe, then signal if it was the peer endpoint's."""
+        try:
+            await original(*args, **kwargs)
+        finally:
+            if args[4] == UUID(second_id):
+                peer_finished.set()
+
+    monkeypatch.setattr(endpoints_service, "_reprobe", recording)
 
     try:
         roster = await client.get("/agents", headers=as_user(users["contributor"]))
         await asyncio.wait_for(peer.asked.wait(), 5)
-        await asyncio.wait_for(peer_finished(), 5)
+        await asyncio.wait_for(peer_finished.wait(), 5)
     finally:
         # A failed wait still frees the held probe, so teardown's drain can end.
         hanging.gate.set()
@@ -3354,8 +3485,6 @@ async def test_reprobes_hold_no_connection_while_their_probes_wait(
     resolver = FakeResolver(
         {f"box{index}.example.net": (f"1.1.1.{index + 1}",) for index in range(count)}
     )
-    endpoints_service._reprobe_attempts.clear()
-    endpoints_service._reprobe_inflight.clear()
     background = BackgroundTasks()
 
     async def all_probing() -> None:
@@ -3384,7 +3513,6 @@ async def test_reprobes_hold_no_connection_while_their_probes_wait(
     finally:
         held.release.set()
         await drain_beside()
-        endpoints_service._reprobe_attempts.clear()
         await pooled.dispose()
 
     assert started == count
@@ -3520,7 +3648,11 @@ async def test_two_reads_reprobes_share_one_gate_through_a_plain_defer(
     finally:
         api_app.state.services = services
 
-    assert started == [1, 1]
+    # The read writes no claim, so the second read queues both endpoints; the first
+    # endpoint's claim stops its second task before it probes (ticket 39).
+    assert started == [1, 2]
+    hosts = api_app.state.endpoint_transport.servers.values()
+    assert [sum(call[2] == "/v1/models" for call in s.calls) for s in hosts] == [1, 1]
     assert paths.count("/model/delete") == 2, paths
     assert peak[1] == 1
 
@@ -3556,7 +3688,8 @@ async def test_an_unexpected_reprobe_error_leaves_a_reason_for_its_owner(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
     )
     assert held.probe_reason == "the background re-check failed; refresh models"
-    endpoints_service._reprobe_attempts.clear()
+    # With the claim cleared, only the stored reason stops a second probe.
+    await _claim_reprobe(session, endpoint_id, None)
     again = BackgroundTasks()
     started = await endpoints_service.reprobe_stale_endpoints(
         session,

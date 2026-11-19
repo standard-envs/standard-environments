@@ -131,11 +131,9 @@ __all__ = [
 #: How long a probe result is considered fresh for the run surface.
 CATALOG_FRESH = timedelta(minutes=30)
 CATALOG_STALE = timedelta(hours=24)
-#: A re-probe a read started is not started again sooner than this, per API process.
+#: A re-probe claimed on its row (`probe_requested_at`) is not claimed again sooner
+#: than this by any API process; one whose probe died is retried after it.
 REPROBE_BACKOFF = timedelta(minutes=2)
-_reprobe_attempts: dict[UUID, datetime] = {}
-#: Endpoints this process is re-probing now; a read never waits on one.
-_reprobe_inflight: set[UUID] = set()
 #: Left on an endpoint whose re-probe the gateway did not confirm, so reads stop
 #: probing it until its owner refreshes it.
 GATEWAY_UNCONFIRMED_REASON = "the gateway did not confirm its models; refresh models"
@@ -862,10 +860,6 @@ async def reprobe_stale_endpoints(
     """Hand `defer(fn, *args)` a re-probe of each connected public endpoint older than
     CATALOG_FRESH (Dave, 2026-09-16); routes defer to after the response."""
     now = datetime.now(UTC)
-    for stale_id in [
-        i for i, at in _reprobe_attempts.items() if now - at >= REPROBE_BACKOFF
-    ]:
-        del _reprobe_attempts[stale_id]
     # Connected, dated and reasonless only; the rest wait for their owner's refresh
     # (Dave, 2026-11-14). Failures and edits, the only undated cases, store a reason.
     stale = (
@@ -878,6 +872,7 @@ async def reprobe_stale_endpoints(
                 ModelEndpoint.status == EndpointStatus.CONNECTED,
                 ModelEndpoint.probe_reason.is_(None),
                 ModelEndpoint.last_probe_at < now - CATALOG_FRESH,
+                _unclaimed(now),
             )
             .order_by(ModelEndpoint.endpoint_id)
         )
@@ -885,9 +880,6 @@ async def reprobe_stale_endpoints(
     started = 0
     gate = _reprobe_gate()
     for endpoint_id in stale:
-        if endpoint_id in _reprobe_inflight or endpoint_id in _reprobe_attempts:
-            continue
-        _reprobe_attempts[endpoint_id] = now
         start = partial(
             _reprobe,
             sessions,
@@ -900,9 +892,10 @@ async def reprobe_stale_endpoints(
             transport=transport,
             resolver=resolver,
         )
-        # Review (PR 1906), shown invalid: `_reprobe_inflight` gives each endpoint one
-        # probe per process, so concurrent reads add none; a further bound would be a
-        # cap with no recorded incident (Code rule 12).
+        # Review (PR 1906, 2354), shown invalid: the row's claim gives each endpoint one
+        # probe per REPROBE_BACKOFF across processes. A task that loses the claim opens
+        # one short session for a try-lock and an UPDATE that matches nothing, and calls
+        # no provider. Another bound is a cap with no recorded incident (Code rule 12).
         defer(start_beside, start, f"re-probe of {endpoint_id}")
         started += 1
     return started
@@ -936,11 +929,9 @@ async def _reprobe(
     transport: EndpointTransport | None,
     resolver: Resolver | None,
 ) -> None:
-    """Re-probe one endpoint with no connection held across the probe or the wait for
-    `gate`; each kind of failure leaves it for its owner's refresh."""
-    if endpoint_id in _reprobe_inflight:
-        return
-    _reprobe_inflight.add(endpoint_id)
+    """Claim, then re-probe, one endpoint with no connection held across the probe or
+    the wait for `gate`; each kind of failure leaves it for its owner's refresh."""
+    claimed_at: datetime | None = None
     try:
         async with sessions() as session:
             endpoint = await read_endpoint(
@@ -955,6 +946,21 @@ async def _reprobe(
                 endpoint.upstream_key_secret_ref,
             )
             previous_probe_at = endpoint.last_probe_at
+            # Claimed here, not by the read, so the read stays a plain SELECT; the
+            # UPDATE matches nothing while any process's younger claim is on the row.
+            # Review (PR 2354, no concurrent test), shown invalid: dropping `_unclaimed`
+            # here fails test_two_reads_reprobes_share_one_gate_through_a_plain_defer.
+            now = datetime.now(UTC)
+            if not await session.scalar(
+                sa.update(ModelEndpoint)
+                .where(ModelEndpoint.endpoint_id == endpoint_id, _unclaimed(now))
+                .values(probe_requested_at=now)
+                .returning(ModelEndpoint.endpoint_id)
+                .execution_options(synchronize_session=False)
+            ):
+                return
+            await session.commit()
+            claimed_at = now
         # The pool is shared with every request: a slow server must not hold a
         # connection (PR 1906). The gate covers every gateway write of the merge.
         probed_at = datetime.now(UTC)
@@ -983,16 +989,57 @@ async def _reprobe(
                 logger.warning("re-probe of %s refused: %s", endpoint_id, exc)
             else:
                 if result.ok:
-                    _reprobe_attempts.pop(endpoint_id, None)
+                    endpoint.probe_requested_at = None
             await session.commit()
     except ProbeSuperseded:
-        _reprobe_attempts.pop(endpoint_id, None)
+        if claimed_at is not None:
+            await _release_claim(sessions, endpoint_id, claimed_at, user_id=user_id)
     except Exception:
         # `start_beside` logs the error; the reason stops later reads queuing it.
         await _leave_for_owner(sessions, endpoint_id, user_id=user_id)
         raise
-    finally:
-        _reprobe_inflight.discard(endpoint_id)
+
+
+# Review (ticket 39, a >2 min probe expires its claim and `result.ok` clears a newer
+# claim) does not hold: `_TIMEOUT` is 10 s, expiry recovers dead probes without a
+# timer, and `result.ok` dates `last_probe_at` fresh (`CATALOG_FRESH`, 30 min) so
+# reads skip the row and any second probe stands down under `skip_if_fresh`.
+def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
+    """The one backoff rule the read and the claim share: no re-probe claim on the row,
+    or one at least REPROBE_BACKOFF old."""
+    return sa.or_(
+        ModelEndpoint.probe_requested_at.is_(None),
+        ModelEndpoint.probe_requested_at <= now - REPROBE_BACKOFF,
+    )
+
+
+async def _release_claim(
+    sessions: async_sessionmaker[AsyncSession],
+    endpoint_id: UUID,
+    claimed_at: datetime,
+    *,
+    user_id: str,
+) -> None:
+    """Free this re-probe's own claim so the next read may try again. A newer claim is
+    left alone; while a write holds the endpoint, ours expires after REPROBE_BACKOFF."""
+    async with sessions() as session:
+        try:
+            endpoint = await read_endpoint(
+                session, endpoint_id=endpoint_id, user_id=user_id
+            )
+            await _lock(session, endpoint, wait=False)
+        except (EndpointNotFound, ProbeSuperseded):
+            return
+        await session.execute(
+            sa.update(ModelEndpoint)
+            .where(
+                ModelEndpoint.endpoint_id == endpoint_id,
+                ModelEndpoint.probe_requested_at == claimed_at,
+            )
+            .values(probe_requested_at=None)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
 
 
 async def _leave_for_owner(
