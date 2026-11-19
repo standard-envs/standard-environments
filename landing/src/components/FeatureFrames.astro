@@ -79,7 +79,7 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
     <figure class="mediaFrame mediaDark slideStage">
       {slides.map(/** Render one stacked real-app screenshot slide. */ (slide, idx) => (
         <img
-          loading={idx === 0 ? "eager" : "lazy"}
+          loading="lazy"
           decoding="async"
           class="mediaShot slideImg"
           data-slide={String(idx)}
@@ -96,7 +96,6 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
           type="button"
           class="slideBtn"
           data-slide-btn={String(idx)}
-          aria-pressed={idx === 0 ? "true" : "false"}
         >
           {slide.label}
         </button>
@@ -133,8 +132,8 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
       height="800"
       aria-label="RandomBench campaign board for one locked model, harness, and reasoning setup: contributors pledge slices of 330 tasks, every pledge fires at once, and tiles score live."
     >
-      <source src="/assets/features/campaigns-v3.webm" type="video/webm" />
-      <source src="/assets/features/campaigns-v3.mp4" type="video/mp4" />
+      <source src="/assets/features/campaigns-v3.webm" type="video/webm" media="(prefers-reduced-motion: no-preference)" />
+      <source src="/assets/features/campaigns-v3.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)" />
     </video>
     <img
       loading="lazy"
@@ -175,4 +174,14 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
       });
     }
   }
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  /** Stop or resume loop videos when the reader's reduced-motion setting changes. */
+  const syncVideos = () => {
+    for (const video of document.querySelectorAll<HTMLVideoElement>(".flowVideo")) {
+      if (reduceMotion.matches) video.pause();
+      else void video.play().catch(/** Ignore autoplay rejections. */ () => {});
+    }
+  };
+  syncVideos();
+  reduceMotion.addEventListener("change", syncVideos);
 </script>

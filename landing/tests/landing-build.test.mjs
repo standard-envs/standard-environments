@@ -119,6 +119,10 @@ test("the landing feature cards render 16:10 real-app slideshows, customer-only 
   assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
   assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
   assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
+  assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
+  assert.doesNotMatch(index, /<img[^>]*\bloading="eager"[^>]*\bslideImg\b|<img[^>]*\bslideImg\b[^>]*\bloading="eager"/, "below-the-fold slideshow images load eagerly");
+  assert.doesNotMatch(index, /<button[^>]*\bdata-slide-btn=[^>]*\baria-pressed=/, "unpicked auto-advancing slide buttons announce a static aria-pressed state");
+  assert.equal(index.match(/<source[^>]*\bmedia="\(prefers-reduced-motion:\s*no-preference\)"/g)?.length, 2, "video sources still download under prefers-reduced-motion");
 
   assert.match(index, /Build realistic business environments from your repo, or fork open benchmarks/);
   assert.match(index, /Harbor checks/);
@@ -160,9 +164,14 @@ test("the landing feature cards render 16:10 real-app slideshows, customer-only 
   ]) {
     assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
   }
-  const styles = readAssets(site.out, ".css") + index;
-  assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.flowVideo\s*\{\s*display:\s*none/, "reduced motion does not replace Remotion loops with stills");
-  assert.match(styles, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn\s*\{\s*animation:\s*none/, "reduced motion does not stop slideshow auto-advance");
+  const css = readAssets(site.out, ".css");
+  assert.doesNotMatch(css, /\.(?:howGrid|pillar)\b/, "orphaned .howGrid or .pillar rules remain in built CSS");
+  assert.doesNotMatch(css, /(?:slideBtn|btn[24]Slide\d)[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
+  assert.match(css, /\.slideBtn\[aria-pressed=["']?true["']?\][^{]*\{[^}]*color-mix\(in srgb,\s*var\(--lime\)/, "picked slideshow button does not use the light lime tint");
+  assert.match(css, /\.slideBtn\[data-slide-btn=["']?0["']?\]:not\(:hover\):not\(:focus-visible\)/, "hovering an unpicked slideshow button is overridden by its keyframe animation");
+  const reduced = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join("");
+  assert.match(reduced, /\.flowVideo\s*\{\s*display:\s*none/, "reduced motion does not hide Remotion loops inside @media (prefers-reduced-motion: reduce)");
+  assert.match(reduced, /\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn\s*\{\s*animation:\s*none/, "reduced motion does not stop slideshow auto-advance inside @media (prefers-reduced-motion: reduce)");
 });
 
 test("the se.toml example is a manifest the platform accepts, read from the repository root", () => {
