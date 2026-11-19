@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/agent1-2356-round1"
+  at: "2026-11-19T18:29:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Attempt pages bullet against src/scripts/ra_check.py (check_sections, FENCE_RE) and templates/TASK-BRIEF.md.tmpl (Output score, Suggested score, Score comparison, Numbers rule); test_check.py 29 passed, the two new fence tests red first. The rest of the note was not re-read."
+  details: "PR 2356 round 1: check_sections also skips ~~~ fences and indented fences, and only a bare fence line of the same character and at least the same length closes one; the Numbers rule allows the analyst's own scores and gap."

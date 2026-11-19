@@ -235,6 +235,24 @@ def test_a_heading_inside_a_quoted_fence_is_not_a_section():
     assert ra_check.check_sections(fenced_only) == ["needs a `## Grader analysis` section"]
 
 
+def test_a_tilde_or_indented_fence_hides_its_headings():
+    """Review (PR 2356): a `~~~` quote, or a fence opened up to three spaces in, keeps its
+    `## Weaknesses` out of the sections."""
+    tilde = "~~~markdown\n## Weaknesses\n- the total is wrong\n~~~\n"
+    assert ra_check.check_sections(ATTEMPT_PROSE + tilde) == []
+    indented = "   ```\n## Weaknesses\n   ```\n"
+    assert ra_check.check_sections(ATTEMPT_PROSE + indented) == []
+
+
+def test_only_a_bare_fence_at_least_as_long_closes_a_quote():
+    """Review (PR 2356): a three-backtick block inside a four-backtick quote, or a fence line naming
+    a language, leaves the quote open, so its `## Weaknesses` is no section."""
+    longer = "````markdown\n```\n## Weaknesses\n- the total is wrong\n```\n````\n"
+    assert ra_check.check_sections(ATTEMPT_PROSE + longer) == []
+    named = "```\nlog\n```text\n## Weaknesses\n```\n"
+    assert ra_check.check_sections(ATTEMPT_PROSE + named) == []
+
+
 def test_an_attempt_listed_twice_in_the_summary_is_named(analyzed, out, capsys):
     """An attempt listed twice in the summary is named."""
 

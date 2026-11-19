@@ -18,6 +18,8 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 #: A problem with one suggestion of a block, as check_loop and check_run_block word it.
 SUGGESTION_PROBLEM_RE = re.compile(r"^suggestion (\d+): (.*)$", re.DOTALL)
+#: A Markdown fence line: up to three spaces in, a run of three or more ` or ~, then the rest.
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 #: Facts a script owns; an analysis that states one could disagree with the index.
 SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
 # The sections an attempt file must carry (TASK-BRIEF), and the ones 0.20.0 retired.
@@ -293,16 +295,21 @@ def check_summary(
 
 def check_sections(text: str) -> list[str]:
     """The attempt sections *text* lacks, and the retired ones it still has, matched on `## ` headings
-    outside ``` fences, since a quoted grader report may carry its own."""
+    outside ``` or ~~~ fences, since a quoted grader report may carry its own."""
     # Review (PR for #2341) asked to gate this on the writing version: nothing re-checks a recorded
     # report (ra_previous fetches only suggestions, ra_restore only this run's files, score.py checks
     # with the version that wrote it), so only a standalone rerun in an old folder meets it, and there
     # the refusal re-analyzes the task under the new brief, as intended.
-    headings, fenced = set(), False
+    headings, fence = set(), ""
     for line in text.splitlines():
-        if line.startswith("```"):
-            fenced = not fenced
-        elif not fenced and line.startswith("## "):
+        found = FENCE_RE.match(line)
+        if fence:
+            # Only a bare run of the opening character, at least as long as it, closes a fence.
+            if found and found[1][0] == fence[0] and len(found[1]) >= len(fence) and not found[2].strip(" "):
+                fence = ""
+        elif found:
+            fence = found[1]
+        elif line.startswith("## "):
             headings.add(line[3:].strip().lower())
     problems = [f"needs a `## {name}` section" for name in ATTEMPT_SECTIONS if name.lower() not in headings]
     return problems + [
