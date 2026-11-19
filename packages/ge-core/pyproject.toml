@@ -83,8 +83,8 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@7f93db4f97b64117086f2b57bc4ba902755ec87e",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@7f93db4f97b64117086f2b57bc4ba902755ec87e#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@64d7feeadb5c1bb195865247b39b1cfe90400e85",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@64d7feeadb5c1bb195865247b39b1cfe90400e85#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

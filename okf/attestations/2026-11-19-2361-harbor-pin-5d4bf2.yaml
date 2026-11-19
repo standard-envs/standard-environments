@@ -1,0 +1,44 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:23Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-19 regrade section against harbor-patches 64d7feea (git diff 7f93db4f..64d7feea: src/harbor/trial/trial.py _planned_phases and _verifier_mode, src/harbor/trial/regrade.py, src/harbor/agents/installed/grok_build.py context_window), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock; checked packages/rewardkit is identical at both commits and that test_the_pin_regrades_a_shared_step_under_an_allowlist fails on 7f93db4f and passes on 64d7feea. Earlier pin sections not re-read."
+  details: "Pin moved 7f93db4f -> 64d7feea (harbor-patches#103 grok-context-window, #104 regrade-shared-network; GE#2361)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:30Z"
+  kind: reread
+  status: pass
+  method: "Read the updated Harbor 0.25 pin paragraph (lines 436-455) against the updated pin lines in packages/ge-core/pyproject.toml and packages/ge-criteria/pyproject.toml, uv.lock, and the 2026-11-19 section of harbor-fork-chain.md; the rest of the note was not re-read."
+  details: "Updated the pinned Harbor 0.25 commit to 64d7feea, added #103 and #104 to the 0.25 patch summary and 7f93db4f to the list of earlier pins."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (7f93db4f -> 64d7feea, same versions), with revision and every other entry unchanged. Searched the five notes for harbor, rewardkit, 7f93db4f, 3aa7ede3, 64d7feea and pin; none records the Harbor commit (their harbor and pin hits concern Node, uv, Pillow and image pins, the egress sidecar image and the Pants lock, not this commit); none was re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (7f93db4f -> 64d7feea, same versions), with revision and every other entry unchanged. Searched the five notes for harbor, rewardkit, 7f93db4f, 3aa7ede3, 64d7feea and pin; none records the Harbor commit (their harbor and pin hits concern Node, uv, Pillow and image pins, the egress sidecar image and the Pants lock, not this commit); none was re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (7f93db4f -> 64d7feea, same versions), with revision and every other entry unchanged. Searched the five notes for harbor, rewardkit, 7f93db4f, 3aa7ede3, 64d7feea and pin; none records the Harbor commit (their harbor and pin hits concern Node, uv, Pillow and image pins, the egress sidecar image and the Pants lock, not this commit); none was re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (7f93db4f -> 64d7feea, same versions), with revision and every other entry unchanged. Searched the five notes for harbor, rewardkit, 7f93db4f, 3aa7ede3, 64d7feea and pin; none records the Harbor commit (their harbor and pin hits concern Node, uv, Pillow and image pins, the egress sidecar image and the Pants lock, not this commit); none was re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T20:39:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (7f93db4f -> 64d7feea, same versions), with revision and every other entry unchanged. Searched the five notes for harbor, rewardkit, 7f93db4f, 3aa7ede3, 64d7feea and pin; none records the Harbor commit (their harbor and pin hits concern Node, uv, Pillow and image pins, the egress sidecar image and the Pants lock, not this commit); none was re-read."

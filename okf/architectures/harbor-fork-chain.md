@@ -842,3 +842,34 @@ and `packages/rewardkit` is identical at both commits.
   `services/api/tests/test_metric_registry.py` checks that GE reads `63` from a result stream
   and leaves the reasoning metric absent when no thinking tokens are recorded. The pin tests
   fail on `3aa7ede39` because `_apply_stream_usage()` did not write `"total_reasoning_tokens"`.
+
+## 2026-11-19 pin move for a regrade of a shared step under an allowlist
+
+The pin moved from `7f93db4f` to `64d7feea`, the head of `patched/v0.25.0` after
+harbor-patches#104 (`Patch: regrade-shared-network`). Between them is `051dc2fb`, harbor-patches#103
+(`grok-context-window`), which landed after the last pin. Upstream's base did not move.
+`git diff 7f93db4f..64d7feea` touches only `grok_build.py`, `regrade.py`, `trial.py` and their
+tests, and `packages/rewardkit` is identical at both commits.
+
+- `#104`, `trial` and `regrade`: `Trial._init_agent_environment` skipped every network plan on a
+  regrade, on the belief that a regrade never starts the agent environment. It does start it, to
+  replay a shared-mode verifier. When that verifier's allowlist differed from the baseline (a run's
+  judge host in `verifier.extra_allowed_hosts`), Docker had no egress control and refused the policy
+  with `network_mode='allowlist' is not supported by EnvironmentType.DOCKER environment`, so every
+  regrade of a multi-step trial whose judge timed out failed (GE#2361). A regrade now plans each
+  shared step's verifier phase, and no agent phase, through the new `Trial._planned_phases` and
+  `_verifier_mode`; a separate step plans nothing there. `RegradeTrial._validate_network_policy_modes`
+  stays a no-op, since a replayed shared verifier is validated when it switches the agent
+  environment.
+- `#103`, `grok_build`: a `context_window` agent option (an integer of 1 or more, never a boolean)
+  writes `[model.<slug>].context_window` into Grok's `config.toml`, for the `model_name` slug or
+  `grok_config.models.default`; with neither, the agent refuses to start. A `[model.<slug>]` table
+  that carries no `base_url`, `env_key` or `api_backend` no longer counts as a custom route, so a
+  `context_window` alone keeps native xAI routing (GE#1544).
+- `test_the_pin_regrades_a_shared_step_under_an_allowlist` in
+  `packages/ge-core/tests/test_harbor_pin.py` builds a two-step task on an allowlist environment (one
+  separate step, one shared), calls `Trial.create` for a regrade of a recorded source trial with
+  `extra_allowed_hosts=["judge.example"]`, and asserts the agent environment gets the allowlist
+  baseline and exactly one phase, the shared step's verifier phase (`pypi.org` and `judge.example`).
+  It fails on `7f93db4f`, where the agent environment gets no network policy, and passes on
+  `64d7feea`.
