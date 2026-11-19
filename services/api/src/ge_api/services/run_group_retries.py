@@ -2750,6 +2750,23 @@ def automatic_retry_due() -> sa.ColumnElement[bool]:
     return sa.and_(_automatic_retryable_source(), eligible_current)
 
 
+async def _still_due_sources(
+    session: AsyncSession, candidates: Sequence[UUID]
+) -> tuple[UUID, ...]:
+    """Filter candidate job IDs to those still due after concurrent work."""
+    if not candidates:
+        return ()
+    due = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id.in_(candidates),
+                automatic_retry_due(),
+            )
+        )
+    )
+    return tuple(job_id for job_id in candidates if job_id in due)
+
+
 async def schedule_automatic_run_group_retries(
     session: AsyncSession,
     *,
@@ -2825,7 +2842,9 @@ async def schedule_automatic_run_group_retries(
         and group_ids <= locked_group_ids
     )
     if not source_job_ids:
-        return AutomaticRetryBatchResult(0, 0, 0, 0, held=eligible)
+        return AutomaticRetryBatchResult(
+            0, 0, 0, 0, held=await _still_due_sources(session, eligible)
+        )
     # Undecided rows only, so a slot an earlier refusal decided cannot hold a source.
     authoritative_counts = dict(
         (
@@ -3037,11 +3056,14 @@ async def schedule_automatic_run_group_retries(
     from ge_api.services.watched_groups import ask_after_retry_decisions
 
     await ask_after_retry_decisions(session, settled)
+    held = await _still_due_sources(
+        session, [job_id for job_id in eligible if job_id not in settled]
+    )
     return AutomaticRetryBatchResult(
         evaluated,
         created,
         exhausted,
         refused,
         sources=tuple(settled),
-        held=tuple(job_id for job_id in eligible if job_id not in settled),
+        held=held,
     )

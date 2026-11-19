@@ -2829,3 +2829,86 @@ async def test_terminal_retry_orphan_restarts_after_real_workflow_termination(
         and "terminal_retry_released=1" in record.message
         for record in caplog.records
     )
+
+
+async def test_concurrently_decided_source_is_excluded_from_held(
+    api_app, isolated_engine
+) -> None:
+    """A candidate decided concurrently after selection is not reported as held."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=USER, role=Role.CONTRIBUTOR),
+                User(user_id="dev-admin", role=Role.ADMIN),
+            ]
+        )
+        await seed.commit()
+        dataset_id, tasks = await _benchmark(seed, count=1)
+
+    async def independent_session():
+        """Commit run-group seeding separately so concurrent retries can lock rows."""
+        async with factory() as db:
+            try:
+                yield db
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    previous = api_app.dependency_overrides[get_session]
+    api_app.dependency_overrides[get_session] = independent_session
+    transport = httpx.ASGITransport(app=api_app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as independent_client:
+            created = await independent_client.post(
+                "/run-groups",
+                json=_request_with_retry(
+                    dataset_id,
+                    tasks,
+                    key="concurrent-decision-not-held",
+                    max_retries=1,
+                    spend_ceiling="1",
+                ),
+                headers=as_user(USER),
+            )
+    finally:
+        api_app.dependency_overrides[get_session] = previous
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+
+    async with factory.begin() as retry:
+        original_scalars = retry.scalars
+        decided_concurrently = False
+
+        async def decide_after_selection(*args, **kwargs):
+            """Settle the source concurrently right after candidate selection."""
+            nonlocal decided_concurrently
+            result = await original_scalars(*args, **kwargs)
+            if not decided_concurrently:
+                decided_concurrently = True
+                async with factory.begin() as competitor:
+                    concurrent = await schedule_automatic_run_group_retries(
+                        competitor, now=datetime.now(UTC), limit=10
+                    )
+                    assert concurrent.sources == (source_id,)
+            return result
+
+        retry.scalars = decide_after_selection  # type: ignore[method-assign]
+        batch = await schedule_automatic_run_group_retries(
+            retry, now=datetime.now(UTC), limit=10
+        )
+
+    assert decided_concurrently
+    assert batch == AutomaticRetryBatchResult(0, 0, 0, 0)
+    assert batch.held == ()

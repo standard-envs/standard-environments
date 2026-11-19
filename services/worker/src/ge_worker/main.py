@@ -161,7 +161,7 @@ async def _drain_automatic_retries(
     assert STEP_RETRY.maximum_interval is not None
     alert_after = STEP_RETRY.maximum_interval.total_seconds()
     started = time.monotonic()
-    attempt = batches = decided = held_retried = failed_wait = 0
+    failed_attempt = held_attempt = batches = decided = held_retried = failed_wait = 0
     held_waits: dict[UUID, int] = {}
     held_sources: set[UUID] = set()
     while True:
@@ -170,7 +170,7 @@ async def _drain_automatic_retries(
                 exclude_source_job_ids=tuple(held_sources)
             )
         except Exception as exc:  # noqa: BLE001 -- retry failed batches
-            delay = _backoff_delay(attempt)
+            delay = _backoff_delay(failed_attempt)
             level = logging.ERROR if failed_wait >= alert_after else logging.WARNING
             logger.log(
                 level,
@@ -181,9 +181,9 @@ async def _drain_automatic_retries(
             )
             await sleep(delay)
             failed_wait += delay
-            attempt += 1
+            failed_attempt += 1
             continue
-        failed_wait = 0
+        failed_wait = failed_attempt = 0
         batches += 1
         decided += len(result.sources)
         if result.held:
@@ -198,12 +198,14 @@ async def _drain_automatic_retries(
         if result.evaluated or result.sources or result.held:
             continue
         if held_sources:
+            if held_sources.isdisjoint(held_waits):
+                held_attempt = 0
             overdue = [
                 str(job_id)
                 for job_id in held_sources
                 if held_waits.get(job_id, 0) >= alert_after
             ]
-            delay = _backoff_delay(attempt)
+            delay = _backoff_delay(held_attempt)
             if overdue:
                 logger.error(
                     "automatic retry sources still held jobs=%s; retrying in %ss",
@@ -221,7 +223,7 @@ async def _drain_automatic_retries(
                 job_id: held_waits.get(job_id, 0) + delay for job_id in held_sources
             }
             held_sources.clear()
-            attempt += 1
+            held_attempt += 1
             continue
         logger.info(
             "automatic retry startup drain complete decided=%s held_retried=%s "
@@ -243,7 +245,7 @@ async def _supervise_automatic_retry_drain(
     attempt = waited = 0
     while True:
         try:
-            await _drain_automatic_retries(service)
+            await _drain_automatic_retries(service, sleep=sleep)
             return
         except Exception as exc:  # noqa: BLE001 -- restart the failed drain
             delay = _backoff_delay(attempt)
