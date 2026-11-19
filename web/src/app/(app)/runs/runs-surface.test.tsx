@@ -773,28 +773,31 @@ describe("RunsSurface table", () => {
   it("drops the other filter's page from the list and the strip while Only mine reloads", async () => {
     const own = run({ jobId: "own", taskName: "own-task", status: "running", trialIds: [] });
     const other = run({ jobId: "other", taskName: "other-task", status: "running", submittedBy: "someone-else", trialIds: [] });
-    const pageFor = (query: runsApi.RunQuery) => pageOf(query.submittedBy ? [own] : [own, other]);
+    /** The page the API returns for a query: the viewer's own run when it names a submitter, else both. */
+    const pageFor = (query: runsApi.RunQuery = {}) => pageOf(query.submittedBy ? [own] : [own, other]);
     vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => pageFor(query));
     vi.spyOn(runsApi, "fetchActiveRuns").mockImplementation(async (query) => pageFor(query));
     renderRuns();
     const box = await screen.findByLabelText("Only mine");
-    expect(await screen.findByText("1 in flight")).toBeInTheDocument();
+    // The strip's header and its benchmark row each carry the count.
+    expect(await screen.findAllByText("1 in flight")).not.toHaveLength(0);
     await userEvent.click(box);
-    expect(await screen.findByText("2 in flight")).toBeInTheDocument();
+    expect(await screen.findAllByText("2 in flight")).not.toHaveLength(0);
     expect((await screen.findAllByText(/other-task/)).length).toBeGreaterThan(0);
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const held = async (query: runsApi.RunQuery) => { await gate; return pageFor(query); };
+    /** The same page, returned only after `release()`. */
+    const held = async (query: runsApi.RunQuery = {}) => { await gate; return pageFor(query); };
     vi.spyOn(runsApi, "fetchRuns").mockImplementation(held);
     vi.spyOn(runsApi, "fetchActiveRuns").mockImplementation(held);
     await userEvent.click(box);
 
     await waitFor(() => expect(lastActiveQuery().submittedBy).toBe(VIEWER));
-    expect(screen.queryByText("2 in flight")).not.toBeInTheDocument();
+    expect(screen.queryAllByText("2 in flight")).toHaveLength(0);
     expect(screen.queryAllByText(/other-task/)).toHaveLength(0);
     release();
-    expect(await screen.findByText("1 in flight")).toBeInTheDocument();
+    expect(await screen.findAllByText("1 in flight")).not.toHaveLength(0);
     expect(screen.queryAllByText(/other-task/)).toHaveLength(0);
   });
 
