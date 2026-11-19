@@ -1352,6 +1352,11 @@ succeeded run replaced and any regrade of it, on every lane (`agent_receipts.rep
 That rule lives in `replaces_its_ancestors`, and `compute_round_trials` reads it too, so a
 member's counts, its graded-runs list and its rounds name the same runs. The full Runs list
 without `graded_only` still shows those runs.
+`replaced_by_retry` reads the superseded ids through `SELECT DISTINCT`, which Postgres
+estimates at 200 rows, so it hashes them once. The recursive closure's own estimate can run
+about 40 times too high, and past `hash_mem` each run used to rescan every superseded id: on one
+database with 23,763 runs and 8,913 superseded, the filter took 18.7 s that way and 31 ms
+hashed. `test_replaced_by_retry_plan.py` fails if that scan repeats.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
 It requires a succeeded Harbor job holding at least one counted authoritative
