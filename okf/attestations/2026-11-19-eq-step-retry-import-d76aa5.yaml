@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-step-retry-import"
+  at: "2026-11-19T03:02:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py and service.py changed; the change only moves their step-retry import from job_workflow._STEP_RETRY, which PR 2273 removed, to workflows.retry.STEP_RETRY. Searched the note for _STEP_RETRY, STEP_RETRY, job_workflow and workflows.retry: line 239 already says every capped policy on this worker lives in ge_worker.workflows.retry, and lines 309 and 317 already name STEP_RETRY in workflows/retry.py, so the fix brings the code back in line with the note. The rest of the note was not read."
+  details: "No note text changes: a rename of one import, same policy values (2 s initial, x2, 1 min ceiling)."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/eq-step-retry-import"
+  at: "2026-11-19T03:02:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_durability.py changed; the change only moves one test's local import of the step-retry policy to workflows.retry.STEP_RETRY. Searched the note for _STEP_RETRY, STEP_RETRY, job_workflow and workflows.retry and found none. The rest of the note was not read."
+  details: "No note text changes: a test-local import rename."

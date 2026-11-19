@@ -96,11 +96,12 @@ from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
 from ge_worker.workflows.catalog_search import CatalogSearchIndexWorkflow
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
-from ge_worker.workflows.job_workflow import _STEP_RETRY, JobWorkflow
+from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
 from ge_worker.workflows.reconcile import ReconcileWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
+from ge_worker.workflows.retry import STEP_RETRY
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 
@@ -157,8 +158,8 @@ async def _drain_automatic_retries(
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
     """Drain stranded decisions, waiting only when a batch fails or holds a lock."""
-    assert _STEP_RETRY.maximum_interval is not None
-    alert_after = _STEP_RETRY.maximum_interval.total_seconds()
+    assert STEP_RETRY.maximum_interval is not None
+    alert_after = STEP_RETRY.maximum_interval.total_seconds()
     started = time.monotonic()
     attempt = batches = decided = held_retried = failed_wait = 0
     held_waits: dict[UUID, int] = {}
@@ -238,7 +239,7 @@ async def _supervise_automatic_retry_drain(
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
     """Restart a drain that exits unexpectedly, with failure-only backoff."""
-    assert _STEP_RETRY.maximum_interval is not None
+    assert STEP_RETRY.maximum_interval is not None
     attempt = waited = 0
     while True:
         try:
@@ -248,7 +249,7 @@ async def _supervise_automatic_retry_drain(
             delay = _backoff_delay(attempt)
             level = (
                 logging.ERROR
-                if waited >= _STEP_RETRY.maximum_interval.total_seconds()
+                if waited >= STEP_RETRY.maximum_interval.total_seconds()
                 else logging.WARNING
             )
             logger.log(
