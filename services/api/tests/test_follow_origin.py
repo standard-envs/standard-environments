@@ -636,7 +636,7 @@ def test_database_check_constraints_and_single_head(migrated_database: str) -> N
                 {"t": fork_id},
             )
 
-        command.downgrade(config, "1e72a3f6db74")
+        command.downgrade(config, "7c41e9a2d5b8")
         command.upgrade(config, "head")
         command.check(config)
     finally:
