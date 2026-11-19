@@ -1,0 +1,44 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task reader passages (zero-display-sync public page query paragraph, custom-benchmarks By task sentences) against services/zero/src/public-schema.ts bytask (OR of exact and \\-escaped LIKE), landing/src/lib/public-benchmark/client.ts joinByTask/showByTask/askByTask, and services/zero/tests/handler.test.ts; did not re-read the rest of either note."
+  details: "By task now reads both the unchunked bytask:<key> name and the chunked bytask:<key>:<n> names and joins them into one part."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task reader passages (zero-display-sync public page query paragraph, custom-benchmarks By task sentences) against services/zero/src/public-schema.ts bytask (OR of exact and \\-escaped LIKE), landing/src/lib/public-benchmark/client.ts joinByTask/showByTask/askByTask, and services/zero/tests/handler.test.ts; did not re-read the rest of either note."
+  details: "By task now reads both the unchunked bytask:<key> name and the chunked bytask:<key>:<n> names and joins them into one part."
+- note: "okf/runbooks/main-vm.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+- note: "okf/architectures/campaigns.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "lane9/2033-bytask-read-both-names"
+  at: "2026-11-19T19:54:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: named only because landing/** files and the changed bytask notes depend on them; the reader change itself is documented in zero-display-sync.md and custom-benchmarks.md."

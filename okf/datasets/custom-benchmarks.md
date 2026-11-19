@@ -517,8 +517,8 @@ that never ran a task is null on 0, a cell of a family that is no longer a membe
 org and name. The parts are written, kept, held mid-run and dropped with `measures`, under its source digest, empty ones
 included, and a stored `measures` missing any of them is rebuilt even mid-run, so a page that finds `measures` can always
 ask for every `bytask` part. They carry
-no version, trial or account. The page asks for one measure at a time with `publicBenchmark.bytask`, since the owner's
-design loads See more's figures only when it opens; on RandomBench (330 tasks, 10 rows) a part is 45 to 59 KiB.
+no version, trial or account. The page asks for one measure at a time with `publicBenchmark.bytask`, which reads the unchunked
+`bytask:<key>` name and the chunked `bytask:<key>:<n>` names alike, since the owner's design loads See more's figures only when it opens; on RandomBench (330 tasks, 10 rows) a part is 45 to 59 KiB.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
@@ -618,10 +618,10 @@ first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_pe
 write and Uncached input tokens, Thinking share, Cache hit rate, Cost), and Wall time per trial each draw the `measures`
 part's stored `median` for that key (the median of the group's task means, not of its trials), the shares as percentages and wall time as the app prints a duration.
 Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's nine buttons and
-reads one `bytask:<key>` part at a time through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
+reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
 the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks
 when the tile first draws or its switch moves. Where it reads from follows the `page` result, so the page, Zero and the API
-need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's row,
+need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's part or chunks, joined,
 or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
 page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
 widest spread between groups first, named by `taskLabel` (org shown only for a name two orgs share), filtered by the

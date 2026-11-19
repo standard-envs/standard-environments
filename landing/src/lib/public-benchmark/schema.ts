@@ -20,8 +20,13 @@ export const publicQueries = defineQueries({
         .where('part', 'NOT LIKE', 'bytask:%')),
     runs: defineQuery(({args}: {args: {listing: string; chunk: number}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `runs:${args.chunk}`)),
-    // See more's figures load only when it opens, so By task's parts wait for this query.
+    // See more's figures load only when it opens, so By task's parts wait for this query: it reads the unchunked
+    // `bytask:<measure>` name and every chunk `bytask:<measure>:<n>`, `\`-escaping `_` and `%` in the measure.
     bytask: defineQuery(({args}: {args: {listing: string; measure: string}}) =>
-      zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `bytask:${args.measure}`)),
+      zql.publicBenchmarkParts.where('listingId', args.listing)
+        .where(({or, cmp}) => or(
+          cmp('part', '=', `bytask:${args.measure}`),
+          cmp('part', 'LIKE', `bytask:${args.measure.replace(/[\\%_]/g, '\\$&')}:%`),
+        ))),
   },
 });

@@ -12,6 +12,17 @@ declare module "@rocicorp/zero" {
 /** How long a visitor waits before the page says results are unavailable; Zero's own default is a minute. */
 const DISCONNECT_MS = 10_000;
 
+/** *measure*'s stored per-task part among *rows*: its `bytask:<measure>:<n>` chunks, or one unchunked
+ *  `bytask:<measure>` row an older writer stores, joined in the writer's org-then-name order; null when none. */
+function joinByTask(rows: readonly StoredPart[], measure: string): PublicByTaskPart | null {
+  const parts = rows.filter(row => row.part === `bytask:${measure}` || row.part.startsWith(`bytask:${measure}:`))
+    .map(row => row.content as PublicByTaskPart);
+  if (!parts.length) return null;
+  /** Code-point order, as the writer's Python sort compares. */
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return { groups: parts[0].groups, tasks: parts.flatMap(part => part.tasks).sort((a, b) => order(a.org, b.org) || order(a.name, b.name)) };
+}
+
 /** A materialized query, as far as this page uses one. */
 interface View { addListener(listener: (rows: readonly unknown[], result: string) => void): unknown; destroy(): void; }
 
@@ -37,16 +48,15 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
   }
   const runViews = new Map<number, View>();
   let byTask: { measure: string; view: View } | null = null;
-  /** Show *measure*'s `bytask` part, dropping the last measure's view: By task reads one measure at a time. */
+  /** Show *measure*'s per-task rows as one part once their result is complete, dropping the last measure's view: By task
+   *  reads one measure at a time, and a partial result may lack a chunk. */
   const showByTask = (measure: string) => {
     if (byTask?.measure === measure) return;
     byTask?.view.destroy();
     const view = zero.materialize(publicQueries.publicBenchmark.bytask({ listing, measure })) as View;
     byTask = { measure, view };
     view.addListener((rows, result) => {
-      const [part] = rows as StoredPart[];
-      if (part) page.setByTask(measure, part.content as PublicByTaskPart);
-      else if (result === "complete") page.setByTask(measure, null);
+      if (result === "complete") page.setByTask(measure, joinByTask(rows as StoredPart[], measure));
     });
   };
   // The page result decides where By task reads from, so no release order is needed: an old Zero's page query returns
@@ -54,14 +64,14 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
   let pageRows: StoredPart[] = [];
   let pageComplete = false;
   let wanted: string | null = null;
-  /** Hand By task *measure*'s part from the page's own rows, else ask the `bytask` query once a complete page shows the
-   *  server knows it; a partial page or one with no `measures` part decides nothing. */
+  /** Hand By task *measure*'s per-task rows from a complete page's own rows, else ask the `bytask` query once a complete
+   *  page shows the server knows it; a partial page or one with no `measures` part decides nothing. */
   const askByTask = (measure: string) => {
     wanted = measure;
+    if (!pageComplete) return;
     if (pageRows.some(row => row.part.startsWith("bytask:"))) {
-      const part = pageRows.find(row => row.part === `bytask:${measure}`);
-      if (part || pageComplete) page.setByTask(measure, (part?.content ?? null) as PublicByTaskPart | null);
-    } else if (pageComplete && pageRows.some(row => row.part === "measures")) {
+      page.setByTask(measure, joinByTask(pageRows, measure));
+    } else if (pageRows.some(row => row.part === "measures")) {
       showByTask(measure);
     }
   };
