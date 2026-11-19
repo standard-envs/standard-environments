@@ -650,6 +650,9 @@ async def test_a_press_and_slot_replacement_lock_group_first_without_deadlock(
                 retrying_task = asyncio.create_task(
                     run_replace(retrying, "retry-second")
                 )
+                # Review (Devin, #2312) invalid: Postgres emits no lock-wait event,
+                # so _wait_locked's bounded 2s pg_stat_activity read is test-only
+                # sequencing (Code rule 11), not runtime polling banned by rule 10.
                 await _wait_locked(observer, retry_pid, retrying_task)
                 allow_press_insert.set()
                 press_result = await asyncio.wait_for(pressing_task, timeout=5)
@@ -665,6 +668,7 @@ async def test_a_press_and_slot_replacement_lock_group_first_without_deadlock(
                 )
                 press_pid = await pressing.scalar(sa.text("SELECT pg_backend_pid()"))
                 pressing_task = asyncio.create_task(run_press(pressing, "press-second"))
+                # Same bounded 2s test-only lock sequencing (Code rule 11).
                 await _wait_locked(observer, press_pid, pressing_task)
                 await retrying.commit()
                 press_result = await asyncio.wait_for(pressing_task, timeout=5)
