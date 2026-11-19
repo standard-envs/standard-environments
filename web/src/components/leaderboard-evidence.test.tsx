@@ -31,13 +31,33 @@ it("subscribes only while details are open and withdraws a revoked part", () => 
   details.open = true;
   fireEvent(details, new Event("toggle"));
   expect(materialize).toHaveBeenCalledWith({page, pageId, boardId, part}, {ttl: 0});
-  expect(screen.getByText("Loading task grades…")).toBeTruthy();
+  expect(screen.getByText("Loading task grades…")).toHaveClass("text-ok");
   act(() => publish([{content: [sample]}], "complete"));
   expect(screen.getByText(sample.task_name)).toBeTruthy();
   act(() => publish([], "complete"));
   expect(screen.queryByText(sample.task_name)).toBeNull();
-  expect(screen.getByText("Task grades are unavailable.")).toBeTruthy();
+  expect(screen.getByText("Task grades are unavailable.")).toHaveClass("text-warn");
   details.open = false;
   fireEvent(details, new Event("toggle"));
   expect(destroy).toHaveBeenCalledOnce();
+});
+
+it("shows unavailable for a split row without a board reference", () => {
+  const row = rowSchema.parse({...fixture.items[0], evidence: [], evidence_count: 1, evidence_part: "part"});
+  const {container} = render(<Evidence row={row} benchmarkId="00000000-0000-4000-8000-000000000001" />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByText("Task grades are unavailable.")).toHaveClass("text-warn");
+});
+
+it("keeps restored inline grades when a row also names its part", () => {
+  const sample = fixture.items[0].evidence[0];
+  const row = rowSchema.parse({...fixture.items[0], evidence: [sample], evidence_count: 1, evidence_part: "part"});
+  const {container} = render(<Evidence row={row} benchmarkId="00000000-0000-4000-8000-000000000001" />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByText(sample.task_name)).toBeInTheDocument();
+  expect(screen.queryByText("Task grades are unavailable.")).toBeNull();
 });

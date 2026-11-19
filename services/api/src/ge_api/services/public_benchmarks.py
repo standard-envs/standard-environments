@@ -19,6 +19,7 @@ from sqlalchemy.util import await_only
 
 from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
+    AnalyzeBoardPart,
     AnalyzeModelStats,
     CustomBenchmark,
     JobSubmission,
@@ -60,7 +61,7 @@ from ge_api.schemas import (
     RunTrialSummaryRead,
     TaskRead,
 )
-from ge_api.services.analyze_parts import Part
+from ge_api.services.analyze_parts import EVIDENCE, Part
 from ge_api.services.analyze_rebuild import (
     LISTING,
     REBUILD_KEY,
@@ -927,6 +928,7 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
                 AnalyzeModelStats.page,
                 AnalyzeModelStats.page_orders,
                 AnalyzeModelStats.computed_at,
+                AnalyzeModelStats.board_id,
             ).where(AnalyzeModelStats.settings_id == listing.settings_id)
         )
     ).one_or_none()
@@ -938,7 +940,26 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         + ([page.page, page.page_orders] if page is not None else [])
     )
     labels = _member_labels(reads)
-    wanted = _analysis_source(source, labels)
+    evidence = (
+        [
+            (part, digest)
+            for part, digest in (
+                await session.execute(
+                    sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.digest)
+                    .where(
+                        AnalyzeBoardPart.board_id == page.board_id,
+                        AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
+                    )
+                    .order_by(AnalyzeBoardPart.part)
+                )
+            ).tuples()
+        ]
+        if page is not None and page.board_id is not None
+        else []
+    )
+    wanted = _analysis_source(
+        _digest([source, evidence]) if evidence else source, labels
+    )
     absent = _ABSENT + wanted
     families = {(member.task.org, member.task.name) for member in members}
     # A built part waits for a run's end, which marks the board for a pass that builds

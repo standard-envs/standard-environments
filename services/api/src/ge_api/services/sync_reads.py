@@ -459,7 +459,7 @@ async def _page_grants(
             table.dataset_id == selection.dataset_id,
             table.group_id == selection.group_id,
         ]
-        if selection.partition_id is not None:
+        if selection.partition_id:
             filters.append(table.partition_id == selection.partition_id)
     else:
         table = AnalyzeGroupStats
@@ -471,7 +471,7 @@ async def _page_grants(
         )
         filters.append(
             table.partition_id == selection.partition_id
-            if selection.partition_id is not None
+            if selection.partition_id
             else table.is_default.is_(True)
         )
     rows = await session.execute(

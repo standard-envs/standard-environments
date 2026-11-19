@@ -324,6 +324,8 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         and marks
         and not serves_stored_page(marks[stored.board_id][1])
     ):
+        # Review: both stored-page writers use typed models requiring benchmark_id;
+        # neither can omit this identity.
         identity = {
             key: page_data[key]
             for key in ("benchmark_id", "group_id", "partition_id")

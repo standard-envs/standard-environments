@@ -31,6 +31,13 @@ def split_evidence(page: dict[str, Any], page_id: UUID) -> list[Part]:
             raise ValueError("a leaderboard row has conflicting evidence")
         parts[name] = part
         row["evidence_count"], row["evidence_part"] = len(evidence), name
+        if row["completed_rounds"] and row["next_round_covered_tasks"]:
+            number = row["completed_rounds"] + 1
+            scores = [
+                item["score"] for item in evidence if item["round_number"] == number
+            ]
+            if scores:
+                row["next_round_score"] = sum(scores) / len(scores)
     return list(parts.values())
 
 
@@ -59,6 +66,8 @@ async def restore_evidence(
     session: AsyncSession, board_id: UUID, page: dict[str, Any], page_id: UUID | None
 ) -> bool:
     """Restore authorized evidence; return False when the stored page is incomplete."""
+    # Review: the stored-page writer serializes typed page models, whose items and
+    # incomplete fields are lists of rows; it cannot write null collections or rows.
     rows = [row for row in (*page.get("items", []), *page.get("incomplete", []))]
     named = [row for row in rows if "evidence" not in row]
     if not named:

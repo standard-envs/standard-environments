@@ -8,6 +8,9 @@ import * as clientApi from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type RoundCompletion } from "@/data/dataset-client";
+import fixture from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import { storedPageSchema } from "@/data/custom-benchmark-leaderboard";
+import { storedModelGroupPageSchema } from "@/data/leaderboard-model-groups";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import type { AgentRosterEntry } from "@/contracts";
 
@@ -90,6 +93,17 @@ afterEach(/** Unmount the panel and restore every spied API. */ () => {
 });
 
 describe("incompleteRowRounds", /** Which rounds a page's rows offer. */ () => {
+  it.each(["standard", "custom", "dataset"] as const)("shows a split %s page's next-round mean", /** A part-free page keeps its next round's aggregate. */ (kind) => {
+    const {evidence: _evidence, ...source} = fixture.items[0];
+    void _evidence;
+    const split = {...source, completed_rounds: 1, covered_tasks: 3, task_count: 3,
+      next_round_covered_tasks: 1, next_round_score: 0.5, evidence_count: 4, evidence_part: "part"};
+    const page = {...fixture, items: [kind !== "standard" ? {...split,
+      model_group_id: TASK, model_group_name: "Model A"} : split], incomplete: []};
+    const rows = kind !== "standard" ? storedModelGroupPageSchema.parse(page).items : storedPageSchema.parse(page).items;
+    mount(incompleteRowRounds(rows, /** Name the next round's target. */ (_row, number) => kind === "standard" ? standard(number) : modelGroup(kind, number)));
+    expect(screen.getByText("Mean so far 0.5000")).toBeInTheDocument();
+  });
   it("offers each row's partly covered next round, most covered first", /** Round 1 for a row with no complete round, else the one after its last. */ () => {
     const rounds = incompleteRowRounds(
       [

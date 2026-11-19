@@ -177,21 +177,41 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
-  const restKey = pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter });
+  const fullScope = JSON.stringify([devUserId, benchmarkId, ownerKind, effectiveGroupId, partitionId, revision, offset, sortKey, live.row?.pageId]);
+  const [boundary, setBoundary] = useState({scope: "", freshAfter: 0});
+  if (needsFullPage && Number.isFinite(live.freshAfter) && (boundary.scope !== fullScope || boundary.freshAfter !== live.freshAfter)) {
+    setBoundary({scope: fullScope, freshAfter: live.freshAfter});
+  }
+  const offlineFullPage = needsFullPage && !Number.isFinite(live.freshAfter);
+  let freshAfter = live.freshAfter;
+  if (offlineFullPage) freshAfter = boundary.scope === fullScope ? boundary.freshAfter : 0;
+  const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter };
+  const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
+  const [offlineAsked, setOfflineAsked] = useState("");
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
-    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && (needsFullPage || !live.page) && (needsFullPage ? Number.isFinite(live.freshAfter) : live.fallbackReady) && (!owner.groupRequired || effectiveGroupId !== null),
+    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && (needsFullPage || !live.page) && (needsFullPage ? !offlineFullPage || offlineAsked !== fullScope : live.fallbackReady) && (!owner.groupRequired || effectiveGroupId !== null),
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
+    ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
+    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => !needsFullPage && partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter })) ? previous : undefined,
   });
-  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision);
-  useBuildingWake(restQuery.data, benchmarkId, restKey);
-  const query = pageReadResult(restQuery, needsFullPage ? undefined : live.page, live.freshAfter, live.updatedAt);
+  useEffect(/** Remember the one offline read, including one already in flight. */ () => {
+    let active = true;
+    queueMicrotask(/** Apply the latch only while this view still owns it. */ () => {
+      if (!active) return;
+      if (offlineFullPage && (restQuery.isFetching || restQuery.data !== undefined || restQuery.error)) setOfflineAsked(fullScope);
+      else if (!offlineFullPage) setOfflineAsked("");
+    });
+    return /** Discard a queued latch for the old view. */ () => {active = false;};
+  }, [offlineFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
+  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !offlineFullPage);
+  useBuildingWake(offlineFullPage ? undefined : restQuery.data, benchmarkId, restKey);
+  const query = pageReadResult(restQuery, needsFullPage ? undefined : live.page, freshAfter, live.updatedAt);
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
   const groupSettings = groupsQuery.data;

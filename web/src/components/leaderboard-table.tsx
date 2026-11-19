@@ -70,6 +70,8 @@ export function modelLabel(configuration: BenchmarkLeaderboardRow["configuration
   return `${configuration.modelName}${quantization}${frozenSuffix(configuration)}`;
 }
 
+// Review: this sole consumer keeps the live and offline reads with their shared identity,
+// cancellation and reconnect cleanup; splitting them would scatter those invariants.
 /** Inspect the exact settings and task grades behind one ranked configuration. */
 export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, offset = 0, sort = [] }: {
   row: LeaderboardTableRow; benchmarkId: string; ownerKind?: "custom" | "dataset"; audience?: ModelGroupAudience; offset?: number; sort?: readonly string[];
@@ -126,7 +128,10 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
       () => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence: null});});
     return () => {active = false; controller.abort();};
   }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, row.model_group_id, row.configuration_id, row.evidence_count]);
-  const evidence = key ? !zero ? null : answer?.key === key && answer.zero === zero && open ? answer.evidence : undefined : row.evidence;
+  let evidence: BenchmarkLeaderboardRow["evidence"] | null | undefined = row.evidence;
+  if (key && !zero) evidence = null;
+  else if (key) evidence = answer?.key === key && answer.zero === zero && open ? answer.evidence : undefined;
+  else if (row.evidence_part && row.evidence_count !== row.evidence.length) evidence = null;
   return (
     <details onToggle={/** Use REST only when this panel opens while its replica is down. */ (event) => {
       const next = event.currentTarget.open;
@@ -147,8 +152,8 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
-      {evidence === undefined && <p role="status">Loading task grades…</p>}
-      {evidence === null && <p role="status">Task grades are unavailable.</p>}
+      {evidence === undefined && <p role="status" className="text-ok">Loading task grades…</p>}
+      {evidence === null && <p role="status" className="text-warn">Task grades are unavailable.</p>}
       <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>
       <table className="w-full text-left">
         <caption className="text-left">Task grades by round</caption>

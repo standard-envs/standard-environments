@@ -567,3 +567,12 @@ async def test_a_custom_dataset_groups_page_goes_to_its_creator_alone(
         assert [page["board_id"] for page in boards] == (
             [str(board_id)] if expected else []
         )
+        empty_partition = selection.model_copy(
+            update={"partition_id": "", "include_board": True}
+        )
+        empty_boards = await readable_pages(
+            session, Principal(user_id=viewer, role=role), [empty_partition]
+        )
+        assert [page["board_id"] for page in empty_boards] == (
+            [str(board_id)] if expected else []
+        )

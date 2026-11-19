@@ -389,7 +389,9 @@ group's source run), `board_id` and `computed_at`, its document stored as parts
 partition's ranked leaderboard page, usage summed, calculated live as the owner
 with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
 2026-11-19 each row's evidence is a separate shared part named by the page's coverage
-version and row identity; the page stores its count and part name. Authorized REST reads
+version and row identity; the page stores its count and part name. For a partly covered
+round after a completed one, the page also stores the mean of that round's scores so its
+progress panel updates without loading evidence. Authorized REST reads
 join those parts back before returning the same full page. Each
 attempt in a page's evidence, ranked row or unranked, carries its stored completion time,
 counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after

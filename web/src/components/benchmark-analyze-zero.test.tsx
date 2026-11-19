@@ -1,4 +1,4 @@
-import { BOARD_READ, BOARD_STATUS, FIRST, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,27 +12,202 @@ import storedParts from "@/components/analyze-board/fixtures/stored-board-parts.
 import { labelFor } from "@/components/analyze-board/board-model";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { getSnapshot, PRESETS, setIdentity } from "@/lib/identity-store";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
 /** Whether a leaderboard page, not the groups summary or the opening-view answer, was read over REST. */
 const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => !String(path).endsWith("/leaderboard/groups/summary") && !String(path).endsWith("/leaderboard/model-groups/default"));
 
+/** Keep the row metadata that a split replica publishes, without its grades. */
+function splitRow(args: Parameters<typeof pageRow>[0], total = groupPage.total, calculation = 1) {
+  const row = pageRow(args, {total, calculation});
+  /** Replace each row's inline grades with its stored reference. */
+  const stripped = <T extends {evidence: unknown[]}>(items: T[]) => items.map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}));
+  return {...row, page: {...row.page, evidence_board_id: FIRST, items: stripped(row.page.items), incomplete: stripped(row.page.incomplete)}};
+}
+
 it("reads complete evidence for Analyze when its synced page has split parts", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  synced.zero = pageReplica((args) => {
-    const row = pageRow(args);
-    /** Replace inline samples with references, as the stored page does. */
-    const stripped = <T extends {evidence: unknown[]}>(items: T[]) => items.map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}));
-    return {...row, page: {...row.page, evidence_board_id: FIRST, items: stripped(row.page.items), incomplete: stripped(row.page.incomplete)}};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    return answer === groupPage ? {...groupPage, total: 3} : answer;
   });
+  synced.zero = pageReplica((args) => splitRow(args, 3));
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("tab", {name: "SE Analyze"}));
   await waitFor(() => expect(pageReads()).toHaveLength(1));
   await user.click((await screen.findAllByRole("button", {name: "View analysis"}))[0]);
   expect(await screen.findByRole("heading", {name: "gpt-6-luna · codex@0.162.1 · xhigh"})).toBeInTheDocument();
+  const target = JSON.parse(screen.getAllByText("Analyze control")[0].getAttribute("data-target")!);
+  const evidence = groupPage.items[0].evidence;
+  expect(target).toEqual({kind: "jobs", jobIds: [...new Set(evidence.map(item => item.job_id))],
+    trialIds: [...new Set(evidence.map(item => item.trial_id))].sort()});
+});
+
+it("keeps the already-started complete page when Zero disconnects before its answer", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  let finish: (page: typeof groupPage) => void = () => undefined;
+  const pending = new Promise<typeof groupPage>(resolve => {finish = resolve;});
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    return answer === groupPage ? pending : answer;
+  });
+  const replica = pageReplica(splitRow);
+  synced.zero = replica;
+  mount("custom");
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  act(() => replica.disconnect());
+  await act(async () => {finish(groupPage); await pending;});
+  await userEvent.setup().click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  expect(await screen.findAllByRole("button", {name: "View analysis"})).not.toHaveLength(0);
+  expect(pageReads()).toHaveLength(1);
+});
+
+it("reads the complete page once if Analyze opens while its retained replica is disconnected", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  let finish: (summary: typeof groupsSummary) => void = () => undefined;
+  const pending = new Promise<typeof groupsSummary>(resolve => {finish = resolve;});
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) =>
+    path.endsWith("/leaderboard/groups/summary") ? pending : groupsResponse(path));
+  const replica = pageReplica(splitRow);
+  synced.zero = replica;
+  mount("custom");
+  await waitFor(() => expect(replica.requests.length).toBeGreaterThan(0));
+  expect(pageReads()).toHaveLength(0);
+  act(() => replica.disconnect());
+  await act(async () => {finish(groupsSummary); await pending;});
+  await userEvent.setup().click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  expect(await screen.findAllByRole("button", {name: "View analysis"})).not.toHaveLength(0);
+  expect(pageReads()).toHaveLength(1);
+});
+
+it("does not retry a failed offline Analyze read on invalidation", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  let finish: (summary: typeof groupsSummary) => void = () => undefined;
+  const pending = new Promise<typeof groupsSummary>(resolve => {finish = resolve;});
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/leaderboard/groups/summary")) return pending;
+    const answer = groupsResponse(path);
+    if (answer === groupPage) throw new Error("offline read failed");
+    return answer;
+  });
+  const client = new QueryClient({defaultOptions: {queries: {retry: 1}}});
+  const replica = pageReplica(splitRow); synced.zero = replica;
+  mount("custom", client);
+  await waitFor(() => expect(replica.requests.length).toBeGreaterThan(0));
+  act(() => replica.disconnect());
+  await act(async () => {finish(groupsSummary); await pending;});
+  await waitFor(() => expect(client.getQueryCache().getAll().some(query => query.state.status === "error")).toBe(true));
+  expect(pageReads()).toHaveLength(1);
+  await act(async () => {await client.invalidateQueries();});
+  expect(pageReads()).toHaveLength(1);
+});
+
+it("discards a pending complete page when Zero moves to a new page version", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  let finish: (page: typeof groupPage) => void = () => undefined;
+  const pending = new Promise<typeof groupPage>(resolve => {finish = resolve;});
+  const job = "00000000-0000-4000-8000-000000000099";
+  const changed = {...groupPage, total: 3, items: groupPage.items.map((row, index) => index ? row :
+    {...row, evidence: row.evidence.map(item => ({...item, job_id: job}))})};
+  let reads = 0;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    if (answer !== groupPage) return answer;
+    reads += 1;
+    return reads === 1 ? pending : changed;
+  });
+  const replica = pageReplica(args => splitRow(args, 3)); synced.zero = replica;
+  mount("custom");
+  await waitFor(() => expect(reads).toBe(1));
+  act(() => replica.publish(args => splitRow(args, 3, 2)));
+  await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+  await userEvent.setup().click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  await waitFor(() => expect(screen.getAllByText("Analyze control")[0]).toHaveAttribute("data-target", expect.stringContaining(job)));
+  await act(async () => {finish(groupPage); await pending;});
+  expect(screen.getAllByText("Analyze control")[0]).toHaveAttribute("data-target", expect.stringContaining(job));
+});
+
+it("does not show a pending complete page after the viewer changes", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const original = getSnapshot();
+  let finish: (page: typeof groupPage) => void = () => undefined;
+  const first = new Promise<typeof groupPage>(resolve => {finish = resolve;});
+  const never = new Promise<typeof groupPage>(() => undefined);
+  let reads = 0;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    if (answer !== groupPage) return answer;
+    reads += 1;
+    return reads === 1 ? first : never;
+  });
+  const replica = pageReplica(splitRow); synced.zero = replica;
+  try {
+    act(() => setIdentity(PRESETS.contributor));
+    mount("custom");
+    await waitFor(() => expect(reads).toBe(1));
+    act(() => {replica.disconnect(); setIdentity(PRESETS.admin);});
+    await act(async () => {finish(groupPage); await first;});
+    expect(screen.queryByText("Analyze control")).toBeNull();
+  } finally {
+    act(() => setIdentity(original));
+  }
+});
+
+it("does not show a pending complete page after the comparison changes", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  let finish: (page: typeof groupPage) => void = () => undefined;
+  const first = new Promise<typeof groupPage>(resolve => {finish = resolve;});
+  const never = new Promise<typeof groupPage>(() => undefined);
+  let reads = 0;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    if (answer !== groupPage) return answer;
+    reads += 1;
+    return reads === 1 ? first : never;
+  });
+  const replica = pageReplica(splitRow); synced.zero = replica;
+  mount("custom");
+  await waitFor(() => expect(reads).toBe(1));
+  act(() => replica.disconnect());
+  fireEvent.change(await screen.findByLabelText("Leaderboard group"), {target: {value: groupsSummary.groups[1].group_id}});
+  await act(async () => {finish(groupPage); await first;});
+  expect(screen.queryByText("Analyze control")).toBeNull();
+});
+
+it("follows Zero again after an offline Analyze read reconnects", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  let finish: (summary: typeof groupsSummary) => void = () => undefined;
+  const pending = new Promise<typeof groupsSummary>(resolve => {finish = resolve;});
+  let page = {...groupPage, total: 3};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/leaderboard/groups/summary")) return pending;
+    const answer = groupsResponse(path);
+    return answer === groupPage ? page : answer;
+  });
+  const replica = pageReplica(args => splitRow(args, 3)); synced.zero = replica;
+  mount("custom");
+  await waitFor(() => expect(replica.requests.length).toBeGreaterThan(0));
+  act(() => replica.disconnect());
+  await act(async () => {finish(groupsSummary); await pending;});
+  await userEvent.setup().click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  await screen.findAllByText("Analyze control");
+  expect(pageReads()).toHaveLength(1);
+  const job = "00000000-0000-4000-8000-000000000099";
+  page = {...page, items: page.items.map((row, index) => index ? row :
+    {...row, evidence: row.evidence.map(item => ({...item, job_id: job}))})};
+  act(() => {replica.reconnect(); replica.publish(args => splitRow(args, 3, 2));});
+  await waitFor(() => expect(screen.getAllByText("Analyze control")[0]).toHaveAttribute("data-target", expect.stringContaining(job)));
 });
 
 /** A warm replica draws the page and its stored board; only a new calculation re-reads the board. */

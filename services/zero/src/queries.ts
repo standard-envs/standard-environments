@@ -175,8 +175,12 @@ export const queries = defineQueries({
       .where('issueId', 'IN', args.issueIds).where('issueId', 'IN', ctx.allowedIssues ?? args.issueIds).limit(100)),
   },
   leaderboards: {
-    evidence: defineQuery(evidenceArgs, ({args, ctx}) => zql.analyzeBoardParts.where('part', args.part)
-      .where('boardId', 'IN', ctx.allowedEvidence?.includes(JSON.stringify([args.boardId.toLowerCase(), args.part])) ? [args.boardId] : ctx.allowedEvidence ? [] : [args.boardId])),
+    // The part is readable only for the page version and board the endpoint granted.
+    evidence: defineQuery(evidenceArgs, /** Match the grant and replica's lowercase board id. */ ({args, ctx}) => {
+      const board = args.boardId.toLowerCase();
+      const allowed = !ctx.allowedEvidence || ctx.allowedEvidence.includes(JSON.stringify([board, args.part]));
+      return zql.analyzeBoardParts.where('part', args.part).where('boardId', 'IN', allowed ? [board] : []);
+    }),
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
     // A benchmark's and a dataset's model setup page, under Standard's allow list; one query each, as each reads its own table.
     modelPage: defineQuery(modelPageArgs, /** A benchmark setup's stored page, when the allow list grants it. */ ({args, ctx}) => {

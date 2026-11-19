@@ -122,17 +122,16 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   // The inherited read was cut for its owner's sort and offset; cut it again for this caller's.
   const { revision, offset } = input;
   const sortKey = input.sort?.join(",") ?? "";
+  const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const page = useMemo(() => {
     if (!read.row) return undefined;
     const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] });
-    const selection = selectionOf(input);
     if (!cut || !selection || !cut.evidence_board_id) return cut;
     const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id};
     return {...cut, items: cut.items.map(row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(row => ({...row, evidence_ref}))};
-  }, [read.row, revision, offset, sortKey, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [read.row, revision, offset, sortKey, selection]);
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;
-  const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useReportFallback(selection && uncut ? pageRead(selection).name : undefined, uncut ? "uncut" : undefined);
   return { ...read, page, fallbackReady: read.fallbackReady || uncut };
 }
@@ -234,11 +233,11 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
  *  (two sort keys, an unstored column) follows later scores as a cut page does. */
-export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { page?: unknown; scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { page?: unknown; scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null, enabled = true): void {
   const client = useQueryClient();
   const key = hashKey(queryKey);
   // A named revision's REST page is not the stored row, which is the current revision's.
-  const following = revision === null && live.page === undefined;
+  const following = enabled && revision === null && live.page === undefined;
   const at = following ? live.updatedAt : undefined;
   const flagged = following && !!live.row && (live.row.scoresUpdating || live.row.scoresStale);
   const stale = following && !!live.row?.scoresStale;
@@ -265,6 +264,7 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
   const asked = useRef(0);
   const { asks, owedAsk, firstAsk, firstAt, marked } = seen;
   useEffect(/** Re-read the REST page once for all the changes not yet asked for. */ () => {
+    if (!enabled) return undefined;
     const owed = owedAsk > asked.current, checking = firstAsk > asked.current;
     if (!owed && !checking) return undefined;
     const queryKey = JSON.parse(key) as QueryKey;
@@ -295,7 +295,7 @@ export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unkno
       settle(true);
     });
     return stop;
-  }, [asks, owedAsk, firstAsk, firstAt, marked, at, key, client]);
+  }, [asks, owedAsk, firstAsk, firstAt, marked, at, key, client, enabled]);
 }
 
 /** Whether a REST page was computed no earlier than the stored row Zero shows (both server stamps); a marked

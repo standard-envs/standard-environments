@@ -207,6 +207,15 @@ test('evidence requires its exact authorized page version and board', async () =
   }
 });
 
+test('an uppercase evidence board id matches the granted lowercase replica id', async () => {
+  const board = '01234567-89ab-4cde-8fab-0123456789ab';
+  const page = {benchmarkId: taskId, groupId: null, partitionId: null};
+  const part = JSON.stringify(['pageEvidence', pageId, taskId]);
+  const response = await handleRequest(request('leaderboards.evidence', {page, pageId, boardId: board.toUpperCase(), part}),
+    'https://api.example.test', async () => Response.json({user_id: 'verified-account', allowed: [], pages: [{...page, page_id: pageId, board_id: board}]}));
+  requireScalar((await response.json()).queries[0].ast, 'board_id', 'IN', [board]);
+});
+
 test('an evidence part cannot name another page version or a board document part', async () => {
   const page = {benchmarkId: taskId, groupId: null, partitionId: null};
   for (const part of [JSON.stringify(['pageEvidence', deniedId, taskId]), '["board"]']) {

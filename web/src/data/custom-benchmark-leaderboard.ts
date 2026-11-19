@@ -19,6 +19,7 @@ export const rowSchema = z.object({
   covered_tasks: z.number(),
   task_count: z.number(),
   next_round_covered_tasks: z.number(),
+  next_round_score: z.number().nullable().optional(),
   pass_at_k: z.record(z.string(), z.number()),
   unfinished: z.boolean().default(false),
   usage: leaderboardUsageSchema.nullable().default(null),
@@ -47,12 +48,14 @@ export const pageSchema = z.object({
 });
 
 /** A stored row has inline samples or a complete reference to their part. */
-export function hasEvidenceSource(row: {evidence?: unknown[]; evidence_count?: number; evidence_part?: string}) {
+function hasEvidenceSource(row: {evidence?: unknown[]; evidence_count?: number; evidence_part?: string}) {
   return row.evidence !== undefined || (row.evidence_count !== undefined && row.evidence_part !== undefined);
 }
-/** A replicated page may name evidence parts instead of carrying their contents. */
-const storedRowSchema = rowSchema.extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
+/** A replicated row may name evidence parts instead of carrying their contents. */
+export const storedEvidenceSchema = rowSchema.pick({evidence_count: true, evidence_part: true})
+  .extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
   .transform(row => ({...row, evidence: row.evidence ?? []}));
+const storedRowSchema = rowSchema.omit({evidence: true}).and(storedEvidenceSchema);
 export const storedPageSchema = pageSchema.extend({items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema)});
 
 /** What a page shows while its build runs; the stored page replaces it when the build lands, with no reload. */

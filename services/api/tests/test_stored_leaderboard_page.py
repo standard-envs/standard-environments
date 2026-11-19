@@ -8,7 +8,11 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_board_evidence,
+    seed_comparison_evidence,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
@@ -429,6 +433,23 @@ async def test_stored_page_omits_evidence_but_rest_keeps_it(client, session, use
     assert all("evidence_count" in row and "evidence_part" in row for row in rows)
 
 
+async def test_split_page_keeps_the_next_round_mean(session, users):
+    """The stored page keeps the next round's mean without embedding its grades."""
+    benchmark, _tasks, original = await seed_board_evidence(session, 1, 3)
+    await _add_run(session, benchmark, first_only=True, like=original)
+    await build_benchmark_boards(session, benchmark)
+    pages = [row.page for row in await _rows(session, benchmark) if row.page]
+    partial = [
+        item
+        for page in pages
+        for item in page["items"]
+        if item["completed_rounds"] == 1 and item["next_round_covered_tasks"] == 1
+    ]
+    assert partial
+    assert all("evidence" not in row for row in partial)
+    assert all(row["next_round_score"] == pytest.approx(0.5) for row in partial)
+
+
 async def test_evidence_parts_survive_document_refresh_and_old_coverage_is_removed(
     client, session, users
 ):
@@ -471,8 +492,9 @@ async def test_evidence_parts_survive_document_refresh_and_old_coverage_is_remov
     } <= present
 
 
+@pytest.mark.parametrize("damage", ["empty", "missing"])
 async def test_incomplete_evidence_part_falls_back_to_live_read(
-    client, session, users, monkeypatch
+    client, session, users, monkeypatch, damage
 ):
     """A damaged part cannot silently turn a complete REST page into a partial one."""
     benchmark, group_id, _runs = await _saved(client, session)
@@ -482,13 +504,16 @@ async def test_incomplete_evidence_part_falls_back_to_live_read(
     part = next(
         row["evidence_part"] for row in stored.page["items"] if row["evidence_count"]
     )
-    await session.execute(
-        sa.update(AnalyzeBoardPart)
-        .where(
-            AnalyzeBoardPart.board_id == stored.board_id, AnalyzeBoardPart.part == part
-        )
-        .values(content=[])
+    matching = (
+        AnalyzeBoardPart.board_id == stored.board_id,
+        AnalyzeBoardPart.part == part,
     )
+    if damage == "missing":
+        await session.execute(sa.delete(AnalyzeBoardPart).where(*matching))
+    else:
+        await session.execute(
+            sa.update(AnalyzeBoardPart).where(*matching).values(content=[])
+        )
     response = await _read(client, benchmark, group_id=group_id)
     live = await _live(client, monkeypatch, benchmark, group_id=group_id)
     assert response.json()["computed_at"] is None
@@ -626,6 +651,8 @@ async def test_evidence_authorization_names_only_a_readable_page_board(
     assert len(granted) == 1
     assert granted[0]["page_id"] == str(page.page_id)
     assert granted[0]["board_id"] == str(page.board_id)
+    selection["partitionId"] = ""
+    assert (await ask())[0]["board_id"] == str(page.board_id)
     runs[0].owner_only = True
     await session.flush()
     assert await ask() == []

@@ -1045,6 +1045,7 @@ export interface RoundRow {
   readonly completed_rounds: number;
   readonly covered_tasks: number;
   readonly next_round_covered_tasks: number;
+  readonly next_round_score?: number | null;
   readonly task_count: number;
   readonly mean_score: number | null;
   readonly evidence: readonly { readonly round_number: number; readonly score: number }[];
@@ -1089,7 +1090,7 @@ export function incompleteRowRounds<Row extends RoundRow>(
         // round's mean uses only that round's grades.
         scoreSoFar: row.completed_rounds === 0
           ? row.mean_score
-          : scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null,
+          : row.next_round_score ?? (scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null),
       }];
     })
     .sort((left, right) => right.coveredTaskCount - left.coveredTaskCount || left.roundNumber - right.roundNumber);

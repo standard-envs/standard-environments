@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
-import { evidenceSchema, hasEvidenceSource, pageSchema, rowSchema } from "./custom-benchmark-leaderboard";
+import { pageSchema, rowSchema, storedEvidenceSchema } from "./custom-benchmark-leaderboard";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "./dataset-client";
 import { GROUP_OWNERS, type GroupOwnerKind } from "./leaderboard-group-owners";
 
@@ -18,8 +18,7 @@ export const modelGroupPageSchema = pageSchema.extend({
   items: z.array(modelGroupRowSchema), incomplete: z.array(modelGroupRowSchema),
 });
 /** The replicated model page names its evidence separately. */
-const storedModelGroupRowSchema = modelGroupRowSchema.extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
-  .transform(row => ({...row, evidence: row.evidence ?? []}));
+const storedModelGroupRowSchema = modelGroupRowSchema.omit({evidence: true}).and(storedEvidenceSchema);
 export const storedModelGroupPageSchema = modelGroupPageSchema.extend({items: z.array(storedModelGroupRowSchema), incomplete: z.array(storedModelGroupRowSchema)});
 export type ModelGroupPage = z.infer<typeof modelGroupPageSchema>;
 
