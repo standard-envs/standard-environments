@@ -1,10 +1,11 @@
-// Unit tests for shared campaign board tile state transitions and score aggregation.
+// Unit tests for shared campaign board tile state transitions, crossfade timing, and single-source exports.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
 import type { CampaignTask } from "../../web/src/data/campaigns-client.ts";
-import { boardScore, boardTilesAt, CONTRIBUTORS, type BoardTimes } from "../src/board-state.ts";
+import { campaignStanding } from "../../web/src/lib/campaign-standing.ts";
+import { boardTilesAt, CONTRIBUTORS, loopCrossfadeOpacity, type BoardTimes } from "../src/board-state.ts";
 
 /** Build one synthetic CampaignTask fixture row at *ordinal*. */
 function makeTile(
@@ -110,9 +111,42 @@ test(
   },
 );
 
+/** Collect every exported symbol or wildcard from *ast* across all declaration kinds. */
+function collectExportedNames(ast: ts.SourceFile): string[] {
+  const names: string[] = [];
+  for (const stmt of ast.statements) {
+    if (ts.isExportDeclaration(stmt)) {
+      if (!stmt.exportClause) names.push("*");
+      else if (ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) names.push(el.name.text);
+      } else names.push(stmt.exportClause.name.text);
+      continue;
+    }
+    const isExported =
+      ts.canHaveModifiers(stmt) &&
+      (ts.getModifiers(stmt)?.some(/** Match export keyword modifier. */ (m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false);
+    if (!isExported) continue;
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) names.push(decl.name.text);
+      }
+    } else if (
+      (ts.isFunctionDeclaration(stmt) ||
+        ts.isClassDeclaration(stmt) ||
+        ts.isInterfaceDeclaration(stmt) ||
+        ts.isTypeAliasDeclaration(stmt) ||
+        ts.isEnumDeclaration(stmt)) &&
+      stmt.name
+    ) {
+      names.push(stmt.name.text);
+    }
+  }
+  return names.sort();
+}
+
 test(
-  "boardScore averages only finished tiles with non-null rewards and board-script exposes no duplicate re-exports",
-  /** Verify null-safe mean reward and single-source module exports. */
+  "compositions share web campaignStanding, seamless last-frame crossfade, single-source exports, and test typechecking",
+  /** Verify campaignStanding score parity, frame 239 crossfade=1, full export surface, and tsconfig coverage. */
   () => {
     const tiles = [
       makeTile(0, "finished", 1.0),
@@ -120,20 +154,29 @@ test(
       makeTile(2, "finished", null),
       makeTile(3, "running", 0.9),
     ];
-    assert.equal(boardScore(tiles), 0.75);
-    assert.equal(boardScore([makeTile(0, "running", null), makeTile(1, "finished", null)]), null);
+    assert.equal(campaignStanding(tiles, []).score, 0.75);
+    assert.equal(campaignStanding([makeTile(0, "running", null), makeTile(1, "finished", null)], []).score, null);
+
+    assert.equal(loopCrossfadeOpacity(222, 240), 0, "crossfade stays 0 at durationInFrames - 18");
+    assert.equal(loopCrossfadeOpacity(239, 240), 1, "last rendered frame 239 reaches full 1.0 opacity for a seamless wrap");
 
     const scriptAst = ts.createSourceFile(
       "board-script.ts",
       readFileSync(new URL("../src/board-script.ts", import.meta.url), "utf8"),
       ts.ScriptTarget.Latest,
     );
-    const reexported = scriptAst.statements.flatMap(/** Collect named export specifiers from board-script.ts. */ (stmt) =>
-      ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)
-        ? stmt.exportClause.elements.map(/** Read exported identifier text. */ (el) => el.name.text)
-        : [],
+    assert.deepEqual(
+      collectExportedNames(scriptAst),
+      ["BoardTimes", "boardAt"],
+      "board-script.ts should export only boardAt and BoardTimes (no duplicate boardScore, boardTilesAt, or CONTRIBUTORS)",
     );
-    assert.equal(reexported.includes("boardTilesAt"), false, "boardTilesAt should be imported from board-state, not board-script");
-    assert.equal(reexported.includes("CONTRIBUTORS"), false, "CONTRIBUTORS should be imported from board-state, not board-script");
+
+    const loopsSrc = readFileSync(new URL("../src/compositions/landing-loops.tsx", import.meta.url), "utf8");
+    assert.match(loopsSrc, /\bcampaignStanding\(tiles,\s*\[\]\)\.score\b/, "landing-loops should compute score via web campaignStanding");
+    assert.match(loopsSrc, /\bloopCrossfadeOpacity\(frame,\s*durationInFrames\)/, "landing-loops should use loopCrossfadeOpacity");
+
+    const tsconfigText = readFileSync(new URL("../tsconfig.json", import.meta.url), "utf8");
+    const { config } = ts.parseConfigFileTextToJson("tsconfig.json", tsconfigText);
+    assert.ok(config?.include?.includes("tests"), "motion/tsconfig.json include must cover tests/");
   },
 );

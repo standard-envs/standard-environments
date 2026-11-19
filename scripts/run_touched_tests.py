@@ -1153,6 +1153,7 @@ NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
         "web/src/components/ui/button.tsx",
         "web/src/components/workspace-header.tsx",
         "web/src/data/campaigns-client.ts",
+        "web/src/lib/campaign-standing.ts",
         "web/src/lib/campaign-target.ts",
     ),
 }

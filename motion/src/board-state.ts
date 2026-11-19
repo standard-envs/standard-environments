@@ -56,12 +56,11 @@ export function boardTilesAt(
   });
 }
 
-/** Mean reward across finished tiles with a non-null recorded reward, matching campaign_cells AVG(reward). */
-export function boardScore(tiles: readonly CampaignTask[]): number | null {
-  const scored = tiles.filter(
-    /** Keep finished tiles that carry a numeric reward. */
-    (tile): tile is CampaignTask & { readonly reward: number } => tile.state === "finished" && tile.reward !== null,
-  );
-  if (scored.length === 0) return null;
-  return scored.reduce(/** Add one finished tile's reward. */ (sum, tile) => sum + tile.reward, 0) / scored.length;
+/** Linear 0..1 crossfade ramp across the final *fadeFrames* reaching 1.0 on the last rendered frame. */
+export function loopCrossfadeOpacity(frame: number, durationInFrames: number, fadeFrames = 18): number {
+  const start = durationInFrames - fadeFrames;
+  const end = durationInFrames - 1;
+  if (frame <= start || end <= start) return 0;
+  if (frame >= end) return 1;
+  return (frame - start) / (end - start);
 }

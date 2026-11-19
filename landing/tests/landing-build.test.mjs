@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
+import vm from "node:vm";
 import { parseHTML } from "linkedom";
-import { mountFeatureFrames } from "../src/lib/feature-frames.ts";
 import { fillCounts } from "../worker/counts.ts";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
@@ -345,8 +345,8 @@ test("without JavaScript the contact form posts to the endpoint, never into the 
 
 const CAMPAIGNS_VIDEO_SRC = "/assets/features/campaigns-v3.mp4";
 
-/** Mount built index.html with controllable matchMedia, IntersectionObserver, and stubbed video calls. */
-function mountIndexFrames({ initialReduced = false, rejectPlay = false, withObserver = false } = {}) {
+/** Mount built index.html by running Astro's emitted feature-frames client script in a VM context. */
+function mountIndexFrames({ initialReduced = false, rejectPlay = false, withObserver = false, stripScript = false } = {}) {
   const { document } = parseHTML(readBuilt(site.out, "index.html"));
   const listeners = [];
   const mediaList = {
@@ -392,7 +392,20 @@ function mountIndexFrames({ initialReduced = false, rejectPlay = false, withObse
   video.pause = () => {
     calls.push("pause");
   };
-  mountFeatureFrames(document, /** Return controllable MediaQueryList. */ () => mediaList);
+
+  const featureScript = [...document.querySelectorAll('script[type="module"]')].find(
+    /** Match the emitted inline bundle that wires feature slideshows and video players. */
+    (el) => (el.textContent ?? "").includes("[data-slideshow]"),
+  );
+  if (!stripScript) {
+    assert.ok(featureScript?.textContent, "built index.html did not emit the feature-frames module script");
+    vm.runInNewContext(featureScript.textContent, {
+      document,
+      /** Return controllable MediaQueryList to the shipped script. */
+      matchMedia: () => mediaList,
+      IntersectionObserver: document.defaultView.IntersectionObserver,
+    });
+  }
   return {
     document,
     calls,
@@ -414,8 +427,16 @@ function mountIndexFrames({ initialReduced = false, rejectPlay = false, withObse
 
 test(
   "clicking a slide selector pins that slide, sets aria-pressed, and marks inactive slides aria-hidden",
-  /** Verify manual slide button clicks update data-picked, aria-pressed, and aria-hidden. */
+  /** Verify shipped client script wires slide clicks and controls stay inert if that script is omitted. */
   () => {
+    const unmounted = mountIndexFrames({ initialReduced: false, stripScript: true });
+    unmounted.document.querySelectorAll("[data-slideshow='4']")[0].querySelectorAll("[data-slide-btn]")[2].click();
+    assert.equal(
+      unmounted.document.querySelectorAll("[data-slideshow='4']")[0].dataset.picked,
+      undefined,
+      "slide buttons should stay unwired when the emitted feature script does not run",
+    );
+
     const { document } = mountIndexFrames({ initialReduced: false });
     const explore = document.querySelectorAll("[data-slideshow='4']")[0];
     const buttons = [...explore.querySelectorAll("[data-slide-btn]")];
@@ -438,7 +459,7 @@ test(
 
 test(
   "video pause button updates textContent and aria-label together and reloads sources after reduced motion",
-  /** Verify action-button label parity, reduced-motion source reload, and manual pause persistence. */
+  /** Verify live reduced-motion pause during active playback, label parity, and manual pause persistence. */
   () => {
     const { document, calls, setReduced } = mountIndexFrames({ initialReduced: true });
     assert.deepEqual(calls, ["pause"], "initial reduced-motion mount should pause without loading video");
@@ -446,6 +467,13 @@ test(
     calls.length = 0;
     setReduced(false);
     assert.deepEqual(calls, ["load", "play"], "disabling reduced motion after initial load must call load() before play()");
+
+    calls.length = 0;
+    setReduced(true);
+    assert.deepEqual(calls, ["pause"], "enabling reduced motion during active playback must pause the playing video");
+    calls.length = 0;
+    setReduced(false);
+    assert.deepEqual(calls, ["play"], "clearing reduced motion when not manually paused must resume playback");
 
     calls.length = 0;
     const toggle = document.querySelector("[data-video-toggle]");

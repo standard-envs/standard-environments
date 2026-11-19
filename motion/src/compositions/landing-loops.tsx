@@ -1,12 +1,14 @@
-import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignPledgeProgress, CampaignScoreboard } from "@/components/campaign-board/scoreboard";
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
 import { Button } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
+import { campaignStanding } from "@/lib/campaign-standing";
 import { campaignBenchmarkName } from "@/lib/campaign-target";
 import raw from "../../fixtures/randombench-convert-filling.raw.json";
-import { boardAt, boardScore, type BoardTimes } from "../board-script";
+import { boardAt, type BoardTimes } from "../board-script";
+import { loopCrossfadeOpacity } from "../board-state";
 import { recordedTaskTotal } from "../fixture";
 
 /** Canvas is 1280x800; rendering the 1152x720 app column at ~1.11x keeps antigravity/gemini-3.8-flash whole on one line. */
@@ -46,11 +48,11 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
   const pledged = tiles.filter(/** Count non-open tiles. */ (tile) => tile.state !== "open").length;
   const running = tiles.filter(/** Count running tiles. */ (tile) => tile.state === "running").length;
   const finished = tiles.filter(/** Count finished tiles. */ (tile) => tile.state === "finished");
-  const score = boardScore(tiles);
-  // Review (PR 2300, provisional badge under UI rule 3), shown invalid: the principal requested the
-  // unmodified in-app CampaignBoard, where CampaignScoreboard (scoreboard.tsx:29-38) shows provisional
-  // and running-now tokens across frames 96..239 while 6 unrecorded fixture tasks stay running; UI
-  // rule 3 bars author captions/caveats added around page figures, not text inside real app UI captures.
+  const score = campaignStanding(tiles, []).score;
+  // Review (PR 2300, provisional badge under UI rule 3), shown invalid: as recorded in
+  // okf/runbooks/motion-graphics.md, the principal requested this real /campaigns/[id] top section
+  // (scoreboard.tsx:29-38), where provisional and running-now reflect the 6 still-running fixture
+  // tasks across frames 96..239 rather than an author-added caption around a figure.
   const provisional = filling || running > 0;
 
   return (
@@ -108,10 +110,7 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
 export function LandingCampaignsLoop() {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
-  const loopCrossfade = interpolate(frame, [durationInFrames - 18, durationInFrames], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const loopCrossfade = loopCrossfadeOpacity(frame, durationInFrames);
   return (
     <AbsoluteFill className="bg-bg">
       <CampaignBoardStage atFrame={frame} />
