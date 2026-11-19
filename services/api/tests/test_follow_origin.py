@@ -27,7 +27,12 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
-from ge_api.testing import as_user
+from ge_api.services.bundles import (
+    index_prepared_bundle,
+    ingest_bundle,
+    prepare_bundle,
+)
+from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
 
 STRANGER = "dev-lab"
@@ -254,24 +259,12 @@ async def test_single_chain_sql_resolution_precedence(
     assert await fork_mode(bench_a_uuid) == "auto"
 
 
-async def test_fork_and_benchmark_put_owner_only_and_lock_free(
+async def test_put_routes_execute_without_advisory_or_row_locks(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """PUT routes use lock-free conditional UPDATEs and separate 404, 403, and 409."""
-    await _ensure_stranger(session)
-    fork_id, bench_id, origin, _ = await _behind(
-        session, client, bundle_storage, tmp_path
-    )
-    await session.execute(
-        sa.update(User).where(User.user_id == OWNER).values(email="editor@example.com")
-    )
-    grant = await client.put(
-        f"/custom-benchmarks/{bench_id}/shares",
-        headers=as_user(FORKER),
-        json={"email": "editor@example.com", "can_edit": True},
-    )
-    assert grant.status_code == 204, grant.text
-
+    """Happy-path fork, benchmark, and settings PUTs emit zero lock statements."""
+    fork_id, bench_id, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    session.info["score_projector"] = False
     statements: list[str] = []
 
     def record(_conn, _cursor, statement: str, *_args) -> None:
@@ -290,17 +283,42 @@ async def test_fork_and_benchmark_put_owner_only_and_lock_free(
             headers=as_user(FORKER),
             json={"follow_origin": "auto"},
         )
+        ok_user = await client.put(
+            "/settings/follow-origin",
+            headers=as_user(FORKER),
+            json={"follow_origin": "auto"},
+        )
     finally:
         sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
 
     assert ok_fork.status_code == 200, ok_fork.text
     assert ok_bench.status_code == 200, ok_bench.text
+    assert ok_user.status_code == 200, ok_user.text
     joined_sql = "\n".join(statements).upper()
     assert "PG_ADVISORY" not in joined_sql
     assert "FOR UPDATE" not in joined_sql
     assert "FOR NO KEY UPDATE" not in joined_sql
     assert "FOR KEY SHARE" not in joined_sql
     assert "FOR SHARE" not in joined_sql
+
+
+async def test_fork_put_separates_invisible_non_owner_and_non_current_refusals(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Fork PUT returns 404 when invisible, 403 for non-owners, and 409 when invalid."""
+    await _ensure_stranger(session)
+    fork_id, bench_id, origin, _ = await _behind(
+        session, client, bundle_storage, tmp_path
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(email="editor@example.com")
+    )
+    grant = await client.put(
+        f"/custom-benchmarks/{bench_id}/shares",
+        headers=as_user(FORKER),
+        json={"email": "editor@example.com", "can_edit": True},
+    )
+    assert grant.status_code == 204, grant.text
 
     stranger_fork = await client.put(
         f"/forks/{fork_id}/follow-origin",
@@ -323,6 +341,33 @@ async def test_fork_and_benchmark_put_owner_only_and_lock_free(
         json={"follow_origin": "auto"},
     )
     assert non_fork.status_code == 409, non_fork.text
+
+    draft = await _edit(client, fork_id, "instruction.md", "Edited fork v2.\n")
+    v2_id = await _save(client, draft)
+    assert v2_id != fork_id
+    superseded = await client.put(
+        f"/forks/{fork_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert superseded.status_code == 409, superseded.text
+
+
+async def test_benchmark_put_separates_invisible_non_owner_and_lifecycle_refusals(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Benchmark PUT gives 404 when hidden, 403 for non-owners, and 409 on lifecycle."""
+    await _ensure_stranger(session)
+    _, bench_id, origin, _ = await _behind(session, client, bundle_storage, tmp_path)
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(email="editor@example.com")
+    )
+    grant = await client.put(
+        f"/custom-benchmarks/{bench_id}/shares",
+        headers=as_user(FORKER),
+        json={"email": "editor@example.com", "can_edit": True},
+    )
+    assert grant.status_code == 204, grant.text
 
     stranger_bench = await client.put(
         f"/custom-benchmarks/{bench_id}/follow-origin",
@@ -415,16 +460,6 @@ async def test_fork_and_benchmark_put_owner_only_and_lock_free(
     )
     assert archived.status_code == 409, archived.text
 
-    draft = await _edit(client, fork_id, "instruction.md", "Edited fork v2.\n")
-    v2_id = await _save(client, draft)
-    assert v2_id != fork_id
-    superseded = await client.put(
-        f"/forks/{fork_id}/follow-origin",
-        headers=as_user(FORKER),
-        json={"follow_origin": "manual"},
-    )
-    assert superseded.status_code == 409, superseded.text
-
 
 async def test_follow_origin_carries_forward_and_keeps_runs_on_prior_version(
     session, client, users, bundle_storage, tmp_path: Path
@@ -477,6 +512,27 @@ async def test_follow_origin_carries_forward_and_keeps_runs_on_prior_version(
     v3_id = UUID(await _save(client, draft))
     v3 = await session.get(Task, v3_id)
     assert v3 is not None and v3.follow_origin == "auto"
+
+    set_manual = await client.put(
+        f"/forks/{v3_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert set_manual.status_code == 200, set_manual.text
+    pushed_root = write_bundle(tmp_path / "pushed-v4", name=f"{v3.org}/{v3.name}")
+    (pushed_root / "instruction.md").write_text("Regular fork push v4.\n")
+    pushed = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+            pushed_root,
+            layered=True,
+        )
+    ).task
+    assert pushed.version == 4
+    assert pushed.forked_from_digest == v3.forked_from_digest
+    assert pushed.follow_origin == "manual"
 
 
 def test_database_check_constraints_and_single_head(migrated_database: str) -> None:
@@ -771,3 +827,150 @@ async def test_concurrent_puts_both_return_200_and_store_the_last_committed_valu
             )
             await db.execute(sa.delete(User).where(User.user_id == user_id))
             await db.commit()
+
+
+@pytest.mark.parametrize("put_before_supersede", [True, False])
+async def test_concurrent_fork_put_during_bundle_push_preserves_or_refuses(
+    engine,
+    api_app,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    put_before_supersede: bool,
+) -> None:
+    """A fork PUT racing a bundle push either lands on v2 (200) or gets 409."""
+    from ge_api.deps import get_current_user, get_session
+    from ge_api.services import bundles as bundles_mod
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"push-race-{uuid4().hex[:12]}"
+    principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+    org_name = user_id
+    fork_slug = f"fork-{uuid4().hex[:8]}"
+    origin_digest = "sha256:" + uuid4().hex + uuid4().hex
+
+    v1_root = write_bundle(tmp_path / "v1", name=f"{org_name}/{fork_slug}")
+    v2_root = write_bundle(tmp_path / "v2", name=f"{org_name}/{fork_slug}")
+    (v2_root / "instruction.md").write_text("Pushed v2 while PUT races.\n")
+    prepared_v2 = await prepare_bundle(bundle_storage, v2_root, layered=True)
+
+    async with factory() as db:
+        db.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await db.flush()
+        v1 = (
+            await ingest_bundle(
+                db,
+                bundle_storage,
+                principal,
+                v1_root,
+                layered=True,
+                forked_from_digest=origin_digest,
+            )
+        ).task
+        v1.follow_origin = "auto"
+        v1_id = v1.task_id
+        await db.commit()
+
+    previous_session = api_app.dependency_overrides.get(get_session)
+    previous_user = api_app.dependency_overrides.get(get_current_user)
+    api_app.dependency_overrides[get_current_user] = lambda: principal
+
+    async def _http_session() -> AsyncIterator[AsyncSession]:
+        """Yield a standalone DB session for the concurrent PUT request."""
+        async with factory() as db:
+            if not put_before_supersede:
+                sa.event.listen(
+                    db.sync_session, "do_orm_execute", lambda _s: put_sent.set()
+                )
+            yield db
+
+    api_app.dependency_overrides[get_session] = _http_session
+    push_paused = asyncio.Event()
+    resume_push = asyncio.Event()
+    put_sent = asyncio.Event()
+    v2_id: UUID | None = None
+
+    if put_before_supersede:
+        real_resolve = bundles_mod.resolve_taxonomy
+
+        async def _paused_resolve(*args, **kwargs):
+            """Pause index_prepared_bundle after SELECT and before supersede."""
+            push_paused.set()
+            await resume_push.wait()
+            return await real_resolve(*args, **kwargs)
+
+        monkeypatch.setattr(bundles_mod, "resolve_taxonomy", _paused_resolve)
+
+    try:
+        transport = httpx.ASGITransport(app=api_app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+
+            async def _run_push() -> Task:
+                """Index prepared v2 on its own DB session."""
+                async with factory() as push_db:
+                    result = await index_prepared_bundle(
+                        push_db, principal, prepared_v2
+                    )
+                    if not put_before_supersede:
+                        push_paused.set()
+                        await resume_push.wait()
+                    await push_db.commit()
+                    return result.task
+
+            async def _drive() -> tuple[Task, httpx.Response]:
+                """Interleave the push and the concurrent PUT deterministically."""
+                push_task = asyncio.create_task(_run_push())
+                await push_paused.wait()
+                if put_before_supersede:
+                    put_res = await http.put(
+                        f"/forks/{v1_id}/follow-origin",
+                        json={"follow_origin": "manual"},
+                    )
+                    resume_push.set()
+                    minted = await push_task
+                    return minted, put_res
+                put_task = asyncio.create_task(
+                    http.put(
+                        f"/forks/{v1_id}/follow-origin",
+                        json={"follow_origin": "manual"},
+                    )
+                )
+                await put_sent.wait()
+                resume_push.set()
+                minted, put_res = await asyncio.gather(push_task, put_task)
+                return minted, put_res
+
+            minted_v2, put_response = await asyncio.wait_for(_drive(), timeout=15.0)
+            v2_id = minted_v2.task_id
+
+        async with factory() as verify_db:
+            stored_v2 = await verify_db.get(Task, v2_id)
+            assert stored_v2 is not None
+            if put_before_supersede:
+                assert put_response.status_code == 200, put_response.text
+                assert stored_v2.follow_origin == "manual"
+            else:
+                assert put_response.status_code == 409, put_response.text
+                assert stored_v2.follow_origin == "auto"
+    finally:
+        if previous_session is None:
+            api_app.dependency_overrides.pop(get_session, None)
+        else:
+            api_app.dependency_overrides[get_session] = previous_session
+        if previous_user is None:
+            api_app.dependency_overrides.pop(get_current_user, None)
+        else:
+            api_app.dependency_overrides[get_current_user] = previous_user
+        async with factory() as cleanup_db:
+            await cleanup_db.execute(
+                sa.text("DELETE FROM tasks WHERE contributor_id LIKE 'push-race-%'")
+            )
+            await cleanup_db.execute(
+                sa.text("DELETE FROM orgs WHERE name LIKE 'push-race-%'")
+            )
+            await cleanup_db.execute(
+                sa.text("DELETE FROM users WHERE user_id LIKE 'push-race-%'")
+            )
+            await cleanup_db.commit()

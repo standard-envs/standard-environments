@@ -610,11 +610,6 @@ async def mint_task_from_revision(
         if base_task is not None
         else None
     )
-    follow_origin = (
-        base_task.follow_origin
-        if base_task is not None and lineage is not None
-        else None
-    )
     task = Task(
         org=draft.org,
         name=draft.name,
@@ -623,7 +618,6 @@ async def mint_task_from_revision(
         archive_digest=revision.manifest_digest,
         source_draft_revision_id=revision.revision_id,
         forked_from_digest=lineage,
-        follow_origin=follow_origin,
         state=state,
         provenance=provenance,
         visibility=visibility,
@@ -654,7 +648,16 @@ async def mint_task_from_revision(
     if source is not None:
         await inherit_task_taxonomy(session, source.task_id, task)
     if base_task is not None:
-        base_task.superseded_by_task_id = task.task_id
+        prior_follow_origin = await session.scalar(
+            sa.update(Task)
+            .where(Task.task_id == base_task.task_id)
+            .values(superseded_by_task_id=task.task_id)
+            .returning(Task.follow_origin)
+            .execution_options(synchronize_session="fetch")
+        )
+        if lineage is not None and prior_follow_origin is not None:
+            task.follow_origin = prior_follow_origin
+            await session.flush()
     return task, metadata
 
 

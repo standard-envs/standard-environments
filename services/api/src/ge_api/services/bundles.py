@@ -771,22 +771,13 @@ async def index_prepared_bundle(
     # A new version stays on its fork's line, as a saved draft's does (`review.py`).
     # Review (#1338): a dataset publish onto a fork's name would land private here, but
     # no fork line holds a dataset member or a canonical row (269 lines, 2026-10-31).
-    prior_lineage: str | None = None
-    prior_follow_origin: str | None = None
-    if next_version > 1:
-        prior = (
-            await session.execute(
-                sa.select(Task.forked_from_digest, Task.follow_origin).where(
-                    Task.org == metadata.org,
-                    Task.name == metadata.name,
-                    Task.version == next_version - 1,
-                )
-            )
-        ).one_or_none()
-        if prior is not None:
-            prior_lineage, prior_follow_origin = prior
-    lineage = forked_from_digest or prior_lineage
-    follow_origin = prior_follow_origin if lineage is not None else None
+    lineage = forked_from_digest or await session.scalar(
+        sa.select(Task.forked_from_digest).where(
+            Task.org == metadata.org,
+            Task.name == metadata.name,
+            Task.version == next_version - 1,
+        )
+    )
 
     # Only a canonical dataset publication persists terms into the shared vocabulary.
     taxonomy = await resolve_taxonomy(
@@ -823,7 +814,6 @@ async def index_prepared_bundle(
         runtime_index_revision=metadata.runtime_index_revision,
         **asdict(metadata.declared_limits),
         forked_from_digest=lineage,
-        follow_origin=follow_origin,
         **({} if provenance is None else {"provenance": provenance}),
         # An import writes its provenance's state; a fork is a copy, not an import.
         **(
@@ -838,7 +828,7 @@ async def index_prepared_bundle(
     # Supersede the previous version so the catalog can show one current row
     # per task without a window function on every query.
     if next_version > 1:
-        await session.execute(
+        prior_follow_origin = await session.scalar(
             sa.update(Task)
             .where(
                 Task.org == metadata.org,
@@ -846,7 +836,11 @@ async def index_prepared_bundle(
                 Task.version == next_version - 1,
             )
             .values(superseded_by_task_id=task.task_id)
+            .returning(Task.follow_origin)
         )
+        if lineage is not None and prior_follow_origin is not None:
+            task.follow_origin = prior_follow_origin
+            await session.flush()
 
     gate = await _write_gate(session, task, metadata)
     return IngestResult(

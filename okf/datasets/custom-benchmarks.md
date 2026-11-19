@@ -1279,8 +1279,9 @@ carry a nullable `follow_origin` text column (`migrations/versions/20261119_foll
 checked to `'manual'` or `'auto'` (`NULL` inherits; `tasks` also checks `forked_from_digest IS NOT
 NULL`, and there is no `off` value, so the behind-origin chip, Update and Update all stay unchanged).
 Saving a fork's next version through `bundles.index_prepared_bundle` (including `apply_update` and
-`se push`) or `review.mint_task_from_revision` copies `follow_origin` onto the new version while
-leaving runs and trials on the prior version. `resolved_follow_origin(benchmark_id=None)` evaluates
+`se push`) or `review.mint_task_from_revision` copies `follow_origin` from the supersede `UPDATE ...
+RETURNING` on the previous version (serializing with any concurrent fork `PUT` on that row's lock)
+onto the new version while leaving runs and trials on the prior version. `resolved_follow_origin(benchmark_id=None)` evaluates
 `coalesce(Task.follow_origin, benchmark.follow_origin, owner.follow_origin, 'manual')` when
 `benchmark_id` names a live (`archived_at IS NULL` and `deletion_started_at IS NULL`) custom
 benchmark holding the fork, or `coalesce(Task.follow_origin, owner.follow_origin, 'manual')` when no
