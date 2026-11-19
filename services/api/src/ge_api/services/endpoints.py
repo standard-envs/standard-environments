@@ -892,9 +892,10 @@ async def reprobe_stale_endpoints(
             transport=transport,
             resolver=resolver,
         )
-        # Review (PR 1906), shown invalid: the row's claim gives each endpoint one probe
-        # per REPROBE_BACKOFF across processes, so concurrent reads add none; a further
-        # bound would be a cap with no recorded incident (Code rule 12).
+        # Review (PR 1906, 2354), shown invalid: the row's claim gives each endpoint one
+        # probe per REPROBE_BACKOFF across processes. A task that loses the claim opens
+        # one short session for a try-lock and an UPDATE that matches nothing, and calls
+        # no provider. Another bound is a cap with no recorded incident (Code rule 12).
         defer(start_beside, start, f"re-probe of {endpoint_id}")
         started += 1
     return started
@@ -947,6 +948,8 @@ async def _reprobe(
             previous_probe_at = endpoint.last_probe_at
             # Claimed here, not by the read, so the read stays a plain SELECT; the
             # UPDATE matches nothing while any process's younger claim is on the row.
+            # Review (PR 2354, no concurrent test), shown invalid: dropping `_unclaimed`
+            # here fails test_two_reads_reprobes_share_one_gate_through_a_plain_defer.
             now = datetime.now(UTC)
             if not await session.scalar(
                 sa.update(ModelEndpoint)
@@ -990,7 +993,7 @@ async def _reprobe(
             await session.commit()
     except ProbeSuperseded:
         if claimed_at is not None:
-            await _release_claim(sessions, endpoint_id, claimed_at)
+            await _release_claim(sessions, endpoint_id, claimed_at, user_id=user_id)
     except Exception:
         # `start_beside` logs the error; the reason stops later reads queuing it.
         await _leave_for_owner(sessions, endpoint_id, user_id=user_id)
@@ -1011,11 +1014,22 @@ def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
 
 
 async def _release_claim(
-    sessions: async_sessionmaker[AsyncSession], endpoint_id: UUID, claimed_at: datetime
+    sessions: async_sessionmaker[AsyncSession],
+    endpoint_id: UUID,
+    claimed_at: datetime,
+    *,
+    user_id: str,
 ) -> None:
-    """Free this re-probe's own claim when another write held the endpoint, so the next
-    read may try again; a newer claim is left alone."""
+    """Free this re-probe's own claim so the next read may try again. A newer claim is
+    left alone; while a write holds the endpoint, ours expires after REPROBE_BACKOFF."""
     async with sessions() as session:
+        try:
+            endpoint = await read_endpoint(
+                session, endpoint_id=endpoint_id, user_id=user_id
+            )
+            await _lock(session, endpoint, wait=False)
+        except (EndpointNotFound, ProbeSuperseded):
+            return
         await session.execute(
             sa.update(ModelEndpoint)
             .where(

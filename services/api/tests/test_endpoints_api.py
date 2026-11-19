@@ -3108,6 +3108,61 @@ async def test_a_write_another_request_holds_frees_the_claim(
     assert _probes(api_app) == before + 2
 
 
+async def test_freeing_a_claim_never_waits_on_the_refresh_holding_the_endpoint(
+    isolated_engine,
+) -> None:
+    """greptile P2, PR 2354: freeing a claim returns at once while an owner's refresh
+    holds the endpoint and its row; the claim expires after REPROBE_BACKOFF."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services import endpoints as endpoints_service
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    claimed_at = datetime.now(UTC)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="held",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://models.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_probe_at=claimed_at - timedelta(minutes=31),
+            probe_requested_at=claimed_at,
+        )
+        setup.add(endpoint)
+
+    async with factory() as refresh:
+        try:
+            # As an owner's refresh does, lock the endpoint, then write and flush its
+            # row.
+            row = await endpoints_service.read_endpoint(
+                refresh, endpoint_id=endpoint.endpoint_id, user_id="owner"
+            )
+            await endpoints_service._lock(refresh, row)
+            row.probe_reason = "refreshing"
+            await refresh.flush()
+            # A release that waited on the row would not return until that refresh
+            # ended; the bound turns that wait into a failure instead of a hang.
+            await asyncio.wait_for(
+                endpoints_service._release_claim(
+                    factory, endpoint.endpoint_id, claimed_at, user_id="owner"
+                ),
+                timeout=5,
+            )
+        finally:
+            await refresh.rollback()
+
+    async with factory() as check:
+        left = await check.get(ModelEndpoint, endpoint.endpoint_id)
+        assert left is not None
+        assert left.probe_requested_at == claimed_at
+
+
 async def _date_probe(
     session, endpoint_id: str, value: datetime | None, reason: str | None = None
 ) -> None:
