@@ -6016,3 +6016,45 @@ async def test_notice_during_failed_retirement_rechecks_a_requeued_job(
         observed.cancel()
         wait.cancel()
         await asyncio.gather(observed, wait, return_exceptions=True)
+
+
+async def test_preview_retirement_recovers_when_terminal_read_fails_once(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A row read that fails after the terminal notice does not strand the watcher."""
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    parked = asyncio.Event()
+    read_row = service._job_is_live
+    reads = 0
+
+    async def fail_terminal_read_once(job_id):
+        """Fail the first read after the live row has been observed."""
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise OSError("transient database failure")
+        live = await read_row(job_id)
+        if live:
+            parked.set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", fail_terminal_read_once)
+    monkeypatch.setattr("ge_worker.service._PREVIEW_RETIRE_RETRY_SECONDS", 0.01)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+    job.status = RunStatus.FAILED
+    await session.flush()
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    try:
+        await asyncio.wait({wait}, timeout=0.5)
+        assert wait.done()
+        assert watcher.retired == [Path(job.output_dir)]
+    finally:
+        wait.cancel()
+        await asyncio.gather(wait, return_exceptions=True)

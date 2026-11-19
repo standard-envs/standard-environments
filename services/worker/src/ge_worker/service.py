@@ -5297,7 +5297,7 @@ class JobService:
 
     async def _retire_when_not_live(self, job_id: UUID) -> None:
         """Retire this worker's preview of a job once its row stops being live; each
-        notice on the row, and a reconnected listener, reads it again."""
+        notice or listener reconnect reads it again, and a failed read retries."""
         assert STEP_RETRY.maximum_interval is not None
         retry = _PREVIEW_RETIRE_RETRY_SECONDS
         # Not `wait_until`: it raises while the listener is down, which would end this
@@ -5313,7 +5313,13 @@ class JobService:
                         job_id,
                         type(exc).__name__,
                     )
-                    await changed.wait()
+                    # polling-allowed: retry JobService._retire_when_not_live read error
+                    try:
+                        await asyncio.wait_for(changed.wait(), timeout=retry)
+                    except TimeoutError:
+                        retry = min(
+                            retry * 2, STEP_RETRY.maximum_interval.total_seconds()
+                        )
                     continue
                 if live:
                     await changed.wait()
