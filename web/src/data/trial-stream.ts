@@ -973,6 +973,7 @@ function runFolderQuery(params: Record<string, string>, phase?: RunFolderPhase) 
   return new URLSearchParams(phase ? { ...params, phase } : params);
 }
 
+/** The content or download route of one run-folder file, in the tree *phase* names. */
 function trialFilePath(
   trialId: string,
   action: "content" | "download",

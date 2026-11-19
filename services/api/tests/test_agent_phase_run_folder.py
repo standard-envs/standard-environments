@@ -7,9 +7,11 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import sqlalchemy as sa
 from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER, _private, _run, _task
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.task import TaskVisibility
@@ -17,6 +19,7 @@ from ge_core.models.task import TaskVisibility
 SOURCE = "sha256-1ba43482fd460a649cb67fb94__qptkoUT"
 GRADED = "sha256-1ba43482fd460a649cb67fb94__k8htxN3"
 BUILD_LOG = b'{"event":"buildx","status":"failed","exit":1}\n'
+GRADER_LOG = b'{"event":"buildx","role":"tests","status":"ok"}\n'
 
 
 def _file(path: Path, body: str | bytes) -> None:
@@ -29,9 +32,11 @@ def _file(path: Path, body: str | bytes) -> None:
     _private(path)
 
 
-def _phase_trees(root: Path, job_id: str) -> tuple[Path, Path]:
+def _phase_trees(
+    root: Path, job_id: str, *, grader_log: bool = False
+) -> tuple[Path, Path]:
     """The agent tree whose image build failed and the grader tree that regraded it,
-    shaped like job c6f11ee3's two shipped trees."""
+    shaped like job c6f11ee3's two shipped trees; *grader_log* adds the grader's own."""
     agent = root / "agent-tree"
     source = agent / "jobs" / job_id / SOURCE
     _file(source / "image-build-environment.jsonl", BUILD_LOG)
@@ -46,19 +51,29 @@ def _phase_trees(root: Path, job_id: str) -> tuple[Path, Path]:
         graded / "exception.txt", "RegradeError: collection failed in the source trial"
     )
     _file(graded / "trial.log", "Trial failed\n")
+    if grader_log:
+        _file(graded / "image-build-tests.jsonl", GRADER_LOG)
     _file(grader / "jobs" / job_id / "harbor.log", "grader phase\n")
     return agent, grader
 
 
 async def _regraded_trial(
-    session, tmp_path: Path, api_app, *, source: bool = True, name: str = "buildx"
+    session,
+    tmp_path: Path,
+    api_app,
+    *,
+    source: bool = True,
+    name: str = "buildx",
+    grader_log: bool = False,
 ):
     """A gcpbatch trial whose grader regraded *SOURCE* from the job's agent tree."""
     task = await _task(session, name=name, visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task, trial_name=GRADED)
     job = await session.get(JobSubmission, trial.job_id)
     assert job is not None
-    agent, grader = _phase_trees(tmp_path / "trees", str(job.job_id))
+    agent, grader = _phase_trees(
+        tmp_path / "trees", str(job.job_id), grader_log=grader_log
+    )
     bucket = LocalFileStorage(tmp_path / "lane-bucket")
     for phase, tree in (("agent", agent), ("grader", grader)):
         shipped = await bucket.put_dir_layered(tree)
@@ -135,7 +150,7 @@ async def test_the_build_logs_route_names_the_log_in_either_tree(
     client, session, users, tmp_path, api_app
 ) -> None:
     """The run group's error box asks this route which build logs a trial left."""
-    trial = await _regraded_trial(session, tmp_path, api_app)
+    trial = await _regraded_trial(session, tmp_path, api_app, grader_log=True)
     try:
         response = await client.get(
             f"/trials/{trial.trial_id}/files/build-logs", headers=as_user(RUNNER)
@@ -144,10 +159,69 @@ async def test_the_build_logs_route_names_the_log_in_either_tree(
         del api_app.state.lane_output_storage
 
     assert response.status_code == 200, response.text
-    assert [(row["phase"], row["path"]) for row in response.json()] == [
-        ("agent", f"{SOURCE}/image-build-environment.jsonl")
+    assert [
+        (row["phase"], row["path"], row["size_bytes"]) for row in response.json()
+    ] == [
+        (None, f"{GRADED}/image-build-tests.jsonl", len(GRADER_LOG)),
+        ("agent", f"{SOURCE}/image-build-environment.jsonl", len(BUILD_LOG)),
     ]
-    assert response.json()[0]["size_bytes"] == len(BUILD_LOG)
+
+
+async def test_one_unreadable_tree_fails_the_whole_build_log_list(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """A list missing one tree would look complete, so an agent tree outage is a 503."""
+    trial = await _regraded_trial(session, tmp_path, api_app, grader_log=True)
+    bucket = await api_app.state.lane_output_storage(None, "grader")
+
+    async def agent_tree_down(job, phase: str):
+        """The grader tree reads; the agent tree's lane bucket is unreachable."""
+        if phase == "agent":
+            raise LaneOutputUnavailable("agent lane bucket unreachable")
+        return bucket
+
+    api_app.state.lane_output_storage = agent_tree_down
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/files/build-logs", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert response.status_code == 503, response.text
+
+
+async def test_a_missing_agent_tree_never_falls_back_to_the_jobs_own_folder(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """The job's `output_dir` is never the agent tree, so a missing one is a miss."""
+    trial = await _regraded_trial(session, tmp_path, api_app)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    local = tmp_path / "local-output"
+    _file(local / "harbor.log", "grader phase\n")
+    _file(local / SOURCE / "stray.txt", "a same-named folder in another tree\n")
+    job.output_dir = str(local)
+    # A real tree digest the lane bucket does not hold: the agent tree is gone.
+    gone = await LocalFileStorage(tmp_path / "elsewhere").put_dir_layered(local)
+    phase = await session.scalar(
+        sa.select(JobProviderPhase).where(
+            JobProviderPhase.job_id == job.job_id, JobProviderPhase.phase == "agent"
+        )
+    )
+    assert phase is not None
+    phase.output_digest = gone.digest
+    await session.flush()
+    try:
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/files",
+            params={"phase": "agent", "directory": SOURCE},
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert listing.status_code == 404, listing.text
 
 
 async def test_the_detail_offers_the_agent_folder_only_for_a_regraded_trial(

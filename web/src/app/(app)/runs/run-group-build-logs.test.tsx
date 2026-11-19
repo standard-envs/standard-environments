@@ -107,3 +107,16 @@ it("says so when the trial kept no build log", async () => {
 
   expect(await screen.findByText("This run kept no build log.")).toBeInTheDocument();
 });
+
+it("shows a failed listing in place instead of saying no log was kept", async () => {
+  const user = userEvent.setup();
+  renderLogs(async () => new Response(JSON.stringify({ detail: "agent lane bucket unreachable" }), {
+    status: 503,
+    headers: { "content-type": "application/json" },
+  }));
+
+  await user.click(screen.getByRole("button", { name: "Build log" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to list build logs");
+  expect(screen.queryByText("This run kept no build log.")).not.toBeInTheDocument();
+});

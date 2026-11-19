@@ -2574,6 +2574,11 @@ async def _run_group_reads(
             if child is not None and child.error_job_id is not None
         ],
     )
+    root_error_trials = {
+        group_id: error_trials.get(child.error_job_id)
+        for group_id, child in root_failures.items()
+        if child is not None and child.error_job_id is not None
+    }
     return [
         RunGroupRead(
             group_id=group.group_id,
@@ -2611,11 +2616,7 @@ async def _run_group_reads(
                 if (failure := root_failures[group.group_id]) is not None
                 else None
             ),
-            root_error_trial_id=(
-                error_trials.get(failure.error_job_id)
-                if failure is not None and failure.error_job_id is not None
-                else None
-            ),
+            root_error_trial_id=root_error_trials.get(group.group_id),
             targets=targets_by_group[group.group_id],
             skill_overlay=overlay_by_group.get(group.group_id),
             children=[child.read for child in by_group[group.group_id]],

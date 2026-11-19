@@ -174,7 +174,7 @@ export const groupWireSchema = z.object({
   paused_at: z.string().datetime({ offset: true }).nullable().optional().default(null),
   environment: z.string(),
   root_error: z.string().nullable().default(null),
-  root_error_trial_id: z.string().nullable().optional().default(null),
+  root_error_trial_id: z.string().uuid().nullable().optional().default(null),
   max_concurrency: z.number().int().positive().nullable().optional().default(null),
   targets: z.array(
     z.object({

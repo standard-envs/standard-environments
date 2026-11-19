@@ -15,6 +15,7 @@ import {
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
+/** The cache key of one run-folder listing, kept apart per tree *phase* and viewer. */
 export function runFolderQueryKey(
   trialId: string,
   devUserId: string,
@@ -308,6 +309,7 @@ function Entries({
   );
 }
 
+/** One listed directory of the run folder or, with *phase*, of the agent tree's folder. */
 function Directory({
   trialId,
   devUserId,

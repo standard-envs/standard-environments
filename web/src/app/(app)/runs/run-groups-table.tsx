@@ -660,7 +660,8 @@ function GroupRow({
               )}
               {/* Review (2026-11-18), shown invalid: any failure with a trial gets the button, since
                   matching "buildx" in the error text would be a special case; its logs are listed
-                  only when pressed, so an unrelated failure costs no tree read until someone asks. */}
+                  only when pressed, so an unrelated failure costs no tree read until someone asks.
+                  The dated "shown invalid" preface is the marker Git rule 8 asks for, so it stays. */}
               {group.rootError != null && group.rootErrorTrialId != null && mayControl ? (
                 <RunGroupBuildLogs trialId={group.rootErrorTrialId} devUserId={devUserId} />
               ) : null}

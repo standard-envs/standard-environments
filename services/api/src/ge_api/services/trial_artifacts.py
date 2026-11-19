@@ -550,9 +550,10 @@ async def resolve_job_trial(
     lane_output_storage: LaneOutputStorage | None = None,
     phases: tuple[str, ...] | None = None,
     before_io: Callable[[], Awaitable[None]] | None = None,
+    output_dir_copy: bool = True,
 ) -> ResolvedTrialArtifacts | None:
-    """445: one trial of *job*, local tree or lane bucket; a lane tree serves
-    only that trial's slice, and nothing is fetched until a file is read."""
+    """445: one trial of *job*, local tree or lane bucket, sliced and read lazily; a
+    missing stored tree falls back to `output_dir` only with *output_dir_copy*."""
     located = await job_output_reference(
         session,
         job,
@@ -571,7 +572,7 @@ async def resolve_job_trial(
         trial_name=trial_name,
         agent_name=agent_name,
         before_io=before_io,
-        absent=Path(job.output_dir) if job.output_dir else None,
+        absent=Path(job.output_dir) if job.output_dir and output_dir_copy else None,
     )
 
 
@@ -687,6 +688,8 @@ async def locate_trial_artifacts(
             lane_output_storage=lane_output_storage,
             phases=(AGENT_PHASE,),
             before_io=session.close,
+            # A split job's `output_dir` is the grader tree, never this agent tree.
+            output_dir_copy=False,
         )
     trial_name = trial.trial_name
     agent_name = trial.agent_name

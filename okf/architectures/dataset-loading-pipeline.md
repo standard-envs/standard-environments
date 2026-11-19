@@ -924,7 +924,9 @@ The four run folder routes therefore take `phase=agent`, which reads the agent t
 the trial the grader regraded. That folder's name is the basename of Harbor's own
 `config.source_trial.path` in the trial's `harbor_payload` (`trial_artifacts.regraded_source`),
 and the routes resolve it with `phases=("agent",)`. The choice answers 404 when the trial names
-no source trial or the job shipped no agent tree (`agent_phase_source`). Any other `phase` value
+no source trial or the job shipped no agent tree (`agent_phase_source`). It also answers 404 when
+the shipped agent tree is missing from storage. That case passes `output_dir_copy=False`, because
+a split job's `output_dir` is the grader tree and could hold a same-named folder. Any other `phase` value
 is a 422, from the routes' `RunFolderPhase` pattern built on `AGENT_PHASE`. A downloaded file's
 name carries `agent-phase`, because job-level files such as `harbor.log` sit at the same path in
 both trees. Only the run folder's readers (`viewer_owns`) may use it, and its files pass
@@ -935,7 +937,8 @@ and `agent_phase_source` finds the folder; the trial page then shows an **agent 
 below the run folder. `GET /trials/{id}/files/build-logs` lists, for the same readers, every
 file named `image-build-*` (`trial_artifacts.IMAGE_BUILD_LOG`, which `RECORDED_PATHS` also
 uses) directly in the trial's folder and in its agent phase folder, each with the `phase` that
-serves it.
+serves it. When either tree's lane storage is unreachable or its credentials cannot be masked,
+the whole list is a 503, because a partial list would look complete.
 
 `RunGroupRead.root_error_trial_id` names an indexed trial of the failed execution whose
 `last_error` is the group's `root_error`. `run_groups._trial_by_job` picks it, a trial with an

@@ -85,3 +85,66 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. Hits are the upload /files routes and review copies, which this diff does not touch; trial-stream.ts only gains a phase argument and the build-logs fetcher. Not re-read otherwise."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:28Z"
+  kind: reread
+  status: pass
+  method: "Read 'The agent phase folder' against trial_artifacts.locate_trial_artifacts and resolve_job_trial (output_dir_copy, the absent fallback in open_job_trial) and routers/trials.list_trial_build_logs with _resolve_trial_artifacts (503 on LaneOutputUnavailable or RunCredentialsUnmaskable). test_a_missing_agent_tree_never_falls_back_to_the_jobs_own_folder fails before the fix (200 with the job folder's stray.txt) and passes after; test_one_unreadable_tree_fails_the_whole_build_log_list passes and fails when the route skips a failed tree. The rest of the note was not re-read."
+  details: "Review round 2: a missing agent tree answers 404 instead of reading the job's own output_dir, and the build-logs list states its 503 when either tree's storage is unreachable."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for resolve_job_trial, output_dir_copy, root_error_trial_id, root_failures, trialFilePath, runFolderQueryKey, run-group-build-logs, build log and phase=agent. Two hits, both still true: run-outcome-classification.md says trial analysis resolves through resolve_job_trial, whose callers keep the default output_dir_copy=True; run-submission.md's paragraph points at dataset-loading-pipeline.md for the agent folder. This round only adds output_dir_copy for the agent folder, binds root_error_trial_id before the constructor, checks the id as a UUID in the web schema, splits the Build log list into guard clauses and adds docstrings. Not re-read otherwise."
+  details: "No change to these notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T04:19:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md changed. Searched the body for agent phase folder, phase=agent, output_dir_copy, build-logs and image-build. The only hits are image-build worker and recovery names (ge-runner-image-builder, image-build recovery and progress recovery), which this round does not touch; the edit adds two sentences to 'The agent phase folder' about a missing agent tree (404) and the build-logs 503, which this note does not describe. Not re-read otherwise."
+  details: "No change to this note."
