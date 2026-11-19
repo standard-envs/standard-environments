@@ -60,8 +60,8 @@ function until(done: () => boolean, message: string): Promise<number> {
 
 /** Seed production-sized rows, start zero-cache, and time each revoke case. */
 async function main(): Promise<void> {
-  // Homebrew's socket: 127.0.0.1:5432 here can be a forwarded container Postgres, and postgres.js cannot parse `[::1]`.
-  Object.assign(process.env, {PGHOST: process.env.GE_EQ15_PGHOST ?? '/tmp', PGUSER: 'ge', PGPASSWORD: 'ge'});
+  // Use IPv4 loopback by default; Homebrew socket paths vary by host and postgres.js cannot parse `[::1]`.
+  Object.assign(process.env, {PGHOST: process.env.GE_EQ15_PGHOST ?? '127.0.0.1', PGUSER: 'ge', PGPASSWORD: 'ge'});
   const admin = postgres('postgresql:///postgres', {onnotice: /** Quiet. */ () => {}});
   await dropDatabase(admin);
   await admin.unsafe(`CREATE DATABASE ${DB}`);

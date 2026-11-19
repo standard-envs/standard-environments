@@ -347,7 +347,7 @@ async def _prove(url: str) -> None:
     zero_db = f"postgresql:///{database}"
     zero_env = {
         **base,
-        "PGHOST": "/tmp",
+        "PGHOST": "127.0.0.1",
         "PGUSER": "ge",
         "PGPASSWORD": "ge",
         "ZERO_APP_ID": "ge_display",
