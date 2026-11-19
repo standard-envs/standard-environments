@@ -10,11 +10,13 @@ import { corpusTaskFromWire, type CorpusTask } from "./dataset-client";
 /** Tasks per `POST /forks`; the server caps a request at 50. */
 export const FORK_CHUNK_SIZE = 25;
 
-/** A refused custom benchmark or fork request, with the server's message and HTTP status. */
+/** A refused custom benchmark or fork request with the server's message, status and optional code. */
 export class CustomBenchmarkRequestError extends Error {
+  /** Keeps the API's error information alongside the display message. */
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
     this.name = "CustomBenchmarkRequestError";
@@ -32,9 +34,14 @@ export async function fetchCustomBenchmarkJson(path: string, init?: RequestInit)
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    const code =
+      payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string"
+        ? payload.code
+        : undefined;
     throw new CustomBenchmarkRequestError(
       requestErrorDetail(payload, response.status, "Custom benchmark"),
       response.status,
+      code,
     );
   }
   return payload;

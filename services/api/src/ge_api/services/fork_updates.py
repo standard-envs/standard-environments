@@ -95,6 +95,10 @@ class ForkUpdateRefused(RuntimeError):
     """No update applies to the fork now, or the one asked for cannot land."""
 
 
+class ForkUpdateCurrent(ForkUpdateRefused):
+    """The fork already follows the newest origin version visible to its owner."""
+
+
 class ForkUpdateInvalid(ValueError):
     """The request keeps the fork's copy of a file that is no conflict."""
 
@@ -331,7 +335,7 @@ async def _sources(
         newest.with_for_update(key_share=True) if lock else newest
     )
     if target is None:
-        raise ForkUpdateRefused(
+        raise ForkUpdateCurrent(
             f"{fork.qualified_name} is current with its origin; nothing to update"
         )
     # Copying the newer version into an owned copy needs the access forking would need,

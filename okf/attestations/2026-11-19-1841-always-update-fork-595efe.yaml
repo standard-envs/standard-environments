@@ -1,0 +1,63 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:16Z"
+  kind: reread
+  status: pass
+  method: "Read the fork update and task table sections against both web openers, the task mappers, the preview service and router, and the two seed blocks."
+  details: "Documented the persistent Update fork action, its access and row-menu rules, and the current-fork preview."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:16Z"
+  kind: reread
+  status: pass
+  method: "Read the fork update and task table sections against both web openers, the task mappers, the preview service and router, and the two seed blocks."
+  details: "Documented the persistent Update fork action, its access and row-menu rules, and the current-fork preview."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:16Z"
+  kind: reread
+  status: pass
+  method: "Read the fork update and task table sections against both web openers, the task mappers, the preview service and router, and the two seed blocks."
+  details: "Documented the persistent Update fork action, its access and row-menu rules, and the current-fork preview."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for forkOrigin, forked_from_digest, isFork, ForkUpdateButton and fork_update, and checked the mapper and benchmark notes diff. Did not re-read the named notes beyond matching passages."
+  details: "The mapper adds fork identity for the update button; the existing benchmark, classification, authoring, QA and taxonomy fields retain their behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for forkOrigin, forked_from_digest, isFork, ForkUpdateButton and fork_update, and checked the mapper and benchmark notes diff. Did not re-read the named notes beyond matching passages."
+  details: "The mapper adds fork identity for the update button; the existing benchmark, classification, authoring, QA and taxonomy fields retain their behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for forkOrigin, forked_from_digest, isFork, ForkUpdateButton and fork_update, and checked the mapper and benchmark notes diff. Did not re-read the named notes beyond matching passages."
+  details: "The mapper adds fork identity for the update button; the existing benchmark, classification, authoring, QA and taxonomy fields retain their behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for forkOrigin, forked_from_digest, isFork, ForkUpdateButton and fork_update, and checked the mapper and benchmark notes diff. Did not re-read the named notes beyond matching passages."
+  details: "The mapper adds fork identity for the update button; the existing benchmark, classification, authoring, QA and taxonomy fields retain their behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for forkOrigin, forked_from_digest, isFork, ForkUpdateButton and fork_update, and checked the mapper and benchmark notes diff. Did not re-read the named notes beyond matching passages."
+  details: "The mapper adds fork identity for the update button; the existing benchmark, classification, authoring, QA and taxonomy fields retain their behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/lane3"
+  at: "2026-11-19T22:15:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for forkOrigin, forked_from_digest, isFork, ForkUpdateButton and fork_update, and checked the mapper and benchmark notes diff. Did not re-read the named notes beyond matching passages."
+  details: "The mapper adds fork identity for the update button; the existing benchmark, classification, authoring, QA and taxonomy fields retain their behavior."

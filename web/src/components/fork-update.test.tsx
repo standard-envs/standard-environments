@@ -6,6 +6,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { BehindFork, ForkUpdatePlan, TaskState } from "@/contracts";
 import * as forkApi from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
+import { IdentityProvider } from "@/lib/identity";
+import { PRESETS } from "@/lib/identity-store";
 import { taskPageHref } from "@/lib/task-links";
 
 import { ForkUpdateButton, ForkUpdateDialog, UpdateAllDialog } from "./fork-update";
@@ -15,7 +17,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const FORK = "f0000000-0000-4000-8000-00000000000f";
 const UPDATED = "f0000000-0000-4000-8000-0000000000f3";
-const BEHIND = { version: 1, latestVersion: 2, canUpdate: true } as const;
+const OWNED_FORK = { id: FORK, isFork: true, contributorId: PRESETS.contributor.userId };
 const PLAN: ForkUpdatePlan = {
   fromVersion: 1,
   toVersion: 2,
@@ -28,6 +30,7 @@ const PLAN: ForkUpdatePlan = {
 afterEach(() => {
   push.mockReset();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** Renders the button in a fresh query client, as the task page and tables mount it. */
@@ -35,33 +38,67 @@ function providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
 }
 
+it("opens Update fork on a current fork and shows nothing to update without saving", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ code: "fork_up_to_date", detail: "No newer origin version is available." }), {
+      status: 409,
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <ForkUpdateButton task={OWNED_FORK} />,
+    { wrapper: providers },
+  );
+
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Update fork" }));
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  expect(await within(dialog).findByText("This fork is up to date. There’s nothing to update.")).toBeVisible();
+  expect(within(dialog).getAllByRole("button")).toEqual([within(dialog).getByRole("button", { name: "Close" })]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining(`/forks/${FORK}/update`),
+    expect.objectContaining({ method: "GET" }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 /** Opens the dialog over the fork and returns it once the plan has loaded. */
 async function openDialog(): Promise<HTMLElement> {
-  render(<ForkUpdateButton taskId={FORK} origin={BEHIND} />, { wrapper: providers });
-  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  render(<ForkUpdateButton task={OWNED_FORK} />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Update fork" }));
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   await within(dialog).findByText("Update from origin v1 to v2");
   return dialog;
 }
 
-it("shows nothing unless the server says this owner may update", () => {
+it("shows the action on a fork but disables it for someone other than the owner", () => {
   const { rerender } = render(
-    <ForkUpdateButton taskId={FORK} origin={{ ...BEHIND, canUpdate: false }} />,
+    <ForkUpdateButton task={{ ...OWNED_FORK, contributorId: "someone-else" }} />,
     { wrapper: providers },
   );
+  expect(screen.getByRole("button", { name: "Update fork" })).toBeDisabled();
+  rerender(<ForkUpdateButton task={{ ...OWNED_FORK, isFork: false }} />);
   expect(screen.queryByRole("button")).toBeNull();
-  rerender(<ForkUpdateButton taskId={FORK} origin={{ version: 2, latestVersion: null, canUpdate: true }} />);
-  expect(screen.queryByRole("button")).toBeNull();
-  rerender(<ForkUpdateButton taskId={FORK} origin={null} />);
-  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("disables the fork owner's action in a read-only identity", () => {
+  render(
+    <IdentityProvider initialIdentity={{ ...PRESETS.lab, userId: OWNED_FORK.contributorId }}>
+      <ForkUpdateButton task={OWNED_FORK} />
+    </IdentityProvider>,
+    { wrapper: providers },
+  );
+  expect(screen.getByRole("button", { name: "Update fork" })).toBeDisabled();
 });
 
 it("opens the dialog on the page body, outside the header that would clip it", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
-  const { container } = render(<ForkUpdateButton taskId={FORK} origin={BEHIND} />, {
+  const { container } = render(<ForkUpdateButton task={OWNED_FORK} />, {
     wrapper: providers,
   });
-  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update fork" }));
 
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   await within(dialog).findByText("Update from origin v1 to v2");
@@ -155,10 +192,10 @@ it("rereads the benchmark rows after a refusal, as a saved update does", async (
   const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <QueryClientProvider client={client}>
-      <ForkUpdateButton taskId={FORK} origin={BEHIND} />
+      <ForkUpdateButton task={OWNED_FORK} />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update fork" }));
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   await within(dialog).findByText("Update from origin v1 to v2");
 
@@ -199,11 +236,11 @@ it("rereads the update after a refusal, keeping only the copies it still offers"
 });
 
 it("shows why the plan could not load", async () => {
-  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockRejectedValue(
-    new Error("a newer version of this fork exists"),
-  );
-  render(<ForkUpdateButton taskId={FORK} origin={BEHIND} />, { wrapper: providers });
-  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ detail: "a newer version of this fork exists" }), { status: 409 }),
+  ));
+  render(<ForkUpdateButton task={OWNED_FORK} />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Update fork" }));
 
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("a newer version of this fork exists");
@@ -493,11 +530,11 @@ it("keeps an open dialog when a reread turns the update off, so a refusal's reas
   const stable = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  const { rerender } = render(<ForkUpdateButton taskId={FORK} origin={BEHIND} />, { wrapper: stable });
-  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  const { rerender } = render(<ForkUpdateButton task={OWNED_FORK} />, { wrapper: stable });
+  fireEvent.click(screen.getByRole("button", { name: "Update fork" }));
   await within(screen.getByRole("dialog", { name: "Update fork" })).findByText("Update from origin v1 to v2");
 
-  rerender(<ForkUpdateButton taskId={FORK} origin={{ ...BEHIND, canUpdate: false }} />);
+  rerender(<ForkUpdateButton task={{ ...OWNED_FORK, isFork: false }} />);
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   expect(within(dialog).getByText("Update from origin v1 to v2")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Update to v2" }).every((b) => dialog.contains(b))).toBe(true);

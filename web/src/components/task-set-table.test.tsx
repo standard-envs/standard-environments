@@ -11,6 +11,7 @@ import {
   type TaskSetSelection,
 } from "@/components/task-set-table";
 import type { CorpusTask, RunReadiness } from "@/data/dataset-client";
+import { PRESETS } from "@/lib/identity-store";
 
 /** A corpus row with the readiness the case needs. */
 function task(index: number, runReadiness?: RunReadiness): CorpusTask {
@@ -121,27 +122,30 @@ describe("TaskSetTable", () => {
     expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
-  it("offers Update beside the chip, outside the row link, only where the server allows it", () => {
+  it("offers Update fork outside the row link and disables it for someone else's fork", () => {
     render(
       <TaskSetTable
         rows={[
-          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } },
-          { task: { ...task(2), forkOrigin: { version: 1, latestVersion: 3, canUpdate: false } } },
+          { task: { ...task(1), isFork: true, contributorId: PRESETS.contributor.userId, forkOrigin: null } },
+          { task: { ...task(2), isFork: true, contributorId: "someone-else" } },
+          { task: task(3) },
         ]}
         columns={[]}
         actions={() => null}
       />,
     );
-    const [, ownRow, sharedRow] = screen.getAllByRole("row");
-    const update = within(ownRow).getByRole("button", { name: "Update to v3" });
+    const [, ownRow, sharedRow, original] = screen.getAllByRole("row");
+    const update = within(ownRow).getByRole("button", { name: "Update fork" });
     expect(update.closest("a")).toBeNull();
-    expect(within(sharedRow).queryByRole("button", { name: /Update to/ })).toBeNull();
+    expect(update).toBeEnabled();
+    expect(within(sharedRow).getByRole("button", { name: "Update fork" })).toBeDisabled();
+    expect(within(original).queryByRole("button", { name: "Update fork" })).toBeNull();
   });
 
   it("leaves Update to the row's menu where the page draws one, keeping the chip", () => {
     render(
       <TaskSetTable
-        rows={[{ task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } }]}
+        rows={[{ task: { ...task(1), isFork: true, forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } }]}
         columns={[]}
         actions={() => null}
         updateInRowMenu
@@ -149,7 +153,7 @@ describe("TaskSetTable", () => {
     );
     const [, ownRow] = screen.getAllByRole("row");
     expect(within(ownRow).getByText(/behind origin/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Update fork" })).toBeNull();
   });
 
   it("reads a personal org as the person, keeps the raw org/name on hover, and leaves other orgs as written", () => {

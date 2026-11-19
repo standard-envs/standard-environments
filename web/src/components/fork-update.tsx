@@ -7,8 +7,8 @@ import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { BehindFork, ForkOrigin, ForkUpdatePlan, ForkUpdateSource } from "@/contracts";
-import { fetchBehindForks, fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
+import type { BehindFork, ForkUpdatePlan, ForkUpdateSource } from "@/contracts";
+import { CustomBenchmarkRequestError, fetchBehindForks, fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
@@ -23,33 +23,29 @@ const SOURCE_LABEL: Record<ForkUpdateSource, string> = {
   conflict: "both changed",
 };
 
-/** "Update to vM" beside the behind-origin chip, for the owner of a fork the server
- *  says may update; nothing otherwise. */
+/** Opens a fresh update preview for the fork's owner. */
 export function ForkUpdateButton({
-  taskId,
-  origin,
+  task,
 }: {
-  taskId: string;
-  origin: ForkOrigin | null | undefined;
+  task: { readonly id: string; readonly contributorId?: string; readonly isFork?: boolean };
 }) {
-  const { capabilities } = useIdentity();
+  const { capabilities, identity } = useIdentity();
   const [open, setOpen] = useState(false);
-  const latest = origin?.canUpdate ? origin.latestVersion : null;
-  // An open dialog outlives a reread that turns the update off, so a refusal's reason shows.
-  if (latest === null && !open) return null;
+  const mayUpdate = capabilities.canWrite && task.contributorId === identity.userId;
+  if (!task.isFork && !open) return null;
   return (
     <>
-      {latest !== null ? (
+      {task.isFork ? (
         <Button
           size="sm"
-          disabled={!capabilities.canWrite}
-          title={capabilities.canWrite ? `Bring origin v${latest}'s changes into this fork` : "Read-only identity"}
+          disabled={!mayUpdate}
+          title={mayUpdate ? undefined : "Only the fork's owner with write access can update it"}
           onClick={() => setOpen(true)}
         >
-          Update to v{latest}
+          Update fork
         </Button>
       ) : null}
-      {open ? <ForkUpdateDialog taskId={taskId} onClose={() => setOpen(false)} /> : null}
+      {open ? <ForkUpdateDialog taskId={task.id} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
@@ -108,6 +104,7 @@ function Overlay({
 
 type PlanState =
   | { readonly kind: "loading" }
+  | { readonly kind: "current" }
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "ready"; readonly plan: ForkUpdatePlan };
 
@@ -149,6 +146,10 @@ export function ForkUpdateDialog({
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        if (error instanceof CustomBenchmarkRequestError && error.status === 409 && error.code === "fork_up_to_date") {
+          setState({ kind: "current" });
+          return;
+        }
         setState({
           kind: "failed",
           message: error instanceof Error ? error.message : "Could not load the update",
@@ -214,6 +215,11 @@ export function ForkUpdateDialog({
 
       {state.kind === "loading" ? (
         <p className="font-mono text-[11.5px] text-faint">loading the update…</p>
+      ) : null}
+      {state.kind === "current" ? (
+        <p role="status" className="font-mono text-[11.5px] text-ok">
+          This fork is up to date. There’s nothing to update.
+        </p>
       ) : null}
       {state.kind === "failed" ? (
         <p role="alert" className="font-mono text-[11.5px] text-err">

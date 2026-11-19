@@ -224,7 +224,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         ) : null}
                       </div>
                     </RowLink>
-                    {updateInRowMenu ? null : <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />}
+                    {updateInRowMenu ? null : <ForkUpdateButton task={task} />}
                   </div>
                 </td>
                 {columns.map((column) => (

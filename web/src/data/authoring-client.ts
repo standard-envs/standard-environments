@@ -116,6 +116,7 @@ const taskWireSchema = z.object({
   created_at: z.string().datetime({ offset: true }),
   validity_gate: gateWireSchema.nullable().default(null),
   author_run_status: authorRunStatus.nullable().optional().default(null),
+  forked_from_digest: digest.nullish(),
   fork_origin: forkOriginWireSchema.nullish(),
 });
 
@@ -1383,6 +1384,7 @@ export async function loadTaskPreviewWorkspace(
       taskToml: wire.task_toml,
       config: wire.config,
       verifierModes: wire.verifier_modes,
+      isFork: task.forked_from_digest != null,
       forkOrigin: forkOriginFromWire(task.fork_origin),
     },
     criteria: mapCriteria({

@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
+from fastapi.responses import JSONResponse
 
 from ge_api.deps import Admin, Contributor, CurrentUser, DbSession, Storage
 
@@ -53,6 +54,7 @@ from ge_api.services.fork_run_returns import (
     undo_return,
 )
 from ge_api.services.fork_updates import (
+    ForkUpdateCurrent,
     ForkUpdateForbidden,
     ForkUpdateInvalid,
     ForkUpdateMissing,
@@ -141,11 +143,16 @@ async def create_forks(
 )
 async def preview_fork_update(
     fork_task_id: UUID, principal: Contributor, session: DbSession, storage: Storage
-) -> ForkUpdatePlanRead:
+) -> ForkUpdatePlanRead | JSONResponse:
     """Lists each file the update changes and who changed it; a conflict takes the
     origin's copy unless the owner keeps theirs."""
     try:
         plan = await plan_update(session, storage, principal, fork_task_id)
+    except ForkUpdateCurrent as exc:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": str(exc), "code": "fork_up_to_date"},
+        )
     except (
         ForkUpdateMissing,
         ForkUpdateForbidden,

@@ -1207,8 +1207,11 @@ already holds the merged digest exactly ("already has exactly this content"), si
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
 version holds); an in-place update of a version a benchmark keeps through a save (above;
 `test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update`); the fork is
-superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
-button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
+superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule.
+A current fork's preview answers 409 with its existing `detail` and the code `fork_up_to_date`. The dialog
+shows that the fork is up to date and offers Close. The "Update fork" button
+(`components/fork-update.tsx`) appears on every version with a `forked_from_digest`, including a fork with an inaccessible origin,
+and is enabled for the fork's owner with write access. It sits in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
 the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
 opens the same dialog instead (third slice, below), so a row never shows both, and a shared editor
@@ -1265,9 +1268,8 @@ save also calls) rereads each attempted member's task page, the task lists, the 
 (members and the behind list), the run groups, and each group's
 retry state (`run-group-retry-state`), whose Use latest version
 (`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
-a run that failed them. A behind row's menu on the Tasks tab ("Update to latest version", rows whose
-`fork_origin.can_update` is true on a benchmark the caller owns and may edit, the header item's
-conditions) opens the single-fork dialog with `onSaved`, which closes it and stays on the benchmark
+a run that failed them. A fork row's "Update fork" item on the Tasks tab of a benchmark the caller
+owns and may edit opens the single-fork dialog with `onSaved`, which closes it and stays on the benchmark
 instead of opening the new version. While the Tasks tab holds an unsaved order both items are
 disabled with "(save or discard the order first)", as Archive is: a new version would leave the
 order holding the old id, which Save order would post back.
