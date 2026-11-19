@@ -93,7 +93,7 @@ the store, so it works on either, and keeps the refs only settings hold
 impersonation, so that key's vault copy is now swept as an orphan). It matches refs
 by their hex, not their backend prefix, so after a migration the file store's
 rollback copy survives.
-`--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks launch captures. Only a missing
+`--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks credentialed launch captures. Only a missing
 object is a missing secret: a key wrapped for another reference, a tampered body,
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking
 path never reads a live secret as absent.

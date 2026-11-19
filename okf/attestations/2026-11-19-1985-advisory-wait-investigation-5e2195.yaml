@@ -1,0 +1,44 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:02Z"
+  kind: reread
+  status: pass
+  method: "Read changed capture and vaulting passages against worker capture, credential revocation, and redaction services and targeted tests."
+  details: "Credential-free capture marks without the registry fence; credentialed captures retain their fence and revocation check."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:02Z"
+  kind: reread
+  status: pass
+  method: "Read changed capture and vaulting passages against worker capture, credential revocation, and redaction services and targeted tests."
+  details: "Credential-free capture marks without the registry fence; credentialed captures retain their fence and revocation check."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run-submission dependency impact; no full re-review of these dependent notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run-submission dependency impact; no full re-review of these dependent notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run-submission dependency impact; no full re-review of these dependent notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run-submission dependency impact; no full re-review of these dependent notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/1985-advisory-wait-investigation"
+  at: "2026-11-19T05:47:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run-submission dependency impact; no full re-review of these dependent notes."
