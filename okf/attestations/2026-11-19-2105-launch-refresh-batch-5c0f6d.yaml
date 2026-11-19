@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2105-launch-refresh-batch"
+  at: "2026-11-19T08:10:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (#2105: a plugin launch now refreshes its roles' sign-ins in one batch before its first transaction). Searched each body for refresh, first transaction, claim_credential_use, preflight, plugin_run_launch, registry lock and refresh_due; the hits are page refreshes, the refresh sweep's schedule, the signer's own refresh, and task-qa.md:855 on the conversation launch, whose first transaction still refreshes. None describes the plugin launch's refresh. The notes were not otherwise read."
+  details: "Dependency-only: run-submission.md's claim paragraph now says a plugin run's next attempt refreshes in the batch before its first transaction."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2105-launch-refresh-batch"
+  at: "2026-11-19T08:10:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (#2105: a plugin launch now refreshes its roles' sign-ins in one batch before its first transaction). Searched each body for refresh, first transaction, claim_credential_use, preflight, plugin_run_launch, registry lock and refresh_due; the hits are page refreshes, the refresh sweep's schedule, the signer's own refresh, and task-qa.md:855 on the conversation launch, whose first transaction still refreshes. None describes the plugin launch's refresh. The notes were not otherwise read."
+  details: "Dependency-only: run-submission.md's claim paragraph now says a plugin run's next attempt refreshes in the batch before its first transaction."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2105-launch-refresh-batch"
+  at: "2026-11-19T08:10:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (#2105: a plugin launch now refreshes its roles' sign-ins in one batch before its first transaction). Searched each body for refresh, first transaction, claim_credential_use, preflight, plugin_run_launch, registry lock and refresh_due; the hits are page refreshes, the refresh sweep's schedule, the signer's own refresh, and task-qa.md:855 on the conversation launch, whose first transaction still refreshes. None describes the plugin launch's refresh. The notes were not otherwise read."
+  details: "Dependency-only: run-submission.md's claim paragraph now says a plugin run's next attempt refreshes in the batch before its first transaction."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2105-launch-refresh-batch"
+  at: "2026-11-19T08:10:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (#2105: a plugin launch now refreshes its roles' sign-ins in one batch before its first transaction). Searched each body for refresh, first transaction, claim_credential_use, preflight, plugin_run_launch, registry lock and refresh_due; the hits are page refreshes, the refresh sweep's schedule, the signer's own refresh, and task-qa.md:855 on the conversation launch, whose first transaction still refreshes. None describes the plugin launch's refresh. The notes were not otherwise read."
+  details: "Dependency-only: run-submission.md's claim paragraph now says a plugin run's next attempt refreshes in the batch before its first transaction."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2105-launch-refresh-batch"
+  at: "2026-11-19T08:10:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (#2105: a plugin launch now refreshes its roles' sign-ins in one batch before its first transaction). Searched each body for refresh, first transaction, claim_credential_use, preflight, plugin_run_launch, registry lock and refresh_due; the hits are page refreshes, the refresh sweep's schedule, the signer's own refresh, and task-qa.md:855 on the conversation launch, whose first transaction still refreshes. None describes the plugin launch's refresh. The notes were not otherwise read."
+  details: "Dependency-only: run-submission.md's claim paragraph now says a plugin run's next attempt refreshes in the batch before its first transaction."

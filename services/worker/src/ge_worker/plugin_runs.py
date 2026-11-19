@@ -48,7 +48,8 @@ from ge_api.services.credentials import (
     credential_health,
     preflight_lead,
     publish_rotated_sign_in,
-    refresh_subscription_credential_if_due,
+    refresh_due,
+    refresh_due_sign_ins,
     resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
@@ -452,6 +453,10 @@ class PluginRunActivities:
         """Write the admin's credential to the run's secret and start the execution;
         an empty `Launched` when the analysis was cancelled meanwhile."""
         deps = self._ready()
+        # Before the row lock below: a revoke holds the registry while it waits on that
+        # row, so a batch run inside this transaction would hang unseen by Postgres.
+        moment = datetime.now(UTC)
+        rotated = await _refresh_sign_ins(deps, UUID(analysis_id), moment)
         async with deps.sessions() as session, session.begin():
             analysis = await session.get(
                 Analysis, UUID(analysis_id), with_for_update=True
@@ -471,9 +476,24 @@ class PluginRunActivities:
             if refusal is not None or not analysis.agent:
                 raise PluginRunUnavailable(refusal or "the run names no CLI")
             frozen = await analysis_picks(session, analysis, found)
-            launches = [
-                await _activate_role(deps, session, analysis, role, frozen[role])
+            # Every role is checked first, as `_sign_in_owners` does, so a role's own
+            # refusal is the one raised rather than a sign-in the batch skipped for it.
+            checked = [
+                (role, *await _checked_role(session, analysis, frozen[role]))
                 for role in found.role_names
+            ]
+            if any(
+                _unrotated(credential, rotated, moment) for *_, credential in checked
+            ):
+                raise PluginRunUnavailable(
+                    "the plugin's sign-in is due and could not be refreshed; "
+                    "start it again"
+                )
+            launches = [
+                await _activate_role(
+                    deps, session, analysis, role, frozen[role], run, credential
+                )
+                for role, run, credential in checked
             ]
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
@@ -487,10 +507,10 @@ class PluginRunActivities:
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
-            # Review finding shown invalid: roles sharing a credential read its row one
-            # after another, each after its own refresh, so the last role's ref is the
-            # newest. A refusal fails the launch like a revoke between the two
-            # transactions: the workflow's `finally` runs finish, which revokes keys.
+            # Review finding shown invalid: roles sharing a credential read one row that
+            # the batch before the first transaction refreshed, so they prepare one ref.
+            # A refusal fails the launch like a revoke between the two transactions: the
+            # workflow's `finally` runs finish, which revokes keys.
             prepared = {item.credential_id: item.secret_ref for item in launches}
             # In id order, as a submission locks the credentials it names.
             refs = {
@@ -1168,15 +1188,49 @@ class _RoleLaunch:
         return self.runtime.base_url if self.runtime is not None else None
 
 
-async def _activate_role(
-    deps: PluginRunDeps,
-    session: AsyncSession,
-    analysis: Analysis,
-    role: str,
-    pick: FrozenPick,
-) -> _RoleLaunch:
-    """Check one role's CLI and credential, refresh a sign-in that is due, and mint the
-    gateway key of an API key, as launch needs them."""
+async def _refresh_sign_ins(
+    deps: PluginRunDeps, analysis_id: UUID, moment: datetime
+) -> frozenset[UUID]:
+    """Rotate the run's due sign-ins in one batch, in id order and committed on its own,
+    before the launch locks a row; returns the ids it rotated."""
+    async with deps.sessions() as session:
+        async with session.begin():
+            owners = await _sign_in_owners(session, analysis_id)
+        if not owners:
+            return frozenset()
+        rotated = await refresh_due_sign_ins(session, deps.store, owners, now=moment)
+        return frozenset(rotated)
+
+
+async def _sign_in_owners(session: AsyncSession, analysis_id: UUID) -> dict[UUID, str]:
+    """Each refreshable sign-in the run's roles use, with its owner; none when the
+    launch would refuse a role, which it then does before any provider call."""
+    analysis = await session.get(Analysis, analysis_id)
+    if analysis is None or not analysis.agent:
+        return {}
+    try:
+        found = _plugin(analysis)
+        if await queued_run_refusal(session, analysis, found.name) is not None:
+            return {}
+        frozen = await analysis_picks(session, analysis, found)
+        checked = [
+            await _checked_role(session, analysis, frozen[role])
+            for role in found.role_names
+        ]
+    except PluginRunUnavailable:
+        return {}
+    return {
+        credential.credential_id: credential.user_id
+        for _, credential in checked
+        if (credential.provider, credential.kind) in REFRESHABLE
+    }
+
+
+async def _checked_role(
+    session: AsyncSession, analysis: Analysis, pick: FrozenPick
+) -> tuple[PluginRun, UserCredential]:
+    """One role's CLI and credential, refusing a CLI that runs no plugins, an unusable
+    credential, or a suspended launcher or payer."""
     cli = pinned_cli(pick.agent or "")
     if not pick.agent or cli is None or cli.run is None:
         raise PluginRunUnavailable(f"{pick.agent or 'the run'} cannot run plugins")
@@ -1194,17 +1248,35 @@ async def _activate_role(
     # As principal resolution reads them: suspended or deleted refuses.
     if not await parties_active(session, analysis.submitted_by, credential.user_id):
         raise PluginRunUnavailable("the run's launcher or payer is suspended")
-    if (credential.provider, credential.kind) in REFRESHABLE:
-        await refresh_subscription_credential_if_due(
-            session,
-            deps.store,
-            credential_id=credential.credential_id,
-            user_id=credential.user_id,
-            # Review (PR 1235), shown not to occur: 75 recorded plugin runs took at most
-            # 40 minutes (median 11), so the provider's lead (grok: 5 of its token's 6
-            # hours) covers a run with room to spare.
-            within=preflight_lead(credential),
-        )
+    return cli.run, credential
+
+
+def _unrotated(
+    credential: UserCredential, rotated: frozenset[UUID], moment: datetime
+) -> bool:
+    """A sign-in still due at *moment* that the batch before the launch did not rotate;
+    the batch logged why."""
+    return (
+        (credential.provider, credential.kind) in REFRESHABLE
+        and credential.credential_id not in rotated
+        # Review (PR 1235), shown not to occur: 75 recorded plugin runs took at most
+        # 40 minutes (median 11), so the provider's lead (grok: 5 of its token's 6
+        # hours) covers a run with room to spare.
+        and refresh_due(credential, within=preflight_lead(credential), now=moment)
+    )
+
+
+async def _activate_role(
+    deps: PluginRunDeps,
+    session: AsyncSession,
+    analysis: Analysis,
+    role: str,
+    pick: FrozenPick,
+    run: PluginRun,
+    credential: UserCredential,
+) -> _RoleLaunch:
+    """Mint a checked role's gateway key when its credential is an API key, as launch
+    needs it."""
     route = await session.get(
         PluginRunGatewayRoute, (analysis.analysis_id, role), with_for_update=True
     )
@@ -1222,7 +1294,7 @@ async def _activate_role(
     return _RoleLaunch(
         role,
         pick,
-        cli.run,
+        run,
         credential.kind,
         credential.provider,
         credential.credential_id,

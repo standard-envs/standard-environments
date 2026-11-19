@@ -1965,11 +1965,9 @@ async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
         """The worker's refresh, answered by the recorded endpoint."""
         transport = httpx.MockTransport(respond)
         async with httpx.AsyncClient(transport=transport) as http:
-            return await credentials.refresh_subscription_credential_if_due(
-                *args, **kwargs, http=http
-            )
+            return await credentials.refresh_due_sign_ins(*args, **kwargs, http=http)
 
-    monkeypatch.setattr(plugin_runs, "refresh_subscription_credential_if_due", refresh)
+    monkeypatch.setattr(plugin_runs, "refresh_due_sign_ins", refresh)
     analysis_id = await _seed_grok(
         sessions, store, datetime.now(UTC) + timedelta(hours=3)
     )
