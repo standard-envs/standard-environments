@@ -627,3 +627,26 @@ def test_object_metadata_emits_se_key_trace_timing_cache_and_error_fields() -> N
     assert "se_key_prefix" not in job_meta
     assert job_meta["cache_read_tokens"] == "0"
     assert job_meta["cache_write_tokens"] == "0"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-traceparent",
+        "00-" + "a" * 9000,
+        "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+    ],
+    ids=["malformed", "oversized", "version-ff", "zero-trace-id", "zero-parent-id"],
+)
+def test_object_metadata_omits_malformed_or_oversized_traceparent(bad: str) -> None:
+    """Only valid W3C traceparent headers enter GCS metadata, preventing oversized
+    client headers from exceeding GCS's 8 KiB metadata limit."""
+    module = _module()
+    record = module.build_record(
+        _kwargs("anthropic-messages", headers={"traceparent": bad})
+    )
+    meta = module.object_metadata(record)
+    assert "traceparent" not in meta
+    assert len(json.dumps(meta)) < 8192

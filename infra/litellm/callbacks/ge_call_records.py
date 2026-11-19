@@ -220,6 +220,18 @@ def object_name(record: dict) -> str:
     return f"users/{owner_id}/sessions/{group}/{stamp}-{call}.json.gz"
 
 
+_TRACEPARENT = re.compile(
+    r"(?!ff)[0-9a-f]{2}-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}"
+)
+
+
+def _traceparent(value: object) -> str | None:
+    """*value* when it matches W3C Trace Context `traceparent`, else None."""
+    if isinstance(value, str) and _TRACEPARENT.fullmatch(value):
+        return value
+    return None
+
+
 def _nonnegative_int(value: object) -> int | None:
     """*value* when it is a non-negative integer (not a bool), else None."""
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
@@ -260,7 +272,7 @@ def object_metadata(record: dict) -> dict[str, str]:
         "agent": record["ids"]["agent"],
         "parent_agent": record["ids"]["parent_agent"],
         "trace_id": record["ids"].get("trace_id"),
-        "traceparent": record["ids"].get("traceparent"),
+        "traceparent": _traceparent(record["ids"].get("traceparent")),
         "model": record["model"],
         "provider": record["provider"],
         "status": record["status"],
