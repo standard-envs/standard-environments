@@ -1170,6 +1170,8 @@ export interface Transcript {
   readonly status: TrialStatus;
   /** False for a redacted public benchmark trial that this viewer does not own. */
   readonly canAnalyze?: boolean;
+  // Review (2026-11-19), shown invalid: a leading issue number is this file's
+  // doc-comment idiom (`/** 166: …` below), which Code rule 1 says to match.
   /** #2281: the viewer can open the agent-tree folder this regraded trial came from. */
   readonly agentPhaseFolder?: boolean;
   readonly startedAt: string;

@@ -67,8 +67,10 @@ async def _regraded_trial(
     source: bool = True,
     name: str = "buildx",
     grader_log: bool = False,
+    agent_tree: bool = True,
 ):
-    """A gcpbatch trial whose grader regraded *SOURCE* from the job's agent tree."""
+    """A gcpbatch trial whose grader regraded *SOURCE* from the job's agent tree;
+    without *agent_tree* only its grader tree ships, as for a regrade-only job."""
     task = await _task(session, name=name, visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task, trial_name=GRADED)
     job = await session.get(JobSubmission, trial.job_id)
@@ -78,6 +80,8 @@ async def _regraded_trial(
     )
     bucket = LocalFileStorage(tmp_path / "lane-bucket")
     for phase, tree in (("agent", agent), ("grader", grader)):
+        if phase == "agent" and not agent_tree:
+            continue
         shipped = await bucket.put_dir_layered(tree)
         session.add(
             JobProviderPhase(
@@ -229,6 +233,8 @@ async def test_a_missing_agent_tree_never_falls_back_to_the_jobs_own_folder(
     local = tmp_path / "local-output"
     _file(local / "harbor.log", "grader phase\n")
     _file(local / SOURCE / "stray.txt", "a same-named folder in another tree\n")
+    # A build log in that folder, so a build-logs fallback to it would list a row.
+    _file(local / SOURCE / "image-build-environment.jsonl", BUILD_LOG)
     job.output_dir = str(local)
     # A real tree digest the lane bucket does not hold: the agent tree is gone.
     gone = await LocalFileStorage(tmp_path / "elsewhere").put_dir_layered(local)
@@ -246,9 +252,43 @@ async def test_a_missing_agent_tree_never_falls_back_to_the_jobs_own_folder(
             params={"phase": "agent", "directory": SOURCE},
             headers=as_user(RUNNER),
         )
+        logs = await client.get(
+            f"/trials/{trial.trial_id}/files/build-logs", headers=as_user(RUNNER)
+        )
     finally:
         del api_app.state.lane_output_storage
 
+    assert listing.status_code == 404, listing.text
+    # A gone tree is a miss on the build-logs list too, never a 503 (PR 445 B7).
+    assert logs.status_code == 200, logs.text
+    assert logs.json() == []
+
+
+async def test_a_regrade_whose_job_shipped_no_agent_tree_offers_no_agent_folder(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """A source path with no agent digest offers no agent folder, and a same-named
+    folder in the job's own `output_dir` is never served as the agent tree."""
+    trial = await _regraded_trial(session, tmp_path, api_app, agent_tree=False)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    local = tmp_path / "local-output"
+    _file(local / "harbor.log", "grader phase\n")
+    _file(local / SOURCE / "stray.txt", "a same-named folder in another tree\n")
+    job.output_dir = str(local)
+    await session.flush()
+    try:
+        detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(RUNNER))
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/files",
+            params={"phase": "agent", "directory": SOURCE},
+            headers=as_user(RUNNER),
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["agent_phase_folder"] is False
     assert listing.status_code == 404, listing.text
 
 

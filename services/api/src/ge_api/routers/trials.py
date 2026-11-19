@@ -1966,6 +1966,9 @@ async def list_trial_build_logs(
             secrets=services.secrets,
             phase=phase,
         )
+        # Review (2026-11-19), shown invalid: a tree whose stored copy is gone is a
+        # miss, as on every run-folder route (PR 445 B7), so it adds no rows. A 503
+        # here would promise that a retry could bring back a log that no longer exists.
         if resolved is not None:
             logs += await _read_resolved_artifact(resolved, build_logs, phase)
     return logs

@@ -1,0 +1,55 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The agent phase folder' subsection against trial_artifacts.agent_phase_source, routers/trials.py list_trial_build_logs and _resolve_trial_artifacts_or_raise, run_groups._trial_by_job, and test_agent_phase_run_folder.py and test_run_groups_api_replay.py as this branch changes them; each new test was break-checked by removing the rule it pins."
+  details: "One sentence added: a tree whose stored copy is gone adds no rows to the build-logs list (the routes answer 404 for it), beside the existing 503 for an unreachable tree; test_a_missing_agent_tree_never_falls_back_to_the_jobs_own_folder now pins it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:11:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for build log, build-logs, agent phase, root_error_trial_id, rootErrorTrialId, RunFolderPhase, image-build, phase=agent, _trial_by_job, trialBuildLog and AGENT_PHASE. task-qa, workos-auth-foundation, ui-lab-consoles and adr-0009 had no hits. live-events' one hit (image-build cancellation) and run-outcome-classification's hits (classify_agent_phase, agent-phase trajectories) are unrelated. run-submission's hits are the #2281 build-log paragraph (lines 2841-2845), which was read and stays true, the line-2816 list of run folder files, and agent-phase lines about output refs, unstarted Batch phases and regrade trajectories, which are unrelated. The rest of each note was not read. The diff changes comments in routers/trials.py and run-groups-client.ts, one same-value constant in trial-stream.ts, and tests."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2281-build-log-followup"
+  at: "2026-11-19T06:12:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md, which it depends on, gained one sentence on the build-logs list. Searched the body (below the frontmatter) for build log, build-logs, agent phase folder, phase=agent, image-build, run folder and trial folder; the body's four matches are image-build workers, launch activities and recovery, which are unrelated, and the rest are in its frontmatter records. The body was not read further; the build-logs list is an API route, not a Temporal workflow."
