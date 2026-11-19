@@ -178,10 +178,17 @@ def test_main_can_reach_neither_the_brief_nor_the_judge(tasks: Path) -> None:
 def test_the_simulated_user_gets_every_judge_the_platform_can_fill(tasks: Path) -> None:
     """A run's gateway or sign-in reaches the bridge, and no path to another machine does."""
     compose = yaml.safe_load((_folders(tasks)[0] / "environment/docker-compose.yaml").read_text())
-    names = set(compose["services"]["judge-bridge"]["environment"])
+    env = compose["services"]["judge-bridge"]["environment"]
+    expected = SERVICE_CHANNEL_NAMES - {file.path_env for file in AGENT_CREDENTIAL_FILES}
 
-    assert {"ANTHROPIC_BASE_URL", "GROK_AUTH_JSON", "CODEX_MODEL_EFFORT"} <= names
-    assert names == SERVICE_CHANNEL_NAMES - {file.path_env for file in AGENT_CREDENTIAL_FILES}
+    assert {
+        "ANTHROPIC_BASE_URL",
+        "CODEX_MODEL_EFFORT",
+        "CURSOR_API_KEY",
+        "CURSOR_AUTH_JSON",
+        "GROK_AUTH_JSON",
+    } <= set(env)
+    assert env == {name: f"${{{name}:-}}" for name in expected}
 
 
 def test_every_generated_judge_validates_as_reward_kit_reads_it(tasks: Path) -> None:

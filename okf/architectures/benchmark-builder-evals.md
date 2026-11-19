@@ -79,4 +79,6 @@ Dataset 0.3.0 (2026-11-11, the Harbor 0.25 pin) changes no case: the grader inst
 RewardKit 0.2.4 wheel the run-analysis evals vendor (`run-analysis-evals.md`), and the
 `judge-bridge` service receives the two judge-level names `SERVICE_CHANNEL_NAMES` gained on
 2026-11-11 (`REWARDKIT_JUDGE_EFFORT`, `CLAUDE_CODE_MODEL_EFFORT`), which the committed tasks
-had lagged. Its `weighted-sum` aggregation scores as before.
+had lagged. Its `weighted-sum` aggregation scores as before. Regenerated tasks also pick up
+`CURSOR_API_KEY` and `CURSOR_AUTH_JSON` from `SERVICE_CHANNEL_NAMES`, and
+`test_builder_evals.py` verifies each `judge-bridge` entry's `${NAME:-}` interpolation.
