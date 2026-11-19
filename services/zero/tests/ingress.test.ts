@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer, request} from 'node:http';
 import type {AddressInfo} from 'node:net';
@@ -16,21 +16,36 @@ async function availablePort(): Promise<number> {
   return port;
 }
 
-for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitrary'}], ['a signed-out', {}]] as const) test(`Node ingress rejects ${caller} unfinished chunked upload before reading the entire body`, async () => {
+/** Start the query server on a free port and wait for its first /health answer; the wait retries only while that call fails. */
+async function startQueryServer(): Promise<{port: number; child: ChildProcess}> {
   const port = await availablePort();
   const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server.ts'], {
     cwd: new URL('..', import.meta.url), stdio: 'ignore',
     env: {...process.env, GE_ZERO_QUERY_PORT: String(port), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never'},
   });
+  for (let attempt = 0; ; attempt++) {
+    if (await fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false)) return {port, child};
+    if (attempt >= 100) {
+      await stopQueryServer(child);
+      assert.fail('query server did not start');
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
+/** Stop a started query server and wait for it to exit. */
+async function stopQueryServer(child: ChildProcess): Promise<void> {
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  await exited;
+}
+
+for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitrary'}], ['a signed-out', {}]] as const) test(`Node ingress rejects ${caller} unfinished chunked upload before reading the entire body`, async () => {
+  const {port, child} = await startQueryServer();
   let upload: ReturnType<typeof request> | undefined;
   try {
-    for (let attempt = 0; ; attempt++) {
-      if (await fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false)) break;
-      assert.ok(attempt < 100, 'query server did not start');
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
     const result = new Promise<number | undefined>((resolve, reject) => {
-      upload = request(`http://127.0.0.1:${port}/query`, {method: 'POST', headers}, response => {
+      upload = request(`http://127.0.0.1:${port}${QUERY_PATH}`, {method: 'POST', headers}, response => {
         response.resume();
         resolve(response.statusCode);
       });
@@ -42,33 +57,22 @@ for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitra
     assert.equal(await result, 413);
   } finally {
     upload?.destroy();
-    const exited = once(child, 'exit');
-    child.kill('SIGTERM');
-    await exited;
+    await stopQueryServer(child);
   }
 });
 
-test('the query server answers the URL zero-cache is told to call and no sibling path', async () => {
-  /** Ask the real query server for the configured URL and for a sibling path of it. */
-  const port = await availablePort();
-  const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server.ts'], {
-    cwd: new URL('..', import.meta.url), stdio: 'ignore',
-    env: {...process.env, GE_ZERO_QUERY_PORT: String(port), GE_ZERO_AUTHORIZE_URL: 'http://127.0.0.1:1/never'},
-  });
+test('the query server answers the query URL zero-cache is told to call, and 404s its mutate URL and a sibling path', async () => {
+  /** Ask the real query server for each URL in the environment zero-cache gets, and for a sibling of the query path. */
+  const {port, child} = await startQueryServer();
   try {
-    for (let attempt = 0; ; attempt++) {
-      if (await fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false)) break;
-      assert.ok(attempt < 100, 'query server did not start');
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    const configured = zeroEnvironment({}, '/data/operators', port).ZERO_QUERY_URL!;
+    const {ZERO_QUERY_URL: configured, ZERO_MUTATE_URL: mutate} = zeroEnvironment({}, '/data/operators', port);
+    assert.ok(configured && mutate, 'zeroEnvironment sets no query or mutate URL');
     const served = await fetch(configured, {method: 'POST', body: '{}'});
     assert.notEqual(served.status, 404, `the query server does not serve ${configured}`);
+    assert.equal((await fetch(mutate, {method: 'POST', body: '{}'})).status, 404);
     const sibling = await fetch(new URL(`${QUERY_PATH}/other`, configured), {method: 'POST', body: '{}'});
     assert.equal(sibling.status, 404);
   } finally {
-    const exited = once(child, 'exit');
-    child.kill('SIGTERM');
-    await exited;
+    await stopQueryServer(child);
   }
 });

@@ -16,7 +16,7 @@ import {MutationTracker} from '../node_modules/@rocicorp/zero/out/zero-client/sr
 import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/src/down.js';
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {AUTH_RECHECK_SECONDS} from '../src/auth-recheck.ts';
-import {QUERY_PATH} from '../src/config.ts';
+import {MUTATE_PATH, QUERY_PATH} from '../src/config.ts';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
 import {assertBeforeDeadline, assertExpiryCloseTiming, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from './auth-events-checks.ts';
@@ -163,7 +163,7 @@ async function main(): Promise<void> {
         ZERO_PORT: String(port), ZERO_CHANGE_STREAMER_PORT: String(port + 1), ZERO_NUM_SYNC_WORKERS: '1',
         ZERO_ENABLE_TELEMETRY: 'false', ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
         ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`,
-        ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`,
+        ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`,
         GE_ZERO_PROOF_SEND_BARRIER: eventDriven ? `http://127.0.0.1:${queryPort}/send-barrier` : '', ZERO_ADMIN_PASSWORD: 'isolated-proof-only', ZERO_LOG_LEVEL: 'error'},
       stdio: ['ignore', cacheLog.fd, cacheLog.fd],
       }));

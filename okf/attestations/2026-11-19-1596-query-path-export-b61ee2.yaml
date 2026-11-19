@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md changed. Searched both notes for QUERY_PATH, ZERO_QUERY_URL, /query, query server, query ingress and ingress and found nothing; neither was read beyond those hits."
   details: "No note text changes: zero-display-sync.md gained one sentence naming QUERY_PATH."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/1596-query-path-export"
+  at: "2026-11-19T06:29:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the corrected Node query ingress paragraph against services/zero/src/server.ts (GET /health, QUERY_PATH, 404 otherwise), src/config.ts (QUERY_PATH, MUTATE_PATH, zeroEnvironment) and proof/auth-events.ts; the other paragraphs were not re-read."
+  details: "Query ingress paragraph: the ingress answers GET /health and QUERY_PATH, any other path including MUTATE_PATH gets a 404, and both zero-cache URLs are built from the two constants."
