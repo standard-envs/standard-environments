@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:33:52Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1875-1879 against services/upload_sessions.open_session after the cap was removed: _count_open, _opens, MAX_OPENS_PER_HOUR and the call at the file-to-send check are gone, and an open at the cap with no idle session is still refused by MAX_OPEN_SESSIONS. test_1001_opens_in_an_hour_all_succeed and the rest of test_upload_session_limits.py and test_upload_sessions.py pass (49 passed). The rest of the note was not re-read; the earlier stamps in its verified block were left as recorded."
+  details: "The 1,000-an-hour cap on opens with a file to send, and its per-process count, is removed; the paragraph now says there is no hourly limit and that only the sessions open at once are bounded."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed its hourly-cap paragraph. Searched each note for MAX_OPENS_PER_HOUR, _count_open, upload_session, hourly and an-hour wording: no match about upload opens. The only hourly hit, in worker-loop.md, is the harness-release-sync schedule, which is unrelated. The rest of each note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed its hourly-cap paragraph. Searched each note for MAX_OPENS_PER_HOUR, _count_open, upload_session, hourly and an-hour wording: no match about upload opens. The only hourly hit, in worker-loop.md, is the harness-release-sync schedule, which is unrelated. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed its hourly-cap paragraph. Searched each note for MAX_OPENS_PER_HOUR, _count_open, upload_session, hourly and an-hour wording: no match about upload opens. The only hourly hit, in worker-loop.md, is the harness-release-sync schedule, which is unrelated. The rest of each note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed its hourly-cap paragraph. Searched each note for MAX_OPENS_PER_HOUR, _count_open, upload_session, hourly and an-hour wording: no match about upload opens. The only hourly hit, in worker-loop.md, is the harness-release-sync schedule, which is unrelated. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-40-upload-opens-stored"
+  at: "2026-11-19T15:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed its hourly-cap paragraph. Searched each note for MAX_OPENS_PER_HOUR, _count_open, upload_session, hourly and an-hour wording: no match about upload opens. The only hourly hit, in worker-loop.md, is the harness-release-sync schedule, which is unrelated. The rest of each note was not read."

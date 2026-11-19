@@ -95,13 +95,6 @@ _SMALL_FILE_BYTES = STREAM_CHUNK_BYTES
 _READ_TOGETHER = 8
 #: The caller's newest versions of the pushed task whose files are skipped.
 SKIP_VERSIONS = 5
-#: Uploads with a file to send that one user may open in an hour. `se push` opens one
-#: for each task, so a folder of tasks counts each; a push that sends nothing is free.
-MAX_OPENS_PER_HOUR = 1000
-_OPEN_WINDOW_SECONDS = 3600.0
-#: When each user's hour began and the opens counted in it. Per process by design, as
-#: `deps.upload_slot` is (ADR-0013: the API is one process); a restart forgets it.
-_opens: dict[str, tuple[float, int]] = {}
 
 
 class UploadSessionNotFound(LookupError):
@@ -109,8 +102,8 @@ class UploadSessionNotFound(LookupError):
 
 
 class UploadSessionLimit(RuntimeError):
-    """The caller is at a cap: `MAX_OPEN_SESSIONS` open with none idle, or
-    `MAX_OPENS_PER_HOUR` opened this hour; `retry_after` is the seconds to wait."""
+    """The caller has `MAX_OPEN_SESSIONS` uploads open and none idle; `retry_after`
+    is the seconds to wait."""
 
     def __init__(self, reason: str, retry_after: int = 60) -> None:
         """The refusal *reason*, and how long until an open may succeed."""
@@ -179,8 +172,6 @@ async def open_session(
             f"active in the last {IDLE_AFTER // timedelta(minutes=1)} minutes; finish "
             "or cancel one first"
         )
-    if any(ref.digest not in owned for ref in body.files):
-        _count_open(principal.user_id)
     replaced = idle[: max(over, 0)]
     if replaced:
         await session.execute(
@@ -219,23 +210,6 @@ async def open_session(
         needed_count=len(needed),
         needed_bytes=sum(file.size for file in needed),
     )
-
-
-def _count_open(user_id: str) -> None:
-    """Count one open that has a file to send in the caller's hour, which starts at
-    its first counted open; past the cap an open waits for that hour to end."""
-    now = time.monotonic()
-    started, count = _opens.get(user_id, (now, 0))
-    if now - started >= _OPEN_WINDOW_SECONDS:
-        started, count = now, 0
-    if count >= MAX_OPENS_PER_HOUR:
-        wait = int(_OPEN_WINDOW_SECONDS - (now - started)) + 1
-        raise UploadSessionLimit(
-            f"at most {MAX_OPENS_PER_HOUR} uploads an hour; push again in "
-            f"{-(-wait // 60)} minutes",
-            retry_after=wait,
-        )
-    _opens[user_id] = (started, count + 1)
 
 
 async def _clear_staged(storage: ObjectStorage, session_ids: Sequence[UUID]) -> None:

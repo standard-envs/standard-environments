@@ -1872,11 +1872,11 @@ with their file lists, are deleted on their next open).
 The bridge holds the list to 1 MiB for every caller, a key or a browser session; the
 request model holds `allow` to 64 globs of 512 characters; and the open takes one of the
 caller's two upload slots (`deps.upload_slot`), as a finalize does.
-A user opens at most 1,000 sessions with a file to send in an hour, counted from their
-first such open (`MAX_OPENS_PER_HOUR`; 429 with the wait), whatever key or sign-in they use. `se push` opens
-one session for each task, so a folder of tasks counts each; an open that needs no file
-signs nothing and is not counted. The count is held in the API process, as the upload
-slots are, so a restart forgets it.
+There is no hourly limit on opens. The 1,000-an-hour cap on opens with a file to send
+(`MAX_OPENS_PER_HOUR`, 429 with the wait) was removed on 2026-11-19 by PR 40. No incident
+is recorded for it. It came with the feature in #833, and its count lived in each API
+process. `se push` opens one session for each task, and each open with a file to send is
+admitted. Only the sessions open at once are bounded, by the cap above.
 `DELETE /uploads/{id}` ends the caller's open session, which `se push` calls when a push
 fails or is interrupted, and a finalize the platform refuses for its bytes (422) deletes the
 session with the refusal. A session cancelled, refused or replaced as idle has its staged

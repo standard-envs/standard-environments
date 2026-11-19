@@ -1,5 +1,5 @@
-"""What bounds a task upload session: its file list's size, the caller's opens an hour
-and upload slots, and staged files that go as soon as a session ends unfinished."""
+"""What bounds a task upload session: its file list's size, the caller's upload slots,
+and staged files that go as soon as a session ends unfinished."""
 
 from __future__ import annotations
 
@@ -8,9 +8,8 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_upload_sessions import OTHER, OWNER, TOKEN, _files, _open, _send
+from test_upload_sessions import OWNER, TOKEN, _files, _open, _send
 
-import ge_api.services.upload_sessions as sessions
 from ge_api.db.tables import UploadSession, UploadSessionFile
 from ge_api.deps import target_slot, upload_slot
 from ge_api.services.upload_sessions import staged_name
@@ -180,58 +179,20 @@ async def test_a_repeated_finalize_answers_with_the_archive_this_session_sent(
     assert again.json()["size_bytes"] == first.json()["size_bytes"] > 0
 
 
-async def test_opens_with_a_file_to_send_are_capped_by_the_hour(
-    client, session, users, tmp_path: Path, monkeypatch
+async def test_1001_opens_in_an_hour_all_succeed(
+    client, session, users, tmp_path: Path
 ) -> None:
-    """Opening and cancelling over and over stops at the hourly cap (429 with the
-    wait), for that user alone, and opens again once the hour has passed."""
-    monkeypatch.setattr(sessions, "MAX_OPENS_PER_HOUR", 2)
-    monkeypatch.setattr(sessions, "_opens", {})
+    """Opens with a file to send are not capped by the hour. Each one is admitted, and
+    only the sessions open at once are bounded, so a folder of tasks pushes freely."""
     root = write_bundle(tmp_path / "bundle")
-    for _ in range(2):
+    for attempt in range(1001):
         opened = await _open(client, root)
-        assert opened.status_code == 201, opened.text
-        await client.delete(
+        assert opened.status_code == 201, f"open {attempt + 1}: {opened.text}"
+        assert opened.json()["needed_count"] > 0
+        cancelled = await client.delete(
             f"/uploads/{opened.json()['session_id']}", headers=as_user(OWNER)
         )
-
-    capped = await _open(client, root)
-    stranger = await _open(client, root, user=OTHER)
-    started, count = sessions._opens[OWNER]
-    sessions._opens[OWNER] = (started - 3600, count)
-    later = await _open(client, root)
-
-    assert capped.status_code == 429, capped.text
-    assert "at most 2 uploads an hour" in capped.json()["detail"]
-    assert 3500 < int(capped.headers["retry-after"]) <= 3601
-    assert stranger.status_code == 201, stranger.text
-    assert later.status_code == 201, later.text
-    assert sessions._opens[OWNER][1] == 1
-
-
-async def test_an_open_with_nothing_to_send_is_not_counted_in_the_hour(
-    client, session, users, tmp_path: Path, monkeypatch
-) -> None:
-    """Pushing a task again unchanged signs no upload target, so it is free: only an
-    open that needs a file counts, and one refused at the cap is not counted."""
-    monkeypatch.setattr(sessions, "MAX_OPENS_PER_HOUR", 1)
-    monkeypatch.setattr(sessions, "_opens", {})
-    root = write_bundle(tmp_path / "bundle")
-    first = await _open(client, root)
-    await _send(client, root, first.json()["session_id"])
-    done = await client.post(
-        f"/uploads/{first.json()['session_id']}/finalize", headers=as_user(OWNER)
-    )
-
-    unchanged = [await _open(client, root) for _ in range(2)]
-    (root / "instruction.md").write_text("A new instruction.\n")
-    changed = await _open(client, root)
-
-    assert done.status_code == 201, done.text
-    assert [opened.status_code for opened in unchanged] == [201, 201]
-    assert [opened.json()["needed_count"] for opened in unchanged] == [0, 0]
-    assert changed.status_code == 429, changed.text
-    assert sessions._opens[OWNER][1] == 1
+        assert cancelled.status_code == 204, cancelled.text
 
 
 async def test_opening_an_upload_holds_one_of_the_callers_upload_slots(
