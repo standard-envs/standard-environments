@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Collection, Iterable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid5
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    AnalyzeBoardPart,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
     CustomBenchmark,
@@ -29,10 +31,11 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
-from ge_api.services.analyze_parts import marks_of, serves_stored_page
+from ge_api.services.analyze_parts import EVIDENCE, marks_of, serves_stored_page
 from ge_api.services.analyze_rebuild import Owner
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
@@ -134,6 +137,7 @@ def stored_columns(table: Any) -> tuple[Any, ...]:
     """The columns of *table* a stored page's read needs, its coverage among them."""
     return (
         table.page,
+        table.page_id,
         table.computed_at,
         table.board_id,
         *(getattr(table, column.key) for column in COVERAGE_COLUMNS),
@@ -307,6 +311,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     sort: Sequence[SortKey],
     offset: int,
     limit: int,
+    table: Any,
 ) -> PageT | None:
     """A stored row's page cut for this read, asking nothing; Building while a changed
     definition rebuilds; None, logged, for a viewer or an old schema."""
@@ -314,20 +319,67 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         reads_live(owner, "viewer")
         return None
     marks = await marks_of(session, [stored.board_id])
+    # A changed definition returns Building without reading the previous page's parts.
+    if (
+        isinstance(stored.page, dict)
+        and marks
+        and not serves_stored_page(marks[stored.board_id][1])
+    ):
+        # Review: both stored-page writers use typed models requiring benchmark_id;
+        # neither can omit this identity.
+        identity = {
+            key: stored.page[key]
+            for key in ("benchmark_id", "group_id", "partition_id")
+            if key in stored.page
+        }
+        return building_page(
+            model, owner, "definition", **identity, limit=limit, offset=offset
+        )
+    # The same coverage id preserves authorization across a rebuild; read its page
+    # and evidence in one statement so a concurrent commit cannot mix revisions.
+    parts = (
+        sa.select(
+            sa.func.jsonb_object_agg(
+                AnalyzeBoardPart.part,
+                sa.func.jsonb_build_object(
+                    "digest",
+                    AnalyzeBoardPart.digest,
+                    "content",
+                    AnalyzeBoardPart.content,
+                ),
+            )
+        )
+        .where(
+            AnalyzeBoardPart.board_id == table.board_id,
+            AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
+        )
+        .correlate(table)
+        .scalar_subquery()
+    )
+    current = (
+        await session.execute(
+            sa.select(table.page, table.computed_at, parts).where(
+                table.board_id == stored.board_id, table.page_id == stored.page_id
+            )
+        )
+    ).one_or_none()
+    if current is None:
+        reads_live(owner, "coverage")
+        return None
+    page_data = deepcopy(current[0])
+    if not isinstance(page_data, dict) or not await restore_evidence(
+        session, stored.board_id, page_data, stored.page_id, parts=current[2] or {}
+    ):
+        reads_live(owner, "evidence")
+        return None
     try:
-        page = model.model_validate(stored.page)
+        page = model.model_validate(page_data)
     except ValidationError:
         # Review finding (PR 1382, request a rebuild on an invalid page) does not hold:
         # the page models ignore unknown fields, so only a breaking page-schema change
         # fails here, and the page reads live until its next build.
         reads_live(owner, "schema")
         return None
-    # A mark of a changed definition: the stored page is the old selection.
-    if marks and not serves_stored_page(marks[stored.board_id][1]):
-        identity = page.model_dump(include={"benchmark_id", "group_id", "partition_id"})
-        return building_page(
-            model, owner, "definition", **identity, limit=limit, offset=offset
-        )
     updating, stale = flags
     rows: list[Any] = page.items
     return page.model_copy(
@@ -337,7 +389,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
             "offset": offset,
             "scores_updating": updating or bool(marks),
             "scores_stale": stale,
-            "computed_at": stored.computed_at,
+            "computed_at": current[1],
         }
     )
 
@@ -403,6 +455,7 @@ async def stored_leaderboard_page(
         sort=sort,
         offset=offset,
         limit=limit,
+        table=AnalyzeGroupStats,
     )
 
 
@@ -462,6 +515,7 @@ async def stored_dataset_page(
         sort=sort,
         offset=offset,
         limit=limit,
+        table=AnalyzeDatasetStats,
     )
 
 

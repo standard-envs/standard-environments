@@ -55,6 +55,42 @@ it("passes the production Zero transform through the bridge with a bounded store
   }));
 });
 
+it.each([
+  ["benchmark", { benchmarkId: resources[0].id, groupId: null, partitionId: null }],
+  ["dataset", { datasetId: resources[0].id, groupId: resources[0].id, partitionId: null }],
+  ["benchmark model", { settingsId: resources[0].id, owner: "benchmark" as const }],
+  ["dataset model", { settingsId: resources[0].id, owner: "dataset" as const }],
+] as const)("passes %s evidence authorization through the production bridge", async (_kind, page) => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
+  const pageId = "00000000-0000-4000-8000-000000000002";
+  const boardId = "00000000-0000-4000-8000-000000000003";
+  const part = JSON.stringify(["pageEvidence", pageId, "row"]);
+  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [{...page, page_id: pageId, board_id: boardId}] }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST", headers: { Authorization: token },
+    body: JSON.stringify(["transform", [{ id: "q1", name: "leaderboards.evidence", args: [{page, pageId, boardId, part}] }]]) }),
+  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  expect(response.status).toBe(200);
+  expect((await response.json()).queries[0].ast.table).toBe("analyze_board_parts");
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
+    body: JSON.stringify({resources: [], pages: [{...page, includeBoard: true}]}),
+  }));
+});
+
+it("rejects includeBoard inside a Zero evidence query rather than widening its selection", async () => {
+  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
+  const pageId = "00000000-0000-4000-8000-000000000002";
+  const boardId = "00000000-0000-4000-8000-000000000003";
+  const page = {benchmarkId: resources[0].id, groupId: null, partitionId: null, includeBoard: true};
+  const fetch = vi.fn();
+  const response = await handleRequest(new Request("https://zero.example/query", {method: "POST", headers: {Authorization: token},
+    body: JSON.stringify(["transform", [{id: "q1", name: "leaderboards.evidence", args: [{page, pageId, boardId, part: JSON.stringify(["pageEvidence", pageId, "row"])}]}]])}),
+  "https://app.example/api/zero/authorize", fetch);
+  expect(response.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("passes a source's run group list through the bridge, answered by the list grant", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
@@ -151,6 +187,7 @@ it("rejects every malformed stored-page request without forwarding a partial aut
     { resources, pages: Array(9).fill(selection) },
     { resources, pages: [selection, { benchmarkId: "invalid" }] },
     { resources, pages: [{ ...selection, partitionId: "x".repeat(257) }] },
+    { resources, pages: [{ ...selection, includeBoard: "true" }] },
     { resources, pages: [{ ...selection, role: "admin" }] },
     { resources, pages: [selection], user_id: "admin" },
     { resources, comparisons: [selection] },

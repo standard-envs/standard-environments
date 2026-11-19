@@ -1,13 +1,16 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { RowLink } from "@/components/ui/row-link";
 import { effortLabel } from "@/lib/effort-label";
 import { taskPageHref } from "@/lib/task-links";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardRoundUsageCells, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
-import { type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
-import { type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
+import { evidenceSchema, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
+import { GROUP_OWNERS } from "@/data/leaderboard-group-owners";
+import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
+import { fetchModelGroupPage, type ModelGroupAudience, type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
 import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort } from "@/lib/leaderboard-sort";
 
 type Column = { id: string | null; label: string };
@@ -67,11 +70,86 @@ export function modelLabel(configuration: BenchmarkLeaderboardRow["configuration
   return `${configuration.modelName}${quantization}${frozenSuffix(configuration)}`;
 }
 
+// Review: Standard and the shared table both render Evidence; it owns the live and
+// offline reads' shared identity, cancellation and reconnect cleanup.
 /** Inspect the exact settings and task grades behind one ranked configuration. */
-export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: BenchmarkLeaderboardRow; benchmarkId: string; ownerKind?: "custom" | "dataset" }) {
+export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, offset = 0, sort = [] }: {
+  row: LeaderboardTableRow; benchmarkId: string; ownerKind?: "custom" | "dataset"; audience?: ModelGroupAudience; offset?: number; sort?: readonly string[];
+}) {
+  const [open, setOpen] = useState(false);
+  const zero = useZeroReadClient();
+  const args = row.evidence_ref && row.evidence_part ? {...row.evidence_ref, part: row.evidence_part} : undefined;
+  const argsKey = args ? JSON.stringify(args) : "";
+  const sortKey = sort.join(",");
+  const key = argsKey ? JSON.stringify([argsKey, benchmarkId, ownerKind, audience, offset, sortKey,
+    row.configuration_id, row.model_group_id, row.evidence_count, row.evidence_digest]) : "";
+  const [answer, setAnswer] = useState<{key: string; zero: typeof zero; evidence: BenchmarkLeaderboardRow["evidence"] | null}>();
+  const [opened, setOpened] = useState<{key: string; zero: typeof zero; offline: boolean}>();
+  let offlineState: "live" | "changed" | "read" = "live";
+  if (open && zero && opened && zero.connection.state.current.name !== "connected") {
+    if (opened.key !== key || opened.zero !== zero) offlineState = "changed";
+    else if (opened.offline) offlineState = "read";
+  }
+  const fallback = offlineState === "read";
+  useEffect(/** Subscribe only to the part matching this open row. */ () => {
+    if (!open || !zero || !key || offlineState !== "live") return;
+    let active = true;
+    const view = zero.materialize(zeroReadQueries.leaderboards.evidence(JSON.parse(argsKey)), {ttl: 0});
+    const unsubscribe = view.addListener(/** Accept only the part named by this page. */ (rows, resultType) => {
+      if (!active) return;
+      const parsed = evidenceSchema.safeParse(rows[0]?.content);
+      if (parsed.success && (row.evidence_digest == null || rows[0]?.digest === row.evidence_digest) && parsed.data.length === row.evidence_count) setAnswer({key, zero, evidence: parsed.data});
+      else if (resultType === "complete") setAnswer({key, zero, evidence: null});
+    });
+    return /** Withdraw the part when the open row changes. */ () => {active = false; unsubscribe(); view.destroy();};
+  }, [open, zero, key, argsKey, offlineState, row.evidence_count, row.evidence_digest]);
+  useEffect(/** Follow reconnection for both an offline read and a changed identity. */ () => {
+    if (!open || !zero) return;
+    const state = zero.connection.state;
+    let wasOffline = state.current.name !== "connected";
+    const resume = /** Hand the open panel back to its live part on reconnect. */ (next: {name: string}) => {
+      if (next.name === "connected") {
+        setOpened(/** Track the identity that the connected replica can now answer. */ previous => previous?.key === key && previous.zero === zero && !previous.offline ? previous : {key, zero, offline: false});
+        if (wasOffline && (opened?.offline || opened?.key !== key || opened?.zero !== zero)) setAnswer(undefined);
+      }
+      wasOffline = next.name !== "connected";
+    };
+    const unsubscribe = state.subscribe(resume);
+    resume(state.current);
+    return unsubscribe;
+  }, [open, zero, key, opened]);
+  useEffect(/** Read the authorized page once when the panel opens disconnected. */ () => {
+    if (!fallback || !zero || zero.connection.state.current.name === "connected") return;
+    let active = true;
+    const controller = new AbortController();
+    /** Read this row from the existing authorized page once while Zero is disconnected. */
+    const read = async () => {
+      const selection = (JSON.parse(argsKey) as NonNullable<typeof args>).page;
+      const order = sortKey ? sortKey.split(",") : [];
+      const page = "settingsId" in selection
+        ? await fetchModelGroupPage(ownerKind, benchmarkId, audience ?? "custom", offset, order, controller.signal)
+        : await GROUP_OWNERS[ownerKind].page(benchmarkId, {revision: null, offset, signal: controller.signal,
+          groupId: selection.groupId, partitionId: selection.partitionId, sort: order});
+      const match = [...page.items, ...page.incomplete].find(/** Match the requested configuration or model group. */ item => row.model_group_id
+        ? "model_group_id" in item && item.model_group_id === row.model_group_id : item.configuration_id === row.configuration_id);
+      return match && (row.evidence_digest == null || match.evidence_digest === row.evidence_digest) && match.evidence.length === row.evidence_count ? match.evidence : null;
+    };
+    void read().then(/** Retain an answer only while this disconnected read is current. */ evidence => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence});},
+      /** Report a failed read without retrying it. */ () => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence: null});});
+    return /** Discard this read when its identity or connection changes. */ () => {active = false; controller.abort();};
+  }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, row.model_group_id, row.configuration_id, row.evidence_count, row.evidence_digest]);
+  let evidence: BenchmarkLeaderboardRow["evidence"] | null | undefined = row.evidence;
+  if (key && !zero) evidence = null;
+  else if (key) evidence = answer?.key === key && answer.zero === zero && open ? answer.evidence : offlineState === "changed" ? null : undefined;
+  else if (row.evidence_part && row.evidence_count !== row.evidence.length) evidence = null;
   return (
-    <details>
-      <summary className="cursor-pointer text-accent">Details</summary>
+    <details onToggle={/** Use REST only when this panel opens while its replica is down. */ (event) => {
+      const next = event.currentTarget.open;
+      setOpen(next);
+      if (!next) {setOpened(undefined); setAnswer(undefined);}
+      else if (key && zero?.connection?.state.current) setOpened({key, zero, offline: zero.connection.state.current.name !== "connected"});
+    }}>
+      <summary className="inline-flex cursor-pointer rounded border border-border px-2 py-1 text-accent hover:bg-elev">Details</summary>
       <p className="my-2 whitespace-normal">
         Provider: {row.configuration.modelProvider} · {optionsText(row.configuration.agentOptions)} · Judges: {judgesText(row.configuration.judges)}
       </p>
@@ -84,12 +162,15 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
+      {/* Review: the app uses green for status, amber for notices and accent for actions. */}
+      {evidence === undefined && <p role="status" className="text-ok">Loading task grades…</p>}
+      {evidence === null && <p role="status" className="text-warn">Task grades are unavailable.</p>}
       <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>
       <table className="w-full text-left">
         <caption className="text-left">Task grades by round</caption>
         <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Completion</th><th>Evidence</th></tr></thead>
         <tbody>
-          {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
+          {evidence?.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
               <td><RowLink href={taskPageHref(item.task_id)}>{item.task_name}</RowLink>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}</td>
@@ -110,8 +191,9 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
 }
 
 /** Render shared score, usage and evidence columns for either grouping mode. */
-export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, sort, setSort }: {
+export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, audience, offset = 0, sort, setSort }: {
   rows: LeaderboardTableRow[]; benchmarkId: string; ownerKind?: "custom" | "dataset"; modelGroups?: boolean;
+  audience?: ModelGroupAudience; offset?: number;
   sort: readonly string[]; setSort: (next: readonly string[]) => void;
 }) {
   const displayedRanks = new Map<string, Set<number | null>>();
@@ -154,7 +236,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
                       {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}
                     </td>
                   ))}
-                  <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} /></td>
+                  <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} offset={offset} sort={sort} /></td>
                 </tr>
               ); })}
             </tbody>

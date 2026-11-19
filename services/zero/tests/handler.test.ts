@@ -189,6 +189,59 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
 
 const pageId = '00000000-0000-4000-8000-0000000000aa';
 
+test('evidence requires its exact authorized page version and board', async () => {
+  const part = JSON.stringify(['pageEvidence', pageId, taskId]);
+  const selection = {benchmarkId: taskId, groupId: null, partitionId: null};
+  const args = {page: selection, pageId, boardId: deniedId, part};
+  for (const [grantedPage, grantedBoard, allowed] of [
+    [pageId, deniedId, true], [taskId, deniedId, false], [pageId, taskId, false],
+  ] as const) {
+    const response = await handleRequest(request('leaderboards.evidence', args), 'https://api.example.test', async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)).pages, [{...selection, includeBoard: true}]);
+      return Response.json({user_id: 'verified-account', allowed: [], pages: [{...selection, page_id: grantedPage, board_id: grantedBoard}]});
+    });
+    assert.equal(response.status, 200);
+    const ast = (await response.json()).queries[0].ast;
+    requireScalar(ast, 'part', '=', part);
+    requireScalar(ast, 'board_id', 'IN', allowed ? [deniedId] : []);
+  }
+});
+
+test('an uppercase evidence board id matches the granted lowercase replica id', async () => {
+  const board = '01234567-89ab-4cde-8fab-0123456789ab';
+  const page = {benchmarkId: taskId, groupId: null, partitionId: null};
+  const part = JSON.stringify(['pageEvidence', pageId, taskId]);
+  const response = await handleRequest(request('leaderboards.evidence', {page, pageId, boardId: board.toUpperCase(), part}),
+    'https://api.example.test', async () => Response.json({user_id: 'verified-account', allowed: [], pages: [{...page, page_id: pageId, board_id: board}]}));
+  requireScalar((await response.json()).queries[0].ast, 'board_id', 'IN', [board]);
+});
+
+test('an evidence part cannot name another page version or a board document part', async () => {
+  const page = {benchmarkId: taskId, groupId: null, partitionId: null};
+  for (const part of [JSON.stringify(['pageEvidence', deniedId, taskId]), '["board"]']) {
+    const response = await handleRequest(request('leaderboards.evidence', {page, pageId, boardId: deniedId, part}),
+      'https://api.example.test', async () => {throw new Error('invalid part must not authorize');});
+    assert.equal(response.status, 400);
+  }
+});
+
+test('a granted evidence query cannot grant another query in the same batch', async () => {
+  const page = {benchmarkId: taskId, groupId: null, partitionId: null};
+  const other = {benchmarkId: deniedId, groupId: null, partitionId: null};
+  const part = JSON.stringify(['pageEvidence', pageId, 'first']);
+  const otherPart = JSON.stringify(['pageEvidence', pageId, 'second']);
+  const body = ['transform', [
+    {id: 'a', name: 'leaderboards.evidence', args: [{page, pageId, boardId: taskId, part}]},
+    {id: 'b', name: 'leaderboards.evidence', args: [{page: other, pageId, boardId: taskId, part: otherPart}]},
+  ]];
+  const input = new Request('http://localhost/query', {method: 'POST', headers: {Authorization: 'Bearer scoped-token'}, body: JSON.stringify(body)});
+  const response = await handleRequest(input, 'https://api.example.test', async () => Response.json({user_id: 'verified-account', allowed: [],
+    pages: [{...page, page_id: pageId, board_id: taskId}]}));
+  const result = await response.json();
+  requireScalar(result.queries[0].ast, 'board_id', 'IN', [taskId]);
+  requireScalar(result.queries[1].ast, 'board_id', 'IN', []);
+});
+
 /** The permission endpoint's answer for stored pages. */
 function pages(...allowed: {benchmarkId: string; groupId: string | null; partitionId: string | null; page_id: string}[]): typeof fetch {
   return async () => Response.json({user_id: 'verified-account', allowed: [], pages: allowed});
@@ -355,6 +408,7 @@ test('board parts take the endpoint\'s analyze_board list, and a denied board se
   const ast: QueryAST = (await response.json()).queries[0].ast;
   assert.equal(ast.table, 'analyze_board_parts');
   requireScalar(ast, 'board_id', '=', taskId);
+  requireScalar(ast, 'part', 'NOT LIKE', '["pageEvidence"%');
   requireAuthorization(ast, 'board_id', 'analyze_board');
   const denied = await handleRequest(request('analyzeBoards.parts', {boardId: deniedId}), 'https://api.example.test', authorize([]));
   requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);

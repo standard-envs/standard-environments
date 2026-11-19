@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from functools import partial
 from math import fsum
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
@@ -104,6 +104,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.leaderboard_evidence_parts import split_evidence, store_evidence
 from ge_api.services.leaderboard_groups import (
     benchmark_member_families,
     saved_groups,
@@ -1008,11 +1009,17 @@ async def _keep_page(
     """Keep *page* on *row* with what a viewer must see to read it and its score flags;
     *key* is its owner, group and partition, which with its coverage derive its id."""
     with pass_lap("page"):
-        row.page = json.loads(page.model_dump_json())
+        if row.board_id is None:
+            row.board_id = uuid4()
         row.page_trial_ids = covered
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
         row.page_id = page_id_for(*key, covered, runs, named, tasks)
+        row.page = json.loads(page.model_dump_json())
+        row.page["evidence_board_id"] = str(row.board_id)
+        await store_evidence(
+            session, row.board_id, split_evidence(row.page, row.page_id)
+        )
         row.page_orders = page_orders(page.items)
         updating, row.scores_stale = await scores_state(session, tasks)
         # A mark that outlives this rebuild (set while it ran) keeps the page updating.

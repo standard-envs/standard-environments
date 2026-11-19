@@ -18,6 +18,7 @@ from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from harbor_dataset_test_support import valid_storage
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from taxonomy_support import label_task
 from test_analyze_board import _next_version, _scored
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -42,7 +43,9 @@ from ge_api.db.tables import (
     PublicBenchmarkPart,
     ScoreRefreshQueue,
     Task,
+    TaskTaxonomyAssignment,
     Trial,
+    TrialReward,
     User,
 )
 from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
@@ -724,6 +727,62 @@ async def test_a_cost_changed_in_place_rewrites_the_leaderboard(session, users):
     row = (await _parts(session, listing))["leaderboard"]["rows"][0]
     assert row["cost_per_round"] != before["cost_per_round"]
     assert row["cost_per_round"] == pytest.approx(2.5)
+
+
+# Review: This sector regression shares the listing fixture and refresh helpers;
+# no repository rule sets a file-length limit for tests.
+async def test_offsetting_score_corrections_refresh_public_sectors(session, users):
+    """Task scores can move across domains while their overall mean stays fixed."""
+    rewards = [0.5] * 30
+    rewards[0], rewards[10] = 0.2, 0.8
+    listing, _benchmark, tasks, _ = await _listed(session, {"model-a": tuple(rewards)})
+    for task in tasks:
+        await label_task(session, task)
+    for start, domain in ((10, "business_operations"), (20, "software_computing")):
+        await session.execute(
+            sa.update(TaskTaxonomyAssignment)
+            .where(
+                TaskTaxonomyAssignment.task_id.in_(
+                    [t.task_id for t in tasks[start : start + 10]]
+                ),
+                TaskTaxonomyAssignment.axis == "domain",
+            )
+            .values(term_key=domain)
+        )
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    for index, reward in ((0, 0.8), (10, 0.2)):
+        await session.execute(
+            sa.update(TrialReward)
+            .where(
+                TrialReward.trial_id.in_(
+                    sa.select(Trial.trial_id).where(
+                        Trial.task_id == tasks[index].task_id
+                    )
+                )
+            )
+            .values(value=reward)
+        )
+        session.add(
+            ScoreRefreshQueue(task_org=tasks[index].org, task_name=tasks[index].name)
+        )
+    await session.flush()
+    await _refresh(session, listing)
+    after = await _parts(session, listing)
+    assert (
+        before["leaderboard"]["rows"][0]["mean_score"]
+        == after["leaderboard"]["rows"][0]["mean_score"]
+    )
+    before_means = {
+        row["key"]: row["means"][0]["mean"] for row in before["analysis"]["domains"]
+    }
+    after_means = {
+        row["key"]: row["means"][0]["mean"] for row in after["analysis"]["domains"]
+    }
+    assert before_means["finance_accounting"] == pytest.approx(0.47)
+    assert before_means["business_operations"] == pytest.approx(0.53)
+    assert after_means["finance_accounting"] == pytest.approx(0.53)
+    assert after_means["business_operations"] == pytest.approx(0.47)
 
 
 async def test_one_new_run_rewrites_only_its_own_chunk(session, users, monkeypatch):

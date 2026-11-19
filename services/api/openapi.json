@@ -3487,6 +3487,12 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_digest": {
+            "description": "Give live and stored rows the same evidence content token.",
+            "readOnly": true,
+            "title": "Evidence Digest",
+            "type": "string"
+          },
           "mean_score": {
             "anyOf": [
               {
@@ -3551,7 +3557,8 @@
           "covered_tasks",
           "next_round_covered_tasks",
           "pass_at_k",
-          "evidence"
+          "evidence",
+          "evidence_digest"
         ],
         "title": "BenchmarkLeaderboardRow",
         "type": "object"
@@ -9801,6 +9808,11 @@
             "format": "uuid",
             "title": "Groupid",
             "type": "string"
+          },
+          "includeBoard": {
+            "default": false,
+            "title": "Includeboard",
+            "type": "boolean"
           },
           "partitionId": {
             "anyOf": [
@@ -17289,6 +17301,12 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_digest": {
+            "description": "Give live and stored rows the same evidence content token.",
+            "readOnly": true,
+            "title": "Evidence Digest",
+            "type": "string"
+          },
           "mean_score": {
             "anyOf": [
               {
@@ -17364,7 +17382,8 @@
           "pass_at_k",
           "evidence",
           "model_group_id",
-          "model_group_name"
+          "model_group_name",
+          "evidence_digest"
         ],
         "title": "LeaderboardModelRow",
         "type": "object"
@@ -17938,6 +17957,11 @@
         "additionalProperties": false,
         "description": "A model setup's stored page a viewer asks to read, with the owner kind whose\ntable stores it.",
         "properties": {
+          "includeBoard": {
+            "default": false,
+            "title": "Includeboard",
+            "type": "boolean"
+          },
           "owner": {
             "enum": [
               "benchmark",
@@ -19143,6 +19167,11 @@
               }
             ],
             "title": "Groupid"
+          },
+          "includeBoard": {
+            "default": false,
+            "title": "Includeboard",
+            "type": "boolean"
           },
           "partitionId": {
             "anyOf": [

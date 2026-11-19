@@ -516,7 +516,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const custom = source.kind === "custom";
   // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
   // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics" });
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", completeEvidence: custom });
   // Metrics follows the Leaderboard's grouping: the URL's choice, else the saved setup's opening view.
   const ownerKind = custom ? "custom" : "dataset";
   const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
