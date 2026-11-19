@@ -609,6 +609,83 @@ async def test_two_roles_on_one_due_sign_in_rotate_it_once_and_both_get_it(
     assert handed == returned * 2
 
 
+async def test_two_launches_on_one_due_sign_in_both_start_on_its_one_rotation(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """Two runs launch at once on the reader's due sign-in: the second waits on the
+    first's refresh instead of being refused, and both start on that one rotation."""
+    first_id, reader_id, writer_id = await _seed_two_signin_roles(sessions, store)
+    async with sessions() as session, session.begin():
+        first = await session.get_one(Analysis, first_id)
+        second = Analysis(
+            target_kind=first.target_kind,
+            producer=first.producer,
+            submitted_by=first.submitted_by,
+            status=AnalysisStatus.QUEUED,
+            agent=first.agent,
+            model=first.model,
+            picked_model=first.picked_model,
+            effort=first.effort,
+            credential_id=reader_id,
+        )
+        session.add(second)
+        await session.flush()
+        session.add(
+            AnalysisRolePick(
+                analysis_id=second.analysis_id,
+                role="writer",
+                agent="codex",
+                model="openai/gpt-6-luna",
+                picked_model="gpt-6-luna",
+                credential_id=writer_id,
+            )
+        )
+        second_id = second.analysis_id
+    await _due(sessions, store, reader_id, "acct-reader")
+    staged: list[UUID] = []
+    second_stages = asyncio.Event()
+    stage = credentials._stage_credential_refresh
+
+    async def staging(session, store_, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """The real staging, marking when the second launch asks for the lock."""
+        staged.append(kwargs["credential_id"])
+        if len(staged) == 2:
+            second_stages.set()
+        return await stage(session, store_, **kwargs)
+
+    asked: list[str] = []
+    returned: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Hold the first refresh until the other launch stages the same sign-in."""
+        asked.append(json.loads(request.content)["refresh_token"])
+        await second_stages.wait()
+        response = _tokens("rt-reader-new")
+        returned.append(response.json()["access_token"])
+        return response
+
+    monkeypatch.setattr(credentials, "_stage_credential_refresh", staging)
+    _answer_refreshes(monkeypatch, handler)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            activities.launch(str(first_id), SKILL),
+            activities.launch(str(second_id), SKILL),
+            return_exceptions=True,
+        ),
+        30,
+    )
+
+    assert [repr(r) for r in results if isinstance(r, BaseException)] == []
+    handed = {
+        json.loads(secrets.versions[f"ge-plugin-{run}"][0])["tokens"]["access_token"]
+        for run in (first_id, second_id)
+    }
+    assert (asked, handed, len(jobs.runs)) == (["rt-acct-reader"], set(returned), 2)
+
+
 async def test_a_due_replacement_committed_after_the_batch_refuses_the_launch(
     sessions, store, tmp_path, role_plugin, monkeypatch
 ) -> None:
