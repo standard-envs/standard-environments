@@ -55,6 +55,7 @@ def test_go_download_carries_the_module_proxy_hosts():
     assert "proxy.golang.org" not in with_companions(["github.com"])
 
 
+# test_only_attached_companions_are_removed covers without_companions for these rows.
 def test_playwright_azureedge_carries_microsoft_download_host():
     """Job 552a20aa: `playwright install` got 403 on the host azureedge 307s to."""
     assert with_companions(["playwright.azureedge.net"]) == (
