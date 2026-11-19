@@ -33,3 +33,10 @@
   status: pass
   method: "Read all of okf/runbooks/motion-graphics.md against landing/src/components/FeatureFrames.astro, landing/public/assets/features/campaigns-v3-poster-{640w,v2}.webp and motion/src/compositions/landing-loops.tsx."
   details: "Updated campaigns poster filenames to campaigns-v3-poster-{640w,v2}.webp in VP8L ARGB."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/fix-landing-grader-screenshot"
+  at: "2026-11-19T19:45:07Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against landing/src/components/FeatureFrames.astro, landing/public/assets/features/shots/explore-2-v4*.webp and landing/tests/landing-build.test.mjs; walked http://localhost:4321/ at 1x and 2x DPR in headless Chrome. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "Re-captured explore-2-v4 aligned to Outcome and quality (Ranked, with 95% intervals) and verified srcset width descriptors against VP8L binary image dimensions."

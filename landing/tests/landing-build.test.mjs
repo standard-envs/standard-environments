@@ -230,15 +230,43 @@ test(
   },
 );
 
+/** Parse an HTML srcset attribute into [{ path, width }] entries, rejecting missing or malformed width descriptors. */
+function parseSrcsetCandidates(srcset) {
+  return srcset.split(",").map(/** Parse one "<url> <N>w" candidate entry. */ (raw) => {
+    const match = raw.trim().match(/^\/(assets\/features\/[^\s]+\.webp)\s+(\d+)w$/);
+    assert.ok(match, `malformed srcset candidate: ${JSON.stringify(raw)}`);
+    return { path: match[1], width: Number(match[2]) };
+  });
+}
+
+/** Read VP8L chunk tag and encoded { width, height } from a shipped WebP file buffer. */
+function readVp8lSize(buf, label) {
+  const chunk = buf.subarray(12, 16).toString("ascii");
+  assert.equal(chunk, "VP8L", `${label} must use lossless/near-lossless VP8L ARGB (found ${JSON.stringify(chunk)})`);
+  assert.equal(buf[20], 0x2f, `${label} missing VP8L 0x2f signature byte`);
+  const bits = buf.readUInt32LE(21);
+  return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+}
+
 test(
   "the built site renders responsive VP8L screenshot srcsets and ships every 16:10 feature media asset",
-  /** Verify every mediaShot carries DPR-matched srcset candidates, ships VP8L WebPs in dist/, and drops retired files. */
+  /** Verify every mediaShot pairs URLs with exact width descriptors matching VP8L binary dimensions and drops retired files. */
   () => {
+    assert.throws(
+      /** Reject a candidate whose 640w substring lives only in the filename with no width descriptor. */ () =>
+        parseSrcsetCandidates("/assets/features/shots/run-v3-640w.webp"),
+      /malformed srcset candidate/,
+    );
+
     const { document } = parseHTML(readBuilt(site.out, "index.html"));
     const runImg = [...document.querySelectorAll(".deckCard")]
       .find(/** Match the 2 · Run feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "2 · Run")
       ?.querySelector("img.mediaShot");
     assert.equal(runImg?.getAttribute("src"), "/assets/features/shots/run-v3.webp");
+    const exploreSlideTwo = [...document.querySelectorAll(".deckCard")]
+      .find(/** Match the 3 · Explore feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "3 · Explore")
+      ?.querySelector('img.slideImg[data-slide="1"]');
+    assert.equal(exploreSlideTwo?.getAttribute("src"), "/assets/features/shots/explore-2-v4.webp");
     const refineCard = [...document.querySelectorAll(".deckCard")].find(
       /** Match the 4 · Refine feature card. */ (card) => card.querySelector(".deckK")?.textContent?.trim() === "4 · Refine",
     );
@@ -249,7 +277,7 @@ test(
       "create-2-v3",
       "run-v3",
       "explore-1-v3",
-      "explore-2-v3",
+      "explore-2-v4",
       "explore-3-v3",
       "explore-4-v3",
       "refine-1-v3",
@@ -258,10 +286,21 @@ test(
       "plugins-v3",
     ];
     for (const img of document.querySelectorAll("img.mediaShot")) {
-      const srcset = img.getAttribute("srcset") ?? "";
-      assert.match(srcset, /640w/, `missing 640w 1x candidate on ${img.getAttribute("src")}`);
-      assert.match(srcset, /1280w/, `missing 1280w 2x candidate on ${img.getAttribute("src")}`);
-      assert.ok(img.getAttribute("sizes"), `missing sizes attribute on ${img.getAttribute("src")}`);
+      const src = img.getAttribute("src") ?? "";
+      const entries = parseSrcsetCandidates(img.getAttribute("srcset") ?? "");
+      const expectedWidths = img.classList.contains("reducedOnly") ? [640, 1280] : [640, 1280, 1920];
+      assert.deepEqual(
+        entries.map(/** Extract parsed width descriptor. */ (e) => e.width),
+        expectedWidths,
+        `unexpected srcset descriptor widths on ${src}`,
+      );
+      for (const { path: candidatePath, width: descriptorWidth } of entries) {
+        assert.ok(readBuilt(site.out, candidatePath) !== null, `${candidatePath} missing from built site`);
+        const actual = readVp8lSize(readFileSync(join(site.out, candidatePath)), candidatePath);
+        assert.equal(actual.width, descriptorWidth, `${candidatePath} VP8L pixel width ${actual.width} does not match ${descriptorWidth}w descriptor`);
+        assert.equal(actual.width * 10, actual.height * 16, `${candidatePath} (${actual.width}x${actual.height}) is not 16:10`);
+      }
+      assert.ok(img.getAttribute("sizes"), `missing sizes attribute on ${src}`);
     }
 
     const renderedPaths = new Set([
@@ -269,11 +308,7 @@ test(
         /** Extract rendered feature screenshot src path without leading slash. */ (el) => (el.getAttribute("src") ?? "").replace(/^\//, ""),
       ),
       ...[...document.querySelectorAll("img.mediaShot")].flatMap(
-        /** Extract every srcset candidate path without leading slash. */ (el) =>
-          (el.getAttribute("srcset") ?? "")
-            .split(",")
-            .map(/** Parse URL part of one srcset entry. */ (part) => part.trim().split(/\s+/)[0]?.replace(/^\//, "") ?? "")
-            .filter(Boolean),
+        /** Extract every parsed srcset candidate path. */ (el) => parseSrcsetCandidates(el.getAttribute("srcset") ?? "").map(/** Return path. */ (e) => e.path),
       ),
       ...[...document.querySelectorAll("video.flowVideo")].map(
         /** Extract rendered campaign video poster path without leading slash. */ (el) => (el.getAttribute("poster") ?? "").replace(/^\//, ""),
@@ -297,8 +332,7 @@ test(
     for (const asset of expectedAssets) {
       assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
       if (asset.endsWith(".webp")) {
-        const header = readFileSync(join(site.out, asset)).subarray(12, 16).toString("ascii");
-        assert.equal(header, "VP8L", `${asset} must use lossless/near-lossless VP8L ARGB (found ${JSON.stringify(header)})`);
+        readVp8lSize(readFileSync(join(site.out, asset)), asset);
       }
     }
     for (const retired of [
@@ -308,6 +342,9 @@ test(
       "assets/features/shots/run-v2.webp",
       "assets/features/shots/explore-1.webp",
       "assets/features/shots/explore-2.webp",
+      "assets/features/shots/explore-2-v3-640w.webp",
+      "assets/features/shots/explore-2-v3-1280w.webp",
+      "assets/features/shots/explore-2-v3.webp",
       "assets/features/shots/explore-3.webp",
       "assets/features/shots/explore-4.webp",
       "assets/features/shots/explore-4-v2.webp",
@@ -319,7 +356,7 @@ test(
       "assets/features/shots/plugins.webp",
       "assets/features/campaigns-v3-poster.webp",
     ]) {
-      assert.equal(readBuilt(site.out, retired), null, `retired lossy ${retired} still ships in dist/`);
+      assert.equal(readBuilt(site.out, retired), null, `retired ${retired} still ships in dist/`);
     }
   },
 );
