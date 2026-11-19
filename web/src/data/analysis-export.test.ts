@@ -307,6 +307,7 @@ it("another judge's grading is its own executions.csv row and feeds judge_means.
   expect(table("judge_consistency.csv")[0]).toMatchObject({ examples: "1", judgings: "2", verdict_flip_rate: "1" });
 
   const matchingLabel = "anthropic/claude-haiku-5-5 · task_default · medium";
+  /** Create a grading fixture with the supplied recorded judge route. */
   const makeGrading = (id: string, backend: string) => ({ ...grading, execution_id: id, trial_id: id, configuration: { ...grading.configuration, judge: { backend, model: "task_default", effort: "medium" } } });
   const sameLabelFiles = buildExport([{ ...report, gradings: [
     makeGrading("byok-route", "openai/byok/anthropic/claude-haiku-5-5"), makeGrading("direct-route", "anthropic/claude-haiku-5-5"),
