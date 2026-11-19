@@ -2318,6 +2318,30 @@ def test_review_receipt_accepts_the_built_in_review_findings_array(
 
 
 @pytest.mark.parametrize(
+    "trim_final_prose", [False, True], ids=["original", "derived-assistant-fallback"]
+)
+def test_review_receipt_accepts_pr_2325_findings_with_braces_in_prose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trim_final_prose: bool
+) -> None:
+    """Replay PR 2325's b0e581a74 receipt and a case derived by trimming its final
+    trailing prose while retaining the original assistant message."""
+    fixture = Path(__file__).parent / "data" / "review_receipt_b0e581a74.json"
+    events = json.loads(fixture.read_text(encoding="utf-8"))
+    if trim_final_prose:
+        text, fence, _ = events[-1]["result"].rpartition("\n```")
+        assert fence
+        events[-1]["result"] = text + fence
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{reviewed[:9]}.json"
+    receipt.write_text(json.dumps(events), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
+
+
+@pytest.mark.parametrize(
     "result",
     [
         '[{"status": "complete"}]',
