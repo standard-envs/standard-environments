@@ -17,6 +17,7 @@ from ge_core.gcp_batch.placement import (
     QuotaPacing,
     binding_metric,
     eligible_candidates,
+    group_eligible_candidates,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 
@@ -284,6 +285,37 @@ async def test_a_cpu_groups_zone_must_offer_a_gpu_siblings_stored_shape():
         needs=needs,
     )
     assert found == []
+
+
+async def test_a_group_keeps_each_cpu_candidate_a_gpu_sibling_has_no_host_on():
+    """A 4- and a 32-vCPU candidate both stay, each paced by the one free L4."""
+    regions = {"us-east1": "e2-standard-4", "us-east4": "e2-standard-32"}
+    settings = _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-b"],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+            for region, machine_type in regions.items()
+        ]
+    )
+    quotas = _quotas(*regions)
+    quotas |= {(region, L4_METRIC): (2.0, 1.0) for region in regions}
+    capacity = FakeCapacity(quotas, {f"{region}-b": BOTH_OFFERED for region in regions})
+    found = await group_eligible_candidates(
+        settings,
+        capacity,
+        requested_machine_type=None,
+        vm_count=2,
+        needs=Counter({BIG_CPU: 1, TWO_L4: 1}),
+    )
+    assert [(f.machine_type, f.available_vm_count) for f in found] == [
+        ("e2-standard-4", 1),
+        ("e2-standard-32", 1),
+    ]
+    assert all(f.pacing and f.pacing.metric == L4_METRIC for f in found)
 
 
 def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():

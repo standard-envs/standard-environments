@@ -183,9 +183,10 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
             vcpus=machine_vcpus(launched or machine_type),
         )[0]
     except GpuUnavailable:
-        # No host at the group's vCPUs: count it as stored, so its GPU row is checked.
-        # A fresh submit refuses it loudly, an already-submitted one just follows, the
-        # need cannot say which, and a dropped quota check is silent (#2322): it stays.
+        # Review finding shown invalid: a GPU sibling with no host at the group's vCPUs
+        # counts as stored, so its GPU row is checked. A fresh submit refuses it loudly,
+        # an already-submitted sibling just follows, and the need cannot say which.
+        # Dropping it would lose its quota check silently (#2322).
         return own
 
 
