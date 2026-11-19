@@ -32,11 +32,11 @@ jobs:
     runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:
-      # The order client, the runner rows and the command table are this PR's own copies, as
-      # code-review.yml's action is; a `bot/` branch gets the default branch's copies instead.
+      # The order client, runner rows, command table and scripts are this PR's, from the merge
+      # commit this workflow runs from, so an older branch has them too; `bot/` gets the default branch's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') && github.event.repository.default_branch || github.event.pull_request.head.sha }}
+          ref: ${{ startsWith(github.event.pull_request.head.ref, 'bot/') && github.event.repository.default_branch || github.sha }}
           persist-credentials: false
           sparse-checkout: |
             packages/plugins/code-review
@@ -50,29 +50,14 @@ jobs:
           SE_API_KEY: ${{ secrets.SE_API_KEY }}
           CR_API_URL: https://dev.standardenvs.com/api/ge
           CR_PR: ${{ github.event.pull_request.number }}
+        # The steps are packages/plugins/open-code-review/read-card.sh, which that folder's
+        # action.yml runs too for the other repositories on these runners.
         run: |
           set -euo pipefail
-          tool="$RUNNER_TEMP/review-tool" order="$RUNNER_TEMP/open-code-review-order"
+          tool="$RUNNER_TEMP/review-tool"
           # Out of the workspace, which the Open Code Review action checks out afresh.
-          # Review (PR 1816): a sign-in goes under the runner's own HOME, where the session's CLI
-          # reads it, as the earlier `Sign in Codex` step wrote it; the runner ends with the job.
-          mv .review-tool/packages/plugins "$tool" && rm -rf .review-tool && mkdir -p "$order"
-          cd "$tool"
-          PYTHONPATH="$tool/code-review/src" python3 -P -m review_core.ci.order \
-            --api-url "$CR_API_URL" --plugin open-code-review --home "$HOME" \
-            --env-file "$order/run.env" --out "$order/order.json" \
-            --repo "$GITHUB_REPOSITORY" --pr "$CR_PR"
-          fact() {
-            python3 -P -c 'import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]) or "")' \
-              "$order/order.json" "$1"
-          }
-          if [ "$(fact status)" = off ]; then echo "off=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          install=$(fact install)
-          if [ -n "$install" ]; then env -u SE_API_KEY bash -ec "$install"; fi
-          # The session is a later step's child, so the pick's variables go to the job.
-          cat "$order/run.env" >> "$GITHUB_ENV" && rm -f "$order/run.env"
-          echo "OCR_AGENT_CLI_COMMAND=$(python3 -P open-code-review/agent_cli.py "$order/order.json")" >> "$GITHUB_ENV"
-          echo "model=$(fact model)" >> "$GITHUB_OUTPUT"
+          mv .review-tool/packages/plugins "$tool" && rm -rf .review-tool
+          bash "$tool/open-code-review/read-card.sh" "$tool"
       # Ubuntu 24.04 blocks the user namespaces Codex's sandbox needs, as in the code-review action.
       - name: Let Codex sandbox its commands
         if: steps.card.outputs.off != 'true'
@@ -90,4 +75,11 @@ jobs:
           llm_model: ${{ steps.card.outputs.model }}
           # Seconds for one whole session, which runs many model turns.
           llm_timeout: "1200"
+          # Each file's progress and failure goes to the job log.
+          stream_progress: "true"
           github_token: ${{ github.token }}
+      # A partial review ended green with no word of it; this names the unreviewed files, also
+      # after a review step that failed.
+      - name: Report unreviewed files
+        if: ${{ !cancelled() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
+        run: bash "$RUNNER_TEMP/review-tool/open-code-review/report-unreviewed.sh"

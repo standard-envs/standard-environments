@@ -474,9 +474,9 @@ def test_review_workflows_run_the_default_branch_tool_on_bot_branches() -> None:
         "packages/plugins/code-review",
         "packages/plugins/open-code-review",
     ]
-    assert ocr["with"]["ref"] == (
-        f"${{{{ {is_bot} && {trusted} || github.event.pull_request.head.sha }}}}"
-    )
+    # Others take the merge commit the workflow runs from, so a branch older than
+    # read-card.sh still has it (PR 2213).
+    assert ocr["with"]["ref"] == f"${{{{ {is_bot} && {trusted} || github.sha }}}}"
 
 
 def test_review_workflows_run_on_the_review_runners_with_a_per_run_label() -> None:

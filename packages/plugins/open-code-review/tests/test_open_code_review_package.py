@@ -3,6 +3,8 @@
 import shutil
 from pathlib import Path
 
+import pytest
+
 from ge_core.run_plugins import plugin
 
 
@@ -102,13 +104,307 @@ def test_the_workflow_reads_the_card_and_no_repository_variable():
 
     text = (REPO / ".github/workflows/open-code-review.yml").read_text()
     job = yaml.safe_load(text)["jobs"]["review"]
-    card, _, review = job["steps"][1:]
+    card, _, review, report = job["steps"][1:]
+    script = (REPO / "packages/plugins/open-code-review/read-card.sh").read_text()
 
     assert "vars." not in text and "CODEX_AUTH_JSON_B64" not in text
     # The job holds an admin's SE key, so it runs for exactly the pull requests code-review does.
     guarded = yaml.safe_load((REPO / ".github/workflows/code-review.yml").read_text())
     assert " ".join(job["if"].split()) == " ".join(guarded["jobs"]["review"]["if"].split())
     assert card["env"]["SE_API_KEY"] == "${{ secrets.SE_API_KEY }}"
-    assert "--plugin open-code-review" in card["run"] and "agent_cli.py" in card["run"]
+    assert 'bash "$tool/open-code-review/read-card.sh" "$tool"' in card["run"]
+    assert "--plugin open-code-review" in script and "agent_cli.py" in script
     assert review["if"] == "steps.card.outputs.off != 'true'"
+    # A review step that failed is when the report has the most to name.
+    assert report["if"] == (
+        "${{ !cancelled() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}"
+    )
     assert review["with"]["llm_model"] == "${{ steps.card.outputs.model }}"
+    # Without it a file's failure reaches the log only as "provider or subtask request failed".
+    assert review["with"]["stream_progress"] == "true"
+    assert "report-unreviewed.sh" in report["run"]
+
+
+def test_the_shared_action_runs_the_workflows_steps():
+    """Other repositories run action.yml; it reads the same card with the same scripts and runs
+    the same pinned reviewer with the same settings as this repository's workflow."""
+    import yaml
+
+    job = yaml.safe_load((REPO / ".github/workflows/open-code-review.yml").read_text())
+    _, card, sandbox, review, report = job["jobs"]["review"]["steps"]
+    action = yaml.safe_load((PLUGINS / "open-code-review/action.yml").read_text())
+    shared_card, shared_sandbox, shared_review, shared_report = action["runs"]["steps"]
+
+    assert action["runs"]["using"] == "composite"
+    assert shared_card["id"] == "card"
+    assert shared_card["env"]["SE_API_KEY"] == "${{ inputs.se-api-key }}"
+    assert 'bash "$tool/open-code-review/read-card.sh" "$tool"' in shared_card["run"]
+    assert shared_sandbox["run"] == sandbox["run"]
+    assert shared_review["uses"] == review["uses"]
+    assert {k: v for k, v in shared_review["with"].items() if k != "github_token"} == {
+        k: v for k, v in review["with"].items() if k != "github_token"
+    }
+    assert shared_review["with"]["github_token"] == "${{ inputs.github-token }}"
+    assert shared_report["run"] == report["run"] and shared_report["if"] == report["if"]
+    for step in (shared_sandbox, shared_review):
+        assert step["if"] == "steps.card.outputs.off != 'true'"
+
+
+def _report(result_path: Path) -> str:
+    """What report-unreviewed.sh prints for one review result file."""
+    import subprocess
+
+    script = REPO / "packages/plugins/open-code-review/report-unreviewed.sh"
+    done = subprocess.run(["bash", str(script), str(result_path)], capture_output=True, text=True, check=True)
+    return done.stdout
+
+
+def test_a_partial_review_names_each_unreviewed_file_and_warns(tmp_path):
+    """A partial result names each failed file with its class and reason, and warns on the run."""
+    import json
+
+    result = tmp_path / "ocr-result.json"
+    failed = [
+        {
+            "path": "services/api/schemas.py",
+            "classification": "provider",
+            "reason": "provider or subtask request failed",
+        },
+        # A path is pull-request text; on its own line it must not start a workflow command.
+        {"path": "a\n::error::x", "classification": "provider", "reason": "r"},
+    ]
+    result.write_text(
+        json.dumps(
+            {
+                "status": "partial",
+                "message": "Review partially complete: 2 finding(s); 12 of 27 selected item(s) failed.",
+                "manifest": {"coverage": {"failed": failed}},
+            }
+        )
+    )
+
+    lines = _report(result).splitlines()
+
+    assert lines[0] == ('unreviewed: "services/api/schemas.py" (provider: "provider or subtask request failed")')
+    assert lines[1].startswith('unreviewed: "a\\n::error::x"')
+    assert lines[2] == (
+        "::warning title=Open Code Review::Review partially complete: 2 finding(s); 12 of 27 selected item(s) failed."
+    )
+    assert not any(line.startswith("::error") for line in lines)
+
+
+def test_a_complete_review_reports_nothing_and_a_missing_result_warns(tmp_path):
+    """A complete review prints nothing; no result file is a warning, not a failed step."""
+    import json
+
+    result = tmp_path / "ocr-result.json"
+    result.write_text(
+        json.dumps(
+            {
+                "status": "complete",
+                "message": "Review complete: 0 finding(s) across 1 selected item(s).",
+                "manifest": {"coverage": {"failed": []}},
+            }
+        )
+    )
+
+    assert _report(result) == ""
+    assert _report(tmp_path / "missing.json").startswith(
+        "::warning title=Open Code Review::no readable review result at "
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        [],
+        {},
+        {"manifest": None},
+        {"manifest": [1]},
+        {"manifest": {"coverage": {"failed": ["x"]}}},
+        {"status": "complete"},
+        {"status": "complete", "manifest": {"coverage": {"failed": None}}},
+    ],
+)
+def test_a_result_of_any_shape_ends_in_a_warning_and_never_a_traceback(tmp_path, result):
+    """The step exists to flag an odd review, so an odd result file is a warning, not a failure."""
+    import json
+
+    path = tmp_path / "ocr-result.json"
+    path.write_text(json.dumps(result))
+
+    warning = _report(path).splitlines()[-1]
+
+    assert warning.startswith("::warning title=Open Code Review::") and "None" not in warning
+
+
+def test_a_classification_prints_only_as_a_plain_word(tmp_path):
+    """A malformed result's classification is printed too, so it must not carry a line break."""
+    import json
+
+    failed = [{"path": "a", "classification": "x\n::error::y", "reason": "r"}]
+    path = tmp_path / "ocr-result.json"
+    path.write_text(json.dumps({"status": "partial", "manifest": {"coverage": {"failed": failed}}}))
+
+    lines = _report(path).splitlines()
+
+    assert lines[0] == 'unreviewed: "a" (unclassified: "r")'
+    assert not any(line.startswith("::error") for line in lines)
+
+
+def test_the_card_step_reads_the_scripts_of_the_revision_it_runs_from():
+    """A pull_request run takes its workflow from the merge commit; a branch made before
+    read-card.sh existed has no copy at its head, so the scripts come from that commit too."""
+    import yaml
+
+    job = yaml.safe_load((REPO / ".github/workflows/open-code-review.yml").read_text())["jobs"]["review"]
+
+    assert job["steps"][0]["with"]["ref"] == (
+        "${{ startsWith(github.event.pull_request.head.ref, 'bot/')"
+        " && github.event.repository.default_branch || github.sha }}"
+    )
+
+
+@pytest.mark.parametrize("command", ["raise SystemExit(1)", "pass"])
+def test_the_card_step_fails_when_it_cannot_build_the_session_command(tmp_path, command):
+    """A card that yields no session command fails its own step, before the job gets the pick."""
+    import os
+    import subprocess
+
+    tool = tmp_path / "tool"
+    order = tool / "code-review/src/review_core/ci"
+    order.mkdir(parents=True)
+    for package in (order.parent, order):
+        (package / "__init__.py").touch()
+    (order / "order.py").write_text(
+        "import argparse, json\n"
+        "p = argparse.ArgumentParser()\n"
+        "for flag in ('--api-url', '--plugin', '--home', '--env-file', '--out', '--repo', '--pr'):\n"
+        "    p.add_argument(flag)\n"
+        "a = p.parse_args()\n"
+        "open(a.env_file, 'w').write('ANTHROPIC_MODEL=m\\n')\n"
+        "json.dump({'status': 'ok', 'model': 'm'}, open(a.out, 'w'))\n"
+    )
+    (tool / "open-code-review").mkdir()
+    (tool / "open-code-review/agent_cli.py").write_text(command + "\n")
+    output, job_env, temp = tmp_path / "output", tmp_path / "env", tmp_path / "temp"
+    output.touch()
+    job_env.touch()
+    temp.mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "RUNNER_TEMP": str(temp)}
+    env |= {"GITHUB_OUTPUT": str(output), "GITHUB_ENV": str(job_env), "GITHUB_REPOSITORY": "o/r"}
+    env |= {"CR_API_URL": "http://127.0.0.1:9", "CR_PR": "7"}
+
+    done = subprocess.run(
+        ["bash", str(REPO / "packages/plugins/open-code-review/read-card.sh"), str(tool)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode != 0
+    assert job_env.read_text() == "" and output.read_text() == ""
+
+
+_ON = {
+    "harness": "claude-code",
+    "model": "claude-haiku-5-5",
+    "effort": "xhigh",
+    "credential": "api_key",
+    "env": {"ANTHROPIC_BASE_URL": "https://gateway.example/v1", "ANTHROPIC_MODEL": "claude-haiku-5-5"},
+    "files": {},
+    "key_env": "ANTHROPIC_API_KEY",
+}
+
+
+@pytest.mark.parametrize("caller", ["workflow", "action"])
+@pytest.mark.parametrize("on", [True, False])
+def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller, on):
+    """The workflow's and action.yml's `Read the card` runs, taken from their YAML: an on card
+    readies the review step, an Off card writes only `off=true`."""
+    import http.server
+    import json
+    import os
+    import subprocess
+    import threading
+
+    import yaml
+
+    asked = []
+
+    class Platform(http.server.BaseHTTPRequestHandler):
+        """The order route: the pick, or the 409 for a card switched off."""
+
+        def do_POST(self):  # noqa: N802
+            """Answer one order and keep what was asked."""
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            asked.append((self.path, self.headers["Authorization"], body))
+            off = {"detail": {"code": "off", "message": "an admin has switched this plugin off"}}
+            data = json.dumps(_ON if on else off).encode()
+            self.send_response(200 if on else 409)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            """Keep the test's output to its failures."""
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Platform)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    workspace, temp, home, bin_ = (tmp_path / name for name in ("ws", "temp", "home", "bin"))
+    for folder in (workspace, temp, home, bin_):
+        folder.mkdir()
+    (bin_ / "npm").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path / "npm.log"}"\n')
+    (bin_ / "npm").chmod(0o755)
+    output, job_env = tmp_path / "output", tmp_path / "env"
+    output.touch()
+    job_env.touch()
+    env = {
+        "PATH": f"{bin_}:{os.environ['PATH']}",
+        "HOME": str(home),
+        "RUNNER_TEMP": str(temp),
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_ENV": str(job_env),
+        "GITHUB_REPOSITORY": "davidbzyk/example",
+        "SE_API_KEY": "ge-sk-test.secret",
+        "CR_API_URL": f"http://127.0.0.1:{server.server_port}/api/ge",
+        "CR_PR": "7",
+    }
+    if caller == "workflow":
+        card = yaml.safe_load((REPO / ".github/workflows/open-code-review.yml").read_text())
+        card = card["jobs"]["review"]["steps"][1]
+        # The sparse checkout's layout, with only the parts the step reads.
+        for part in ("code-review/src", "open-code-review"):
+            shutil.copytree(PLUGINS / part, workspace / ".review-tool/packages/plugins" / part)
+    else:
+        card = yaml.safe_load((PLUGINS / "open-code-review/action.yml").read_text())["runs"]["steps"][0]
+        env["GITHUB_ACTION_PATH"] = str(PLUGINS / "open-code-review")
+    try:
+        done = subprocess.run(
+            ["bash", "-e", "-c", card["run"]], cwd=workspace, env=env, capture_output=True, text=True, timeout=120
+        )
+    finally:
+        server.shutdown()
+
+    assert done.returncode == 0, done.stderr
+    assert set(card["env"]) == {"SE_API_KEY", "CR_API_URL", "CR_PR"}
+    assert asked == [
+        (
+            "/api/ge/settings/plugins/open-code-review/order",
+            "Bearer ge-sk-test.secret",
+            {"repository": "davidbzyk/example", "pull_request": "7"},
+        )
+    ]
+    variables = dict(line.split("=", 1) for line in job_env.read_text().splitlines())
+    if on:
+        assert output.read_text() == "model=claude-haiku-5-5\n"
+        assert variables["ANTHROPIC_API_KEY"] == "ge-sk-test.secret"
+        assert variables["ANTHROPIC_BASE_URL"] == _ON["env"]["ANTHROPIC_BASE_URL"]
+        assert "xhigh" in variables["OCR_AGENT_CLI_COMMAND"]
+        assert "claude-code" in (tmp_path / "npm.log").read_text()
+        assert (temp / "review-tool/open-code-review/report-unreviewed.sh").is_file()
+    else:
+        assert output.read_text() == "off=true\n"
+        assert variables == {} and not (tmp_path / "npm.log").exists()
+    assert not (workspace / ".review-tool").exists()

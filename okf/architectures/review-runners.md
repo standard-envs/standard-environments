@@ -81,7 +81,7 @@ If Batch refuses the job, the runner is removed from GitHub and the delivery fai
 
 The route does its work before it answers, so GitHub's delivery log shows whether a runner started. The web relay and GitHub both stop waiting after 10 seconds; a start slower than that is logged by GitHub as failed even when the VM does start.
 
-The route serves every repository the App is installed on, and the App is installed on this repository alone. The one-job configuration is in the Batch job's plain environment until the job is deleted, readable by project members who can read Batch jobs: Batch's secret variables name Secret Manager versions, and the VM's account reads no secret.
+The route serves every repository the App is installed on. Until 2026-11-18 that was this repository alone; it is also installed on `harbor-workspace`, `deep-alert-triage` and `teleprompter`, whose review workflows call this repository's two review actions ([Other repositories](code-review-plugin.md)). An installed repository whose workflows ask for none of these labels starts nothing. The one-job configuration is in the Batch job's plain environment until the job is deleted, readable by project members who can read Batch jobs: Batch's secret variables name Secret Manager versions, and the VM's account reads no secret.
 
 ## The runner image
 

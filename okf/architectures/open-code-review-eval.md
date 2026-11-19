@@ -166,7 +166,7 @@ Harbor and the task enforce these, so they hold on every lane.
 
 ## The CI path
 
-`.github/workflows/open-code-review.yml` is a separate use of OCR: it runs `ocr review` on this repository's pull requests under the fork's `agent-cli` protocol, pinned to the fork's `agent-cli-protocol` branch. The evals do not use that protocol or that branch, and this change does not touch the workflow. [The plugin note](code-review-plugin.md) describes it.
+`.github/workflows/open-code-review.yml` is a separate use of OCR: it runs `ocr review` on this repository's pull requests under the fork's `agent-cli` protocol, pinned to the fork's `agent-cli-protocol` branch, and `packages/plugins/open-code-review/action.yml` runs the same steps for other repositories (2026-11-18). The evals do not use that protocol, that branch, the workflow or the action. [The plugin note](code-review-plugin.md) describes them.
 
 ## What is proven
 

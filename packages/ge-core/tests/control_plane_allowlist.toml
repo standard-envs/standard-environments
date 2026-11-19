@@ -567,6 +567,12 @@ names = ["/tmp"]
 uses = 3
 reason = "names Codex's writable /tmp only to refuse it as the review's run folder; nothing is written there"
 
+[[outside]]
+path = "packages/plugins/open-code-review/report-unreviewed.sh"
+names = ["/tmp"]
+uses = 1
+reason = "a review job's step: reads the result the pinned Open Code Review action writes at its fixed /tmp path; it writes nothing"
+
 [[allow]]
 module = "services/api/src/ge_api/services/trial_analysis.py"
 function = "prepare_trial_analysis"
