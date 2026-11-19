@@ -718,8 +718,8 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Wake what changes with no event: lost access, unwatched local exits, deleted
-        rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
+        """Wake what changes with no event: lost access, deleted rows (first, so a
+        Batch outage cannot delay them), Batch events, held heads."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
         # Review finding shown invalid: `wake` is one kind of work, signalling workflows
@@ -728,10 +728,6 @@ class JobActivities:
         with pass_lap("wake"):
             woken = await self.wake(runs, PLUGIN_RUNS)
             woken += await self.wake(conversations, TASK_QA)
-        with pass_lap("exited"):
-            exited = await self._service.mark_exited_supervisors()
-        with pass_lap("wake"):
-            woken += await self._wake(exited)
         with pass_lap("deleted"):
             woken += await self.wake_deleted_rows()
         due = await self._service.mark_batch_looks(settled=False)

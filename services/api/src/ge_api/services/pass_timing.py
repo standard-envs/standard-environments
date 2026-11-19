@@ -44,7 +44,6 @@ REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
 SweepCount = Literal["live", "listed", "due", "held", "woken"]
 SweepStep = Literal[
     "revoked",
-    "exited",
     "deleted",
     "batch_rows",
     "batch_list",

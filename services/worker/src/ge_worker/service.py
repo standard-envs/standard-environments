@@ -55,6 +55,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.base import uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
@@ -7084,8 +7085,10 @@ class JobService:
                 logger.exception("refinement collection reconcile failed")
 
     def _local_runners(self) -> dict[str, LocalHarborRunner]:
-        """The local runners this worker serves, by lane: the default lane's runner
-        is no row of `Services.runners`, which holds only the lanes beyond it."""
+        """The local runners this worker serves, by lane: empty without `host` scope,
+        even when `build_services` constructed a local default."""
+        if "host" not in self._settings.serves:
+            return {}
         served = {
             self._services.settings.runner.environment.value: self._services.runner,
             **self._services.runners,
@@ -7120,15 +7123,36 @@ class JobService:
         self, wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
     ) -> None:
         """Set the look, then signal now: a look alone waits for the dispatcher's pass,
-        up to 30 s per job. A failed signal leaves the look for that pass."""
-        await self.mark_looks([job_id])
+        up to 30 s per job; a failed mark retries on failure-only backoff."""
+        if not await self.mark_looks([job_id]):
+            retry_beside(
+                functools.partial(self._retry_wake_exited, wake, job_id),
+                f"supervisor exit {job_id}",
+                ("supervisor_exit", job_id),
+            )
+            return
+        await self._signal_exited(wake, job_id)
+
+    async def _retry_wake_exited(
+        self, wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
+    ) -> None:
+        """Retry setting a supervisor exit's look, raising until the mark commits."""
+        if not await self.mark_looks([job_id]):
+            raise RuntimeError(f"marking {job_id} due failed")
+        await self._signal_exited(wake, job_id)
+
+    @staticmethod
+    async def _signal_exited(
+        wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
+    ) -> None:
+        """Signal an exited job's workflow once its look is committed."""
         try:
             await wake([job_id])
         except Exception:  # noqa: BLE001 -- the look stands and the next pass delivers it
             logger.exception("waking %s after its supervisor exited failed", job_id)
 
-    async def mark_looks(self, job_ids: list[UUID]) -> None:
-        """Set `look_at` on these rows while they are still active."""
+    async def mark_looks(self, job_ids: list[UUID]) -> bool:
+        """Set `look_at` on these rows while active; True when the commit succeeded."""
         try:
             async with self._sessionmaker() as session:
                 await session.execute(
@@ -7142,13 +7166,14 @@ class JobService:
                     .values(look_at=sa.func.now())
                 )
                 await session.commit()
-        except Exception:  # noqa: BLE001 -- the reconcile reads the exit file later
+        except Exception:  # noqa: BLE001 -- callers retry or wait for the next pass
             logger.exception("marking %s due failed", job_ids)
+            return False
+        return True
 
     async def mark_exited_supervisors(self) -> list[UUID]:
-        """Running local rows whose supervisor ended with no worker waiting on it (a
-        restart), by exit-code file or dead pid: set `look_at`. A row with a due time
-        keeps it, so a terminalize retry holds its backoff."""
+        """Running local rows whose supervisor ended while no worker waited on it, by
+        exit-code file or dead pid: set `look_at`, keeping any retry `due_at`."""
         local = self._local_runners()
         if not local:
             return []
@@ -7555,3 +7580,37 @@ async def _sibling_needs(
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:
     """Upper-cased once, as the runner sends it to Batch and the quota metric reads."""
     return str(kwargs.get("provisioning_model") or settings.provisioning_model).upper()
+
+
+#: Start-pass log label and single-retry key for exited local supervisors.
+EXITED_SUPERVISORS_PASS = "exited supervisors start pass"
+
+
+async def _wake_exited_once(
+    service: JobService, wake: Callable[[list[UUID]], Awaitable[int]]
+) -> None:
+    """Mark local rows whose supervisor ended while no worker ran, then signal them."""
+    exited = await service.mark_exited_supervisors()
+    if not exited:
+        return
+    try:
+        await wake(exited)
+    except Exception:  # noqa: BLE001 -- the looks stand for the dispatcher's pass
+        logger.exception("waking %s at worker start failed", exited)
+
+
+def wake_exited_beside(
+    service: JobService, wake: Callable[[list[UUID]], Awaitable[int]]
+) -> None:
+    """Run one start pass for exited local supervisors, retrying on a failed read."""
+    once = functools.partial(_wake_exited_once, service, wake)
+
+    async def start() -> None:
+        """Run the start pass once, arming failure-only backoff if it raises."""
+        try:
+            await once()
+        except Exception:
+            retry_beside(once, EXITED_SUPERVISORS_PASS, EXITED_SUPERVISORS_PASS)
+            raise
+
+    run_beside(start, EXITED_SUPERVISORS_PASS)

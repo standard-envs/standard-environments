@@ -1,5 +1,5 @@
-"""A local job's supervisor exit wakes its workflow; after a restart the reconcile
-finds the exit-code file instead (U7, KTD7)."""
+"""A local job's supervisor exit wakes its workflow; a starting host worker marks and
+wakes supervisors that ended while no worker ran (U7, KTD7)."""
 
 from __future__ import annotations
 
@@ -10,26 +10,41 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from ge_api.db import background
 from ge_api.db.tables import JobSubmission
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.config import RunnerEnvironment
+from ge_core.config import RunnerEnvironment, TemporalSettings
 from ge_core.ports.runner import RunHandle, RunStatus
+from ge_worker.activities import JobActivities
 from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
 
 DEPLOYMENT = "local-test"
 
 
-def _service(session: AsyncSession, runner: LocalHarborRunner) -> Any:
+def _service(
+    session: AsyncSession,
+    runner: LocalHarborRunner,
+    *,
+    serves: list[str] | None = None,
+) -> Any:
     """The real service methods over the test's savepoint-bound connection."""
     service: Any = JobService.__new__(JobService)
     service._sessionmaker = async_sessionmaker(
         bind=session.bind,
         expire_on_commit=False,
         join_transaction_mode="create_savepoint",
+    )
+    service._settings = WorkerSettings(
+        _env_file=None,
+        serves=serves if serves is not None else ["host", "control"],  # type: ignore[arg-type]
     )
     # As `build_services` makes them: the default lane's runner is no row of `runners`.
     service._services = SimpleNamespace(
@@ -167,3 +182,159 @@ async def test_a_failed_wake_leaves_the_look_for_the_dispatcher(
     await asyncio.wait_for(called.wait(), timeout=2)
     await asyncio.sleep(0)
     assert await _look_at(session, row.job_id) is not None
+
+
+async def test_a_worker_without_host_scope_issues_no_supervisor_queries_in_sweep(
+    session: AsyncSession, engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Production constructs a default `LocalHarborRunner` while serving no `host`
+    queue: neither `mark_exited_supervisors` nor the sweep queries local rows."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    ended = _running()
+    session.add(ended)
+    await session.flush()
+    runner.job_dir(ended.job_id).mkdir(parents=True)
+    (runner.job_dir(ended.job_id) / "exit_code").write_text("0\n")
+
+    service = _service(session, runner, serves=["shared", "control", "imports"])
+    statements: list[str] = []
+
+    def record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        """Record non-savepoint SQL statements issued on this engine."""
+        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE")):
+            statements.append(statement)
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        assert await service.mark_exited_supervisors() == []
+        assert statements == []
+
+        service.mark_revoked_runs = AsyncMock(return_value=([], []))
+        service.held_heads = AsyncMock(return_value=[])
+        activities = JobActivities(
+            service, AsyncMock(), TemporalSettings(), host_queue=None
+        )
+        activities.wake_deleted_rows = AsyncMock(return_value=0)
+        assert await activities.sweep_batch_status() == 0
+        assert statements == []
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", record)
+    service.watch_supervisors(asyncio.get_running_loop(), AsyncMock(return_value=0))
+    assert runner.on_supervisor_exit is None
+    assert await _look_at(session, ended.job_id) is None
+
+
+async def test_sweep_batch_status_never_checks_local_supervisors_even_on_host_worker(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Local supervisor recovery runs at worker start, never on the 10-second row."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    ended = _running()
+    session.add(ended)
+    await session.flush()
+    runner.job_dir(ended.job_id).mkdir(parents=True)
+    (runner.job_dir(ended.job_id) / "exit_code").write_text("0\n")
+
+    service = _service(session, runner, serves=["host", "control"])
+    service.mark_revoked_runs = AsyncMock(return_value=([], []))
+    service.held_heads = AsyncMock(return_value=[])
+    activities = JobActivities(
+        service, AsyncMock(), TemporalSettings(), host_queue="ge-runs-local-test"
+    )
+    activities.wake_deleted_rows = AsyncMock(return_value=0)
+
+    assert await activities.sweep_batch_status() == 0
+    assert await _look_at(session, ended.job_id) is None
+
+
+async def test_wake_exited_beside_marks_and_wakes_at_start_and_retries_a_failed_pass(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A starting host worker marks and wakes exited supervisors once, retrying if its
+    initial database pass fails."""
+    from ge_worker.service import wake_exited_beside
+
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.01)
+    runner = LocalHarborRunner(tmp_path / "runs")
+    ended = _running()
+    session.add(ended)
+    await session.flush()
+    runner.job_dir(ended.job_id).mkdir(parents=True)
+    (runner.job_dir(ended.job_id) / "exit_code").write_text("0\n")
+
+    service = _service(session, runner, serves=["host", "control"])
+    real_mark = service.mark_exited_supervisors
+    attempts = 0
+
+    async def flaky_mark() -> list[UUID]:
+        """Fail once before delegating to the real supervisor check."""
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionError("database briefly unreachable")
+        return await real_mark()
+
+    service.mark_exited_supervisors = flaky_mark
+    woken: list[UUID] = []
+    done = asyncio.Event()
+
+    async def wake(ids: list[UUID]) -> int:
+        """Record woken job ids once their look is committed."""
+        assert await _look_at(session, ids[0]) is not None
+        woken.extend(ids)
+        done.set()
+        return len(ids)
+
+    try:
+        wake_exited_beside(service, wake)
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        await background.stop_beside()
+    assert attempts == 2
+    assert woken == [ended.job_id]
+
+
+async def test_a_failed_mark_looks_retries_until_committed_and_woken(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `exited` out of the 10-second sweep, a supervisor exit whose `mark_looks`
+    write fails retries on failure-only backoff instead of losing the exit."""
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.01)
+    runner = LocalHarborRunner(tmp_path / "runs")
+    row = _running()
+    session.add(row)
+    await session.flush()
+
+    service = _service(session, runner, serves=["host", "control"])
+    real_sessions = service._sessionmaker
+    writes = 0
+
+    def flaky_sessions() -> Any:
+        """Fail the first session checkout, then succeed."""
+        nonlocal writes
+        writes += 1
+        if writes == 1:
+            raise ConnectionError("transient database outage")
+        return real_sessions()
+
+    service._sessionmaker = flaky_sessions
+    woken: list[UUID] = []
+    done = asyncio.Event()
+
+    async def wake(ids: list[UUID]) -> int:
+        """Record woken job ids once the retry commits `look_at`."""
+        service._sessionmaker = real_sessions
+        assert await _look_at(session, ids[0]) is not None
+        woken.extend(ids)
+        done.set()
+        return len(ids)
+
+    try:
+        service.watch_supervisors(asyncio.get_running_loop(), wake)
+        assert runner.on_supervisor_exit is not None
+        await asyncio.to_thread(runner.on_supervisor_exit, row.job_id)
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        await background.stop_beside()
+    assert writes >= 2
+    assert woken == [row.job_id]

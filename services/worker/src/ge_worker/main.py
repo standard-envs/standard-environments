@@ -92,7 +92,7 @@ from ge_worker.schema_gate import (
     assert_database_schema_current,
 )
 from ge_worker.score_drain import ScoreDrainActivities
-from ge_worker.service import JobService
+from ge_worker.service import JobService, wake_exited_beside
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity
@@ -595,6 +595,8 @@ async def serve(settings: WorkerSettings) -> None:
             ask_cleanup_beside()
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
+            if "host" in queues:
+                wake_exited_beside(service, activities.wake)
             # Drain undecided failed sources once at start, retrying failed batches.
             retry_decisions = (
                 asyncio.create_task(_supervise_automatic_retry_drain(service))

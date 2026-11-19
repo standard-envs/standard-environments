@@ -861,9 +861,12 @@ authorization and durable evidence rules.
    Keep the current capability boundary.
 9. `packages/ge-core/src/ge_core/adapters/local_runner.py` subscribes to native
    receipt and runtime changes before cancellation and waits for a receipt or its
-   six-second deadline. The worker's exit callback wakes active workflows, while
-   `mark_exited_supervisors` finds adopted processes during a batch pass. Existing
-   process-group cleanup, receipt authority and macOS process handling remain.
+   six-second deadline. On a `host`-queue worker, the exit callback wakes active
+   workflows (retrying a failed `mark_looks` on failure-only backoff), and
+   `wake_exited_beside` (`mark_exited_supervisors`) marks and wakes processes at
+   worker start that ended while no worker ran; a worker without `host` scope keeps
+   no local runner. Existing process-group cleanup, receipt authority and macOS
+   process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
     runtime state every 200 ms; cancellation writes a marker file. The vendored

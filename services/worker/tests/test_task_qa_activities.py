@@ -189,14 +189,12 @@ async def test_the_cloud_run_listing_holds_no_database_transaction(
 
 
 async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
-    """A Batch outage cannot hold back a revocation or a local exit; each table gets
-    its own wake."""
-    run, conversation, local = uuid4(), uuid4(), uuid4()
+    """A Batch outage cannot hold back a revocation; each table gets its own wake."""
+    run, conversation = uuid4(), uuid4()
     calls: list[Any] = []
     activities: Any = JobActivities.__new__(JobActivities)
     activities._service = SimpleNamespace(
         mark_revoked_runs=AsyncMock(return_value=([run], [conversation])),
-        mark_exited_supervisors=AsyncMock(return_value=[local]),
         mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
     )
 
@@ -209,7 +207,7 @@ async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
     activities.wake_deleted_rows = AsyncMock(return_value=0)
     with pytest.raises(ConnectionError):
         await activities.sweep_batch_status()
-    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA), ([local], JOBS)]
+    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA)]
 
 
 async def test_generation_order_keeps_capability_out_of_cloud_run_env(

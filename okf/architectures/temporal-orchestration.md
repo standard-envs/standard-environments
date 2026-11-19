@@ -544,9 +544,9 @@ keeps, and every other row's line is unchanged.
   jobs read, one by name for each of those rows whose handle names a live job; a job Batch
   no longer has is not counted), `due` (rows marked for a look), `held` (held rows retried,
   the oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
-  `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (reading those jobs by name,
-  concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
-  `held_ms` and `wake_ms`.
+  `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (reading those jobs by name, concurrently;
+  the step kept the name it had as one list call), `batch_marks_ms`, `held_ms` and
+  `wake_ms`.
 - `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
   `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
   task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
@@ -668,12 +668,11 @@ there is no per-item timer.
 
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
 sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
-own check), running local rows whose supervisor wrote its exit code or died without one
-(`mark_exited_supervisors`), open plugin and Task QA workflows whose row a delete removed
+own check), open plugin and Task QA workflows whose row a delete removed
 (`wake_deleted_rows`, one visibility listing of this deployment's control queue, since an analysis
 delete leaves a tombstone but a benchmark delete cascades its Task QA rows away), live Batch jobs
 whose listing shows status events their handle has not seen, and the oldest placement-held row of
-each run group (`held_heads`; a head that places wakes the next one). The first three come before
+each run group (`held_heads`; a head that places wakes the next one). The first two come before
 Batch so an outage there cannot delay them. The sweep lists only live Batch states, and lists
 nothing when no Batch row is running.
 
@@ -682,10 +681,15 @@ A plugin run or Task QA generation only waits while its row is live: `queued`, o
 past them, or gone, cancels the execution and ends the wait, and `finish` raises until Cloud Run
 reports the stop, retried by Temporal.
 
-A local supervisor's exit normally skips the sweep: the waiter thread `LocalHarborRunner` starts at
-launch sets `look_at` and signals the workflow at once (`watch_supervisors`, which reads the default
-lane's runner as well as `Services.runners`). The sweep covers a supervisor a restarted worker
-adopted, which has no waiter, and leaves a row with a `due_at` to that retry.
+A local supervisor's exit uses no sweep: `_local_runners` is empty when `host` is not in
+`WorkerSettings.serves` (even when `build_services` constructed a default `LocalHarborRunner`),
+and on a `host` worker the waiter thread `LocalHarborRunner` starts at launch sets `look_at` and
+signals the workflow at once (`watch_supervisors`, which reads the default lane's runner as well
+as `Services.runners`), retrying a failed `mark_looks` commit with `retry_beside`. At startup, a
+`host` worker runs `wake_exited_beside` (`mark_exited_supervisors`, retried on a failed read)
+once to mark and wake supervisors that ended while no worker ran, leaving a row with a `due_at`
+to its own retry; a supervisor still alive across a local restart is caught at the next worker
+start or operator cancel.
 
 ## Errors and history
 

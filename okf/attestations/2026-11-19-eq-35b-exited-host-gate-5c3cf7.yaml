@@ -1,0 +1,133 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks and wake_exited_beside passages against pass_timing.py, activities.py, service.py and main.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, and retry failed mark_looks."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks and wake_exited_beside passages against pass_timing.py, activities.py, service.py and main.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, and retry failed mark_looks."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:57:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status and wake_exited: zero hits. Rest of note not read."
+  details: "Dependency-only impact from okf/architectures/live-events.md."
