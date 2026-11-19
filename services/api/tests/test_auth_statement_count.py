@@ -165,6 +165,10 @@ async def test_one_authenticated_request_runs_the_listed_statements(
         "SELECT principal, tombstone and capabilities",
         *AT_COMMIT_WITH_ID,
     ]
+    assert (
+        'ORDER BY identities.provider COLLATE "C", identities.subject COLLATE "C"'
+        in statements[2]
+    )
     assert connection_events == ["checkout", "begin"]
 
 

@@ -108,7 +108,8 @@ A tombstone prevents first-login account creation and denies later principal loo
 including worker lookup. Final principal reads take shared identity locks, so an
 in-flight deletion holding the exclusive identity lock must commit before authorization
 can proceed. Reads stabilize the owner's mapping set with a key-share row lock and take
-all linked shared locks in provider and subject order in one statement.
+all linked shared locks in one statement. The query sorts provider and subject with
+`COLLATE "C"` to match the writers' Python string order.
 
 For an existing account, an ordinary WorkOS request reads the identity and its tombstone,
 takes the locks, and reads current account status, role and capabilities in one transaction

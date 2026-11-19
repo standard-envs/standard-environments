@@ -74,13 +74,13 @@ async def lock_user_identities(session: AsyncSession, user_id: str) -> None:
         .where(User.user_id == user_id)
         .with_for_update(read=True, key_share=True)
     )
-    # PostgreSQL evaluates the lock expression after ORDER BY, which uses only columns.
+    # PostgreSQL locks after sorting. C matches the writers' Python string order.
     await session.execute(
         sa.select(
             _identity_lock(Identity.provider + "\n" + Identity.subject, shared=True)
         )
         .where(Identity.user_id == user_id)
-        .order_by(Identity.provider, Identity.subject)
+        .order_by(Identity.provider.collate("C"), Identity.subject.collate("C"))
     )
 
 
