@@ -15,6 +15,9 @@ from pathlib import Path
 DIST = "https://nodejs.org/dist"
 #: Docker's TARGETARCH to the platform name in Node's tarball file names.
 ARCHES = {"amd64": "x64", "arm64": "arm64"}
+#: Explicit client name sent instead of Python's default;
+#: matches ge_core.pinned_clis.USER_AGENT.
+USER_AGENT = "pinned-cli-fetch/1.0"
 
 
 def install(
@@ -27,7 +30,8 @@ def install(
     target.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     url = f"{dist}/v{version}/{name}.tar.xz"
-    with urllib.request.urlopen(url) as response, tarball.open("wb") as out:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request) as response, tarball.open("wb") as out:
         while chunk := response.read(1 << 20):
             digest.update(chunk)
             out.write(chunk)

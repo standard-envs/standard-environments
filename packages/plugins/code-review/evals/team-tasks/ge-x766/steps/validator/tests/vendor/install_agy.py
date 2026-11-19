@@ -6,6 +6,7 @@ import platform
 import tarfile
 import urllib.request
 
+USER_AGENT = "pinned-cli-fetch/1.0"
 BUILDS = {
     "arm64": {
         "url": (
@@ -29,7 +30,8 @@ machine = platform.machine().lower()
 build = BUILDS.get({"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine))
 if build is None:
     raise SystemExit(f"no agy build is pinned for {machine}")
-data = urllib.request.urlopen(build["url"], timeout=300).read()
+request = urllib.request.Request(build["url"], headers={"User-Agent": USER_AGENT})
+data = urllib.request.urlopen(request, timeout=300).read()
 algo, _, digest = build["digest"].partition(":")
 if hashlib.new(algo, data).hexdigest() != digest:
     raise SystemExit("agy download does not match its pinned digest")
