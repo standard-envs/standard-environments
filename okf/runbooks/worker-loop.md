@@ -601,8 +601,10 @@ job's handle disk (`handle_boot_disk`), both on the group's machine type. The si
 quota usage and the fit (#2099).
 
 The pick and the waiting verdict require each eligible zone to offer every
-distinct type the siblings would launch there (#2157). Siblings whose launches
-differ only by disk size share an offer check.
+distinct type the siblings would launch there (#2157). The quota wave estimates
+how many VMs fit, and runners submit siblings independently, so a type left out
+of the estimate still needs an offer. Siblings whose launches differ only by
+disk size share an offer check.
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility

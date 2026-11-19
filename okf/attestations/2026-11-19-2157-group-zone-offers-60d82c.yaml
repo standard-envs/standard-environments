@@ -22,3 +22,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for placement.py, group eligibility, sibling launches, zone offers, and binding_metric. The placement source is listed. The body does not describe the group offer rule. The rest of the note was not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T05:31:44Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group placement paragraph against _sibling_fit, quota_paced_payload, PlacementDecisionObserver.attempt_started and the runner create path. The placement-decision test for the per-trial launch path and the group sibling tests for partial waves and probe errors passed. Other sections were not reread."

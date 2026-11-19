@@ -461,6 +461,8 @@ async def _zone_offer_checks(
     siblings: Launches,
 ) -> list[tuple[str, list[bool | BaseException]]]:
     """Probe each distinct sibling launch type per zone, sharing the read budget."""
+    # Quota fit estimates a count, and the runners still submit siblings independently.
+    # A sibling left out of that estimate still needs an offered type.
     machine_types = dict.fromkeys(machine_type for (machine_type, _), _ in siblings)
 
     async def probe(zone: str, machine_type: str) -> bool:

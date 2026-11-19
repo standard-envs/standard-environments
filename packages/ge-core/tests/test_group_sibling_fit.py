@@ -7,13 +7,16 @@ from collections import Counter
 from dataclasses import replace
 
 import pytest
-from test_gcp_batch_placement import SUBNET, FakeCapacity, _quotas, _settings
+from test_gcp_batch_placement import SUBNET, FakeCapacity, _Denied, _quotas, _settings
 
 from ge_core.gcp_batch.machine_types import launched_on
 from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
     GLOBAL_CPUS_METRIC,
+    UNKNOWN_METRIC,
+    BindingMetric,
     PlacementCandidate,
+    PlacementConfigError,
     QuotaPacing,
     binding_metric,
     eligible_candidates,
@@ -59,13 +62,16 @@ async def _fit(capacity: FakeCapacity, needs: list[LaunchNeed]):
     return found[0] if found else None
 
 
+@pytest.mark.parametrize(("cpus", "wave_size"), [(6.0, 1), (200.0, 2)])
 @pytest.mark.parametrize("offers_larger_type", [False, True])
 async def test_group_zone_must_offer_every_siblings_launch_type(
     offers_larger_type: bool,
+    cpus: float,
+    wave_size: int,
 ) -> None:
-    """The 4- and 8-vCPU siblings must both be able to launch in the zone."""
+    """The zone must offer both types even if quota fits only the 4-vCPU VM."""
     settings = _one_region()
-    capacity = _capacity()
+    capacity = _capacity(cpus=cpus)
     if not offers_larger_type:
         capacity.offered["us-east1-b"].remove("e2-standard-8")
     needs = Counter([LaunchNeed(), EIGHT])
@@ -75,12 +81,52 @@ async def test_group_zone_must_offer_every_siblings_launch_type(
     verdict = await binding_metric(
         settings, capacity, requested_machine_type=None, needs=needs
     )
-    zones = [zone for candidate in found for zone in candidate.zones]
-    assert (zones, verdict.metric, verdict.eligible_now) == (
-        ["us-east1-b"] if offers_larger_type else [],
+    picked = [(candidate.zones, candidate.available_vm_count) for candidate in found]
+    assert (picked, verdict.metric, verdict.eligible_now) == (
+        [(["us-east1-b"], wave_size)] if offers_larger_type else [],
         None,
         offers_larger_type,
     )
+
+
+@pytest.mark.parametrize("denied", [False, True])
+async def test_group_handles_a_failed_probe_for_one_sibling_type(
+    monkeypatch: pytest.MonkeyPatch, denied: bool
+) -> None:
+    """An offered 4-vCPU type cannot mask an 8-vCPU probe failure or denial."""
+    capacity = _capacity()
+    offered = capacity.machine_type_offered
+
+    async def probe(zone: str, machine_type: str) -> bool:
+        """Fail only the larger sibling's offer check."""
+        if machine_type == "e2-standard-8":
+            if denied:
+                raise _Denied("403 Required 'compute.machineTypes.get' permission")
+            raise RuntimeError("503 backend unavailable")
+        return await offered(zone, machine_type)
+
+    monkeypatch.setattr(capacity, "machine_type_offered", probe)
+    settings = _one_region()
+    needs = Counter([LaunchNeed(), EIGHT])
+    if denied:
+        with pytest.raises(PlacementConfigError, match="compute.machineTypes.get"):
+            await group_eligible_candidates(
+                settings, capacity, requested_machine_type=None, vm_count=2, needs=needs
+            )
+        with pytest.raises(PlacementConfigError, match="compute.machineTypes.get"):
+            await binding_metric(
+                settings, capacity, requested_machine_type=None, needs=needs
+            )
+    else:
+        assert (
+            await group_eligible_candidates(
+                settings, capacity, requested_machine_type=None, vm_count=2, needs=needs
+            )
+            == []
+        )
+        assert await binding_metric(
+            settings, capacity, requested_machine_type=None, needs=needs
+        ) == BindingMetric(UNKNOWN_METRIC)
 
 
 async def test_group_checks_distinct_launch_types_in_each_zone() -> None:
