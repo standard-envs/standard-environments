@@ -578,12 +578,17 @@ size. Since 2026-11-19 (#2129) a sibling of the other kind of shape than the can
 counts on its own type: a GPU sibling of a CPU candidate, or a CPU sibling of a GPU one.
 The runner's follow keeps it there (`_SizedSiblingObserver`), so it draws its own quota
 rows: the GPU row and `GPUS_ALL_REGIONS` for a GPU sibling, the CPU family row and
-`CPUS_ALL_REGIONS` for a CPU one. That type is `LaunchNeed.own_type`, stored in the
-`own_type` column by the same ADMIT step. It is the first shape a GPU agent asks for,
-else the CPU base (the type the job names, or the configured one), sized as on any
-candidate type. The type a launch was noted on (`submitted_on`) is the group's, so it
-is ignored for these. A need kept before the column has no `own_type`, and neither has a
+`CPUS_ALL_REGIONS` for a CPU one. That type starts from `LaunchNeed.own_type`, stored in
+the `own_type` column by the same ADMIT step: the first shape a GPU agent asks for, else
+the CPU base (the type the job names, or the configured one), sized as on any candidate
+type. A GPU sibling that names no shape counts on the host `phase_shapes` sizes to the
+CPU group's vCPUs, and is left out when no host has that many, as `submit` refuses it
+there. A named shape (kept as the need's `floor`) and a launch already on a GPU shape
+stay as they are. A CPU sibling that launched in a CPU group keeps that group's family
+(`submitted_on`). A need kept before the column has no `own_type`, and neither has a
 regrade child, which launches no agent; both count at the candidate's type as before.
+The project-wide check that runs before the per-region one now fits every sibling, so a
+spent `CPUS_ALL_REGIONS` or `GPUS_ALL_REGIONS` refuses a group only when no sibling fits.
 Left out: a GPU sibling against a GPU candidate of another shape counts at the
 candidate, only a GPU sibling's first shape is priced, and a GPU grader is not. The zone
 offer check below reads the same launch types, so a zone must also offer each such

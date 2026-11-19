@@ -54,3 +54,10 @@
   status: pass
   method: "Reread the #2129 paragraph of Run-group placement waves after ce-noslop split its sentences, against machine_types.launched_on, LaunchNeed.own_type and the runner's _submit_shape; the rest of the note was not re-read."
   details: "Wording only: the paragraph states the same rule, the same source of own_type, the same left-outs and the zone offer check as before."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2129-mixed-placement"
+  at: "2026-11-19T09:43:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Run-group placement waves paragraph on how a group counts each sibling, against machine_types._own_launch, launched_on and launches, placement.eligible_candidates' project-quota fit, gcp_batch_runner._submit_shape (own_type, floor) and ge_worker/launch_needs.py; the rest of the note was not re-read."
+  details: "A sibling of the other kind of shape counts on its own type: an unnamed GPU sibling on the host sized to the CPU group's vCPUs, a named shape and a GPU launch as they are, a launched CPU sibling in its own family; the project-wide quota fit now covers every sibling."

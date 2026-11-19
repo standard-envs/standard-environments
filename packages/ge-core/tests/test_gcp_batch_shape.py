@@ -696,7 +696,27 @@ async def test_a_gpu_needs_own_type_is_the_first_shape_its_agent_asks_for(
     assert need is not None and handle.external_ref is not None
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert need.own_type == typed.gpu_shapes["agent"][0]
+    assert need.floor is None
     assert launched_on(need, "e2-standard-4") == need.own_type
+
+
+async def test_a_gpu_job_naming_its_shape_keeps_it_as_the_needs_floor(
+    tmp_path, monkeypatch
+):
+    """A named shape is the job's, so a CPU group of any size counts it there."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
+    )
+    named = "n1-standard-8+nvidia-tesla-t4:1"
+    h = Harness(tmp_path)
+    spec = h.spec(machine_type=named, gpus={"agent": {"count": 1, "types": ["T4"]}})
+    need = await h.runner.launch_need(spec)
+    assert need is not None
+    assert (need.own_type, need.floor) == (named, named)
+    assert launched_on(need, "e2-standard-32") == named
 
 
 async def test_a_regrade_child_launches_no_agent_so_keeps_no_own_type(

@@ -729,18 +729,15 @@ async def eligible_candidates(
     except _CapacityReadFailed:
         logger.debug("global quota read failed; deferring eligibility (frlM_)")
         return []  # unknown project cap: poll again rather than launch unbound
-    smallest = siblings[0][0][0]
-    for global_fit in _global_rows(project, smallest):
-        if global_fit.fit > 0:
-            continue
+    taken, short = _sibling_fit(siblings, partial(_launch_rows, project))
+    if not taken and short is not None:
         logger.warning(
-            "%s has %.0f of headroom (limit %.0f); one %s needs more: raise %s "
-            "before this group can place any",
-            global_fit.metric,
-            global_fit.headroom,
-            global_fit.limit,
-            smallest,
-            global_fit.metric,
+            "%s has %.0f of headroom (limit %.0f); no sibling of this group fits: "
+            "raise %s before it can place any",
+            short.metric,
+            short.headroom,
+            short.limit,
+            short.metric,
         )
         return []
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)

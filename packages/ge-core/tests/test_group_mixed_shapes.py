@@ -59,7 +59,7 @@ def _capacity(
     types = (
         offered
         if offered is not None
-        else {machine_type, "e2-standard-4", "g2-standard-8"}
+        else {machine_type, "e2-standard-4", "g2-standard-4", "g2-standard-8"}
     )
     return FakeCapacity(quotas, {"us-east1-b": types})
 
@@ -154,6 +154,27 @@ async def test_a_gpu_candidates_zone_must_offer_the_cpu_siblings_own_type():
     assert found == []
 
 
+async def test_a_spent_project_cpu_cap_leaves_a_gpu_sibling_placeable():
+    """No project vCPUs left: the CPU sibling waits, the g2 one still fits its L4."""
+    capacity = _capacity("g2-standard-8", l4=8.0)
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 64.0)
+    fitted = await _fit("g2-standard-8", capacity, Counter({CPU: 1, GPU: 1}))
+    assert fitted.available_vm_count == 1
+
+
+async def test_a_spent_project_gpu_cap_leaves_a_cpu_sibling_placeable():
+    """No project GPUs left: the g2 sibling sorts first and waits, the e2 one fits."""
+    eight = replace(CPU, cpus=8, memory_mib=16384)
+    capacity = _capacity(
+        "e2-standard-4",
+        l4=8.0,
+        offered={"e2-standard-4", "e2-standard-8", "g2-standard-4"},
+    )
+    capacity.project[GLOBAL_GPUS_METRIC] = (4.0, 4.0)
+    fitted = await _fit("e2-standard-4", capacity, Counter({eight: 1, GPU: 1}))
+    assert fitted.available_vm_count == 1
+
+
 async def test_the_binding_metric_prices_cpu_siblings_on_a_gpu_candidate():
     """No free vCPUs and plenty of L4s: CPU siblings wait on CPUS, not on a GPU row."""
     capacity = _capacity("g2-standard-8", l4=8.0, cpus=0.0)
@@ -179,11 +200,41 @@ async def test_the_binding_metric_prices_a_gpu_sibling_on_a_cpu_candidate():
 
 
 def test_a_sibling_of_the_other_kind_launches_on_its_own_type():
-    """A GPU sibling keeps its shape on a CPU type; a CPU one sizes on its own base."""
+    """A GPU sibling takes a g2 host sized to the CPU group, a CPU one its own base."""
     eight = replace(CPU, cpus=8, memory_mib=16384)
-    assert launched_on(GPU, "e2-standard-4") == "g2-standard-8"
+    assert launched_on(GPU, "e2-standard-8") == "g2-standard-8"
     assert launched_on(eight, "g2-standard-8") == "e2-standard-8"
     assert launched_on(eight, "n2-standard-4") == "n2-standard-8"
+
+
+def test_an_unnamed_t4_sibling_sizes_its_host_to_the_cpu_groups_vcpus():
+    """`phase_shapes` takes the group's vCPUs for a job that names no type."""
+    t4 = LaunchNeed(boot_disk_gb=50, own_type="n1-standard-4+nvidia-tesla-t4:1")
+    assert launched_on(t4, "e2-standard-4") == "n1-standard-4+nvidia-tesla-t4:1"
+    assert launched_on(t4, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:1"
+    launched = replace(t4, submitted_on="e2-standard-16")
+    assert launched_on(launched, "n2-standard-4") == "n1-standard-16+nvidia-tesla-t4:1"
+
+
+def test_a_named_gpu_shape_keeps_its_host_on_any_cpu_group():
+    """A job that names its shape is not resized to the group's vCPUs."""
+    named = "n1-standard-8+nvidia-tesla-t4:1"
+    need = LaunchNeed(boot_disk_gb=50, own_type=named, floor=named)
+    assert launched_on(need, "e2-standard-32") == named
+
+
+def test_a_gpu_sibling_no_host_holds_is_left_out_of_a_large_cpu_group():
+    """No T4 host has 64 vCPUs, so `submit` refuses it there and the fit skips it."""
+    t4 = LaunchNeed(boot_disk_gb=50, own_type="n1-standard-4+nvidia-tesla-t4:1")
+    assert launched_on(t4, "e2-standard-64") is None
+
+
+def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():
+    """Its handle's type, not the configured base, is what a g2 group counts it on."""
+    cpu = replace(CPU, submitted_on="n2-standard-4")
+    assert launched_on(cpu, "g2-standard-8") == "n2-standard-4"
+    eight = replace(cpu, cpus=8, memory_mib=16384)
+    assert launched_on(eight, "g2-standard-8") == "n2-standard-8"
 
 
 def test_a_sibling_of_the_same_kind_follows_the_candidate_as_before():
@@ -201,6 +252,6 @@ def test_a_sibling_without_an_own_type_counts_at_the_candidate():
 def test_the_type_a_launch_was_noted_on_is_the_groups_not_the_siblings():
     """A launched sibling of the other kind counts on its own type, not the noted."""
     cpu = replace(CPU, cpus=8, memory_mib=16384, submitted_on="g2-standard-8")
-    gpu = replace(GPU, submitted_on="e2-standard-4")
+    gpu = replace(GPU, submitted_on="e2-standard-8")
     assert launched_on(cpu, "g2-standard-8") == "e2-standard-8"
-    assert launched_on(gpu, "e2-standard-4") == "g2-standard-8"
+    assert launched_on(gpu, "e2-standard-8") == "g2-standard-8"

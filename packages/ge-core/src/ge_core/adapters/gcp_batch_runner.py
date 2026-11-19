@@ -2824,6 +2824,9 @@ class GcpBatchRunner:
         machine_type, requested, gpu_shapes = self._shapes(kwargs)
         # The type the agent asks for first, a regrade's grader-only child having none.
         own_type = gpu_shapes.get("agent", [machine_type])[0] if agent_runs else None
+        # A GPU job that names its shape keeps it whatever CPU type its group decides.
+        named = kwargs.get("machine_type")
+        named_gpu = str(named) if named and own_type and "agent" in gpu_shapes else None
         dataset = kwargs.get("dataset")
         provisioning_model = str(
             kwargs.get("provisioning_model") or s.provisioning_model
@@ -2857,7 +2860,10 @@ class GcpBatchRunner:
             gpu_shapes=gpu_shapes,
             run_seconds=derived.run_seconds,
             need=replace(
-                derived.agent_need, boot_disk_gb=boot_disk_gb, own_type=own_type
+                derived.agent_need,
+                boot_disk_gb=boot_disk_gb,
+                own_type=own_type,
+                floor=named_gpu or derived.agent_need.floor,
             ),
             need_read=derived.read,
         )
