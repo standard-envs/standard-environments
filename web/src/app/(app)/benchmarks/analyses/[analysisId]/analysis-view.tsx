@@ -21,6 +21,7 @@ import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useAnalysisFiles } from "@/data/analysis-files-hooks";
 import { analysesQuery, analysisSummaryQuery } from "@/data/analysis-queries";
+import { displayModelName } from "@/lib/self-hosted";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The target an analysis read, as the list routes name it. */
@@ -133,7 +134,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
         actions={detail ? <AnalysisDeleteMenu analysis={detail} onDeleted={leaveDeletedAnalysis} /> : null}
         description={
           detail
-            ? `${detail.producer}${detail.model ? ` · ${detail.model}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
+            ? `${detail.producer}${detail.model ? ` · ${displayModelName(detail.model)}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`
             : "An analysis of a round, a run group or chosen task runs."
         }
         meta={

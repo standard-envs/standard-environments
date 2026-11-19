@@ -384,8 +384,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           <>
             <Sep />
             <span title="Judge backend, model, and effort">
-              judge: {transcript.judge.backend}
-              {transcript.judge.model ? ` · ${transcript.judge.model}` : ""}
+              judge: {displayModelName(transcript.judge.backend)}
+              {transcript.judge.model ? ` · ${displayModelName(transcript.judge.model)}` : ""}
               {transcript.judge.effort ? ` · ${effortLabel({ reasoningEffort: transcript.judge.effort })}` : ""}
             </span>
           </>

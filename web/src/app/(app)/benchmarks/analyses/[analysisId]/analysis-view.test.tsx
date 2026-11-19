@@ -93,6 +93,16 @@ function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
 }
 
 describe("AnalysisView", () => {
+  it("hides a BYOK route prefix from the analysis model label", async () => {
+    renderView({
+      ...DETAIL,
+      model: "openai/byok/anthropic/claude-haiku-5-5",
+    });
+    const description = await screen.findByText(/run-analysis@0\.2\.0/);
+    expect(description).toHaveTextContent("anthropic/claude-haiku-5-5");
+    expect(description).not.toHaveTextContent("openai/byok/");
+  });
+
   it("opens retained Markdown citations and CSV links inside the report", async () => {
     const user = userEvent.setup();
     renderView();

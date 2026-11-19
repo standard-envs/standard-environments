@@ -17,6 +17,7 @@ import {
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { analysesQuery, launchOptionsQuery } from "@/data/analysis-queries";
+import { displayModelName } from "@/lib/self-hosted";
 import { SITE_SHORT_NAME } from "@/lib/site";
 
 /** What to do about each refusal a launch can give, per its code. */
@@ -178,7 +179,7 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
             >
               {ready.map((entry, index) => (
                 <option key={entry.analysisId} value={entry.analysisId}>
-                  {index === 0 ? "Newest · " : ""}{new Date(entry.createdAt).toLocaleString()}{entry.model ? ` · ${entry.model}` : ""}
+                  {index === 0 ? "Newest · " : ""}{new Date(entry.createdAt).toLocaleString()}{entry.model ? ` · ${displayModelName(entry.model)}` : ""}
                 </option>
               ))}
             </select>

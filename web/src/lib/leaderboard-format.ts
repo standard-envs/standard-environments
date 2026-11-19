@@ -1,5 +1,6 @@
 import type { RoundJudge } from "@/data/dataset-client";
 import { effortLabel } from "./effort-label";
+import { displayModelName } from "./self-hosted";
 
 /** Frozen values as "name value" pairs; an argument list reads as it was typed. */
 export function frozenValuesLabel(
@@ -29,7 +30,7 @@ export function judgesText(judges: readonly RoundJudge[]): string {
   return judges
     .map((judge) => {
       const quantization = judge.modelQuantization ? ` · ${judge.modelQuantization}` : "";
-      return `${judge.backend}/${judge.model}${quantization} · ${effortLabel({ reasoningEffort: judge.effort })} (${judge.trialCount})`;
+      return `${displayModelName(judge.backend)}/${displayModelName(judge.model)}${quantization} · ${effortLabel({ reasoningEffort: judge.effort })} (${judge.trialCount})`;
     })
     .join(", ");
 }

@@ -1,6 +1,7 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
 import { passes as verdict } from "./runs-client";
 import { effortLabel } from "@/lib/effort-label";
+import { displayModelName } from "@/lib/self-hosted";
 
 /** The default pass line: full marks, or the task's recorded pass verdict (`passed`); partial credit
  *  still counts in the mean reward. */
@@ -243,7 +244,7 @@ function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradin
 /** A recorded judge as "backend · model · effort", leaving out what it did not name; the one name every page shows. */
 export function judgeName(judge: { backend?: unknown; model?: unknown; effort?: unknown } | null | undefined): string {
   if (typeof judge?.backend !== "string") return "task default judge";
-  return [judge.backend, judge.model, typeof judge.effort === "string" ? effortLabel({ reasoningEffort: judge.effort }) : judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
+  return [displayModelName(judge.backend), displayModelName(judge.model), typeof judge.effort === "string" ? effortLabel({ reasoningEffort: judge.effort }) : judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
 }
 
 /** The judge a grading recorded, named by `judgeName`. */

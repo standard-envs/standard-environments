@@ -58,7 +58,7 @@ function targetMetaLine(
       ? CREDENTIAL_SOURCE_LABEL[target.credentialSource]
       : null,
     target.judge
-      ? `judge ${target.judge.backend}${target.judge.model ? ` · ${target.judge.model}` : ""}`
+      ? `judge ${displayModelName(target.judge.backend)}${target.judge.model ? ` · ${displayModelName(target.judge.model)}` : ""}`
       : null,
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(" · ") : undefined;

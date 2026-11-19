@@ -264,6 +264,14 @@ describe("other judges", () => {
     expect(judgeName(undefined)).toBe("task default judge");
   });
 
+  it("hides a BYOK route prefix from recorded judge labels", () => {
+    expect(judgeName({
+      backend: "openai/byok/anthropic/claude-haiku-5-5",
+      model: "task_default",
+      effort: "medium",
+    })).toBe("anthropic/claude-haiku-5-5 · task_default · medium");
+  });
+
   it("keeps the launch judge's grade of an output an operator Regrade re-judged", () => {
     // The Regrade took the slot (the original is no longer current) but judged the same output.
     const original = { ...runs[0], lineage: { ...runs[0].lineage!, is_current: false } };
