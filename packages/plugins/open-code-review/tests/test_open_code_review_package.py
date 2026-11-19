@@ -513,6 +513,40 @@ def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(
         assert "traces kept: claude-code 1 file(s), antigravity-cli 1 file(s)" in done.stdout
 
 
+def test_the_forks_own_session_is_kept_with_a_credential_blanked_in_every_form_the_poster_checks(tmp_path):
+    """OCR's own session is copied with a credential blanked also reversed, in hex and in base64 at
+    any offset, as `_encodings` gives them; a git header base64-encodes the job token past a prefix."""
+    import base64
+    import json
+    import re
+
+    key, token = "ge-sk-" + "a1B2c3D4" * 4, "ghs_" + "Zy9Xw8Vu" * 4 + "abcd"
+    header = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    printed = {
+        "reversed": key[::-1],
+        "hex": key.encode().hex(),
+        "base64": base64.b64encode(key.encode()).decode(),
+        "urlsafe": base64.urlsafe_b64encode(b"!" + key.encode()).decode(),
+        "git": f"AUTHORIZATION: basic {header}",
+    }
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1.jsonl").write_text(json.dumps(printed) + "\n")
+    env = {"ANTHROPIC_API_KEY": key, "GITHUB_TOKEN": token}
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, env)
+
+    assert done.returncode == 0, done.stderr
+    kept = json.loads((out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text())
+    blank = re.escape("[credential removed]")
+    assert kept["reversed"] == kept["hex"] == "[credential removed]"
+    # Only the characters a neighbouring byte shares with the secret, at most four a side, are left.
+    assert re.fullmatch(rf"{blank}\S{{0,4}}", kept["base64"])
+    assert re.fullmatch(rf"\S{{4}}{blank}\S{{0,4}}", kept["urlsafe"])
+    assert re.fullmatch(rf"AUTHORIZATION: basic {re.escape(header[:20])}{blank}\S{{0,4}}", kept["git"])
+    assert "traces kept: open-code-review 1 file(s)" in done.stdout
+
+
 def test_a_sign_in_is_blanked_as_written_and_as_refreshed_also_in_its_json_form(tmp_path):
     """A sign-in's login as written and as its CLI refreshed it, its variables and their JSONL-escaped
     forms are blanked; a link to the login, also one left at the folder, is not followed."""

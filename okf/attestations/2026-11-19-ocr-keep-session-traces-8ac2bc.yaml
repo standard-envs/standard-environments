@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Not re-read: the workflow's keep and upload steps changed (id keep, upload gated on the keep step, include-hidden-files); no eval file changed."
   details: "Dependency only."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-keep-session-traces"
+  at: "2026-11-19T03:53:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's encoding sentence and test count against keep-traces.sh, which now builds its needles from review_core.ci.github._encodings (read at github.py:411-425: as is, reversed, hex, base64 at three offsets in both alphabets), and the new test, which fails on 0322dd021's script (reversed and hex survived) and passes after; rest of the note not re-read."
+  details: "PR review (Devin, Codex, custom review): traces are blanked in every form the review poster checks, not only raw and JSON-escaped."

@@ -27,7 +27,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from review_core.ci.github import CredentialInOutput, credentials
+from review_core.ci.github import CredentialInOutput, _encodings, credentials
 
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
@@ -59,9 +59,10 @@ except (OSError, ValueError, AttributeError, CredentialInOutput) as exc:
     # Anyone with read access can download the artifact, so traces that went unchecked stay out.
     warn(f"no traces kept: this job's credentials could not be read ({type(exc).__name__})")
     sys.exit(0)
-# Each credential as written and as a JSON string holds it; longest first, so a credential that
-# contains another is blanked whole.
-forms = {f for s in secrets for f in (s, json.dumps(s)[1:-1], json.dumps(s, ensure_ascii=False)[1:-1])}
+# Each credential in the forms the review poster checks (reversed, hex, base64 too), each also as a
+# JSON string holds it; longest first, so a credential that contains another is blanked whole.
+encoded = [e for s in secrets for e in _encodings(s)]
+forms = {f for e in encoded for f in (e, json.dumps(e)[1:-1], json.dumps(e, ensure_ascii=False)[1:-1])}
 needles = sorted((f.encode() for f in forms), key=len, reverse=True)
 real = home.resolve()
 kept = {}
