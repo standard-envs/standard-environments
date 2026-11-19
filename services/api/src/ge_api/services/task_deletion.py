@@ -503,6 +503,7 @@ async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
         sa.select(RunGroup)
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
         .where(RunGroupTask.task_id == task_id)
+        .order_by(RunGroup.group_id)
         .with_for_update(of=RunGroup)
     )
     for group in groups:
