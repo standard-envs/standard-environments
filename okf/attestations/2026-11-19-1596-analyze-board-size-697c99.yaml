@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/1596-analyze-board-size"
+  at: "2026-11-19T04:30:51Z"
+  kind: reread
+  status: pass
+  method: "Read the new Wire size section and the launcher and service paragraphs (the 2026-11-16 Zero-stack paragraph and the pinned-version paragraph) against services/zero/src/config.ts transportEnvironment and launcher.ts line 20; the numbers come from the 2026-11-18 baseline runs in plans/lane2-T8-baseline.md. The rest of the note was not re-read."
+  details: "Wire size section added: zero-cache now compresses its WebSocket frames by default (level 3, operator env wins); 10.12 MB to 0.67 MB for a cold 1,749-part board."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1596-analyze-board-size"
+  at: "2026-11-19T04:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because launcher.ts changed. Searched the note for compress, ZERO_WEBSOCKET, transportEnvironment and zero-cache environment and found nothing; the change adds two env defaults to the zero-cache child and touches no event, subject or live-change rule. The rest was not read."
+  details: "No note text changes: launcher.ts gained a transport environment spread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1596-analyze-board-size"
+  at: "2026-11-19T04:31:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note for compress, websocket, deflate, wire size and bytes on the wire and found nothing; the new Wire size section adds a transport default and does not touch campaign rows or the 2026-10-20 comparison. The rest of each note was not read."
+  details: "No note text changes: zero-display-sync.md gained a Wire size section."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/1596-analyze-board-size"
+  at: "2026-11-19T04:31:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched each note for compress, websocket, deflate, wire size and bytes on the wire and found nothing; the new Wire size section adds a transport default and does not touch campaign rows or the 2026-10-20 comparison. The rest of each note was not read."
+  details: "No note text changes: zero-display-sync.md gained a Wire size section."
