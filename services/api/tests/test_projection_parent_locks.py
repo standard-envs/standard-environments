@@ -63,7 +63,12 @@ async def test_regrade_trial_lock_admits_outcome_rows_and_holds_off_a_second_reg
     with pytest.raises(_Probed):
         async with factory() as session, session.begin():
             await jobs.retry_grading_job(
-                session, trial_id, meter=Mock(), principal=owner, storage=Mock()
+                session,
+                trial_id,
+                meter=Mock(),
+                principal=owner,
+                storage=Mock(),
+                may_spend_owner_keys=False,
             )
     assert checks == 3
 

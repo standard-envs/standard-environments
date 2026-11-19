@@ -366,6 +366,7 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     assert job.kind == HARBOR_RUN_KIND
     assert job.status is RunStatus.PENDING
@@ -418,6 +419,7 @@ async def test_a_local_claim_hands_harbor_a_host_path_for_either_row(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
     if row == "legacy_path":
@@ -463,6 +465,7 @@ async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     await drive(service)
@@ -505,6 +508,7 @@ async def test_the_cache_sweep_keeps_the_skill_overlay_a_live_job_names(
             "folders": ["review-security"],
             "label": None,
         },
+        may_spend_owner_keys=False,
     )
 
     await drive(service)
@@ -542,6 +546,7 @@ async def test_the_cache_sweep_keeps_the_overlay_a_pending_regrade_names(
             "folders": ["review-security"],
             "label": None,
         },
+        may_spend_owner_keys=False,
     )
     # The shape run_group_retries gives a grader regrade: no agents, record kept.
     job.harbor_job_config = {
@@ -626,6 +631,7 @@ async def test_a_finished_local_job_sweeps_the_bundle_cache(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     await drive(service)
@@ -661,6 +667,7 @@ async def test_gcp_batch_claim_leaves_task_bytes_in_gcs(
         estimated_usd=0.0,
         environment="gcpbatch",
         environment_kwargs={"project_id": "project", "region": "us-east1"},
+        may_spend_owner_keys=False,
     )
     expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
 
@@ -695,6 +702,7 @@ async def _submit_pending_gcpbatch_job(
         environment_kwargs={"project_id": "p", "region": "r"},
         # Submit holds on the task org's publish (`sandbox.ImagePublishPending`).
         image_publish_workflow_id=f"dataset-images/plain/{ingested_task.org}",
+        may_spend_owner_keys=False,
     ), deadline or (datetime.now(UTC) + timedelta(minutes=45))
 
 
@@ -1100,6 +1108,7 @@ async def test_a_held_docker_job_keeps_the_images_its_submit_already_froze(
         environment="docker",
         environment_kwargs={"images": {"python:3.12-slim": frozen}},
         image_publish_workflow_id=f"dataset-images/plain/{ingested_task.org}",
+        may_spend_owner_keys=False,
     )
 
     class Done:
@@ -1828,6 +1837,7 @@ async def _submit_pending_sandbox_preflight_job(
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r", "images": images},
         sandbox_preflight_pending=True,
+        may_spend_owner_keys=False,
     )
 
 
@@ -2066,6 +2076,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
+        may_spend_owner_keys=True,
     )
     duplicate = await submit_task_job(
         session,
@@ -2078,6 +2089,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -2143,6 +2155,7 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
     capture = service._capture_log_redaction_context
@@ -2594,6 +2607,7 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
         judge_credential_id=judge.credential_id,
         env={"REWARDKIT_JUDGE": selector},
         cheaperinference_byok_enabled=True,
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -2727,6 +2741,7 @@ async def test_a_typed_openrouter_judge_goes_through_the_gateway_when_it_is_on(
         judge_credential_id=judge.credential_id,
         env={"REWARDKIT_JUDGE": "openrouter/anthropic/claude-opus-4.7"},
         cheaperinference_byok_enabled=True,
+        may_spend_owner_keys=True,
     )
 
     assert {row.name: row.value for row in job.env} == {
@@ -2782,6 +2797,7 @@ async def test_a_saved_key_judge_is_refused_before_it_queues(
             judge_credential_id=key.credential_id if named else None,
             env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
             cheaperinference_byok_enabled=byok,
+            may_spend_owner_keys=True,
         )
 
 
@@ -2990,6 +3006,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
             platform_gateway=lifecycle,
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=catalogs,
+            may_spend_owner_keys=True,
         )
     job = await submit_task_job(
         session,
@@ -3004,6 +3021,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
         harness_registry=_smoke_proven_gateway_registry(),
         catalogs=catalogs,
         cheaperinference_byok_enabled=True,
+        may_spend_owner_keys=True,
     )
     await session.flush()
 
@@ -3164,6 +3182,7 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=registry,
+        may_spend_owner_keys=True,
     )
     await session.flush()
 
@@ -3336,6 +3355,7 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
         harness_registry=_smoke_proven_gateway_registry(),
         catalogs=catalogs,
         cheaperinference_byok_enabled=True,
+        may_spend_owner_keys=True,
     )
     await session.flush()
     admitted_job_id = job.job_id
@@ -3434,6 +3454,7 @@ async def test_cheaperinference_admission_refuses_a_foreign_credential(
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=object(),
             cheaperinference_byok_enabled=True,
+            may_spend_owner_keys=True,
         )
 
 
@@ -3477,6 +3498,7 @@ async def test_cheaperinference_admission_refuses_a_revoked_credential(
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=object(),
             cheaperinference_byok_enabled=True,
+            may_spend_owner_keys=True,
         )
 
 
@@ -3518,6 +3540,7 @@ async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=object(),
             cheaperinference_byok_enabled=True,
+            may_spend_owner_keys=True,
         )
 
 
@@ -3545,6 +3568,7 @@ async def test_gateway_activation_refuses_a_replaced_job_lease(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     claimed = await claim(session)
     assert claimed is job
@@ -3604,6 +3628,7 @@ async def test_gateway_activation_keeps_integrity_error_when_compensation_fails(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -3648,6 +3673,7 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     job.max_attempts = 1
     await session.commit()
@@ -3695,6 +3721,7 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -3750,6 +3777,7 @@ async def test_gateway_transport_fails_after_retry_budget_exhausted(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -3813,6 +3841,7 @@ async def test_an_exhausted_regrade_fails_at_the_grader_stage_without_its_wrappe
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     trial_id = uuid4()
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
@@ -3885,6 +3914,7 @@ async def test_a_permanent_gateway_client_error_does_not_enter_the_transport_bud
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -3938,6 +3968,7 @@ async def test_gateway_transport_retry_budget_survives_a_worker_handoff(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -3988,6 +4019,7 @@ async def test_a_gateway_redirect_does_not_enter_the_transport_budget(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -4038,6 +4070,7 @@ async def test_prelaunch_gateway_retry_keeps_no_key_copy(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -4094,6 +4127,7 @@ async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     job.max_attempts = 1
     await session.commit()
@@ -4137,6 +4171,7 @@ async def test_gateway_contract_failure_is_not_retryable(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     await session.commit()
 
@@ -4351,6 +4386,7 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     job.status = RunStatus.FAILED
     job.gateway_route = JobGatewayRoute(
@@ -4594,6 +4630,7 @@ async def test_a_refused_job_key_revoke_is_asked_again_with_no_backoff_wait(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     job.status = RunStatus.FAILED
     job.workflow_run_id = "step-run"
@@ -4699,6 +4736,7 @@ async def test_the_release_step_does_nothing_for_a_job_that_never_held_a_key(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     job.status = RunStatus.SUCCEEDED
     job.workflow_run_id = "keyless-run"
@@ -4730,6 +4768,7 @@ async def test_route_sweep_leaves_another_deployments_route_alone(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     job.status = RunStatus.FAILED
     job.deployment = "prod"
@@ -4770,6 +4809,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_cleanup_pass(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     job.status = RunStatus.FAILED
     job.gateway_route = JobGatewayRoute(
@@ -4862,6 +4902,7 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     job.status = RunStatus.FAILED
     job.gateway_route = JobGatewayRoute(
@@ -5239,6 +5280,7 @@ async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence
         agents=["codex"],
         submitted_by=CONTRIBUTOR.user_id,
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     await drive(service)
@@ -5293,6 +5335,7 @@ async def test_a_held_draft_run_waits_on_its_drafts_org_publish(
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r"},
         image_publish_workflow_id="dataset-images/plain/authoring",
+        may_spend_owner_keys=False,
     )
 
     class StillRunning:
@@ -5326,6 +5369,7 @@ async def test_materialising_twice_is_a_no_op(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     first = await prepare_task_job(job, storage=bundle_storage, bundle_root=bundle_root)
     marker = first[0] / "task.toml"
@@ -5361,6 +5405,7 @@ async def test_the_local_lane_materialises_the_skill_overlay_harbor_reads(
             "folders": ["review-security"],
             "label": None,
         },
+        may_spend_owner_keys=False,
     )
 
     await prepare_task_job(job, storage=bundle_storage, bundle_root=bundle_root)
@@ -5411,6 +5456,7 @@ async def test_a_refused_job_leaves_nothing_in_the_queue(
             agents=["nop"],
             submitted_by="dev-contributor",
             estimated_usd=500.0,
+            may_spend_owner_keys=False,
         )
 
     assert "exceeds" in str(caught.value)
@@ -5435,6 +5481,7 @@ async def test_a_task_with_no_bundle_is_refused_rather_than_queued(
             meter=RefusingMeterAllowing(),
             model_catalogs=[],
             agents=["nop"],
+            may_spend_owner_keys=False,
         )
     assert await store.pending_count(session, kinds=[HARBOR_RUN_KIND]) == 0
 
@@ -5704,6 +5751,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
         model_gateway=gateway,
         credential_id=credential.credential_id,
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await session.commit()
 
@@ -5932,6 +5980,7 @@ async def test_reconciliation_matches_harbors_unprefixed_model_name(
         model_gateway=gateway,
         credential_id=credential.credential_id,
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await session.commit()
 
@@ -6040,6 +6089,7 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
             submitted_by=user_id,
             platform_gateway=lifecycle,
             harness_registry=_smoke_proven_gateway_registry(),
+            may_spend_owner_keys=True,
         )
 
     judged = await submit("dev-contributor")
@@ -6098,6 +6148,7 @@ async def test_gateway_activation_asks_the_key_for_a_cheaperinference_judge_too(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     # What the API writes when a CheaperInference judge is selected (425).
     judged.gateway_route.judge_model = "cheaperinference/glm-5.3-flash"
@@ -6138,6 +6189,7 @@ async def test_a_judge_only_regrade_route_mints_a_key_for_the_judge_alone(
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     # What the API writes for a regrade switched to a gateway-routed judge.
     regrade.gateway_route.model = "cheaperinference/glm-5.3-flash"
@@ -6179,6 +6231,7 @@ async def _claimed_gateway_job(session, ingested_task, service, lifecycle, envir
         submitted_by="dev-contributor",
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
+        may_spend_owner_keys=True,
     )
     job.environment = environment
     await session.commit()
@@ -6407,6 +6460,7 @@ async def _harbor_job_with_trials(session, ingested_task, service, payloads):
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=len(payloads)))
     for index, payload in enumerate(payloads):
@@ -6573,6 +6627,7 @@ async def test_a_registry_reason_stays_retryable_when_not_demoted(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
 
     await service._record_terminal_failure(
@@ -6609,6 +6664,7 @@ async def test_a_runner_reason_outside_the_registry_stays_non_retryable(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
 
     await service._record_terminal_failure(
@@ -6646,6 +6702,7 @@ async def test_a_runner_reason_narrowed_false_stays_non_retryable(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
 
     await service._record_terminal_failure(
@@ -6683,6 +6740,7 @@ async def test_a_registry_reason_outside_its_stage_stays_non_retryable(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
 
     await service._record_terminal_failure(
@@ -6705,6 +6763,7 @@ async def test_a_registry_reason_outside_its_stage_stays_non_retryable(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await service._record_terminal_failure(
         session,
@@ -6778,6 +6837,7 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     await drive(service)
@@ -6857,6 +6917,7 @@ async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     await drive(service)
@@ -6908,6 +6969,7 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     assert job.kind == HARBOR_RUN_KIND
 
@@ -6955,6 +7017,7 @@ async def _running_counted_job(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     await drive(service)  # claim + materialise + launch
     await session.refresh(job)
@@ -7136,6 +7199,7 @@ async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     await session.execute(
         sa.update(User).where(User.user_id == "dev-contributor").values(is_active=False)
@@ -7180,6 +7244,7 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
     await session.commit()
 
@@ -7247,6 +7312,7 @@ class TestCommittedPrelaunchSuspension:
             agents=["nop"],
             submitted_by=user_id,
             estimated_usd=0.0,
+            may_spend_owner_keys=False,
         )
         await session.commit()
 
@@ -7413,6 +7479,7 @@ async def test_a_launch_keeps_no_key_copy_and_marks_the_run_before_submit(
             agents=["nop"],
             submitted_by="dev-contributor",
             judge_credential_id=credential.credential_id,
+            may_spend_owner_keys=False,
         )
         await session.commit()
 
@@ -8937,6 +9004,7 @@ async def test_usage_reconciliation_reads_the_promoted_status(
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     await drive(service)  # claim + materialise + launch
@@ -8975,6 +9043,7 @@ async def test_a_task_without_its_saved_secret_fails_before_any_runner_starts(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await session.commit()
 
@@ -9015,6 +9084,7 @@ async def test_a_saved_token_reaches_the_runner_as_the_task_secret(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await session.commit()
 
@@ -9043,6 +9113,7 @@ async def test_a_regrade_refused_for_a_missing_task_secret_leaves_no_wrapper(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     trial_id = uuid4()
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
@@ -9100,6 +9171,7 @@ async def test_an_unreadable_task_bundle_on_a_vm_lane_is_nacked_as_bundle_unavai
         estimated_usd=0.0,
         environment="gcpbatch",
         environment_kwargs={"project_id": "project", "region": "us-east1"},
+        may_spend_owner_keys=False,
     )
     await session.commit()
     toml = (tmp_path / "bundle" / "task.toml").read_bytes()
@@ -9144,6 +9216,7 @@ async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await session.commit()
     resolve = service._task_secrets
@@ -9594,6 +9667,7 @@ async def test_settle_records_serving_providers_once_across_a_replay(
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
+        may_spend_owner_keys=True,
     )
     await session.commit()
     await drive(service)
@@ -9696,6 +9770,7 @@ async def test_settle_records_serving_providers_when_no_result_file_is_written(
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
+        may_spend_owner_keys=True,
     )
     await session.commit()
     await drive(service)
@@ -9773,6 +9848,7 @@ async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
         judge_credential_id=judge.credential_id,
+        may_spend_owner_keys=True,
     )
     await session.commit()
     await drive(service)

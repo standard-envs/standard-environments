@@ -168,6 +168,7 @@ async def admit(evidence, session, kind):
             meter=NoopCostMeter(MeterSettings()),
             principal=Principal(user_id="owner", role=Role.CONTRIBUTOR),
             storage=evidence.storage,
+            may_spend_owner_keys=False,
         )
     trial = await session.get(Trial, evidence.trial_id)
     return await analysis.enqueue_trial_analysis(

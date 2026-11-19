@@ -1,14 +1,36 @@
 """Keep spend on the owner's keys owner-only, with local fixture compatibility."""
 
+import inspect
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import JobGatewayRoute
+from ge_api.services import jobs, run_group_retries
 from ge_api.services.owner_key_spend import may_spend_owner_keys, spends_owner_keys
 from ge_core.config import IdentityBackend, IdentitySettings, Settings
 from ge_core.ports.identity import Principal, Role
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        jobs._retry_gateway_route,
+        jobs._regrade_judge_route,
+        jobs._regrade_source_judge_route,
+        jobs.retry_agent_job,
+        jobs.retry_grading_job,
+        jobs.submit_task_job,
+        run_group_retries.retry_run_group_failures,
+        run_group_retries._retry_run_group_failures,
+    ],
+)
+def test_owner_key_authorization_is_a_required_keyword(operation) -> None:
+    """Every caller must choose whether it may spend the owner's keys."""
+    parameter = inspect.signature(operation).parameters["may_spend_owner_keys"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
 
 
 @pytest.mark.parametrize("role", list(Role))

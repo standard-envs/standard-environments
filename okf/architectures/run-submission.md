@@ -3296,6 +3296,8 @@ Only the owner (role `admin`) may launch or retry a run the platform gateway fun
 
 Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`.
 
+The job and retry services require each caller to pass `may_spend_owner_keys` explicitly. API routes derive it from the acting principal; `ge-api job-submit` passes `False`, since its `--as-user` is attribution and it has no owner-key gateway route.
+
 The same retries, and run-group operator retries, ask `lane_refusal` about the lane they clone, and the Temporal dispatcher's start pass leaves a row on a lane the allowlist leaves out unowned (and Studio admission never claims it), so a docker job queued by any path never runs on a gcpbatch-only VM.
 
 ## Zone stock-outs on the runs page (2026-09-28)

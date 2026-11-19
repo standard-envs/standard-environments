@@ -2036,6 +2036,7 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
                 model_catalogs=[],
                 agents=["nop"],
                 submitted_by=user_id,
+                may_spend_owner_keys=False,
             )
             await isolated.commit()
             return job
@@ -3421,6 +3422,7 @@ async def test_concurrent_agent_retries_return_one_replacement(
                 source_id,
                 meter=meter,
                 principal=Principal(user_id=user_id, role=Role.CONTRIBUTOR),
+                may_spend_owner_keys=False,
             )
             await isolated.commit()
             return replacement.job_id
@@ -3571,6 +3573,7 @@ async def test_concurrent_grading_retries_return_one_replacement(
                 meter=meter,
                 principal=principal,
                 storage=storage,
+                may_spend_owner_keys=False,
             )
             await isolated.commit()
             return replacement.job_id
@@ -4364,6 +4367,7 @@ async def test_a_pinned_regrade_never_moves_to_another_version(
             principal=CONTRIBUTOR,
             storage=services.storage,
             task_id=trial.task_id,
+            may_spend_owner_keys=False,
         )
 
 
@@ -5684,6 +5688,7 @@ async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> No
             uuid4(),
             user_id="dev-contributor",
             judge_selector="openai/cheaperinference/glm-5.3-flash",
+            may_spend_owner_keys=True,
         )
 
 
@@ -7507,6 +7512,7 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
             task,
             models=["anthropic/claude-sonnet-4-6"],
             **submit,
+            may_spend_owner_keys=False,
         )
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
@@ -7517,6 +7523,7 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
         task,
         models=["openai/gpt-5.4-mini"],
         **submit,
+        may_spend_owner_keys=False,
     )
     assert job.harbor_job_config["agents"] == [
         {"name": "codex", "model_name": "openai/gpt-5.4-mini"}
@@ -9930,7 +9937,13 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
     }
 
     with pytest.raises(JobSubmissionRefused, match="not allowed"):
-        await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)
+        await submit_task_job(
+            session,
+            task,
+            models=["openai/gpt-5.4"],
+            **submit,
+            may_spend_owner_keys=False,
+        )
 
 
 async def test_submit_task_job_holds_a_pending_image_publish(
@@ -9950,6 +9963,7 @@ async def test_submit_task_job_holds_a_pending_image_publish(
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r"},
         image_publish_workflow_id="dataset-images/plain/example",
+        may_spend_owner_keys=False,
     )
 
     assert job.status is RunStatus.PENDING
@@ -9977,6 +9991,7 @@ async def test_a_replay_during_an_image_publish_hold_returns_the_held_job(
         environment_kwargs={"images": {frozen: frozen}},
         image_publish_workflow_id="dataset-images/plain/example",
         **submit,
+        may_spend_owner_keys=False,
     )
 
     replay = await submit_task_job(
@@ -9984,6 +9999,7 @@ async def test_a_replay_during_an_image_publish_hold_returns_the_held_job(
         task,
         environment_kwargs={"images": {frozen: frozen, "x:1": published}},
         **submit,
+        may_spend_owner_keys=False,
     )
 
     assert replay.job_id == held.job_id
@@ -10011,6 +10027,7 @@ async def test_a_replay_during_a_hold_cannot_change_a_frozen_digest(
         environment_kwargs={"images": {frozen: frozen}},
         image_publish_workflow_id="dataset-images/plain/example",
         **submit,
+        may_spend_owner_keys=False,
     )
 
     with pytest.raises(JobSubmissionRefused, match="sandbox"):
@@ -10019,6 +10036,7 @@ async def test_a_replay_during_a_hold_cannot_change_a_frozen_digest(
             task,
             environment_kwargs={"images": {frozen: other}},
             **submit,
+            may_spend_owner_keys=False,
         )
 
 
@@ -10037,6 +10055,7 @@ async def test_a_gcpbatch_job_keeps_its_tasks_declared_gpus(
         submitted_by="dev-contributor",
         environment="gcpbatch",
         environment_kwargs={"project_id": "p", "region": "r", "gpus": gpus},
+        may_spend_owner_keys=False,
     )
 
     assert JobSandboxGpu.kwarg(job.sandbox_gpus) == gpus
@@ -10065,6 +10084,7 @@ async def test_a_submitted_job_is_stamped_with_this_stacks_deployment(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
     await session.flush()
 
@@ -10085,6 +10105,7 @@ async def test_submit_task_job_without_a_pending_publish_is_not_held(
         model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
+        may_spend_owner_keys=False,
     )
 
     assert job.wait_reason is None

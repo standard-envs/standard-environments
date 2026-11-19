@@ -1247,7 +1247,7 @@ async def _retry_gateway_route(
     *,
     user_id: str,
     credential_override: bool,
-    may_spend_owner_keys: bool = True,
+    may_spend_owner_keys: bool,
     agent_only: bool = False,
 ) -> JobGatewayRoute | None:
     """A replacement keeps the source's gateway route under its own key."""
@@ -1312,7 +1312,7 @@ async def _regrade_judge_route(
     *,
     user_id: str,
     judge_selector: str | None,
-    may_spend_owner_keys: bool = True,
+    may_spend_owner_keys: bool,
 ) -> JobGatewayRoute | None:
     """445: a regrade that switches judge gets a route serving only that judge
     (its own key, its own allowlist); a credentialed judge needs no route."""
@@ -1373,7 +1373,7 @@ async def _regrade_source_judge_route(
     *,
     user_id: str,
     judge_credential: bool = False,
-    may_spend_owner_keys: bool = True,
+    may_spend_owner_keys: bool,
 ) -> JobGatewayRoute | None:
     """A regrade keeping its judge carries only that judge's frozen route; the
     agent never runs, so its self-hosted model is neither re-admitted nor loaded."""
@@ -1462,7 +1462,7 @@ async def retry_agent_job(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    may_spend_owner_keys: bool = True,
+    may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
@@ -1877,7 +1877,7 @@ async def retry_grading_job(
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
-    may_spend_owner_keys: bool = True,
+    may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     purpose: str = REPLACE_GRADING,
 ) -> JobSubmission:
@@ -3796,7 +3796,7 @@ async def submit_task_job(
     sandbox_preflight_pending: bool = False,
     harness_versions: Mapping[str, str] | None = None,
     picked_harnesses: Collection[str] | None = None,
-    may_spend_owner_keys: bool = True,
+    may_spend_owner_keys: bool,
     task_continuation: TaskContinuation | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
