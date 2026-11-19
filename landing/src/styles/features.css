@@ -127,7 +127,6 @@
   inset: 0;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.32s ease;
   pointer-events: none;
 }
 .slideStage .slideImg[data-slide="0"] {
@@ -136,61 +135,57 @@
 }
 
 @keyframes fade2Slide0 {
-  0%, 46% { opacity: 1; visibility: visible; }
-  50%, 96% { opacity: 0; visibility: hidden; }
-  100% { opacity: 1; visibility: visible; }
+  0% { opacity: 1; visibility: visible; }
+  50% { opacity: 0; visibility: hidden; }
 }
 @keyframes fade2Slide1 {
-  0%, 46% { opacity: 0; visibility: hidden; }
-  50%, 96% { opacity: 1; visibility: visible; }
-  100% { opacity: 0; visibility: hidden; }
+  0% { opacity: 0; visibility: hidden; }
+  50% { opacity: 1; visibility: visible; }
 }
 
 @keyframes fade4Slide0 {
-  0%, 22% { opacity: 1; visibility: visible; }
-  25%, 97% { opacity: 0; visibility: hidden; }
-  100% { opacity: 1; visibility: visible; }
+  0% { opacity: 1; visibility: visible; }
+  25% { opacity: 0; visibility: hidden; }
 }
 @keyframes fade4Slide1 {
-  0%, 22% { opacity: 0; visibility: hidden; }
-  25%, 47% { opacity: 1; visibility: visible; }
-  50%, 100% { opacity: 0; visibility: hidden; }
+  0% { opacity: 0; visibility: hidden; }
+  25% { opacity: 1; visibility: visible; }
+  50% { opacity: 0; visibility: hidden; }
 }
 @keyframes fade4Slide2 {
-  0%, 47% { opacity: 0; visibility: hidden; }
-  50%, 72% { opacity: 1; visibility: visible; }
-  75%, 100% { opacity: 0; visibility: hidden; }
+  0% { opacity: 0; visibility: hidden; }
+  50% { opacity: 1; visibility: visible; }
+  75% { opacity: 0; visibility: hidden; }
 }
 @keyframes fade4Slide3 {
-  0%, 72% { opacity: 0; visibility: hidden; }
-  75%, 97% { opacity: 1; visibility: visible; }
-  100% { opacity: 0; visibility: hidden; }
+  0% { opacity: 0; visibility: hidden; }
+  75% { opacity: 1; visibility: visible; }
 }
 
 .slideshow[data-slideshow="2"]:not([data-picked]) .slideImg[data-slide="0"],
 .slideshow[data-slideshow="2"]:not([data-picked]) .slideBtn[data-slide-btn="0"]::before {
-  animation: fade2Slide0 11s infinite;
+  animation: fade2Slide0 11s step-end infinite;
 }
 .slideshow[data-slideshow="2"]:not([data-picked]) .slideImg[data-slide="1"],
 .slideshow[data-slideshow="2"]:not([data-picked]) .slideBtn[data-slide-btn="1"]::before {
-  animation: fade2Slide1 11s infinite;
+  animation: fade2Slide1 11s step-end infinite;
 }
 
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideImg[data-slide="0"],
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideBtn[data-slide-btn="0"]::before {
-  animation: fade4Slide0 18s infinite;
+  animation: fade4Slide0 18s step-end infinite;
 }
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideImg[data-slide="1"],
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideBtn[data-slide-btn="1"]::before {
-  animation: fade4Slide1 18s infinite;
+  animation: fade4Slide1 18s step-end infinite;
 }
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideImg[data-slide="2"],
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideBtn[data-slide-btn="2"]::before {
-  animation: fade4Slide2 18s infinite;
+  animation: fade4Slide2 18s step-end infinite;
 }
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideImg[data-slide="3"],
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideBtn[data-slide-btn="3"]::before {
-  animation: fade4Slide3 18s infinite;
+  animation: fade4Slide3 18s step-end infinite;
 }
 
 .slideshow:hover .slideImg,

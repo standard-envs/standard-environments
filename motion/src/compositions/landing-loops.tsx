@@ -47,9 +47,10 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
   const running = tiles.filter(/** Count running tiles. */ (tile) => tile.state === "running").length;
   const finished = tiles.filter(/** Count finished tiles. */ (tile) => tile.state === "finished");
   const score = boardScore(tiles);
-  // Review (PR 2300, provisional badge under UI rule 3), shown invalid: CampaignScoreboard is the
-  // unmodified app component (campaign-board.tsx:202, how-it-starts.tsx:36), where provisional
-  // marks a live run with tasks still running rather than an author note added around a figure.
+  // Review (PR 2300, provisional badge under UI rule 3), shown invalid: the principal requested the
+  // unmodified in-app CampaignBoard, where CampaignScoreboard (scoreboard.tsx:29-38) shows provisional
+  // and running-now tokens across frames 96..239 while 6 unrecorded fixture tasks stay running; UI
+  // rule 3 bars author captions/caveats added around page figures, not text inside real app UI captures.
   const provisional = filling || running > 0;
 
   return (

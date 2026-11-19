@@ -19,3 +19,10 @@
   status: pass
   method: "Read lines 259-274 of okf/runbooks/pre-push-reviews.md against scripts/run_touched_tests.py (NODE_PACKAGES['motion/'] and NODE_PACKAGE_INPUTS['motion/']) and cli/tests/test_prepush_scope.py (test_every_web_file_motion_imports_is_a_registered_motion_input and test_motion_installs_web_and_its_lockfile_then_type_checks); pytest cli/tests/test_prepush_scope.py -k motion passed. Other sections of pre-push-reviews.md were not re-read against code."
   details: "Added pnpm --dir motion test to NODE_PACKAGES['motion/'] and registered button.tsx, workspace-header.tsx and campaign-target.ts in NODE_PACKAGE_INPUTS['motion/']."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/feat-landing-feature-showcase"
+  at: "2026-11-19T07:39:50Z"
+  kind: reread
+  status: pass
+  method: "Read the se-landing public-site Worker paragraph (lines 268-315) against .github/workflows/deploy-landing.yml, landing/README.md, landing/DESIGN.md, landing/worker/counts.ts, landing/src/pages/index.astro, landing/src/pages/about.astro, landing/src/components/FeatureFrames.astro, landing/src/lib/feature-frames.ts, landing/src/components/BespokeDiagram.astro, landing/src/components/LoopDiagram.astro, landing/src/styles/landing.css, landing/src/styles/features.css and landing/tests/landing-build.test.mjs. VM boot, Terraform, release-watcher and monitoring sections were not re-read against code."
+  details: "The landing page at / serves the 6-card shipped feature showcase, bespoke environments band and folded early-access form; counts remain hidden with empty slots in builds and filled from KV by worker/counts.ts."

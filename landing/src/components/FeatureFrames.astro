@@ -10,9 +10,11 @@ interface Slide {
   readonly alt: string;
 }
 
+type SlideDeck = readonly [Slide, Slide] | readonly [Slide, Slide, Slide, Slide];
+
 const { kind } = Astro.props;
 
-const SLIDESHOWS: Record<"create" | "explore" | "refine", readonly Slide[]> = {
+const SLIDESHOWS: Record<"create" | "explore" | "refine", SlideDeck> = {
   create: [
     {
       src: "/assets/features/shots/create-1.webp",
@@ -123,7 +125,6 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
     <figure class="mediaFrame mediaDark">
       <video
         class="mediaVideo flowVideo"
-        autoplay
         loop
         muted
         playsinline
@@ -147,7 +148,7 @@ const slides = kind === "create" || kind === "explore" || kind === "refine" ? SL
       />
     </figure>
     <div class="slideControls videoControls">
-      <button type="button" class="slideBtn" data-video-toggle aria-pressed="false" aria-label="Pause campaign animation">
+      <button type="button" class="slideBtn" data-video-toggle aria-label="Pause campaign animation">
         Pause
       </button>
     </div>

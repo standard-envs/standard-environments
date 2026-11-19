@@ -11,7 +11,7 @@ const inRoute = (y: number) => `M184,${y} C210,${y} 206,154 232,154`;
 ---
 <figure class="diagram bespokeDiagram">
   <svg
-    viewBox="0 0 620 356"
+    viewBox="0 0 620 340"
     role="img"
     aria-label="Production events, HAR API recordings, and SaaS or MCP tools feed an isolated agent sandbox paired with a network-isolated verifier and Harbor checks gate, synced to your repository benchmark."
   >
@@ -30,7 +30,7 @@ const inRoute = (y: number) => `M184,${y} C210,${y} 206,154 232,154`;
 
     <path
       id="bespokeLoop"
-      d="M546,232 C546,336 342,336 342,300"
+      d="M546,232 C546,330 342,330 342,298"
       fill="none"
       stroke="var(--blue)"
       stroke-width="1.5"
@@ -64,10 +64,6 @@ const inRoute = (y: number) => `M184,${y} C210,${y} 206,154 232,154`;
     <text x="548" y="175" font-size="11.5" text-anchor="middle" fill="var(--muted)">Your keys &amp; CI</text>
     <text x="548" y="194" font-size="11.5" text-anchor="middle" fill="var(--muted)">Score · Cost · PRs</text>
     <rect x="504" y="206" width="88" height="6" rx="3" fill="var(--blue)" opacity="0.6" />
-
-    <text x="444" y="346" font-size="11.5" text-anchor="middle" fill="var(--blue)">
-      Re-test on every model release, harness bump, or prompt PR
-    </text>
 
     <g class="flow" fill="var(--blue)">
       {inputs.map(/** Animate one request dot along each production input curve. */ (item, idx) => (

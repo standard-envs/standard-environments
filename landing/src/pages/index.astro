@@ -72,6 +72,9 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">1 · Create</span>
             <h3>Build realistic business environments from your repo, or fork open benchmarks</h3>
+            {/* Review (PR 2300, empty benchmarks count span), shown invalid: HTML collapses the adjacent spaces
+                around an empty <span></span> into one normal space ("fork tasks from open benchmarks"), while
+                worker/counts.ts:14 and landing-build.test.mjs:36,42,45 require this empty data-count slot. */}
             <p>Reproduce your own apps, data, MCP tools, and recorded API replicas in containers synced from your repo with the <code>se</code> CLI, or work with our forward-deployed engineering on complex enterprise workflows. To start in minutes with nothing to write, fork tasks from <span data-count="benchmarks">{devCounts.benchmarks ?? ""}</span> open benchmarks through <b>Benchmark builder</b> on your own model and key. Every evaluation is checked before it counts: an idle agent must score zero, the reference solution must score full marks, and <b>Harbor checks</b> screen for leaked answers, spec gaps, and reward hacking.</p>
             <p class="next"><b>Next</b> Guided environment builder turning traces into skills (<code>trace-to-skill</code>) and skills into runnable environments (<code>skill-to-env</code>).</p>
           </div>
@@ -91,7 +94,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">3 · Explore</span>
             <h3>Separate real model gains from run-to-run noise, and see what each point costs</h3>
-            <p>Compare up to 20 model and harness configurations on shared tasks across cost and token splits, reward-versus-cost frontiers, rerun consistency (<code>pass@k</code> and <code>pass^k</code>), paired significance tests, tool behavior, and grader agreement. <b>SE Analyze</b> reads the trajectories behind every grade to separate broken task graders from real agent misses.</p>
+            <p>Compare your model and harness configurations on shared tasks across cost and token splits, reward-versus-cost frontiers, rerun consistency (<code>pass@k</code> and <code>pass^k</code>), paired significance tests, tool behavior, and grader agreement. <b>SE Analyze</b> reads the trajectories behind every grade to separate broken task graders from real agent misses.</p>
           </div>
           <FeatureFrames kind="explore" />
         </article>
@@ -119,7 +122,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">In-app plugins</span>
             <h3>Built-in agent plugins on the model and key you choose</h3>
-            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick. Each plugin ships with its own evaluation suite so you can test which model runs it best for your workload, with zero token markup and cloud compute metered at 2× cost.</p>
+            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick. <b>Benchmark builder</b> and <b>SE Analyze</b> ship with their own evaluation suites so you can test which model runs them best for your workload, with zero token markup and cloud compute metered at 2× cost.</p>
           </div>
           <FeatureFrames kind="plugins" />
         </article>

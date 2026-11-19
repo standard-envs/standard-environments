@@ -1,4 +1,10 @@
-/** Wire interactive controls for feature slideshows and loop video pause/reduced-motion playback. */
+/** Sync both visible text and accessible name on *toggle* for *paused*. */
+function setTogglePaused(toggle: HTMLButtonElement, paused: boolean): void {
+  toggle.textContent = paused ? "Play" : "Pause";
+  toggle.setAttribute("aria-label", paused ? "Play campaign animation" : "Pause campaign animation");
+}
+
+/** Wire interactive controls for feature slideshows and visibility-gated loop video playback. */
 export function mountFeatureFrames(
   doc: Document,
   matchMediaFn: (query: string) => MediaQueryList = matchMedia,
@@ -21,35 +27,57 @@ export function mountFeatureFrames(
   }
 
   const reduceMotion = matchMediaFn("(prefers-reduced-motion: reduce)");
-
-  /** Resume *video*, reloading sources first when initial reduced-motion skipped selection. */
-  const resumeVideo = (video: HTMLVideoElement) => {
-    if (!video.currentSrc) video.load();
-    void video.play().catch(/** Ignore autoplay rejections. */ () => {});
-  };
+  const ObserverCtor =
+    doc.defaultView?.IntersectionObserver ??
+    (typeof IntersectionObserver !== "undefined" ? IntersectionObserver : undefined);
+  const syncers: Array<() => void> = [];
 
   for (const player of doc.querySelectorAll<HTMLElement>("[data-video-player]")) {
     const video = player.querySelector<HTMLVideoElement>(".flowVideo");
     const toggle = player.querySelector<HTMLButtonElement>("[data-video-toggle]");
     if (!video || !toggle) continue;
-    toggle.addEventListener("click", /** Toggle manual pause on the looping video. */ () => {
+    let inView = !ObserverCtor;
+
+    /** Start or pause *video* based on viewport visibility, reduced-motion, and manual pause state. */
+    const syncPlayer = () => {
+      if (reduceMotion.matches || player.dataset.paused === "true" || !inView) {
+        video.pause();
+        return;
+      }
+      if (!video.currentSrc) video.load();
+      setTogglePaused(toggle, false);
+      void video.play().catch(/** Restore Play state when playback is blocked so one click retries. */ () => {
+        player.dataset.paused = "true";
+        setTogglePaused(toggle, true);
+      });
+    };
+
+    toggle.addEventListener("click", /** Toggle manual pause or retry playback on the looping video. */ () => {
       const paused = player.dataset.paused !== "true";
       player.dataset.paused = paused ? "true" : "false";
-      toggle.setAttribute("aria-pressed", paused ? "true" : "false");
-      toggle.textContent = paused ? "Play" : "Pause";
-      if (paused) video.pause();
-      else if (!reduceMotion.matches) resumeVideo(video);
+      setTogglePaused(toggle, paused);
+      if (!paused) inView = true;
+      syncPlayer();
     });
+
+    if (ObserverCtor) {
+      const observer = new ObserverCtor(
+        /** Pause offscreen decoding and start playback once near the viewport. */ (entries) => {
+          for (const entry of entries) {
+            if (entry.target === player) inView = entry.isIntersecting;
+          }
+          syncPlayer();
+        },
+        { rootMargin: "200px 0px" },
+      );
+      observer.observe(player);
+    }
+
+    syncers.push(syncPlayer);
+    syncPlayer();
   }
 
-  /** Stop or resume loop videos when the reader's reduced-motion setting changes. */
-  const syncVideos = () => {
-    for (const video of doc.querySelectorAll<HTMLVideoElement>(".flowVideo")) {
-      const player = video.closest<HTMLElement>("[data-video-player]");
-      if (reduceMotion.matches || player?.dataset.paused === "true") video.pause();
-      else resumeVideo(video);
-    }
-  };
-  syncVideos();
-  reduceMotion.addEventListener("change", syncVideos);
+  reduceMotion.addEventListener("change", /** Re-evaluate all loop players when reduced-motion changes. */ () => {
+    for (const sync of syncers) sync();
+  });
 }

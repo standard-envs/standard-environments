@@ -104,82 +104,150 @@ test("the diagrams' moving dots stop for readers who ask for reduced motion", ()
   assert.doesNotMatch(html, /<style>\{`/, "a style block holds a JS expression, which Astro emits as literal text");
 });
 
-test("the about page names Benchmark builder, Campaigns and 2x cloud compute as shipped", () => {
-  const html = readBuilt(site.out, "about/index.html");
-  assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
-  assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
-  assert.match(html, /Campaigns let contributors split a run across their own credentials/);
-  assert.match(html, /metered at 2× our cloud compute cost/);
-});
+test(
+  "the about page names Benchmark builder, Campaigns, shipped plugin eval suites, and 2x cloud compute",
+  /** Verify shipped capabilities and accurate plugin eval and compute metering claims on /about/. */
+  () => {
+    const html = readBuilt(site.out, "about/index.html");
+    assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
+    assert.doesNotMatch(html, /Every built-in agent plugin includes its own evaluation suite/, "Task QA and Skill refinement have no evals/ folder");
+    assert.doesNotMatch(html, /billing off during early access/, "untraced early-access billing switch claim remains on /about/");
+    assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
+    assert.match(html, /Benchmark builder and SE Analyze include their own evaluation suites/);
+    assert.match(html, /Campaigns let contributors split a run across their own credentials/);
+    assert.match(html, /metered at 2× our cloud compute cost\./);
+  },
+);
 
-test("the landing feature cards render 16:10 real-app slideshows, customer-only plugins, and the bespoke environments band", () => {
-  const index = readBuilt(site.out, "index.html");
-  assert.doesNotMatch(index, /every model and harness at once/i, "retired 'every model and harness at once' copy remains");
-  assert.doesNotMatch(index, /every harness at once/i, "retired 'every harness at once' copy remains");
-  assert.doesNotMatch(index, /write tasks in the browser/i, "retired browser task authoring copy remains");
-  assert.doesNotMatch(index, /whether a lead is real/i, "retired ambiguous 'lead' copy remains");
-  assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
-  assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
-  assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
-  assert.doesNotMatch(index, /<figure class="diagram heroDiagram">(?:(?!<\/figure>)[\s\S])*?<figcaption>/, "HeroDiagram renders a visitor-facing figcaption (UI rule 3)");
-  assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
-  assert.doesNotMatch(index, /<img[^>]*\bloading="eager"[^>]*\bslideImg\b|<img[^>]*\bslideImg\b[^>]*\bloading="eager"/, "below-the-fold slideshow images load eagerly");
-  assert.doesNotMatch(index, /<button[^>]*\bdata-slide-btn=[^>]*\baria-pressed=/, "unpicked auto-advancing slide buttons announce a static aria-pressed state");
-  assert.match(index, /<button[^>]*\bdata-video-toggle\b/, "the looping campaign video has no user pause control");
-  assert.equal(index.match(/<source[^>]*\bmedia="\(prefers-reduced-motion:\s*no-preference\)"/g)?.length, 2, "video sources still download under prefers-reduced-motion");
+test(
+  "the landing page drops retired copy, diagram captions, eager slide loads, and static slide aria-pressed attributes",
+  /** Guard against retired landing claims, UI rule 3 diagram captions, and invalid slide/video markup. */
+  () => {
+    const index = readBuilt(site.out, "index.html");
+    assert.doesNotMatch(index, /every model and harness at once/i, "retired 'every model and harness at once' copy remains");
+    assert.doesNotMatch(index, /every harness at once/i, "retired 'every harness at once' copy remains");
+    assert.doesNotMatch(index, /write tasks in the browser/i, "retired browser task authoring copy remains");
+    assert.doesNotMatch(index, /whether a lead is real/i, "retired ambiguous 'lead' copy remains");
+    assert.doesNotMatch(index, /When public tasks aren't enough/i, "retired 'When public tasks aren't enough' hedge remains");
+    assert.doesNotMatch(index, /up to 20 model and harness configurations/i, "lineup selector cap misread as a product configuration cap");
+    assert.doesNotMatch(index, /Each plugin ships with its own evaluation suite/i, "Task QA and Skill refinement have no evals/ folder");
+    assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
+    assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
+    assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
+    assert.doesNotMatch(index, /Re-test on every model release, harness bump, or prompt PR/, "BespokeDiagram renders a bottom caption line (UI rule 3)");
 
-  assert.match(index, /Build realistic business environments from your repo, or fork open benchmarks/);
-  assert.match(index, /Harbor checks/);
-  assert.match(index, /trace-to-skill/);
-  assert.match(index, /skill-to-env/);
-  assert.match(index, /Compare the model and harness configurations you actually deploy/);
-  assert.match(index, /Separate real model gains from run-to-run noise, and see what each point costs/);
-  assert.match(index, /Connect your full workflow, refine the skills with an agent, and ship a PR/);
-  assert.match(index, /its own evaluation suite/);
-  assert.match(index, /Benchmark builder/);
-  assert.match(index, /Campaigns/);
-  assert.match(index, /SE Analyze/);
-  assert.match(index, /In-app plugins/);
-  assert.match(index, /cloud compute metered at 2× cost/);
-  assert.match(index, /Bespoke environments/);
-  assert.match(index, /We build environments to address any business outcome or objective\./);
-  assert.match(index, /href="\/contact\/\?type=workflow"/);
+    const { document } = parseHTML(index);
+    for (const diagram of document.querySelectorAll("figure.diagram")) {
+      assert.equal(diagram.querySelector("figcaption"), null, "a landing diagram renders a visitor-facing figcaption (UI rule 3)");
+    }
+    for (const slide of document.querySelectorAll("img.slideImg")) {
+      assert.equal(slide.getAttribute("loading"), "lazy", "below-the-fold slideshow images must load lazily");
+    }
+    for (const btn of document.querySelectorAll("[data-slide-btn]")) {
+      assert.equal(btn.hasAttribute("aria-pressed"), false, "unpicked auto-advancing slide buttons must not announce aria-pressed");
+    }
+    const video = document.querySelector("video.flowVideo");
+    assert.ok(video, "Campaigns video missing");
+    assert.equal(video.hasAttribute("autoplay"), false, "offscreen campaign video should wait for IntersectionObserver rather than autoplay");
+    const toggle = document.querySelector("[data-video-toggle]");
+    assert.ok(toggle, "the looping campaign video has no user pause control");
+    assert.equal(toggle.hasAttribute("aria-pressed"), false, "action button flipping Pause/Play must not also set aria-pressed");
+    assert.equal(toggle.getAttribute("aria-label"), "Pause campaign animation");
+    assert.equal(document.querySelectorAll('source[media="(prefers-reduced-motion: no-preference)"]').length, 2);
+  },
+);
 
-  assert.match(index, /data-slideshow="2"/, "Create is not a 2-slide real-screenshot slideshow");
-  assert.equal(index.match(/data-slideshow="4"/g)?.length, 2, "Explore and Refine are not 4-slide real-screenshot slideshows");
-  assert.equal(index.match(/<video\b/g)?.length, 1, "only Campaigns should render a Remotion <video> loop");
+test(
+  "the landing feature cards render shipped copy, 2- and 4-slide decks, and the bespoke environments band",
+  /** Check present headlines, plugin eval copy, bespoke workflow link, and slideshow/video counts. */
+  () => {
+    const index = readBuilt(site.out, "index.html");
+    assert.match(index, /Build realistic business environments from your repo, or fork open benchmarks/);
+    assert.match(index, /Harbor checks/);
+    assert.match(index, /trace-to-skill/);
+    assert.match(index, /skill-to-env/);
+    assert.match(index, /Compare the model and harness configurations you actually deploy/);
+    assert.match(index, /Separate real model gains from run-to-run noise, and see what each point costs/);
+    assert.match(index, /Compare your model and harness configurations on shared tasks/);
+    assert.match(index, /Connect your full workflow, refine the skills with an agent, and ship a PR/);
+    assert.match(index, /<b>Benchmark builder<\/b> and <b>SE Analyze<\/b> ship with their own evaluation suites/);
+    assert.match(index, /Campaigns/);
+    assert.match(index, /In-app plugins/);
+    assert.match(index, /cloud compute metered at 2× cost/);
+    assert.match(index, /Bespoke environments/);
+    assert.match(index, /We build environments to address any business outcome or objective\./);
+    assert.match(index, /href="\/contact\/\?type=workflow"/);
 
-  for (const asset of [
-    "assets/features/shots/create-1.webp",
-    "assets/features/shots/create-2.webp",
-    "assets/features/shots/run.webp",
-    "assets/features/shots/explore-1.webp",
-    "assets/features/shots/explore-2.webp",
-    "assets/features/shots/explore-3.webp",
-    "assets/features/shots/explore-4-v2.webp",
-    "assets/features/shots/refine-1.webp",
-    "assets/features/shots/refine-2.webp",
-    "assets/features/shots/refine-3.webp",
-    "assets/features/shots/refine-4.webp",
-    "assets/features/shots/plugins.webp",
-    "assets/features/campaigns-v3.mp4",
-    "assets/features/campaigns-v3.webm",
-    "assets/features/campaigns-v3-poster.webp",
-  ]) {
-    assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
-  }
-  const css = readAssets(site.out, ".css");
-  assert.doesNotMatch(css, /\.(?:howGrid|pillar)\b/, "orphaned .howGrid or .pillar rules remain in built CSS");
-  assert.match(css, /\.deckCard\{[^}]*grid-template-rows:\s*subgrid/, "paired feature cards do not align their media frames across each row");
-  assert.doesNotMatch(css, /slideBtn[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
-  assert.match(css, /\.slideBtn\[aria-pressed=["']?true["']?\][^{]*\{[^}]*color-mix\(in srgb,\s*var\(--lime\)/, "picked slideshow button does not use the light lime tint");
-  assert.match(css, /\.slideStage\s+\.slideImg\{[^}]*visibility:\s*hidden/, "inactive stacked slideshow images remain exposed to assistive technology");
-  assert.match(css, /\.slideshow:hover\s+\.slideImg[^{]*\{[^}]*animation-play-state:\s*paused\s*!important/, "slideshow hover rule loses specificity against keyframe shorthand");
-  assert.match(css, /\.slideBtn\[data-slide-btn=["']?0["']?\]:{1,2}before[^{]*\{[^}]*animation:\s*(?:11s\s+infinite\s+)?fade[24]Slide0/, "button highlight does not share the slide keyframe timeline");
-  const reduced = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{((?:[^{}]*\{[^}]*\})*)\}/g)].map((m) => m[1]).join("");
-  assert.match(reduced, /\.flowVideo,\s*\.videoControls\s*\{\s*display:\s*none/, "reduced motion does not hide Remotion loops inside @media (prefers-reduced-motion: reduce)");
-  assert.match(reduced, /\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn:{1,2}before\s*\{\s*animation:\s*none/, "reduced motion does not stop slideshow auto-advance inside @media (prefers-reduced-motion: reduce)");
-});
+    assert.match(index, /data-slideshow="2"/, "Create is not a 2-slide real-screenshot slideshow");
+    assert.equal(index.match(/data-slideshow="4"/g)?.length, 2, "Explore and Refine are not 4-slide real-screenshot slideshows");
+    assert.equal(index.match(/<video\b/g)?.length, 1, "only Campaigns should render a Remotion <video> loop");
+  },
+);
+
+test(
+  "the built site includes every 16:10 screenshot and campaign loop media asset",
+  /** Verify Astro copies all 12 WebP screenshots and the 3 campaign loop files into dist/. */
+  () => {
+    for (const asset of [
+      "assets/features/shots/create-1.webp",
+      "assets/features/shots/create-2.webp",
+      "assets/features/shots/run.webp",
+      "assets/features/shots/explore-1.webp",
+      "assets/features/shots/explore-2.webp",
+      "assets/features/shots/explore-3.webp",
+      "assets/features/shots/explore-4-v2.webp",
+      "assets/features/shots/refine-1.webp",
+      "assets/features/shots/refine-2.webp",
+      "assets/features/shots/refine-3.webp",
+      "assets/features/shots/refine-4.webp",
+      "assets/features/shots/plugins.webp",
+      "assets/features/campaigns-v3.mp4",
+      "assets/features/campaigns-v3.webm",
+      "assets/features/campaigns-v3-poster.webp",
+    ]) {
+      assert.ok(readBuilt(site.out, asset) !== null, `${asset} missing from built site`);
+    }
+  },
+);
+
+test(
+  "the built CSS emits discrete step-end slideshow keyframes, subgrid alignment, and cascade-ordered overrides",
+  /** Check emitted CSS rules and source order; live computed styles are verified in Chrome, not linkedom. */
+  () => {
+    const { document } = parseHTML(readBuilt(site.out, "index.html"));
+    const css = readAssets(site.out, ".css");
+    assert.doesNotMatch(css, /\.(?:howGrid|pillars?)\b/, "orphaned .howGrid, .pillar, or .pillars rules remain in built CSS");
+    assert.doesNotMatch(css, /\.diagram\s+figcaption\b/, "orphaned .diagram figcaption rule remains in built CSS");
+    assert.match(css, /\.deckCard\{[^}]*grid-template-rows:\s*subgrid/, "paired feature cards do not align their media frames across each row");
+    assert.doesNotMatch(css, /slideBtn[^{]*\{[^}]*background(?:-color)?:\s*var\(--fg\)/, "slideshow buttons still fill with dark navy --fg");
+    assert.match(css, /\.slideBtn\[aria-pressed=["']?true["']?\][^{]*\{[^}]*color-mix\(in srgb,\s*var\(--lime\)/, "picked slideshow button does not use the light lime tint");
+    assert.match(css, /\.slideStage\s+\.slideImg\{[^}]*visibility:\s*hidden/, "inactive stacked slideshow images remain exposed to assistive technology");
+
+    for (const el of document.querySelectorAll("[data-slideshow]")) {
+      const count = el.getAttribute("data-slideshow");
+      assert.match(
+        css,
+        new RegExp(`\\.slideshow\\[data-slideshow=["']?${count}["']?\\]:not\\(\\[data-picked\\]\\)`),
+        `missing CSS keyframe selector for data-slideshow="${count}"`,
+      );
+    }
+    assert.match(
+      css,
+      /\.slideBtn\[data-slide-btn=["']?0["']?\]:{1,2}before[^{]*\{[^}]*animation:[^;}]*(?:step-end|steps\(1)/,
+      "slideshows must step discretely so hover pause never freezes two blended partial-opacity slides",
+    );
+
+    const animRuleAt = css.search(/\.slideshow\[data-slideshow=["']?4["']?\]:not\(\[data-picked\]\)/);
+    const hoverPauseAt = css.search(/\.slideshow:hover\s+\.slideImg[^{]*\{[^}]*animation-play-state:\s*paused\s*!important/);
+    const pickedStopAt = css.search(/\.slideshow\[data-picked\]\s+\.slideImg[^{]*\{[^}]*animation:\s*none\s*!important/);
+    assert.ok(animRuleAt >= 0 && hoverPauseAt > animRuleAt, "hover pause !important rule must follow the slideshow animation rule");
+    assert.ok(pickedStopAt > hoverPauseAt, "[data-picked] animation:none !important rule must follow the hover pause rule");
+
+    const reduced = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{((?:[^{}]*\{[^}]*\})*)\}/g)].map(/** Extract media body. */ (m) => m[1]).join("");
+    assert.match(reduced, /\.flowVideo,\s*\.videoControls\s*\{\s*display:\s*none/, "reduced motion does not hide Remotion loops");
+    assert.match(reduced, /\.slideshow\s+\.slideImg,\s*\.slideshow\s+\.slideBtn:{1,2}before\s*\{\s*animation:\s*none\s*!important/, "reduced motion does not stop slideshow auto-advance");
+  },
+);
 
 test("the se.toml example is a manifest the platform accepts, read from the repository root", () => {
   const figure = readBuilt(site.out, "index.html").match(/<figure class="artifact">[\s\S]*?<\/figure>/)?.[0] ?? "";
@@ -266,8 +334,10 @@ test("without JavaScript the contact form posts to the endpoint, never into the 
   assert.match(html, /<form class="contactForm"[^>]* method="post" action="\/api\/contact"/);
 });
 
-/** Mount built index.html with controllable matchMedia and stubbed video load/play/pause calls. */
-function mountIndexFrames(initialReduced = false) {
+const CAMPAIGNS_VIDEO_SRC = "/assets/features/campaigns-v3.mp4";
+
+/** Mount built index.html with controllable matchMedia, IntersectionObserver, and stubbed video calls. */
+function mountIndexFrames({ initialReduced = false, rejectPlay = false, withObserver = false } = {}) {
   const { document } = parseHTML(readBuilt(site.out, "index.html"));
   const listeners = [];
   const mediaList = {
@@ -277,18 +347,37 @@ function mountIndexFrames(initialReduced = false) {
       listeners.push(fn);
     },
   };
+  const observerEntries = [];
+  if (withObserver) {
+    /** Controllable IntersectionObserver stub attached to document.defaultView. */
+    class StubIntersectionObserver {
+      /** Store intersection callback *cb*. */
+      constructor(cb) {
+        this.cb = cb;
+      }
+      /** Record observed *target* element. */
+      observe(target) {
+        observerEntries.push({ cb: this.cb, target });
+      }
+    }
+    document.defaultView.IntersectionObserver = StubIntersectionObserver;
+  } else {
+    document.defaultView.IntersectionObserver = undefined;
+  }
+
+  let shouldReject = rejectPlay;
   const calls = [];
   const video = document.querySelector(".flowVideo");
-  video.currentSrc = initialReduced ? "" : "/assets/features/campaigns-v3.mp4";
+  video.currentSrc = initialReduced ? "" : CAMPAIGNS_VIDEO_SRC;
   /** Stub HTMLMediaElement.load() and mark currentSrc populated once motion is allowed. */
   video.load = () => {
     calls.push("load");
-    if (!mediaList.matches) video.currentSrc = "/assets/features/campaigns-v3.mp4";
+    if (!mediaList.matches) video.currentSrc = CAMPAIGNS_VIDEO_SRC;
   };
-  /** Stub HTMLMediaElement.play(). */
+  /** Stub HTMLMediaElement.play() with controllable rejection. */
   video.play = () => {
     calls.push("play");
-    return Promise.resolve();
+    return shouldReject ? Promise.reject(new Error("NotAllowedError")) : Promise.resolve();
   };
   /** Stub HTMLMediaElement.pause(). */
   video.pause = () => {
@@ -298,57 +387,123 @@ function mountIndexFrames(initialReduced = false) {
   return {
     document,
     calls,
+    /** Flip whether play() rejects on subsequent calls. */
+    setRejectPlay(next) {
+      shouldReject = next;
+    },
     /** Flip reduced-motion preference to *next* and notify listeners. */
     setReduced(next) {
       mediaList.matches = next;
       for (const fn of listeners) fn();
     },
+    /** Notify IntersectionObserver callbacks with *isIntersecting*. */
+    setIntersecting(isIntersecting) {
+      for (const { cb, target } of observerEntries) cb([{ target, isIntersecting }]);
+    },
   };
 }
 
-test("clicking a slide selector pins that slide, sets aria-pressed, and marks inactive slides aria-hidden", () => {
-  const { document } = mountIndexFrames(false);
-  const explore = document.querySelectorAll("[data-slideshow='4']")[0];
-  const buttons = [...explore.querySelectorAll("[data-slide-btn]")];
-  const slides = [...explore.querySelectorAll("[data-slide]")];
+test(
+  "clicking a slide selector pins that slide, sets aria-pressed, and marks inactive slides aria-hidden",
+  /** Verify manual slide button clicks update data-picked, aria-pressed, and aria-hidden. */
+  () => {
+    const { document } = mountIndexFrames({ initialReduced: false });
+    const explore = document.querySelectorAll("[data-slideshow='4']")[0];
+    const buttons = [...explore.querySelectorAll("[data-slide-btn]")];
+    const slides = [...explore.querySelectorAll("[data-slide]")];
 
-  assert.equal(explore.dataset.picked, undefined);
-  buttons[2].click();
+    assert.equal(explore.dataset.picked, undefined);
+    buttons[2].click();
 
-  assert.equal(explore.dataset.picked, "2");
-  assert.deepEqual(
-    buttons.map(/** Read aria-pressed from one button. */ (b) => b.getAttribute("aria-pressed")),
-    ["false", "false", "true", "false"],
-  );
-  assert.deepEqual(
-    slides.map(/** Read aria-hidden from one slide. */ (s) => s.getAttribute("aria-hidden")),
-    ["true", "true", "false", "true"],
-  );
-});
+    assert.equal(explore.dataset.picked, "2");
+    assert.deepEqual(
+      buttons.map(/** Read aria-pressed from one button. */ (b) => b.getAttribute("aria-pressed")),
+      ["false", "false", "true", "false"],
+    );
+    assert.deepEqual(
+      slides.map(/** Read aria-hidden from one slide. */ (s) => s.getAttribute("aria-hidden")),
+      ["true", "true", "false", "true"],
+    );
+  },
+);
 
-test("video pause button stops and resumes playback, and turning off reduced motion reloads sources before play", () => {
-  const { document, calls, setReduced } = mountIndexFrames(true);
-  assert.deepEqual(calls, ["pause"], "initial reduced-motion mount should pause without loading video");
+test(
+  "video pause button updates textContent and aria-label together and reloads sources after reduced motion",
+  /** Verify action-button label parity, reduced-motion source reload, and manual pause persistence. */
+  () => {
+    const { document, calls, setReduced } = mountIndexFrames({ initialReduced: true });
+    assert.deepEqual(calls, ["pause"], "initial reduced-motion mount should pause without loading video");
 
-  calls.length = 0;
-  setReduced(false);
-  assert.deepEqual(calls, ["load", "play"], "disabling reduced motion after initial load must call load() before play()");
+    calls.length = 0;
+    setReduced(false);
+    assert.deepEqual(calls, ["load", "play"], "disabling reduced motion after initial load must call load() before play()");
 
-  calls.length = 0;
-  const toggle = document.querySelector("[data-video-toggle]");
-  toggle.click();
-  assert.equal(toggle.getAttribute("aria-pressed"), "true");
-  assert.equal(toggle.textContent, "Play");
-  assert.deepEqual(calls, ["pause"]);
+    calls.length = 0;
+    const toggle = document.querySelector("[data-video-toggle]");
+    toggle.click();
+    assert.equal(toggle.hasAttribute("aria-pressed"), false);
+    assert.equal(toggle.textContent.trim(), "Play");
+    assert.equal(toggle.getAttribute("aria-label"), "Play campaign animation");
+    assert.deepEqual(calls, ["pause"]);
 
-  calls.length = 0;
-  setReduced(true);
-  setReduced(false);
-  assert.deepEqual(calls, ["pause", "pause"], "preference changes must not auto-resume a video the reader paused");
+    calls.length = 0;
+    setReduced(true);
+    setReduced(false);
+    assert.deepEqual(calls, ["pause", "pause"], "preference changes must not auto-resume a video the reader paused");
 
-  calls.length = 0;
-  toggle.click();
-  assert.equal(toggle.getAttribute("aria-pressed"), "false");
-  assert.equal(toggle.textContent, "Pause");
-  assert.deepEqual(calls, ["play"]);
-});
+    calls.length = 0;
+    toggle.click();
+    assert.equal(toggle.hasAttribute("aria-pressed"), false);
+    assert.equal(toggle.textContent.trim(), "Pause");
+    assert.equal(toggle.getAttribute("aria-label"), "Pause campaign animation");
+    assert.deepEqual(calls, ["play"]);
+  },
+);
+
+test(
+  "autoplay rejection flips the campaign toggle to Play so a single click retries playback",
+  /** Verify rejected play() promises restore the Play state and accessible name. */
+  async () => {
+    const { document, calls, setRejectPlay } = mountIndexFrames({ rejectPlay: true });
+    await Promise.resolve();
+    const toggle = document.querySelector("[data-video-toggle]");
+    assert.equal(toggle.textContent.trim(), "Play", "rejected autoplay must not leave the button saying Pause");
+    assert.equal(toggle.getAttribute("aria-label"), "Play campaign animation");
+
+    calls.length = 0;
+    setRejectPlay(false);
+    toggle.click();
+    await Promise.resolve();
+    assert.deepEqual(calls, ["play"], "first click after rejected autoplay must retry play()");
+    assert.equal(toggle.textContent.trim(), "Pause");
+    assert.equal(toggle.getAttribute("aria-label"), "Pause campaign animation");
+  },
+);
+
+test(
+  "campaign video waits for IntersectionObserver visibility and pauses offscreen without losing user state",
+  /** Verify offscreen video stays paused until intersecting and respects manual pause across scroll. */
+  () => {
+    const { document, calls, setIntersecting } = mountIndexFrames({ withObserver: true });
+    assert.deepEqual(calls, ["pause"], "offscreen video should stay paused before entering the viewport");
+
+    calls.length = 0;
+    setIntersecting(true);
+    assert.deepEqual(calls, ["play"], "entering the viewport starts playback");
+
+    calls.length = 0;
+    setIntersecting(false);
+    assert.deepEqual(calls, ["pause"], "leaving the viewport pauses decoding");
+
+    calls.length = 0;
+    setIntersecting(true);
+    assert.deepEqual(calls, ["play"], "re-entering the viewport resumes when not user-paused");
+
+    const toggle = document.querySelector("[data-video-toggle]");
+    toggle.click();
+    calls.length = 0;
+    setIntersecting(false);
+    setIntersecting(true);
+    assert.deepEqual(calls, ["pause", "pause"], "re-entering the viewport must not override manual Pause");
+  },
+);
