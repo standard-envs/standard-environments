@@ -56,3 +56,10 @@
   status: pass
   method: "Read the new sentence about Run setup's Harness options section against services/api/src/ge_api/docs_seed/run-setup.json (the Harness options heading, the gateway and Grok Build paragraphs and the table) and against web/src/lib/launch-options.ts offeredLaunchOptions (gateway route offers only reasoning effort) and grok_build.py (context_window needs a model). Searched services/api/tests for a test that reads the table: none. The rest of the note was not re-read."
   details: "Added the Run setup Harness options section to the guide inventory (GE#2361)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-19T23:40:30Z"
+  kind: reread
+  status: pass
+  method: "pytest + mutation"
+  details: "test_run_setup_harness_options_table_follows_the_pinned_harnesses now compares names, values and defaults for every pinned harness; passes on the table, fails when one default is stale"

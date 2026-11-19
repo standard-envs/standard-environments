@@ -437,21 +437,40 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
     assert f"{floor.group(1)} characters or more" in text
 
 
+def _option_values(option) -> str:
+    """The guide's words for one option's values, from its kind, choices and default."""
+    if option.catalog_field == "efforts":
+        values = "the picked model's levels"
+    else:
+        values = {"bool": "on or off", "int": "whole number"}.get(
+            option.kind, "/".join(option.choices)
+        )
+    if option.default is None:
+        return values
+    if option.kind == "bool":  # 0 == False, so a dict lookup would turn 0 into "off"
+        return f"{values}, default {'on' if option.default else 'off'}"
+    return f"{values}, default {option.default}"
+
+
 def test_run_setup_harness_options_table_follows_the_pinned_harnesses():
-    """Each row names exactly the options its pinned harness offers beyond web search,
-    and every harness offering more has a row, so a pin move updates the guide."""
+    """Each row lists exactly the options its pinned harness offers beyond web search,
+    with their values and defaults, so a pin move that changes one fails here."""
     rows = _block("run-setup", "run-setup-harness-options-table")["content"]["rows"][1:]
-    listed = {
-        _inline(row["cells"][0]["content"]): {
-            item["text"]
-            for item in row["cells"][1]["content"]
-            if item.get("styles", {}).get("code")
-        }
-        for row in rows
-    }
+    listed: dict[str, dict[str, str | None]] = {}
+    for row in rows:
+        options = listed.setdefault(_inline(row["cells"][0]["content"]), {})
+        name = None
+        for item in row["cells"][1]["content"]:
+            if item.get("styles", {}).get("code"):
+                name = item["text"]
+            elif name:
+                values = re.match(r"\s*\(([^)]*)\)", item["text"])
+                options[name] = values[1] if values else None
+                name = None
     for harness in PINNED_HARNESS_PROVIDER_SUPPORT:
         offered = {
-            option.name.replace("_", " ")
+            option.name.replace("_", " "): _option_values(option)
             for option in user_facing_launch_options(harness)
-        } - {"disable web search"}
-        assert listed.get(harness, set()) == offered, harness
+            if option.name != "disable_web_search"
+        }
+        assert listed.get(harness, {}) == offered, harness
