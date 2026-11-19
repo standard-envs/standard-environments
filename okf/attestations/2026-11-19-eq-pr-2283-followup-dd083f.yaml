@@ -1,0 +1,14 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent8/eq-pr-2283-followup"
+  at: "2026-11-19T06:01:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/skill2env-authoring.md and okf/runbooks/worker-poll-order-test.md for test_closing_service_cancels_a_parked_preview_wait, test_preview_wait_is_cancelled_when_test_setup_wait_fails, _drain_live_previews, and _preview_waits (0 matches) and read test_durability.py lines 3025-3130; neither OKF note was re-read in full."
+  details: "Widening try/finally around poll and _drain_live_previews in test_closing_service_cancels_a_parked_preview_wait does not affect Skill2Env conversion or worker poll-order behavior."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "agent8/eq-pr-2283-followup"
+  at: "2026-11-19T06:01:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/skill2env-authoring.md and okf/runbooks/worker-poll-order-test.md for test_closing_service_cancels_a_parked_preview_wait, test_preview_wait_is_cancelled_when_test_setup_wait_fails, _drain_live_previews, and _preview_waits (0 matches) and read test_durability.py lines 3025-3130; neither OKF note was re-read in full."
+  details: "Widening try/finally around poll and _drain_live_previews in test_closing_service_cancels_a_parked_preview_wait does not affect Skill2Env conversion or worker poll-order behavior."

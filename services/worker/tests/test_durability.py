@@ -3050,25 +3050,33 @@ async def test_closing_service_cancels_a_parked_preview_wait(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None and job.output_dir is not None
-    await service.poll(session, job)
-    await _drain_live_previews(service)
-    wait = service._preview_waits[job.job_id]
 
     try:
+        await service.poll(session, job)
+        await _drain_live_previews(service)
+        wait = service._preview_waits[job.job_id]
         await asyncio.wait_for(parked.wait(), timeout=10)
         await service.close()
         await asyncio.wait({wait}, timeout=2)
         assert wait.cancelled()
     finally:
-        wait.cancel()
-        await asyncio.gather(wait, return_exceptions=True)
+        tasks = (*service._preview_tasks.values(), *service._preview_waits.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
+# Invoking the collected shutdown test directly (rather than a shared helper) is
+# deliberate: a helper test would pass even if the collected test leaked before
+# entering try/finally, as when _drain_live_previews timed out after poll.
+@pytest.mark.parametrize("failure", ["drain", "park"])
 async def test_preview_wait_is_cancelled_when_test_setup_wait_fails(
-    session, users, runner, worker_settings, monkeypatch
+    session, users, runner, worker_settings, monkeypatch, failure: str
 ) -> None:
-    """A setup timeout cannot leave the shutdown test's preview wait running."""
-    waits = []
+    """A setup timeout in drain or park cannot leave preview tasks or waits running."""
+    tasks: list[asyncio.Task[None]] = []
+    waits: list[asyncio.Task[None]] = []
+    original_spy = _spy_first_read
 
     class FailedPark:
         """Fail the setup wait without changing the real preview task."""
@@ -3078,28 +3086,47 @@ async def test_preview_wait_is_cancelled_when_test_setup_wait_fails(
             raise TimeoutError("parking failed")
 
     def fail_spy(service, monkeypatch):
-        """Retain the actual preview task started by the shutdown test."""
-        track = service._track_preview_wait
+        """Retain the actual preview task and wait started by the shutdown test."""
+        track_task = service._track_preview_task
+        track_wait = service._track_preview_wait
 
-        def capture(job_id, wait):
-            """Record the wait before the service tracks it."""
+        def capture_task(job_id, task):
+            """Record the preview refresh task before the service tracks it."""
+            tasks.append(task)
+            track_task(job_id, task)
+
+        def capture_wait(job_id, wait):
+            """Record the preview wait before the service tracks it."""
             waits.append(wait)
-            track(job_id, wait)
+            track_wait(job_id, wait)
 
-        monkeypatch.setattr(service, "_track_preview_wait", capture)
-        return FailedPark()
+        monkeypatch.setattr(service, "_track_preview_task", capture_task)
+        monkeypatch.setattr(service, "_track_preview_wait", capture_wait)
+        if failure == "park":
+            return FailedPark()
+        return original_spy(service, monkeypatch)
 
-    monkeypatch.setattr(sys.modules[__name__], "_spy_first_read", fail_spy)
+    async def fail_drain(_service, *, timeout: float = 10.0) -> None:
+        """Fail after poll has scheduled preview work."""
+        raise TimeoutError("preview drain failed")
+
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_spy_first_read", fail_spy)
+    if failure == "drain":
+        monkeypatch.setattr(module, "_drain_live_previews", fail_drain)
+    expected = "preview drain failed" if failure == "drain" else "parking failed"
     try:
-        with pytest.raises(TimeoutError, match="parking failed"):
+        with pytest.raises(TimeoutError, match=expected):
             await test_closing_service_cancels_a_parked_preview_wait(
                 session, users, runner, worker_settings, monkeypatch
             )
-        assert len(waits) == 1 and waits[0].cancelled()
+        assert len(tasks) == 1 and len(waits) == 1
+        assert waits[0].cancelled()
+        assert tasks[0].cancelled() if failure == "drain" else tasks[0].done()
     finally:
-        for wait in waits:
-            wait.cancel()
-            await asyncio.gather(wait, return_exceptions=True)
+        for task in (*tasks, *waits):
+            task.cancel()
+        await asyncio.gather(*tasks, *waits, return_exceptions=True)
 
 
 async def test_a_failed_retirement_is_tried_again_after_a_backoff(
