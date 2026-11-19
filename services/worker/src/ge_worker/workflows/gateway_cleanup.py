@@ -46,6 +46,9 @@ class GatewayCleanupWorkflow:
             # Asks grow the history without spending passes, so the server's suggestion
             # hands over; the next execution opens with a pass that answers them.
             if workflow.info().is_continue_as_new_suggested():
+                # Review (2026-11-19), shown invalid: main already handed over here on
+                # the suggestion (break, then continue_as_new), so replay issues the
+                # same command and no patch is needed.
                 workflow.continue_as_new(replace(request, failed_passes=failed))
             self.asked = False
             try:
