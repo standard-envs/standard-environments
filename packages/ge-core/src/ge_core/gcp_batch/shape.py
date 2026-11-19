@@ -463,6 +463,9 @@ class LaunchNeed:
     #: Where its agent starts: a GPU phase's first shape, else the CPU base. A group of
     #: the other kind counts it here, a GPU host resized to the group's vCPUs.
     own_type: str | None = None
+    #: The GPU types its request allows, comma-joined in order ("" for any), so a host
+    #: resized to a group picks the first type with one; None for a CPU job or old row.
+    own_gpu_types: str | None = None
 
     def sized(self, machine_type: str) -> str | None:
         """The type in *machine_type*'s family holding this need; None when nothing is

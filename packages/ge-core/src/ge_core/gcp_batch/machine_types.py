@@ -174,11 +174,15 @@ def _own_launch(need: LaunchNeed, own: str, machine_type: str) -> str | None:
     if need.floor is not None or (launched is not None and gpu_of(launched)):
         return own  # a named shape, or one it launched on, stays as it is
     # An unnamed GPU job takes the host `phase_shapes` sizes to its CPU group's vCPUs.
-    request = GpuRequest(count=gpu.gpus, types=(gpu.gpu_type,))
+    kept = need.own_gpu_types
+    types = (gpu.gpu_type,) if kept is None else tuple(filter(None, kept.split(",")))
     try:
-        return gpu_shapes(request, vcpus=machine_vcpus(launched or machine_type))[0]
+        return gpu_shapes(
+            GpuRequest(count=gpu.gpus, types=types),
+            vcpus=machine_vcpus(launched or machine_type),
+        )[0]
     except GpuUnavailable:
-        # Only its first GPU type is kept, so `submit` decides if another one fits.
+        # No allowed type has a host that size, so `submit` decides, not this count.
         return own
 
 

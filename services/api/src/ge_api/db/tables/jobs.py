@@ -211,6 +211,9 @@ class JobLaunchNeed(Base):
     #: The type its agent starts on: a GPU job's first shape, else its CPU base; null
     #: for a need kept before this column, which counts at the candidate's type.
     own_type: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    #: The GPU types its request allows, comma-joined in order ("" for any); null for
+    #: a CPU job or a need kept before this column.
+    own_gpu_types: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
 
 class JobSandboxGpu(Base):

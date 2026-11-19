@@ -235,11 +235,19 @@ def test_a_named_gpu_shape_keeps_its_host_on_any_cpu_group():
     assert launched_on(need, "e2-standard-32") == named
 
 
-def test_a_gpu_sibling_no_host_sizes_to_the_group_counts_at_its_stored_shape():
-    """A job allowing another GPU type may still launch there, so `submit` decides."""
+def test_a_gpu_sibling_allowing_several_types_takes_the_first_with_a_sized_host():
+    """No g2 host has 32 vCPUs, so an `L4`, `T4` pair on a 32-vCPU group runs the T4."""
+    pair = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-24", own_gpu_types="L4,T4")
+    assert launched_on(pair, "e2-standard-4") == "g2-standard-24"
+    assert launched_on(pair, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:2"
+
+
+def test_a_gpu_sibling_no_allowed_type_sizes_to_counts_at_its_stored_shape():
+    """With no host that size, or no kept types, `submit` decides, not this count."""
     stored = "g2-standard-24"
-    two_l4 = LaunchNeed(boot_disk_gb=50, own_type=stored)
-    assert launched_on(two_l4, "e2-standard-32") == stored
+    only_l4 = LaunchNeed(boot_disk_gb=50, own_type=stored, own_gpu_types="L4")
+    assert launched_on(only_l4, "e2-standard-32") == stored
+    assert launched_on(replace(only_l4, own_gpu_types=None), "e2-standard-32") == stored
 
 
 def test_a_launched_cpu_sibling_keeps_the_family_it_launched_on():

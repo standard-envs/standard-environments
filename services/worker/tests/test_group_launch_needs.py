@@ -429,15 +429,14 @@ async def test_a_gpu_sibling_is_read_back_apart_from_a_cpu_one_of_the_same_size(
     """A GPU agent's need and a CPU job's with no sizes differ only in `own_type`, and
     a pick reads them as two shapes, one sibling each."""
     group_id, jobs = await _seed_group(session, count=2)
-    gpu = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-8")
-    cpu = replace(gpu, own_type="e2-standard-4")
+    gpu = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-8", own_gpu_types="L4,T4")
+    cpu = replace(gpu, own_type="e2-standard-4", own_gpu_types=None)
     await store.record_launch_needs(session, {jobs[0].job_id: gpu, jobs[1].job_id: cpu})
     await session.commit()
     _, rows = await store.run_group_launch_needs(session, group_id)
-    assert sorted((need.own_type, siblings) for need, _, siblings in rows) == [
-        ("e2-standard-4", 1),
-        ("g2-standard-8", 1),
-    ]
+    assert sorted(
+        (need.own_type, need.own_gpu_types, siblings) for need, _, siblings in rows
+    ) == [("e2-standard-4", None, 1), ("g2-standard-8", "L4,T4", 1)]
 
 
 async def test_a_cpu_group_re_picks_the_region_holding_its_gpu_siblings_l4(

@@ -581,14 +581,16 @@ rows: the GPU row and `GPUS_ALL_REGIONS` for a GPU sibling, the CPU family row a
 `CPUS_ALL_REGIONS` for a CPU one. That type starts from `LaunchNeed.own_type`, stored in
 the `own_type` column by the same ADMIT step: the first shape a GPU agent asks for, else
 the CPU base (the type the job names, or the configured one), sized as on any candidate
-type. A GPU sibling that names no shape counts on the host `phase_shapes` sizes to the
-CPU group's vCPUs. When its first GPU type has no host that size it counts at its
-stored shape, because a job allowing another GPU type may still launch and `submit`
-decides. A named shape (kept as the need's `floor`) and a launch already on a GPU shape
-stay as they are. A CPU sibling that launched in a CPU group keeps that group's family
-(`submitted_on`, or the resized handle's type recorded as `floor`). A need kept before
-the column has no `own_type`, and neither has a regrade child, which launches no agent;
-both count at the candidate's type as before.
+type. A GPU sibling also keeps the GPU types its request allows, in order, in
+`own_gpu_types`. One that names no shape counts on the first host `gpu_shapes` finds
+for those types at the CPU group's vCPUs, as `phase_shapes` does at submit, so an `L4`,
+`T4` pair on a 32-vCPU group counts as the T4 host. When no allowed type has a host that
+size it counts at its stored shape and `submit` decides. A named shape (kept as the
+need's `floor`) and a launch already on a GPU shape stay as they are. A CPU sibling that
+launched in a CPU group keeps that group's family (`submitted_on`, or the resized
+handle's type recorded as `floor`). A need kept before the columns, and a regrade child,
+which launches no agent, have neither `own_type` nor `own_gpu_types`; both count at the
+candidate's type as before.
 The project-wide check that runs before the per-region one now fits every sibling, so a
 spent `CPUS_ALL_REGIONS` or `GPUS_ALL_REGIONS` refuses a group only when no sibling fits.
 Left out: a GPU sibling against a GPU candidate of another shape counts at the

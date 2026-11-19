@@ -675,6 +675,7 @@ async def test_a_cpu_needs_own_type_is_its_base_and_a_gpu_group_counts_the_launc
         [request] = h.batch.requests
         assert need is not None
         assert need.own_type == (base or h.settings.machine_type)
+        assert need.own_gpu_types is None
         assert launched_on(need, "g2-standard-8") == request.machine_type
 
 
@@ -696,8 +697,26 @@ async def test_a_gpu_needs_own_type_is_the_first_shape_its_agent_asks_for(
     assert need is not None and handle.external_ref is not None
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert need.own_type == typed.gpu_shapes["agent"][0]
-    assert need.floor is None
+    assert (need.floor, need.own_gpu_types) == (None, "T4")
     assert launched_on(need, "e2-standard-4") == need.own_type
+
+
+async def test_a_gpu_job_allowing_two_types_keeps_both_for_a_larger_cpu_group(
+    tmp_path, monkeypatch
+):
+    """The kept types pick the first shape `submit` does once the group sizes it."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(gpus={"agent": {"count": 2, "types": ["L4", "T4"]}})
+    need = await h.runner.launch_need(spec)
+    assert need is not None and need.own_gpu_types == "L4,T4"
+    assert launched_on(need, "e2-standard-4") == need.own_type == "g2-standard-24"
+    assert launched_on(need, "e2-standard-32") == "n1-standard-32+nvidia-tesla-t4:2"
 
 
 async def test_a_gpu_job_naming_its_shape_keeps_it_as_the_needs_floor(
