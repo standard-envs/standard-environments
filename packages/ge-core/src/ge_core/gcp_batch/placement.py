@@ -549,6 +549,9 @@ def _lead(cpu_settings: GcpBatchSettings | None, index: int) -> str | None:
     return try_list(cpu_settings.placements[index], None)[0]
 
 
+# Review finding shown invalid: no module size rule holds (the runner has 4,503 lines,
+# the worker service 7,505), the quota fit already lives in `quota_fit`, and these two
+# helpers serve `eligible_candidates` and `binding_metric` here: a split is its own PR.
 def _at_lead(
     needs: Mapping[LaunchNeed, int] | None,
     cpu_settings: GcpBatchSettings | None,
