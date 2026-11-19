@@ -1,12 +1,14 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { RowLink } from "@/components/ui/row-link";
 import { effortLabel } from "@/lib/effort-label";
 import { taskPageHref } from "@/lib/task-links";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardRoundUsageCells, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
-import { type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
+import { evidenceSchema, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
+import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
 import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort } from "@/lib/leaderboard-sort";
 
@@ -69,9 +71,27 @@ export function modelLabel(configuration: BenchmarkLeaderboardRow["configuration
 
 /** Inspect the exact settings and task grades behind one ranked configuration. */
 export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: BenchmarkLeaderboardRow; benchmarkId: string; ownerKind?: "custom" | "dataset" }) {
+  const [open, setOpen] = useState(false);
+  const zero = useZeroReadClient();
+  const args = row.evidence_ref && row.evidence_part ? {...row.evidence_ref, part: row.evidence_part} : undefined;
+  const key = args ? JSON.stringify(args) : "";
+  const [answer, setAnswer] = useState<{key: string; zero: typeof zero; evidence: BenchmarkLeaderboardRow["evidence"] | null}>();
+  useEffect(() => {
+    if (!open || !zero || !key) return;
+    let active = true;
+    const view = zero.materialize(zeroReadQueries.leaderboards.evidence(JSON.parse(key)), {ttl: 0});
+    const unsubscribe = view.addListener((rows, resultType) => {
+      if (!active) return;
+      const parsed = evidenceSchema.safeParse(rows[0]?.content);
+      if (parsed.success && parsed.data.length === row.evidence_count) setAnswer({key, zero, evidence: parsed.data});
+      else if (resultType === "complete") setAnswer({key, zero, evidence: null});
+    });
+    return () => {active = false; unsubscribe(); view.destroy();};
+  }, [open, zero, key, row.evidence_count]);
+  const evidence = key ? !zero ? null : answer?.key === key && answer.zero === zero && open ? answer.evidence : undefined : row.evidence;
   return (
-    <details>
-      <summary className="cursor-pointer text-accent">Details</summary>
+    <details onToggle={/** Subscribe only while the details are open. */ (event) => {setOpen(event.currentTarget.open); if (!event.currentTarget.open) setAnswer(undefined);}}>
+      <summary className="inline-flex cursor-pointer rounded border border-border px-2 py-1 text-accent hover:bg-elev">Details</summary>
       <p className="my-2 whitespace-normal">
         Provider: {row.configuration.modelProvider} · {optionsText(row.configuration.agentOptions)} · Judges: {judgesText(row.configuration.judges)}
       </p>
@@ -84,12 +104,14 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
+      {evidence === undefined && <p role="status">Loading task grades…</p>}
+      {evidence === null && <p role="status">Task grades are unavailable.</p>}
       <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>
       <table className="w-full text-left">
         <caption className="text-left">Task grades by round</caption>
         <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Completion</th><th>Evidence</th></tr></thead>
         <tbody>
-          {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
+          {evidence?.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
               <td><RowLink href={taskPageHref(item.task_id)}>{item.task_name}</RowLink>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}</td>

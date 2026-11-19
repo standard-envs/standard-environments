@@ -62,6 +62,9 @@ MARK = _name("stale")
 #: The part holding a board's document apart from the split lists: a board without it
 #: is a placeholder, not yet built.
 BOARD_PART = _name("board")
+#: Page evidence is stored beside board parts, but is not a board document section.
+EVIDENCE_NAME = "pageEvidence"
+EVIDENCE = _name(EVIDENCE_NAME)[:-1]
 #: Why a board is marked: scores or removals changed, or its group's definition did.
 DATA, DEFINITION = "data", "definition"
 #: The weakest mark, a job scored in a run still going: written held, it asks no pass
@@ -169,6 +172,7 @@ async def _stored_digests(session: AsyncSession, board_id: UUID) -> dict[str, st
                 sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.digest).where(
                     AnalyzeBoardPart.board_id == board_id,
                     AnalyzeBoardPart.part != MARK,
+                    ~AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
                 )
             )
         )
@@ -232,7 +236,9 @@ async def read_documents(
     query = sa.select(
         AnalyzeBoardPart.board_id, AnalyzeBoardPart.part, AnalyzeBoardPart.content
     ).where(
-        AnalyzeBoardPart.board_id.in_(list(board_ids)), AnalyzeBoardPart.part != MARK
+        AnalyzeBoardPart.board_id.in_(list(board_ids)),
+        AnalyzeBoardPart.part != MARK,
+        ~AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
     )
     if prefixes:
         # A name less its closing bracket keeps its closing quote: ("cells",) matches

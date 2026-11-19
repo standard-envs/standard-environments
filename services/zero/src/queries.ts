@@ -17,10 +17,21 @@ export const modelPageArgs = z.object({settingsId: z.uuid()}).strict();
 /** Every stored page the permission endpoint answers: a Standard or dataset group's, or a model setup's with the owner kind storing it. */
 export const pageSelection = z.union([leaderboardPageArgs, datasetPageArgs,
   z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset'])}).strict()]);
+const PAGE_EVIDENCE = 'pageEvidence';
+/** One row's evidence, named by the page version and its authorized board. */
+export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()
+  .refine(({pageId, part}) => {
+    try {
+      const fields: unknown = JSON.parse(part);
+      return Array.isArray(fields) && fields.length === 3 && fields[0] === PAGE_EVIDENCE
+        && fields[1] === pageId.toLowerCase() && typeof fields[2] === 'string';
+    } catch {return false;}
+  });
 /** Each page query: the arguments naming its page, and for a model page the owner kind whose table stores it. */
-export const PAGE_QUERIES: Record<string, {args: typeof leaderboardPageArgs | typeof datasetPageArgs | typeof modelPageArgs; owner?: 'benchmark' | 'dataset'}> = {
+export const PAGE_QUERIES: Record<string, {args: typeof leaderboardPageArgs | typeof datasetPageArgs | typeof modelPageArgs; owner?: 'benchmark' | 'dataset'} | {args: typeof evidenceArgs; evidence: true}> = {
   'leaderboards.page': {args: leaderboardPageArgs}, 'leaderboards.datasetPage': {args: datasetPageArgs},
   'leaderboards.modelPage': {args: modelPageArgs, owner: 'benchmark'}, 'leaderboards.datasetModelPage': {args: modelPageArgs, owner: 'dataset'},
+  'leaderboards.evidence': {args: evidenceArgs, evidence: true},
 };
 type StandardSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
 type DatasetSelection = {datasetId: string; groupId: string; partitionId: string | null};
@@ -146,6 +157,7 @@ export const queries = defineQueries({
   analyzeBoards: {
     // Every part of one stored Analyze board, which the page assembles into the document.
     parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
+      .where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`)
       .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
   },
   campaigns: {
@@ -163,6 +175,8 @@ export const queries = defineQueries({
       .where('issueId', 'IN', args.issueIds).where('issueId', 'IN', ctx.allowedIssues ?? args.issueIds).limit(100)),
   },
   leaderboards: {
+    evidence: defineQuery(evidenceArgs, ({args, ctx}) => zql.analyzeBoardParts.where('part', args.part)
+      .where('boardId', 'IN', ctx.allowedEvidence?.includes(JSON.stringify([args.boardId.toLowerCase(), args.part])) ? [args.boardId] : ctx.allowedEvidence ? [] : [args.boardId])),
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
     // A benchmark's and a dataset's model setup page, under Standard's allow list; one query each, as each reads its own table.
     modelPage: defineQuery(modelPageArgs, /** A benchmark setup's stored page, when the allow list grants it. */ ({args, ctx}) => {

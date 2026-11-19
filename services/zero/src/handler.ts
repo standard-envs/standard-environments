@@ -2,7 +2,7 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {PAGE_QUERIES, SELECTION_QUERIES, pageKey, pageSelection, queries} from './queries.ts';
+import {PAGE_QUERIES, SELECTION_QUERIES, evidenceArgs, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -31,9 +31,9 @@ const publicArgs: Record<string, z.ZodType> = {
   'publicBenchmark.bytask': z.strictObject({listing: z.uuid(), measure: z.string().regex(/^[a-z0-9_]+$/)}),
 };
 const allowedPage = z.union([
-  z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),
-  z.object({datasetId: z.uuid(), groupId: z.uuid(), partitionId: z.string().nullable(), page_id: z.uuid()}),
-  z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid()}),
+  z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid(), board_id: z.uuid().optional()}),
+  z.object({datasetId: z.uuid(), groupId: z.uuid(), partitionId: z.string().nullable(), page_id: z.uuid(), board_id: z.uuid().optional()}),
+  z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid(), board_id: z.uuid().optional()}),
 ]);
 const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
@@ -90,7 +90,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
   const body = wireRequest(queryNames(served.queries)).safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
-  const pages = new Map<string, z.output<typeof pageSelection>>();
+  const pages = new Map<string, z.output<typeof pageSelection> & {includeBoard?: boolean}>();
+  const evidence: z.output<typeof evidenceArgs>[] = [];
   const resources = new Map<string, {kind: string; id: string}>();
   const selections: Record<string, Map<string, object>> = {group_lists: new Map(), run_lists: new Map()};
   for (const query of body.data[1]) {
@@ -105,10 +106,18 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     }
     if (query.name in PAGE_QUERIES) {
       const row = PAGE_QUERIES[query.name];
+      if ('evidence' in row) {
+        const parsed = row.args.safeParse(query.args[0]);
+        if (!parsed.success) return Response.json({error: 'Invalid evidence arguments'}, {status: 400});
+        evidence.push(parsed.data);
+        pages.set(pageKey(parsed.data.page), {...parsed.data.page, includeBoard: true});
+        continue;
+      }
       const selection = row.args.safeParse(query.args[0]);
       if (!selection.success) return Response.json({error: 'Invalid leaderboard page arguments'}, {status: 400});
       const page = row.owner ? {...selection.data, owner: row.owner} : selection.data;
-      pages.set(pageKey(page as z.output<typeof pageSelection>), page as z.output<typeof pageSelection>);
+      const key = pageKey(page as z.output<typeof pageSelection>);
+      if (!pages.has(key)) pages.set(key, page as z.output<typeof pageSelection>);
       continue;
     }
     const row = served.kinds.find(candidate => candidate.prefix && query.name.startsWith(`${candidate.prefix}.`))!;
@@ -127,7 +136,10 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const result = authorization.parse(await auth.json());
   const asked = new Set(pages.keys());
   const context: Record<string, unknown> = {userId: result.user_id, runKeys: result.run_keys, runFloors: result.run_floors,
-    allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id)};
+    allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id),
+    allowedEvidence: evidence.filter(item => result.pages.some(page => pageKey(page) === pageKey(item.page)
+      && page.page_id.toLowerCase() === item.pageId.toLowerCase() && page.board_id?.toLowerCase() === item.boardId.toLowerCase()))
+      .map(item => JSON.stringify([item.boardId.toLowerCase(), item.part]))};
   // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
   // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
   for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);

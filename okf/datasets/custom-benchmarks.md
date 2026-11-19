@@ -1506,11 +1506,14 @@ The rounds table, round completion, the public listing's Reasoning column and th
 runs read `default effort`. A page stored before the field parses and shows `default effort` until
 the effort backfill rebuilds it.
 
-When Zero is enabled, Leaderboard and Analyze draw a saved group's stored page from the
-`leaderboards.page` row (the page `stored_leaderboard_page` also serves over REST, with
-the order of every sortable column), cut in the browser for one sort key and an offset,
-and show "Calculated <local time>" from its `computed_at` (hidden for a live
-computation). The groups summary is read over REST beside it; the REST page waits on the
+When Zero is enabled, Leaderboard draws a saved group's stored page from the
+`leaderboards.page` row, cut in the browser for one sort key and an offset. For a split
+Zero page, row evidence arrives while its Details panel is open, under the same
+coverage-versioned page authorization. Analyze reads the complete authorized REST page to
+derive its targets when that stored page has split evidence; older pages retain their inline evidence.
+The page has the order of every sortable column and shows "Calculated <local time>"
+from its `computed_at` (hidden for a live computation). The groups summary is read over REST
+beside it; the REST page waits on the
 summary only when no group is named. A named revision, a sort of two or more keys, a
 removed row, a viewer who does not see everything the page covers, or a page while no
 replica will answer read over REST, which computes live behind admission; a disconnect keeps

@@ -19,6 +19,7 @@ from test_sync_reads import _token, sync_enabled  # noqa: F401 -- replica identi
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import (
+    AnalyzeBoardPart,
     AnalyzeGroupStats,
     CustomBenchmarkTask,
     RunGroup,
@@ -33,6 +34,7 @@ from ge_api.services import analyze_parts, analyze_stats, custom_benchmark_leade
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_untimed_pages
+from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
 from ge_api.services.sync_reads import SyncAuthorizationRequest
@@ -409,6 +411,90 @@ async def _rows(session, benchmark):
     )
 
 
+async def test_stored_page_omits_evidence_but_rest_keeps_it(client, session, users):
+    """Stored rows name their evidence while the authorized REST page keeps it."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    response = await _read(client, benchmark, group_id=group_id)
+    assert response.status_code == 200, response.text
+    assert any(row["evidence"] for row in response.json()["items"])
+    pages = [
+        row.page
+        for row in await _rows(session, benchmark)
+        if row.group_id == UUID(group_id) and row.page is not None
+    ]
+    assert pages
+    rows = [row for page in pages for row in (*page["items"], *page["incomplete"])]
+    assert rows
+    assert all("evidence" not in row for row in rows)
+    assert all("evidence_count" in row and "evidence_part" in row for row in rows)
+
+
+async def test_evidence_parts_survive_document_refresh_and_old_coverage_is_removed(
+    client, session, users
+):
+    """Board refreshes preserve evidence, and a changed page replaces its old parts."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    stored = next(
+        row for row in await _rows(session, benchmark) if row.group_id == UUID(group_id)
+    )
+    before = {
+        row["evidence_part"] for row in stored.page["items"] + stored.page["incomplete"]
+    }
+    document = await analyze_parts.read_document(session, stored.board_id)
+    await analyze_parts.store_parts(session, stored.board_id, document)
+    present = set(
+        await session.scalars(
+            sa.select(AnalyzeBoardPart.part).where(
+                AnalyzeBoardPart.board_id == stored.board_id
+            )
+        )
+    )
+    assert before <= present
+    assert await analyze_parts.read_document(session, stored.board_id) == document
+    old_id = stored.page_id
+    await _add_run(session, benchmark)
+    updated = next(
+        row for row in await _rows(session, benchmark) if row.group_id == UUID(group_id)
+    )
+    assert updated.page_id != old_id
+    present = set(
+        await session.scalars(
+            sa.select(AnalyzeBoardPart.part).where(
+                AnalyzeBoardPart.board_id == updated.board_id
+            )
+        )
+    )
+    assert before.isdisjoint(present)
+    assert {
+        row["evidence_part"]
+        for row in updated.page["items"] + updated.page["incomplete"]
+    } <= present
+
+
+async def test_incomplete_evidence_part_falls_back_to_live_read(
+    client, session, users, monkeypatch
+):
+    """A damaged part cannot silently turn a complete REST page into a partial one."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    stored = next(
+        row for row in await _rows(session, benchmark) if row.group_id == UUID(group_id)
+    )
+    part = next(
+        row["evidence_part"] for row in stored.page["items"] if row["evidence_count"]
+    )
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(
+            AnalyzeBoardPart.board_id == stored.board_id, AnalyzeBoardPart.part == part
+        )
+        .values(content=[])
+    )
+    response = await _read(client, benchmark, group_id=group_id)
+    live = await _live(client, monkeypatch, benchmark, group_id=group_id)
+    assert response.json()["computed_at"] is None
+    assert _body(response) == _body(live)
+
+
 async def test_refresh_stores_view_columns(client, session, users):
     """The refresh keeps the page id across an unchanged refresh, numbers the group,
     marks one default partition, and drops a partition that disappeared."""
@@ -502,6 +588,47 @@ async def _authorize_page(client, user, benchmark, group_id=None):
     )
     assert response.status_code == 200, response.text
     return [p["page_id"] for p in response.json()["pages"]]
+
+
+async def test_evidence_authorization_names_only_a_readable_page_board(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """A page's board is returned only when the viewer reads all its coverage."""
+    benchmark, group_id, runs = await _saved(client, session)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="stored-page-viewer@example.com")
+    )
+    await _share_with_stranger(client, benchmark)
+    selection = {
+        "benchmarkId": str(benchmark.benchmark_id),
+        "groupId": group_id,
+        "includeBoard": True,
+    }
+    token = await _token(client, STRANGER)
+
+    async def ask():
+        """Read the endpoint's current page grants."""
+        response = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json={"pages": [selection]},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["pages"]
+
+    page = (await _rows(session, benchmark))[-1]
+    granted = await ask()
+    assert len(granted) == 1
+    assert granted[0]["page_id"] == str(page.page_id)
+    assert granted[0]["board_id"] == str(page.board_id)
+    runs[0].owner_only = True
+    await session.flush()
+    assert await ask() == []
 
 
 async def test_leaderboard_page_allowed_only_to_a_viewer_who_reads_all(
@@ -852,14 +979,25 @@ async def _with_uncounted_sample(client, session):
     await _make_stranger_a_sharee(session)
     await _share_with_stranger(client, benchmark)
     counted = next(r for r in await _rows(session, benchmark) if r.is_default)
-    sample = counted.page["items"][0]["evidence"][0]
+    sample = (await _page_with_evidence(session, counted))["items"][0]["evidence"][0]
     like = await session.get(RunGroup, UUID(sample["group_id"]))
     await _add_run(session, benchmark, owner_only=True, first_only=True, like=like)
     page = next(r for r in await _rows(session, benchmark) if r.is_default)
-    evidence = [e for row in page.page["items"] for e in row["evidence"]]
+    evidence = [
+        e
+        for row in (await _page_with_evidence(session, page))["items"]
+        for e in row["evidence"]
+    ]
     uncounted = {UUID(e["trial_id"]) for e in evidence if not e["included"]}
     assert uncounted
     return benchmark, group_id, page, uncounted
+
+
+async def _page_with_evidence(session, stored):
+    """Read a copy of a stored page with the evidence its references name."""
+    page = deepcopy(stored.page)
+    assert await restore_evidence(session, stored.board_id, page, stored.page_id)
+    return page
 
 
 def _in_progress(page):
@@ -879,11 +1017,12 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
     sessions = worker_sessions(session)
     await rebuild_all_marked(sessions)
     stored = next(r for r in await _rows(session, benchmark) if r.is_default)
-    assert _in_progress(stored.page)
-    assert all(e["completion_seconds"] is not None for e in _in_progress(stored.page))
+    current = await _page_with_evidence(session, stored)
+    assert _in_progress(current)
+    assert all(e["completion_seconds"] is not None for e in _in_progress(current))
     await mark_untimed_pages(sessions)
     assert stored.board_id not in await marks_of(session, [stored.board_id])
-    old = deepcopy(stored.page)
+    old = deepcopy(current)
     for attempt in _in_progress(old):
         attempt["completion_seconds"] = None
     stored.page = old
@@ -919,7 +1058,10 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
     assert (await marks_of(session, [stored.board_id]))[stored.board_id][1] == "data"
     await rebuild_all_marked(worker_sessions(session))
     rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)
-    assert all(e["completion_seconds"] is not None for e in _in_progress(rebuilt.page))
+    assert all(
+        e["completion_seconds"] is not None
+        for e in _in_progress(await _page_with_evidence(session, rebuilt))
+    )
 
 
 async def test_a_board_stored_without_unfinished_rows_is_rebuilt_with_them(

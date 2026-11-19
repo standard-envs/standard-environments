@@ -544,6 +544,12 @@ async def test_a_custom_dataset_groups_page_goes_to_its_creator_alone(
     )
     assert page_id is not None
     selection = DatasetPageSelection(dataset_id=dataset, group_id=group_id)
+    board_id = await session.scalar(
+        sa.select(AnalyzeDatasetStats.board_id).where(
+            AnalyzeDatasetStats.dataset_id == dataset,
+            AnalyzeDatasetStats.group_id == group_id,
+        )
+    )
 
     for viewer, role, expected in (
         (CURATOR, Role.ADMIN, [str(page_id)]),
@@ -553,3 +559,11 @@ async def test_a_custom_dataset_groups_page_goes_to_its_creator_alone(
             session, Principal(user_id=viewer, role=role), [selection]
         )
         assert [page["page_id"] for page in pages] == expected, viewer
+        boards = await readable_pages(
+            session,
+            Principal(user_id=viewer, role=role),
+            [selection.model_copy(update={"include_board": True})],
+        )
+        assert [page["board_id"] for page in boards] == (
+            [str(board_id)] if expected else []
+        )

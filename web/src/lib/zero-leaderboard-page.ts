@@ -5,8 +5,8 @@ import { z } from "zod";
 import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
-import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
-import { modelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
+import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
@@ -20,9 +20,9 @@ const PAGE_SIZE = 50;
 export const ROW_HOLD_MS = (AUTH_RECHECK_SECONDS + 1) * 1000;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
-const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
-const datasetRowSchema = z.object({ datasetId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
-const modelRowSchema = z.object({ settingsId: z.string(), page: modelGroupPageSchema, ...storedColumns });
+const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
+const datasetRowSchema = z.object({ datasetId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
+const modelRowSchema = z.object({ settingsId: z.string(), page: storedModelGroupPageSchema, ...storedColumns });
 type PageRow = z.infer<typeof rowSchema> | z.infer<typeof datasetRowSchema> | z.infer<typeof modelRowSchema>;
 type Cut = { revision?: string | null; offset?: number; sort?: readonly string[] };
 /** A Standard group's page; a null group or partition is the first group and its default partition. */
@@ -122,7 +122,14 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   // The inherited read was cut for its owner's sort and offset; cut it again for this caller's.
   const { revision, offset } = input;
   const sortKey = input.sort?.join(",") ?? "";
-  const page = useMemo(() => read.row ? pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] }) : undefined, [read.row, revision, offset, sortKey]);
+  const page = useMemo(() => {
+    if (!read.row) return undefined;
+    const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] });
+    const selection = selectionOf(input);
+    if (!cut || !selection || !cut.evidence_board_id) return cut;
+    const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id};
+    return {...cut, items: cut.items.map(row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(row => ({...row, evidence_ref}))};
+  }, [read.row, revision, offset, sortKey, key]); // eslint-disable-line react-hooks/exhaustive-deps
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;
   const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps

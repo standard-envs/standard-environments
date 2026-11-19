@@ -40,7 +40,8 @@ function Probe({ input }: { input: ZeroPageInput }) {
   const live = useZeroLeaderboardPage(input);
   return <output data-testid="out">{JSON.stringify({
     ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
-    updating: live.page?.scores_updating, fallback: live.fallbackReady, freshAfter: live.freshAfter > 0 })}</output>;
+    updating: live.page?.scores_updating, fallback: live.fallbackReady, freshAfter: live.freshAfter > 0,
+    evidence: live.page?.items[0]?.evidence, evidenceRef: live.page?.items[0]?.evidence_ref })}</output>;
 }
 /** The hook state the test component renders, parsed. */
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
@@ -54,6 +55,19 @@ it("draws a ready row on first open, in rank order, with the time it was calcula
   expect(out().ids).toEqual(groupPage.items.map((row) => row.rank));
   expect(out().computed).toBe(new Date(1000).toISOString());
   expect(out().freshAfter).toBe(false);
+});
+
+it("binds a split row to the authorized page version and board", () => {
+  const boardId = "00000000-0000-4000-8000-0000000000bb";
+  synced.zero = pageReplica((args) => {
+    const row = pageRow(args);
+    const items = row.page.items.map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}));
+    return {...row, page: {...row.page, items, evidence_board_id: boardId}};
+  });
+  render(<Probe input={{benchmarkId: PAGE_BENCHMARK}} />);
+  expect(out().evidence).toEqual([]);
+  expect(out().evidenceRef).toEqual({page: {benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null},
+    pageId: "00000000-0000-4000-8000-000000000001", boardId});
 });
 
 it("times a stored page's first rows from the row the replica delivers", () => {

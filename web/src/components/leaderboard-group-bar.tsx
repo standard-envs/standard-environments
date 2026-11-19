@@ -17,7 +17,7 @@ import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owne
 import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [] }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [], completeEvidence = false }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -29,6 +29,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   enabled?: boolean;
   /** `column:asc|desc` items, first key first; empty keeps rank order. */
   sort?: readonly string[];
+  /** Analyze derives its targets from every row's evidence. */
+  completeEvidence?: boolean;
 }) {
   const queryClient = useQueryClient();
   const owner = GROUP_OWNERS[ownerKind];
@@ -62,6 +64,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const [deleteBusy, setDeleteBusy] = useState(false);
   const zeroPage = owner.zeroPage(benchmarkId, groupId, partitionId);
   const live = useZeroLeaderboardPage({ ...(zeroPage ?? { benchmarkId, groupId, partitionId }), revision, offset, sort }, enabled && zeroPage !== null);
+  const needsFullPage = completeEvidence && !!live.page?.evidence_board_id;
   // When the REST page last answered again, mirrored here as the summary below is declared before that page.
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
@@ -178,7 +181,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
-    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady && (!owner.groupRequired || effectiveGroupId !== null),
+    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && (needsFullPage || !live.page) && (needsFullPage ? Number.isFinite(live.freshAfter) : live.fallbackReady) && (!owner.groupRequired || effectiveGroupId !== null),
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
@@ -186,9 +189,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
-  useRestFollowsStoredRow(restKey, live, revision);
+  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision);
   useBuildingWake(restQuery.data, benchmarkId, restKey);
-  const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  const query = pageReadResult(restQuery, needsFullPage ? undefined : live.page, live.freshAfter, live.updatedAt);
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
   const groupSettings = groupsQuery.data;

@@ -18,6 +18,23 @@ import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-su
 /** Whether a leaderboard page, not the groups summary or the opening-view answer, was read over REST. */
 const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => !String(path).endsWith("/leaderboard/groups/summary") && !String(path).endsWith("/leaderboard/model-groups/default"));
 
+it("reads complete evidence for Analyze when its synced page has split parts", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  synced.zero = pageReplica((args) => {
+    const row = pageRow(args);
+    /** Replace inline samples with references, as the stored page does. */
+    const stripped = <T extends {evidence: unknown[]}>(items: T[]) => items.map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}));
+    return {...row, page: {...row.page, evidence_board_id: FIRST, items: stripped(row.page.items), incomplete: stripped(row.page.incomplete)}};
+  });
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  await user.click((await screen.findAllByRole("button", {name: "View analysis"}))[0]);
+  expect(await screen.findByRole("heading", {name: "gpt-6-luna · codex@0.162.1 · xhigh"})).toBeInTheDocument();
+});
+
 /** A warm replica draws the page and its stored board; only a new calculation re-reads the board. */
 it("renders bare Analyze from a ready synced page and re-reads the stored board only when the calculation changes", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");

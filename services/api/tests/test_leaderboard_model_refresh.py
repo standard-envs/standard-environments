@@ -176,9 +176,14 @@ async def test_replica_model_page_follows_benchmark_grant_revocation(session, us
     stored = await stored_setup(session, settings)
     page = [{**selection.key(), "page_id": str(stored.page_id)}]
     assert await readable_pages(session, principal, [selection]) == page
+    board_selection = selection.model_copy(update={"include_board": True})
+    assert await readable_pages(session, principal, [board_selection]) == [
+        {**page[0], "board_id": str(stored.board_id)}
+    ]
     await session.delete(share)
     await session.flush()
     assert await readable_pages(session, principal, [selection]) == []
+    assert await readable_pages(session, principal, [board_selection]) == []
 
 
 async def test_replica_model_page_is_scoped_to_dataset_audience(session, users):
@@ -203,15 +208,25 @@ async def test_replica_model_page_is_scoped_to_dataset_audience(session, users):
     ]
     session.add_all(settings)
     await session.flush()
+    stored_pages = [await _stored(session, row) for row in settings]
     pages = [
-        {**_selection(row).key(), "page_id": str((await _stored(session, row)).page_id)}
-        for row in settings
+        {**_selection(row).key(), "page_id": str(stored.page_id)}
+        for row, stored in zip(settings, stored_pages, strict=True)
     ]
     selections = [_selection(row) for row in settings]
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     assert await readable_pages(session, owner, selections) == pages
     assert await readable_pages(session, stranger, selections) == pages[:1]
+    board_selections = [
+        selection.model_copy(update={"include_board": True}) for selection in selections
+    ]
+    boards = [
+        {**page, "board_id": str(stored.board_id)}
+        for page, stored in zip(pages, stored_pages, strict=True)
+    ]
+    assert await readable_pages(session, owner, board_selections) == boards
+    assert await readable_pages(session, stranger, board_selections) == boards[:1]
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,13 @@ import { z } from "zod";
 import { leaderboardUsageSchema } from "@/lib/leaderboard-usage";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "./dataset-client";
+import { pageSelection } from "../../../services/zero/src/queries";
+
+export const evidenceSchema = z.array(z.object({
+  task_id: z.string().uuid(), task_name: z.string(), trial_id: z.string().uuid(), job_id: z.string().uuid(),
+  configuration_id: z.string().nullable().optional(), task_version: z.number().nullable().optional(),
+  task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(), completion_seconds: z.number().nullable().default(null),
+}));
 
 export const rowSchema = z.object({
   configuration_id: z.string(),
@@ -16,15 +23,15 @@ export const rowSchema = z.object({
   unfinished: z.boolean().default(false),
   usage: leaderboardUsageSchema.nullable().default(null),
   original_configurations: z.array(z.record(z.string(), z.unknown())).default([]),
-  evidence: z.array(z.object({
-    task_id: z.string().uuid(), task_name: z.string(), trial_id: z.string().uuid(), job_id: z.string().uuid(),
-    configuration_id: z.string().nullable().optional(), task_version: z.number().nullable().optional(),
-    task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(), completion_seconds: z.number().nullable().default(null),
-  })),
+  evidence: evidenceSchema,
+  evidence_count: z.number().int().nonnegative().optional(),
+  evidence_part: z.string().min(1).optional(),
+  evidence_ref: z.object({page: pageSelection, pageId: z.string().uuid(), boardId: z.string().uuid()}).optional(),
 });
 
 export const partitionSchema = z.object({ partition_id: z.string(), label: z.string(), run_group_ids: z.array(z.string()), covered_tasks: z.number(), task_count: z.number(), eligible_trials: z.number() });
 export const pageSchema = z.object({
+  evidence_board_id: z.string().uuid().optional(),
   group_id: z.string().nullable().optional(), partition_id: z.string().nullable().optional(),
   partitions: z.array(partitionSchema).default([]), exclusions: z.record(z.string(), z.number()).default({}),
   items: z.array(rowSchema), total: z.number(), limit: z.number(), offset: z.number(),
@@ -38,6 +45,15 @@ export const pageSchema = z.object({
   // No stored page yet and its build is asked for; the page arrives over Zero or the `leaderboard:` subject.
   building: z.boolean().default(false),
 });
+
+/** A stored row has inline samples or a complete reference to their part. */
+export function hasEvidenceSource(row: {evidence?: unknown[]; evidence_count?: number; evidence_part?: string}) {
+  return row.evidence !== undefined || (row.evidence_count !== undefined && row.evidence_part !== undefined);
+}
+/** A replicated page may name evidence parts instead of carrying their contents. */
+const storedRowSchema = rowSchema.extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
+  .transform(row => ({...row, evidence: row.evidence ?? []}));
+export const storedPageSchema = pageSchema.extend({items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema)});
 
 /** What a page shows while its build runs; the stored page replaces it when the build lands, with no reload. */
 export const BUILDING_PAGE = "Building this leaderboard; it appears here when the build finishes.";

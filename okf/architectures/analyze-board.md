@@ -21,6 +21,7 @@ covers:
   - "services/api/migrations/versions/20261106_dataset_stored_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
+  - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
@@ -385,8 +386,11 @@ trial lists Export reads.
 `trial_ids` and `run_group_ids` (every trial and run the board covers, plus a legacy
 group's source run), `board_id` and `computed_at`, its document stored as parts
 (see "Stored as parts"), with `page` and `task_ids`. `page` is the
-partition's whole ranked leaderboard page, usage summed, calculated live as the owner
-with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Each
+partition's ranked leaderboard page, usage summed, calculated live as the owner
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
+2026-11-19 each row's evidence is a separate shared part named by the page's coverage
+version and row identity; the page stores its count and part name. Authorized REST reads
+join those parts back before returning the same full page. Each
 attempt in a page's evidence, ranked row or unranked, carries its stored completion time,
 counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after
 `backfill_stored_pages`) runs `analyze_stats.mark_untimed_pages`: it marks every board whose
@@ -400,8 +404,10 @@ stored rows lack a field `analyze_stats.PAGE_ROW_FIELDS` names (now `unfinished`
 written with the change that counts every attempt in pass@k) is marked once; the next field is
 one more entry in that tuple. All three run through one marking helper (`_mark_pages`), which
 reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
-row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. Before the
-pages, `project_queued` also runs `score_projection.queue_unstarted_receipts`, queueing once each
+row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. The first
+two checks inspect inline evidence; newly split pages were built after those rules and carry
+their samples in parts instead. Before the pages, `project_queued` also runs
+`score_projection.queue_unstarted_receipts`, queueing once each
 family whose stored usage still lists a receipt from an execution that never started its agent.
 Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
@@ -705,6 +711,12 @@ publication delete cascades to. The parts are:
   stored as its task list and row-major values (`{tasks, r}`), which expand back to the
   same `{a, b, r}` rows.
 - `["board"]`: everything else, configurations, statistics and pairs included.
+
+Leaderboard evidence lives beside those document parts as `["pageEvidence", <page_id>,
+<row identity>]`. The refresh replaces only this namespace and a document refresh leaves
+it alone; document assembly and the board's all-parts subscription exclude it. A detail
+subscription is allowed only for the board of the exact coverage-versioned page the
+viewer can read, and a changed page id cannot reuse its former grant.
 
 Assembly puts a split section's rows in part-name order, and every reader joins them by
 key. A run group's key is the shortest prefix of its configuration digest that is unique

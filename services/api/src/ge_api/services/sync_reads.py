@@ -19,6 +19,10 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
+    AnalyzeDatasetModelStats,
+    AnalyzeDatasetStats,
+    AnalyzeGroupStats,
+    AnalyzeModelStats,
     Campaign,
     CustomBenchmark,
     JobSubmission,
@@ -98,6 +102,7 @@ class PageSelection(BaseModel):
     benchmark_id: UUID
     group_id: UUID | None = None
     partition_id: str | None = Field(default=None, max_length=256)
+    include_board: bool = False
 
     def key(self) -> dict[str, str | None]:
         """The selection as the endpoint answers it, so Zero can match it back."""
@@ -118,6 +123,7 @@ class DatasetPageSelection(BaseModel):
     dataset_id: UUID
     group_id: UUID
     partition_id: str | None = Field(default=None, max_length=256)
+    include_board: bool = False
 
     def key(self) -> dict[str, str | None]:
         """The selection as the endpoint answers it, so Zero can match it back."""
@@ -137,6 +143,7 @@ class ModelPageSelection(BaseModel):
     )
     settings_id: UUID
     owner: Literal["benchmark", "dataset"]
+    include_board: bool = False
 
     def key(self) -> dict[str, str | None]:
         """The selection as the endpoint answers it, so Zero can match it back."""
@@ -428,6 +435,54 @@ async def readable_run_lists(
     ]
 
 
+async def _page_grants(
+    session: AsyncSession,
+    selection: PageSelection | DatasetPageSelection | ModelPageSelection,
+    ids: list[UUID],
+) -> list[dict[str, str | None]]:
+    """Attach board ids only to the exact authorized selection and page version."""
+    if not selection.include_board:
+        return [{**selection.key(), "page_id": str(i)} for i in ids]
+    if not ids:
+        return []
+    table: Any
+    if isinstance(selection, ModelPageSelection):
+        table = (
+            AnalyzeModelStats
+            if selection.owner == "benchmark"
+            else AnalyzeDatasetModelStats
+        )
+        filters = [table.settings_id == selection.settings_id]
+    elif isinstance(selection, DatasetPageSelection):
+        table = AnalyzeDatasetStats
+        filters = [
+            table.dataset_id == selection.dataset_id,
+            table.group_id == selection.group_id,
+        ]
+        if selection.partition_id is not None:
+            filters.append(table.partition_id == selection.partition_id)
+    else:
+        table = AnalyzeGroupStats
+        filters = [table.benchmark_id == selection.benchmark_id]
+        filters.append(
+            table.group_id == selection.group_id
+            if selection.group_id
+            else table.group_position == 0
+        )
+        filters.append(
+            table.partition_id == selection.partition_id
+            if selection.partition_id is not None
+            else table.is_default.is_(True)
+        )
+    rows = await session.execute(
+        sa.select(table.page_id, table.board_id).where(table.page_id.in_(ids), *filters)
+    )
+    return [
+        {**selection.key(), "page_id": str(page), "board_id": str(board)}
+        for page, board in rows
+    ]
+
+
 async def readable_pages(
     session: AsyncSession,
     principal: Principal,
@@ -443,7 +498,7 @@ async def readable_pages(
             ids = await allowed_setup_page_ids(
                 session, principal, selection.settings_id, selection.owner
             )
-            allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+            allowed.extend(await _page_grants(session, selection, ids))
             continue
         if isinstance(selection, DatasetPageSelection):
             # Another user's custom group is not found, as `dataset_group_page` answers.
@@ -457,7 +512,7 @@ async def readable_pages(
                     selection.group_id,
                     selection.partition_id,
                 )
-                allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+                allowed.extend(await _page_grants(session, selection, ids))
             continue
         try:
             benchmark = await load_owned(
@@ -473,7 +528,7 @@ async def readable_pages(
             benchmark,
             PageRequest(selection.group_id, selection.partition_id),
         )
-        allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+        allowed.extend(await _page_grants(session, selection, ids))
     return allowed
 
 
