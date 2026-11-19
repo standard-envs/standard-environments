@@ -1,0 +1,49 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1932-runs-followups"
+  at: "2026-11-19T15:56:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md, run-submission.md and runs.json changed. Searched each note with rg for: Only mine, submittedBy, keepWhilePending, placeholderData, useZeroRunList, useZeroActiveRuns, runs-hooks, zero-reads, in-progress strip, in flight, held answer. No hit touches this change (task-qa and worker-loop match only 'in flight' for requests, steps and heartbeats). The notes were not otherwise read."
+  details: "No sentence in them describes the Runs list's or strip's held page, so none needed an edit."

@@ -769,7 +769,7 @@ describe("RunsSurface table", () => {
   });
 
   /** Re-checking Only mine takes the other account's run off the list and the strip at once,
-   *  not after the filtered read returns; a held page of the other filter shows nothing. */
+   *  while the filtered read is still held. */
   it("drops the other filter's page from the list and the strip while Only mine reloads", async () => {
     const own = run({ jobId: "own", taskName: "own-task", status: "running", trialIds: [] });
     const other = run({ jobId: "other", taskName: "other-task", status: "running", submittedBy: "someone-else", trialIds: [] });

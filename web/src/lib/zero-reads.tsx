@@ -308,7 +308,7 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
 /** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
 const KEPT_EMPTY: never[] = [];
 
-/** Whether the rows read for id *from* are held while id *to* waits: always for `true`, as the function says for one. */
+/** Whether the rows read for id `from` stay shown while id `to` waits: `true` always holds them, a function decides. */
 function holds(keep: ZeroRowsOptions["keepWhilePending"], from: string, to: string): boolean {
   return typeof keep === "function" ? keep(from, to) : Boolean(keep);
 }
@@ -464,7 +464,7 @@ const openRunsByIds = (zero: Zero<Schema>, key: string) => zero.materialize(quer
 /** A stored run row copied off the live row. */
 const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward }: ZeroRunRow): ZeroRunRow => ({ jobId, row, submittedAt, statusRank, hasReward, bestReward: bestReward ?? null });
 
-/** Whether two serialised run-read args name one submitter; Only mine moves between the viewer's runs and everyone's, whose rows are not each other's. */
+/** Whether two serialised run-read args name the same submitter; Only mine switches between the viewer's runs and everyone's. */
 const sameSubmitter = (from: string, to: string) => (JSON.parse(from) as { submittedBy?: string }).submittedBy === (JSON.parse(to) as { submittedBy?: string }).submittedBy;
 
 /** One window of the runs list in REST's order, the last window held until the next answers unless the submitter changes; undefined (REST answers) when given no args. */

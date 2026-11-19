@@ -371,7 +371,7 @@ it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     act(() => sync.listeners[0]([runRow("a1"), runRow("a2")], "complete"));
     expect(screen.getByTestId("runs")).toHaveTextContent("a1,a2");
-    // Only mine checked: a different submitter, so the everyone's rows are not the viewer's.
+    // Only mine checked: another submitter, so the rows held from everyone's runs are dropped.
     view.rerender(<ZeroReadProvider><Probe args={{ scope: {}, submittedBy: "u1" }} /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(2));
     expect(screen.getByTestId("runs")).toHaveTextContent("pending");
