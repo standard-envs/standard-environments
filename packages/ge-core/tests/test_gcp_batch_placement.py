@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import pytest
 
@@ -592,13 +593,13 @@ async def test_google_capacity_client_reads_quotas_and_not_found(
     assert await client.machine_type_offered("us-east1-d", "e2-standard-4") is False
 
 
-@pytest.mark.parametrize("zone_missing", [False, True])
+@pytest.mark.parametrize("list_status", [200, 403, 404, 503])
 async def test_google_batches_distinct_sibling_offers_per_zone(
     monkeypatch: pytest.MonkeyPatch,
-    zone_missing: bool,
+    list_status: int,
 ) -> None:
-    """List once per zone and treat a missing zone as conclusively unavailable."""
-    from google.api_core.exceptions import NotFound
+    """List once per zone and distinguish absence, denial, and service failure."""
+    from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
     from google.auth.credentials import AnonymousCredentials
     from google.cloud import compute_v1
 
@@ -607,6 +608,11 @@ async def test_google_batches_distinct_sibling_offers_per_zone(
         "us-east1-b": ("e2-standard-4", "e2-standard-8"),
         "us-east1-c": ("e2-standard-4",),
     }
+    list_error = {
+        403: Forbidden("Required compute.machineTypes.list permission"),
+        404: NotFound("us-east1-b"),
+        503: ServiceUnavailable("Compute service unavailable"),
+    }.get(list_status)
 
     class Machines:
         """Serve the same offers through both Compute methods and count reads."""
@@ -630,8 +636,8 @@ async def test_google_batches_distinct_sibling_offers_per_zone(
             assert (
                 request.filter == '(name = "e2-standard-4") OR (name = "e2-standard-8")'
             )
-            if zone_missing and request.zone == "us-east1-b":
-                raise NotFound(request.zone)
+            if list_error is not None and request.zone == "us-east1-b":
+                raise list_error
             return [
                 compute_v1.MachineType(name=shape) for shape in offerings[request.zone]
             ]
@@ -645,16 +651,31 @@ async def test_google_batches_distinct_sibling_offers_per_zone(
     needs = Counter(
         [LaunchNeed(), LaunchNeed(cpus=8, memory_mib=16_384, declared=True)]
     )
-    found = await group_eligible_candidates(
-        settings, client, requested_machine_type=None, vm_count=2, needs=needs
+    pick = partial(
+        group_eligible_candidates,
+        settings,
+        client,
+        requested_machine_type=None,
+        vm_count=2,
+        needs=needs,
     )
-    verdict = await binding_metric(
-        settings, client, requested_machine_type=None, needs=needs
+    check = partial(
+        binding_metric, settings, client, requested_machine_type=None, needs=needs
     )
-    picked = [(candidate.zones, candidate.available_vm_count) for candidate in found]
-    assert picked == ([] if zone_missing else [(["us-east1-b"], 2)])
-    assert verdict.metric is None
-    assert verdict.eligible_now == (not zone_missing)
+    if list_status == 403:
+        with pytest.raises(PlacementConfigError, match=r"compute\.machineTypes\.list"):
+            await pick()
+        with pytest.raises(PlacementConfigError, match=r"compute\.machineTypes\.list"):
+            await check()
+    else:
+        found = await pick()
+        picked = [
+            (candidate.zones, candidate.available_vm_count) for candidate in found
+        ]
+        verdict = await check()
+        assert picked == ([(["us-east1-b"], 2)] if list_status == 200 else [])
+        assert verdict.metric == (UNKNOWN_METRIC if list_status == 503 else None)
+        assert verdict.eligible_now == (list_status == 200)
     assert Counter(reads) == {("list", "us-east1-b"): 2, ("list", "us-east1-c"): 2}
 
 
