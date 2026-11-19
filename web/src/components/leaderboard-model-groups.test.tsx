@@ -257,6 +257,24 @@ it("shows a partial group's usage over the tasks it covered, with no coverage ca
   expect(cells.map(/** Read one usage cell's title. */ (cell) => cell.getAttribute("title"))).toEqual(Array(3).fill("Input: 3/3 complete attempts; output: 3/3; cached input: 3/3. Total tokens = input + output. Cached input is included in input. Cost: 3/3 attempts with known cost; 3/3 complete. Agent execution: 0/3 attempts. Trial completion: 3/3. Completion time includes setup and grading; queue time and earlier retries are excluded."));
 });
 
+it("prints a complete model group's cost bare even when cost_is_estimated is true", /** One estimated receipt sets cost_is_estimated for the whole row (#2115), so the table and Details omit 'estimated'. */ async () => {
+  modelUrl();
+  const estimatedRow = row({
+    completed_rounds: 1, covered_tasks: 330, task_count: 330,
+    usage: {
+      ...COVERED_USAGE, scored_attempts: 330, rounds: 1, total_tokens: 205828943, total_tokens_covered_attempts: 330,
+      cost_usd: 209.57, cost_covered_attempts: 330, cost_complete_attempts: 330, cost_is_estimated: true,
+      per_round: { input_tokens: 200000000, output_tokens: 5828943, cached_input_tokens: 150000000, total_tokens: 205828943, cost_usd: 209.57, completion_seconds: 109249 },
+    },
+  });
+  mount(/** Return one complete 330/330 group with an estimated cost flag. */ (url) => url.includes("/settings") ? settings() : page({ items: [estimatedRow], total: 1 }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).getByRole("cell", { name: "$209.57" })).toBeInTheDocument();
+  fireEvent.click(within(table).getByText("Details", { selector: "summary" }));
+  expect(within(table).getByText(/205,828,943 tokens · \$209\.57\. Total tokens/)).toBeInTheDocument();
+  expect(within(table).queryByText(/estimated/)).not.toBeInTheDocument();
+});
+
 it("keeps management behind one control that is closed with groups, open without, and held open by an editor", /** Show the panel only on request, unless a first-time user has no group yet. */ async () => {
   modelUrl(); mount();
   const toggle = await screen.findByRole("button", { name: /Manage model groups/ });

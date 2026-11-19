@@ -26,17 +26,18 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
   return cost !== null && (!metrics || metrics.recorded_cost_scope === "job" || (metrics.cost_usd_covered_trajectories === metrics.total_trajectories && !metrics.missing_trajectory_inventory));
 }
 
-/** Label retained costs; includeCoverage=false omits coverage only for estimates. */
-export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
+/** Label retained costs; includeCoverage=false omits coverage on estimates, and includeEstimated=false omits "estimated". */
+export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true, includeEstimated = true): string {
   if (hasRecordedCost(cost, metrics)) {
     return `$${cost.toFixed(2)}`;
   }
   if (metrics?.estimated_cost_usd != null) {
+    const suffix = includeEstimated ? " estimated" : "";
     // The completed-runs cell asks for the bare amount by design (#916); its tooltip
     // carries this function's full label, "· partial" included.
-    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)} estimated`;
+    if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)}${suffix}`;
     const partial = metrics.estimated_trajectories < metrics.total_trajectories || metrics.missing_trajectory_inventory;
-    return `$${metrics.estimated_cost_usd.toFixed(4)} estimated${partial ? " · partial" : ""}`;
+    return `$${metrics.estimated_cost_usd.toFixed(4)}${suffix}${partial ? " · partial" : ""}`;
   }
   if (metrics?.known_cost_usd != null) {
     return `$${metrics.known_cost_usd.toFixed(4)} recorded · partial`;

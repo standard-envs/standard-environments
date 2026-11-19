@@ -533,7 +533,7 @@ On every lane, `render.ts` lays out the leaderboard part's values differently fr
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
 beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
 (454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round shows its summed tokens, time and cost
-with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list names each task by its name and
+with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label, as the app's leaderboards do (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list names each task by its name and
 version, on every lane, while the app shows `org/name`. Only a name that two orgs in the listing share shows each
 task's org before it, in the cell and in its graded runs' table name (`sharedNames` in `render.ts`). The shared names
 come from the last complete read; a partial read during a reconnect only adds to them, so a name keeps its org until a
@@ -2062,12 +2062,13 @@ trajectory failed before its agent ran (environment or image) and adds no receip
 worker's start re-projects, once, each family whose stored usage still lists such a receipt
 (`score_projection.queue_unstarted_receipts`).
 Each category reports complete-attempt coverage;
-cost also reports attempts with any known subtotal. The table and Details print tokens, times
-and costs with no "partial" suffix (the app labels an estimate `estimated`); each usage cell's
-hover title keeps the coverage counts and pricing basis. The public site's leaderboard shows no
-`estimated` label or title: `cost_estimated` is true when any one counted receipt's
-cost was estimated (`aggregate_usage` ORs it), so about 1 run in 100 without its own figure
-marked every Claude Code row of RandomBench as estimated; see "The public site's listing".
+cost also reports attempts with any known subtotal. The table, the in-progress usage line and
+Details print tokens, times and costs with no "partial" or "estimated" suffix (`leaderboardCostLabel`,
+2026-11-18): `cost_is_estimated` (and the public listing's `cost_estimated`) is true when any one
+counted receipt's cost was estimated (`aggregate_usage` ORs it), so about 1 run in 100 without its
+own figure marked every Claude Code row of RandomBench as estimated. In the app, each usage cell's
+hover title and Details keep the coverage counts and pricing basis; the public site's leaderboard
+carries no `estimated` label or title ("The public site's listing").
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations
 from observed original-execution timestamps, retaining separate coverage counts.

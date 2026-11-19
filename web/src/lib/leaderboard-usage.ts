@@ -29,10 +29,10 @@ export function leaderboardTokenLabel(value: number | null | undefined): string 
   return value == null ? "Not recorded" : Math.round(value).toLocaleString("en-US");
 }
 
-/** Preserve recorded and estimated provenance; defaults to the per-round cost. */
+/** Format a leaderboard cost without an estimated label; pricing provenance stays in the title and Details. */
 export function leaderboardCostLabel(usage?: LeaderboardUsage | null, cost = usage?.per_round?.cost_usd): string {
   if (!usage || cost == null) return "Not recorded";
-  return `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}${usage.cost_is_estimated ? " estimated" : ""}`;
+  return `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}`;
 }
 
 /** Format an average of observed execution windows; coverage is in the title. */

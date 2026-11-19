@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:02:44Z"
+  kind: reread
+  status: pass
+  method: "Read the public-listing cost_estimated sentence (:536) and the usage accounting paragraph (:2064-2071) against web/src/lib/leaderboard-usage.ts (leaderboardCostLabel, leaderboardRoundUsageCells, leaderboardCoveredUsageLine, leaderboardUsageTitle), web/src/components/leaderboard-table.tsx (Evidence and LeaderboardTable), landing/src/lib/public-benchmark/render.ts (:244) and services/api/src/ge_api/services/leaderboard_usage.py (:239). The rest of the note was not re-read."
+  details: "App leaderboards (table, in-progress line and Details) print costs without an 'estimated' suffix, matching the public site's leaderboard while keeping coverage counts and pricing_basis in hover titles and Details."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:02:45Z"
+  kind: reread
+  status: pass
+  method: "Read the community benchmark leaderboard paragraphs (dataset-taxonomy-publication.md:549-612 and run-outcome-classification.md:1575-1590) against CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:338-367), retainedCostLabel in web/src/lib/retained-metrics.ts (:30-45) and retained_metric_columns in services/api/src/ge_api/services/retained_metrics.py (:453-468). The rest of each note was not re-read."
+  details: "The community benchmark card's Standard leaderboard prints estimated round costs without an 'estimated' label while keeping cost_covered_tasks/task_count beside the amount and pricing_basis in the cell's hover title."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:02:45Z"
+  kind: reread
+  status: pass
+  method: "Read the community benchmark leaderboard paragraphs (dataset-taxonomy-publication.md:549-612 and run-outcome-classification.md:1575-1590) against CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:338-367), retainedCostLabel in web/src/lib/retained-metrics.ts (:30-45) and retained_metric_columns in services/api/src/ge_api/services/retained_metrics.py (:453-468). The rest of each note was not re-read."
+  details: "The community benchmark card's Standard leaderboard prints estimated round costs without an 'estimated' label while keeping cost_covered_tasks/task_count beside the amount and pricing_basis in the cell's hover title."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:04:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
+  details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:04:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
+  details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:04:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
+  details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."

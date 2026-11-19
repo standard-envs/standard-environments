@@ -435,6 +435,45 @@ describe("BenchmarksPage", () => {
     expect(activity).not.toHaveBeenCalled();
   });
 
+  it("prints a completed benchmark round's estimated cost without estimated verbiage while keeping pricing basis in the title", /** CompleteSnapshotLeaderboard omits 'estimated' beside the figure, as Model groups does. */ async () => {
+    const user = userEvent.setup();
+    const basis = "Frozen catalog token rates (observed 2026-10-01); context tiers and non-token fees excluded";
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    mockLeaderboard().mockImplementation(
+      /** Return one completed 480-task round whose cost comes from retained catalog estimates. */
+      async (_datasetId, _signal, query) => ({
+        total: 1, limit: 1000, offset: 0, taskCount: 480,
+        incompleteRoundTotal: 0, incompleteRoundOffset: query?.incompleteOffset ?? 0, nearestIncompleteRound: null,
+        items: [{
+          configuration: {
+            digest: `sha256:${"b".repeat(64)}`, modelProvider: "anthropic", modelName: "claude-opus-5-5",
+            modelQuantization: null, harness: "claude-code", harnessVersion: "2.1.323",
+            reasoningEffort: "high", agentOptions: {}, judges: [],
+          },
+          contributors: [{ name: "Ada", taskCount: 480 }], roundNumber: 1, score: 0.711,
+          completedAt: "2026-11-18T10:00:00Z", taskCount: 480, costUsd: null, costCoveredTasks: 480,
+          retainedMetrics: {
+            total_trajectories: 480, observed_trajectories: 480,
+            known_prompt_tokens: 100000, prompt_tokens_covered_trajectories: 480,
+            known_cached_tokens: 0, cached_tokens_covered_trajectories: 480,
+            known_completion_tokens: 20000, completion_tokens_covered_trajectories: 480,
+            known_cost_usd: null, cost_usd_covered_trajectories: 0,
+            estimated_cost_usd: 209.57, estimated_trajectories: 480, pricing_basis: basis,
+          },
+          runtimeSeconds: 3600, runtimeCoveredTasks: 480, attemptCount: 480,
+          importedTaskCount: 0, olderVersionTaskCount: 0, roundId: null, latestAnalysisId: null,
+        }],
+      }),
+    );
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    const table = await screen.findByRole("table", { name: "Benchmark leaderboard" });
+    const costCell = within(table).getByText("$209.5700 · 480/480");
+    expect(costCell).toHaveAttribute("title", basis);
+    expect(within(table).queryByText(/estimated/)).not.toBeInTheDocument();
+  });
+
   it("keeps completed scores when progress fails and retries only round progress", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));

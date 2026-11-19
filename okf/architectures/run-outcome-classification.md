@@ -1582,7 +1582,7 @@ not erase a valid score or masquerade as complete metadata. Ranked rows credit
 contributors by `contributor_label` only; credentials, funding route, and worker
 lane are absent from them. The
 benchmark library opens this table inline from each card and labels partial
-cost/runtime coverage. `GET /datasets/{id}/leaderboard/snapshot` returns at most
+cost/runtime coverage, printing estimated round costs without an `estimated` word while keeping `pricing_basis` in the cell's hover title (`benchmarks-index.tsx`, 2026-11-18). `GET /datasets/{id}/leaderboard/snapshot` returns at most
 1,000 completed rounds from one statement, with the total and `generated_at`.
 The client labels a truncated total. Incomplete-round navigation uses the existing
 leaderboard route with `section=progress`; it does not reread completed scores.
