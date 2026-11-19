@@ -900,7 +900,7 @@ async def preflight_refresh(
                 await session.refresh(cached)
     if refusal is not None:
         raise refusal
-    return refreshed
+    return list(refreshed)
 
 
 async def refresh_due_sign_ins(
@@ -910,9 +910,9 @@ async def refresh_due_sign_ins(
     *,
     now: datetime | None = None,
     http: httpx.AsyncClient | None = None,
-) -> list[UUID]:
-    """Rotate the due sign-ins among *owners* (id to owner) in one batch committed on
-    its own, so a later failure keeps them; a refusal is raised after the commit."""
+) -> dict[UUID, str]:
+    """Rotate *owners*' due sign-ins (id to owner) in one batch committed on its own, so
+    a later failure keeps them; then raises a refusal or returns each new secret ref."""
     # Outside `_PREFLIGHT_REFRESH_ADMITTED`: two launches in a worker would refuse each
     # other, so each waits on the refresh locks in id order instead.
     refreshed, refusal = await _committed_refresh_batch(
@@ -931,7 +931,7 @@ async def _committed_refresh_batch(
     now: datetime | None,
     http: httpx.AsyncClient | None,
     run_seconds: float = 0.0,
-) -> tuple[list[UUID], CredentialUnusable | None]:
+) -> tuple[dict[UUID, str], CredentialUnusable | None]:
     """`_preflight_refresh_batch` in its own transaction on *session*'s bind; a borrowed
     connection keeps its owner's transaction through a savepoint."""
     factory = async_sessionmaker(
@@ -958,11 +958,11 @@ async def _preflight_refresh_batch(
     now: datetime | None,
     http: httpx.AsyncClient | None,
     run_seconds: float = 0.0,
-) -> tuple[list[UUID], CredentialUnusable | None]:
-    """Refresh each due credential and return the rotated ids and any refusal; a token
-    is due when it ends before *run_seconds* plus its row's lead (`run_lead`)."""
+) -> tuple[dict[UUID, str], CredentialUnusable | None]:
+    """Refresh each due credential; return each rotated id's new ref and any refusal. A
+    token is due when it ends before *run_seconds* plus its row's lead (`run_lead`)."""
     moment = now or datetime.now(UTC)
-    refreshed: list[UUID] = []
+    refreshed: dict[UUID, str] = {}
     staged_refreshes: list[_StagedCredentialRefresh] = []
     refusal: CredentialUnusable | None = None
     for credential_id in sorted(owners):
@@ -1001,11 +1001,11 @@ async def _preflight_refresh_batch(
             logger.warning("preflight refresh of %s skipped: %s", credential_id, exc)
     for staged in staged_refreshes:
         try:
-            await _publish_credential_refresh(session, store, staged)
+            published = await _publish_credential_refresh(session, store, staged)
         except CredentialUnusable as exc:
             refusal = refusal or exc
         else:
-            refreshed.append(staged.credential_id)
+            refreshed[staged.credential_id] = published.secret_ref
     return refreshed, refusal
 
 

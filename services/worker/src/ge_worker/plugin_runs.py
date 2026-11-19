@@ -1197,16 +1197,16 @@ def _queued_here(analysis: Analysis | None, deployment: str) -> TypeGuard[Analys
 
 async def _refresh_sign_ins(
     deps: PluginRunDeps, analysis_id: UUID, moment: datetime, deployment: str
-) -> frozenset[UUID]:
+) -> frozenset[str]:
     """Rotate the run's due sign-ins in one batch, in id order and committed on its own,
-    before the launch locks a row; returns the ids it rotated."""
+    before the launch locks a row; returns the secret refs it published."""
     async with deps.sessions() as session:
         async with session.begin():
             owners = await _sign_in_owners(session, analysis_id, deployment)
         if not owners:
             return frozenset()
         rotated = await refresh_due_sign_ins(session, deps.store, owners, now=moment)
-        return frozenset(rotated)
+        return frozenset(rotated.values())
 
 
 async def _sign_in_owners(
@@ -1266,13 +1266,13 @@ async def _checked_role(
 
 
 def _unrotated(
-    credential: UserCredential, rotated: frozenset[UUID], moment: datetime
+    credential: UserCredential, rotated: frozenset[str], moment: datetime
 ) -> bool:
-    """A sign-in still due at *moment* that the batch before the launch did not rotate;
-    the batch logged why."""
+    """A sign-in still due at *moment* whose secret is not one the batch published: the
+    batch logged why it skipped it, or an edit replaced it after the batch."""
     return (
         (credential.provider, credential.kind) in REFRESHABLE
-        and credential.credential_id not in rotated
+        and credential.secret_ref not in rotated
         # Review (PR 1235), shown not to occur: 75 recorded plugin runs took at most
         # 40 minutes (median 11), so the provider's lead (grok: 5 of its token's 6
         # hours) covers a run with room to spare.

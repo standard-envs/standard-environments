@@ -53,6 +53,7 @@ from ge_core.plugin_exec import ORDER_ENV, PluginOrder
 from ge_core.plugin_exec import CredentialKind as RunCredential
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.run_plugins import plugin, plugins_root, role_route_id
+from ge_worker import plugin_runs
 from ge_worker.plugin_runs import PluginRunActivities, PluginRunUnavailable, Seen
 
 ANTHROPIC_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3
@@ -537,6 +538,33 @@ async def test_a_launch_of_a_cancelled_run_refreshes_no_sign_in(
     launched = await activities.launch(str(analysis_id), SKILL)
 
     assert (launched.execution, jobs.runs, asked) == ("", [], [])
+
+
+async def test_a_due_replacement_committed_after_the_batch_refuses_the_launch(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """An edit replaces the reader's sign-in, just rotated, with a due one before the
+    launch reads it: the launch refuses rather than starting on the unrefreshed one."""
+    analysis_id, reader_id, _ = await _seed_two_signin_roles(sessions, store)
+    await _due(sessions, store, reader_id, "acct-reader")
+    batch = plugin_runs.refresh_due_sign_ins
+
+    async def batch_then_edit(*args: Any, **kwargs: Any) -> dict[UUID, str]:
+        """The real batch, then an edit committing a due sign-in on the reader."""
+        published = await batch(*args, **kwargs)
+        await _due(sessions, store, reader_id, "acct-reader-edited")
+        return published
+
+    monkeypatch.setattr(plugin_runs, "refresh_due_sign_ins", batch_then_edit)
+    _answer_refreshes(monkeypatch, lambda request: _tokens("rt-reader-new"))
+    jobs = FakeJobs()
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    )
+
+    with pytest.raises(PluginRunUnavailable, match="could not be refreshed"):
+        await activities.launch(str(analysis_id), SKILL)
+    assert jobs.runs == []
 
 
 async def test_a_refused_refresh_of_a_sign_in_with_no_known_expiry_says_log_in(
