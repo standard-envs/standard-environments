@@ -25,6 +25,7 @@ from test_placement_decision import (
 
 from ge_api.db.tables import (
     JobLaunchNeed,
+    JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
     RunGroup,
@@ -415,10 +416,93 @@ async def test_a_stored_need_reads_back_every_field(session, users) -> None:
         floor="n2-highmem-16",
         boot_disk_gb=70,
         submitted_on="n2-standard-4",
+        own_type="e2-standard-4",
     )
     await store.record_launch_needs(session, {jobs[0].job_id: replace(need, at_once=3)})
     await session.commit()
     assert await store.run_group_launch_needs(session, group_id) == (1, [(need, 2, 1)])
+
+
+async def test_a_gpu_sibling_is_read_back_apart_from_a_cpu_one_of_the_same_size(
+    session, users
+) -> None:
+    """A GPU agent's need and a CPU job's with no sizes differ only in `own_type`, and
+    a pick reads them as two shapes, one sibling each."""
+    group_id, jobs = await _seed_group(session, count=2)
+    gpu = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-8")
+    cpu = replace(gpu, own_type="e2-standard-4")
+    await store.record_launch_needs(session, {jobs[0].job_id: gpu, jobs[1].job_id: cpu})
+    await session.commit()
+    _, rows = await store.run_group_launch_needs(session, group_id)
+    assert sorted((need.own_type, siblings) for need, _, siblings in rows) == [
+        ("e2-standard-4", 1),
+        ("g2-standard-8", 1),
+    ]
+
+
+async def test_a_cpu_group_re_picks_the_region_holding_its_gpu_siblings_l4(
+    session, users
+) -> None:
+    """Two CPU siblings and a GPU one: us-east1 has no L4 row, so the group goes to
+    us-east4, whose one L4 holds the third."""
+    _, jobs = await _seed_group(session, count=3)
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    cpu = {
+        "cpus": 4,
+        "memory_mib": 8192,
+        "declared": True,
+        "boot_disk_gb": 50,
+        "own_type": "e2-standard-4",
+    }
+    gpu = {"boot_disk_gb": 50, "own_type": "g2-standard-8"}
+    runner = NeedsRunner(
+        capacity=FakeCapacity({"us-east4": {"NVIDIA_L4_GPUS": 1.0}}),
+        needs={jobs[0].job_id: cpu, jobs[1].job_id: cpu, jobs[2].job_id: gpu},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, *jobs)
+    pick = service._group_eligible_from(jobs[0], runner)
+    first, *_ = await pick(0, 3)
+    assert first is not None and (first.index, first.available_vm_count) == (1, 3)
+
+
+async def test_a_gpu_group_re_picks_the_region_holding_its_cpu_siblings(
+    session, users
+) -> None:
+    """A group decided on an L4 shape with two CPU siblings: us-east1 has CPUS for one
+    4-vCPU VM, so the group goes to us-east4, which holds all three."""
+    _, jobs = await _seed_group(session, count=3)
+    session.add(
+        JobSandboxGpu(job_id=jobs[0].job_id, phase="agent", count=1, gpu_types=["L4"])
+    )
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    cpu = {
+        "cpus": 4,
+        "memory_mib": 8192,
+        "declared": True,
+        "boot_disk_gb": 50,
+        "own_type": "e2-standard-4",
+    }
+    runner = NeedsRunner(
+        capacity=FakeCapacity(
+            {
+                "us-east1": {"CPUS": 4.0, "NVIDIA_L4_GPUS": 4.0},
+                "us-east4": {"NVIDIA_L4_GPUS": 4.0},
+            }
+        ),
+        needs={
+            jobs[0].job_id: {"boot_disk_gb": 50, "own_type": "g2-standard-4"},
+            jobs[1].job_id: cpu,
+            jobs[2].job_id: cpu,
+        },
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, *jobs)
+    pick = service._group_eligible_from(jobs[0], runner)
+    first, *_ = await pick(0, 3)
+    assert first is not None and (first.index, first.available_vm_count) == (1, 3)
 
 
 async def test_a_re_pick_counts_the_trials_per_vm_a_lane_reservation_left(

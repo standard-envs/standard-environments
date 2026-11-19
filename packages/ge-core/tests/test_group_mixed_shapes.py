@@ -1,0 +1,168 @@
+"""A run group's fit prices a GPU sibling on its GPU rows and a CPU sibling on its CPU
+rows, whichever kind of shape the group's candidate is."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import replace
+
+import pytest
+from test_gcp_batch_placement import SUBNET, FakeCapacity, _quotas, _settings
+
+from ge_core.gcp_batch.gpus import GLOBAL_GPUS_METRIC
+from ge_core.gcp_batch.machine_types import launched_on
+from ge_core.gcp_batch.placement import (
+    GLOBAL_CPUS_METRIC,
+    PlacementCandidate,
+    QuotaPacing,
+    binding_metric,
+    eligible_candidates,
+)
+from ge_core.gcp_batch.shape import LaunchNeed
+
+L4_METRIC = "NVIDIA_L4_GPUS"
+
+#: A 4-vCPU task as the runner keeps it: its need, and the CPU base its agent starts on.
+CPU = LaunchNeed(
+    cpus=4, memory_mib=8192, declared=True, boot_disk_gb=50, own_type="e2-standard-4"
+)
+#: A GPU agent as the runner keeps it: no CPUs or memory, and its first GPU shape.
+GPU = LaunchNeed(boot_disk_gb=50, own_type="g2-standard-8")
+
+
+def _region(machine_type: str):
+    """us-east1 alone, trying *machine_type* in one zone."""
+    return _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+        ]
+    )
+
+
+def _capacity(machine_type: str, *, l4: float | None, cpus: float = 200.0):
+    """us-east1 with *cpus* of CPU quota and *l4* free L4 GPUs (no row when None)."""
+    quotas = _quotas("us-east1", cpus=cpus)
+    if l4 is not None:
+        quotas[("us-east1", L4_METRIC)] = (2.0, 2.0 - l4)
+    return FakeCapacity(quotas, {"us-east1-b": {machine_type}})
+
+
+async def _fit(machine_type: str, capacity: FakeCapacity, needs: Counter[LaunchNeed]):
+    """The one candidate's fit for the group's *needs* on *machine_type*."""
+    found = await eligible_candidates(
+        _region(machine_type),
+        capacity,
+        machine_type=machine_type,
+        vm_count=sum(needs.values()),
+        needs=needs,
+    )
+    assert len(found) == 1
+    return found[0]
+
+
+async def test_a_gpu_candidate_counts_cpu_siblings_on_cpu_rows():
+    """Three CPU siblings on a g2 candidate with one free L4 all fit: they draw CPUS."""
+    capacity = _capacity("g2-standard-8", l4=1.0)
+    fitted = await _fit("g2-standard-8", capacity, Counter({CPU: 3}))
+    assert (fitted.available_vm_count, fitted.pacing) == (3, None)
+
+
+async def test_a_gpu_candidate_paces_cpu_siblings_by_the_cpu_quota():
+    """6 free vCPUs hold one 4-vCPU sibling, however many L4s are free."""
+    capacity = _capacity("g2-standard-8", l4=8.0, cpus=6.0)
+    fitted = await _fit("g2-standard-8", capacity, Counter({CPU: 3}))
+    assert fitted.available_vm_count == 1
+    assert fitted.pacing == QuotaPacing(metric="CPUS", headroom=6.0, limit=6.0)
+
+
+async def test_a_gpu_candidate_paces_cpu_siblings_by_the_project_cpu_cap():
+    """8 project vCPUs left: two 4-vCPU siblings fit and CPUS_ALL_REGIONS binds."""
+    capacity = _capacity("g2-standard-8", l4=8.0)
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 56.0)
+    fitted = await _fit("g2-standard-8", capacity, Counter({CPU: 3}))
+    assert fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(
+        metric=GLOBAL_CPUS_METRIC, headroom=8.0, limit=64.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("l4", "wave", "metric"),
+    [(2.0, 4, None), (1.0, 3, L4_METRIC), (0.0, 2, L4_METRIC), (None, 2, L4_METRIC)],
+)
+async def test_a_cpu_candidate_counts_gpu_siblings_on_the_l4_row(
+    l4: float | None, wave: int, metric: str | None
+):
+    """Two CPU and two GPU siblings: a free L4 holds a GPU sibling, never a CPU one."""
+    capacity = _capacity("e2-standard-4", l4=l4)
+    fitted = await _fit("e2-standard-4", capacity, Counter({CPU: 2, GPU: 2}))
+    assert fitted.available_vm_count == wave
+    assert (fitted.pacing.metric if fitted.pacing else None) == metric
+
+
+async def test_a_cpu_candidate_paces_gpu_siblings_by_the_project_gpu_cap():
+    """One project GPU left: one GPU sibling fits and GPUS_ALL_REGIONS binds."""
+    capacity = _capacity("e2-standard-4", l4=8.0)
+    capacity.project[GLOBAL_GPUS_METRIC] = (4.0, 3.0)
+    fitted = await _fit("e2-standard-4", capacity, Counter({GPU: 2}))
+    assert fitted.available_vm_count == 1
+    assert fitted.pacing == QuotaPacing(
+        metric=GLOBAL_GPUS_METRIC, headroom=1.0, limit=4.0
+    )
+
+
+async def test_the_binding_metric_prices_cpu_siblings_on_a_gpu_candidate():
+    """No free vCPUs and plenty of L4s: CPU siblings wait on CPUS, not on a GPU row."""
+    capacity = _capacity("g2-standard-8", l4=8.0, cpus=0.0)
+    held = await binding_metric(
+        _region("g2-standard-8"),
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({CPU: 2}),
+    )
+    assert held.metric == "CPUS"
+
+
+async def test_the_binding_metric_prices_a_gpu_sibling_on_a_cpu_candidate():
+    """No L4 row and plenty of vCPUs: a GPU sibling waits on the L4 row, not on CPUS."""
+    capacity = _capacity("e2-standard-4", l4=None)
+    held = await binding_metric(
+        _region("e2-standard-4"),
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({GPU: 1}),
+    )
+    assert held.metric == L4_METRIC
+
+
+def test_a_sibling_of_the_other_kind_launches_on_its_own_type():
+    """A GPU sibling keeps its shape on a CPU type; a CPU one sizes on its own base."""
+    eight = replace(CPU, cpus=8, memory_mib=16384)
+    assert launched_on(GPU, "e2-standard-4") == "g2-standard-8"
+    assert launched_on(eight, "g2-standard-8") == "e2-standard-8"
+    assert launched_on(eight, "n2-standard-4") == "n2-standard-8"
+
+
+def test_a_sibling_of_the_same_kind_follows_the_candidate_as_before():
+    """A GPU sibling on another g2 shape counts at it; own_type changes nothing."""
+    assert launched_on(GPU, "g2-standard-12") == "g2-standard-12"
+    assert launched_on(replace(CPU, own_type=None), "n2-standard-4") == "n2-standard-4"
+
+
+def test_a_sibling_without_an_own_type_counts_at_the_candidate():
+    """A need kept before own_type existed keeps its old count on either kind."""
+    assert launched_on(LaunchNeed(), "g2-standard-8") == "g2-standard-8"
+    assert launched_on(LaunchNeed(), "e2-standard-4") == "e2-standard-4"
+
+
+def test_the_type_a_launch_was_noted_on_is_the_groups_not_the_siblings():
+    """A launched sibling of the other kind counts on its own type, not the noted."""
+    cpu = replace(CPU, cpus=8, memory_mib=16384, submitted_on="g2-standard-8")
+    gpu = replace(GPU, submitted_on="e2-standard-4")
+    assert launched_on(cpu, "g2-standard-8") == "e2-standard-8"
+    assert launched_on(gpu, "e2-standard-4") == "g2-standard-8"

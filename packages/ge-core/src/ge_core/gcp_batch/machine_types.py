@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ge_core.gcp_batch.gpus import gpu_of, machine_of
 from ge_core.gcp_batch.shape import MEMORY_MIB_PER_VCPU, LaunchNeed, sized_like, sizes
@@ -156,6 +156,11 @@ def launch_type(need: LaunchNeed, base: str) -> str | None:
 def launched_on(need: LaunchNeed, machine_type: str) -> str | None:
     """The type *need* launches when its group places on *machine_type*, as `submit`
     and the group's follow size it; None when no type there holds it."""
+    own = need.own_type
+    if own is not None and (gpu_of(own) is None) != (gpu_of(machine_type) is None):
+        # The runner follows a group of the other kind of shape as a candidate only, so
+        # this sibling keeps its own type; `submitted_on` is the group's, so dropped.
+        return launched_on(replace(need, own_type=None, submitted_on=None), own)
     # A GPU shape keeps its own size, as the runner never sizes one.
     if gpu_of(machine_type) is not None:
         return machine_type

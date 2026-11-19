@@ -2822,6 +2822,8 @@ class GcpBatchRunner:
         rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
         s = self._settings
         machine_type, requested, gpu_shapes = self._shapes(kwargs)
+        # The type the agent asks for first, a regrade's grader-only child having none.
+        own_type = gpu_shapes.get("agent", [machine_type])[0] if agent_runs else None
         dataset = kwargs.get("dataset")
         provisioning_model = str(
             kwargs.get("provisioning_model") or s.provisioning_model
@@ -2854,7 +2856,9 @@ class GcpBatchRunner:
             provisioning_model=provisioning_model,
             gpu_shapes=gpu_shapes,
             run_seconds=derived.run_seconds,
-            need=replace(derived.agent_need, boot_disk_gb=boot_disk_gb),
+            need=replace(
+                derived.agent_need, boot_disk_gb=boot_disk_gb, own_type=own_type
+            ),
             need_read=derived.read,
         )
 

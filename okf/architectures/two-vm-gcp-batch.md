@@ -172,7 +172,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    its CPU grader unsized (no job named a type in the 60 days to 2026-11-14). A derived type's
    fallbacks resize within their
    family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches
-   a resized sibling as its candidate only, so the sibling keeps its own type. A run group's sibling starts from the type the group's shared
+   a resized sibling as its candidate only, so the sibling keeps its own type, and the group's quota
+   fit counts it on that type too ([the worker runbook](../runbooks/worker-loop.md), placement waves). A run group's sibling starts from the type the group's shared
    placement decision chose: the worker marks it `placement_machine_type`, so it counts as the
    group's choice, not the launch's, and a sibling that declares more still resizes (a group
    decided on a GPU shape sizes its CPU siblings from the configured CPU family, not from

@@ -564,7 +564,19 @@ resized there follows the group by fitting its own derived type (the runner's
 `_SizedSiblingObserver`), so it counts as `fit_to(candidate, derived)` rather than its
 need sized anew; one that launched on the group's type unresized follows each type the
 group settles on unchanged, so it counts as the candidate type. A GPU shape keeps its
-size. Before any count, both the pick (`group_eligible_candidates`) and the waiting
+size. Since 2026-11-19 (#2129) a sibling of the other kind than the candidate (a GPU
+sibling of a CPU candidate, or a CPU sibling of a GPU one) counts on its own type, as the
+runner's follow keeps it (`_SizedSiblingObserver`), and so draws its own quota rows: the
+GPU row and `GPUS_ALL_REGIONS` for a GPU sibling, the CPU family row and
+`CPUS_ALL_REGIONS` for a CPU one. That type is `LaunchNeed.own_type` (the `own_type`
+column), kept by the same ADMIT step: the first shape a GPU agent asks for, else the CPU
+base, the type the job names or the configured one, sized as on any candidate type. The
+type a launch was noted on (`submitted_on`) is the group's, so it is ignored for these.
+A need kept before the column, and a regrade child, which launches no agent, have none
+and count at the candidate's type as before. Left out: a GPU sibling against a GPU
+candidate of another shape counts at the candidate, only a GPU sibling's first shape is
+priced, a GPU grader is not, and the fit reads quota only, not whether the shape is
+offered in the candidate's zones. Before any count, both the pick (`group_eligible_candidates`) and the waiting
 verdict (`binding_metric`) keep each candidate's try list to the types that hold every
 sibling some configured type holds (`machine_types.hosting`, through `_group_shapes`):
 a family that can never launch one of them is not eligible, even with more room, since

@@ -208,6 +208,9 @@ class JobLaunchNeed(Base):
     boot_disk_gb: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     #: The group's type the job launched on, set by its launch; null before then.
     submitted_on: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    #: The type its agent starts on: a GPU job's first shape, else its CPU base; null
+    #: for a need kept before this column, which counts at the candidate's type.
+    own_type: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 
 
 class JobSandboxGpu(Base):

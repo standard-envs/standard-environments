@@ -656,6 +656,75 @@ async def test_a_named_type_is_the_floor_the_quota_check_fits_to_each_candidate(
     assert launched_on(need, "e2-standard-4") == "e2-highmem-16"
 
 
+async def test_a_cpu_needs_own_type_is_its_base_and_a_gpu_group_counts_the_launch(
+    tmp_path, monkeypatch
+):
+    """A CPU job keeps the configured base, or the type it names; a g2 group counts it
+    where `submit` launches it, not as a GPU VM."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
+    )
+    for name, base in (("plain", None), ("named", "n2-highmem-16")):
+        h = Harness(tmp_path / name)
+        spec = h.spec(machine_type=base) if base else h.spec()
+        need = await h.runner.launch_need(spec)
+        await h.launch(spec)
+        [request] = h.batch.requests
+        assert need is not None
+        assert need.own_type == (base or h.settings.machine_type)
+        assert launched_on(need, "g2-standard-8") == request.machine_type
+
+
+async def test_a_gpu_needs_own_type_is_the_first_shape_its_agent_asks_for(
+    tmp_path, monkeypatch
+):
+    """A GPU job keeps the shape `submit` puts first, which a CPU group counts it on."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(gpus={"agent": {"count": 1, "types": ["T4"]}})
+    need = await h.runner.launch_need(spec)
+    handle = await h.launch(spec)
+    assert need is not None and handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert need.own_type == typed.gpu_shapes["agent"][0]
+    assert launched_on(need, "e2-standard-4") == need.own_type
+
+
+async def test_a_regrade_child_launches_no_agent_so_keeps_no_own_type(
+    tmp_path, monkeypatch
+):
+    """Its grader is its only VM, so either kind of group counts it as before."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(REMOTION)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(gpus={"agent": {"count": 1, "types": ["T4"]}})
+    regrade = {
+        "action": "regrade",
+        "type": "cas",
+        "path": f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}",
+    }
+    config = {"tasks": spec.harbor_job_config["tasks"], "source_jobs": [regrade]}
+    need = await h.runner.launch_need(
+        spec.model_copy(update={"harbor_job_config": config})
+    )
+    assert need is not None and need.own_type is None
+
+
 async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
     tmp_path, monkeypatch
 ):

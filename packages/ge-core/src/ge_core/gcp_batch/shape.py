@@ -460,6 +460,9 @@ class LaunchNeed:
     #: The group's type this job launched on, once it has; its follow then fits the
     #: type it derived there to each new one.
     submitted_on: str | None = None
+    #: Where its agent starts: a GPU phase's first shape, else the CPU base. A group on
+    #: the other kind of shape counts this sibling here, not on the group's type.
+    own_type: str | None = None
 
     def sized(self, machine_type: str) -> str | None:
         """The type in *machine_type*'s family holding this need; None when nothing is
