@@ -34,6 +34,12 @@ export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): 
   return dirname(environment.ZERO_REPLICA_FILE);
 }
 
+/** The path the query server answers and zero-cache is told to call. */
+export const QUERY_PATH = '/query';
+
+/** The path of zero-cache's mutate URL; the query server serves no route for it, so a mutation gets a 404. */
+export const MUTATE_PATH = '/disabled';
+
 /** Deflate zero-cache's WebSocket frames unless the operator set the flag or its options. A cold 1,749-part board went
  *  from 10.1 MB to 0.67 MB on the wire at level 3 (okf/architectures/zero-display-sync.md, "Wire size"). */
 export function transportEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -53,7 +59,7 @@ export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirector
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
     ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '5',
     ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: String(AUTH_RECHECK_SECONDS), ZERO_NUM_SYNC_WORKERS: '1',
-    ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}/disabled`};
+    ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`};
 }
 
 /** Keep SQLite spill files and operator databases on the replica disk. */
