@@ -486,3 +486,71 @@ async def test_two_saves_of_one_setup_still_take_turns(
         await saving
     held = "FOR UPDATE" if audience == "benchmark" else "pg_advisory_xact_lock"
     assert held in str(waited.value.statement)
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_rebuild_computes_without_lock_and_discards_stale_definition_at_store(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """A rebuild computes `model_group_page` and `_document` without holding
+    `lock_setup`, and if a save changes the definition before store, writes nothing."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    table = analyze_stats.SETUP_KINDS[kind].table
+    async with factory() as seed:
+        await seed.execute(sa.delete(table).where(table.settings_id == row.id))
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+        body = await _renamed(seed, principal, row, audience, "Saved")
+    started, release = asyncio.Event(), asyncio.Event()
+    lock_free_during_compute: list[bool] = []
+    document = analyze_stats._document
+
+    async def pause_in_document(
+        session, source, items, incomplete, group, windows=None, board=None
+    ):
+        """Pause inside `_document` while another session probes `lock_setup`."""
+        computed = await document(
+            session, source, items, incomplete, group, windows, board
+        )
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return computed
+
+    monkeypatch.setattr(analyze_stats, "_document", pause_in_document)
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, kind, owner_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with factory() as probe, probe.begin():
+            acquired = await probe.scalar(
+                sa.select(
+                    sa.func.pg_try_advisory_xact_lock(
+                        sa.func.hashtext(f"analyze-setup:{row.id}")
+                    )
+                )
+            )
+            lock_free_during_compute.append(bool(acquired))
+        async with _impatient(isolated_engine) as impatient, impatient() as saver:
+            await _save(saver, principal, row, audience, body)
+    finally:
+        release.set()
+        [result] = await asyncio.gather(building, return_exceptions=True)
+    assert lock_free_during_compute == [True]
+    assert result == RebuildPass(again=True, failed=False)
+    async with factory() as after:
+        stored = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert stored is None
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and stamped.dirty
+    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass()
+    async with factory() as after:
+        page = await after.scalar(
+            sa.select(table.page).where(table.settings_id == row.id)
+        )
+        assert page is not None
+        assert [item["model_group_name"] for item in page["items"]] == ["Saved 0"]

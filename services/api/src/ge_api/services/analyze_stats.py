@@ -1518,9 +1518,12 @@ async def store_model_setup(
     compared: Sequence[UUID] = (),
     *,
     windows: Mapping[UUID, tuple[int, int]],
-) -> None:
-    """Store a setup's page (*compared* tasks) and board (group *windows*) for *viewer*
-    (owner, creator, None if public); no page drops the row and its parts by trigger."""
+    definition_digest: str | None = None,
+) -> bool:
+    """Compute a setup's board lock-free, then lock and store if its definition digest
+    still matches; no page drops the row and its parts by trigger."""
+    from ge_api.services.leaderboard_model_refresh import lock_and_verify_setup
+
     kind = setup_kind(settings)
     table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
@@ -1528,46 +1531,55 @@ async def store_model_setup(
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
         table, settings.id, options=undeferred_page(table)
     )
+    if page is not None:
+        if kind == "benchmark":
+            assert viewer is not None
+            benchmark = await session.get(CustomBenchmark, owner_id)
+            assert benchmark is not None
+            source = BoardSource(
+                private_group_scope(owner_id, benchmark.owner_id, viewer),
+                runs=True,
+                counted=counted_trials(viewer),
+            )
+        else:
+            scope = (
+                community_scope(owner_id)
+                if viewer is None
+                else creator_scope(owner_id, viewer.user_id)
+            )
+            source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
+        # Model groups lists an unranked group among its items too: it counts once.
+        ranked = [row for row in page.items if row.completed_rounds]
+        trials, runs, document, inputs = await _document(
+            session,
+            source,
+            ranked,
+            [row for row in page.items if not row.completed_rounds],
+            {
+                "id": str(settings.id),
+                "name": "Model groups",
+                "partition_id": "",
+                "revision": page.revision,
+                "default": True,
+                "kind": "model",
+            },
+            windows,
+            kept.board_id if kept else None,
+        )
+        covered, named = _carried(trials, page.items)
+        tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
+    if not await lock_and_verify_setup(session, settings.id, definition_digest):
+        return False
+    kept = await session.get(
+        table,
+        settings.id,
+        options=undeferred_page(table),
+        populate_existing=True,
+    )
     if page is None:
         if kept is not None:
             await session.delete(kept)
-        return
-    if kind == "benchmark":
-        assert viewer is not None
-        benchmark = await session.get(CustomBenchmark, owner_id)
-        assert benchmark is not None
-        source = BoardSource(
-            private_group_scope(owner_id, benchmark.owner_id, viewer),
-            runs=True,
-            counted=counted_trials(viewer),
-        )
-    else:
-        scope = (
-            community_scope(owner_id)
-            if viewer is None
-            else creator_scope(owner_id, viewer.user_id)
-        )
-        source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
-    # Model groups lists an unranked group among its items too: it counts once.
-    ranked = [row for row in page.items if row.completed_rounds]
-    trials, runs, document, inputs = await _document(
-        session,
-        source,
-        ranked,
-        [row for row in page.items if not row.completed_rounds],
-        {
-            "id": str(settings.id),
-            "name": "Model groups",
-            "partition_id": "",
-            "revision": page.revision,
-            "default": True,
-            "kind": "model",
-        },
-        windows,
-        kept.board_id if kept else None,
-    )
-    covered, named = _carried(trials, page.items)
-    tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
+        return True
     row = kept or table(settings_id=settings.id)
     setattr(row, column, owner_id)
     await _keep_page(
@@ -1576,6 +1588,7 @@ async def store_model_setup(
     await _store_board(
         session, row, trials, runs if source.runs else [], document, inputs
     )
+    return True
 
 
 async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:

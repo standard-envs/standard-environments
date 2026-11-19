@@ -9,6 +9,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -53,7 +54,6 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     benchmark_evidence,
     benchmark_member_families,
-    classify_executions,
     group_evidence,
     harness_choices,
     merge_original_configurations,
@@ -241,6 +241,69 @@ def _definition(context: ModelGroupContext) -> dict[str, Any]:
         ),
         "groups": [group.model_dump(mode="json") for group in context.groups],
     }
+
+
+async def setup_definition_digest(
+    session: AsyncSession, settings_id: UUID
+) -> str | None:
+    """The canonical digest of a saved setup's task definition and ordered groups."""
+    rows = (
+        await session.execute(
+            sa.select(
+                LeaderboardModelSettings.definition,
+                LeaderboardModelGroup.definition,
+            )
+            .outerjoin(
+                LeaderboardModelGroup,
+                LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
+            )
+            .where(LeaderboardModelSettings.id == settings_id)
+            .order_by(LeaderboardModelGroup.position)
+        )
+    ).all()
+    if not rows:
+        return None
+    groups = [
+        LeaderboardModelGroupDefinition.model_validate(group).model_dump(mode="json")
+        for _, group in rows
+        if group is not None
+    ]
+    return canonical_run_group_digest({**rows[0][0], "groups": groups})
+
+
+def _group_definition_rows(
+    groups: Sequence[LeaderboardModelGroupDefinition],
+) -> sa.TableValuedAlias:
+    """Bind all model-group definitions once for single-pass evidence classification."""
+    return (
+        sa.func.jsonb_to_recordset(
+            sa.literal(
+                [
+                    {
+                        "config_key": str(group.group_id),
+                        "model_provider": group.model_provider,
+                        "model_name": group.model_name,
+                        "reasoning_effort": group.reasoning_effort,
+                        "task_version_from": group.task_version_from,
+                        "task_version_to": group.task_version_to,
+                        "harness_versions": group.harness_versions,
+                    }
+                    for group in groups
+                ],
+                JSONB,
+            )
+        )
+        .table_valued(
+            sa.column("config_key", sa.Text),
+            sa.column("model_provider", sa.Text),
+            sa.column("model_name", sa.Text),
+            sa.column("reasoning_effort", sa.Text),
+            sa.column("task_version_from", sa.Integer),
+            sa.column("task_version_to", sa.Integer),
+            sa.column("harness_versions", JSONB),
+        )
+        .render_derived(name="model_group_definitions", with_types=True)
+    )
 
 
 def _offered(context: ModelGroupContext) -> set[tuple[str, str]]:
@@ -771,46 +834,69 @@ async def model_group_page(
     elif body is not None:
         kind = "benchmark" if context.owner.benchmark is not None else "dataset"
         reads_live((kind, context.owner.owner_id), "preview")
-    evidence = context.evidence
-    family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")
-    task_ids = [UUID(key) for key in task_keys]
-    selects = []
-    for index, group in enumerate(groups):
-        comparison = group_comparison(group, task_ids)
-        filtered = classify_executions(
-            evidence, families, comparison, None, family_rows=family_rows
-        ).cte(f"model_group_filtered_{index}")
-        config = filtered.c.config
-        selects.append(
-            sa.select(
-                filtered,
-                sa.literal(str(group.group_id)).label("config_key"),
-                filtered.c.task_id.label("executed_task_id"),
-                filtered.c.config_digest.label("original_config_digest"),
-                sa.literal(0).label("match_order"),
-            ).where(
-                filtered.c.exclusion.is_(None),
-                config["model_provider"].astext == group.model_provider,
-                config["model_name"].astext == group.model_name,
-                # Review 4432851321: current evidence admission and public rows require
-                # string reasoning; null identities remain future empty placeholders.
-                # Retain exact nullable matching if that shared contract later expands.
-                config["reasoning_effort"].astext.is_not_distinct_from(
-                    group.reasoning_effort
-                ),
-            )
-        )
     scored = {}
     merged: dict[str, list[Any]] = defaultdict(list)
-    if selects and task_keys:
-        samples = sa.union_all(*selects).cte("model_group_samples")
-        scored = await score_samples(session, samples, task_keys)
-        for key, digest, document in await session.execute(
+    if groups and task_keys:
+        evidence = context.evidence
+        family_rows = sa.select(selected_family_rows(families)).cte(
+            "model_group_families"
+        )
+        selected = (
             sa.select(
-                samples.c.config_key, samples.c.original_config_digest, samples.c.config
-            ).distinct()
-        ):
-            merged[key].append((digest, document))
+                evidence,
+                family_rows.c.alias.label("task_key"),
+                evidence.c.task_id.label("executed_task_id"),
+                evidence.c.config_digest.label("original_config_digest"),
+                sa.literal(0).label("match_order"),
+            )
+            .select_from(evidence)
+            .join(
+                family_rows,
+                sa.and_(
+                    family_rows.c.org == evidence.c.task_org,
+                    family_rows.c.name == evidence.c.family_name,
+                ),
+            )
+            .cte("model_group_evidence")
+            .prefix_with("MATERIALIZED")
+        )
+        definitions = _group_definition_rows(groups)
+        config = selected.c.config
+        harness = config["harness"].astext
+        version = config["harness_version"].astext
+        allowed = definitions.c.harness_versions
+        # Review 4432851321: current evidence admission and public rows require
+        # string reasoning; null identities remain future empty placeholders.
+        # Retain exact nullable matching if that shared contract later expands.
+        samples = (
+            sa.select(selected, definitions.c.config_key)
+            .select_from(selected)
+            .join(
+                definitions,
+                sa.and_(
+                    selected.c.executed_version.between(
+                        definitions.c.task_version_from,
+                        definitions.c.task_version_to,
+                    ),
+                    allowed.has_key(harness),
+                    sa.type_coerce(
+                        allowed.op("->", return_type=JSONB)(harness), JSONB
+                    ).has_key(version),
+                    config["model_provider"].astext == definitions.c.model_provider,
+                    config["model_name"].astext == definitions.c.model_name,
+                    config["reasoning_effort"].astext.is_not_distinct_from(
+                        definitions.c.reasoning_effort
+                    ),
+                ),
+            )
+            .cte("model_group_samples")
+        )
+        scored = await score_samples(session, samples, task_keys)
+        for key, row in scored.items():
+            merged[key] = [
+                (sample["original_config_digest"], sample["config"])
+                for sample in row.samples
+            ]
     aggregated = _model_rows(
         groups,
         task_keys,
@@ -857,7 +943,7 @@ async def model_group_page(
 
 async def store_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
-) -> None:
+) -> bool:
     """Store a setup's page and board: a benchmark's as its current owner, a public
     dataset setup's over the community output, a personal one's as its creator; a setup
     with no viewer or no available revision keeps no row."""
@@ -888,11 +974,14 @@ async def store_model_group_settings(
     page = None
     compared: list[UUID] = []
     windows: dict[UUID, tuple[int, int]] = {}
+    definition_digest: str | None = None
     if available:
         owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
         assert owner_id is not None
         owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
         context = await model_group_context(session, owner)
+        if context.row is not None:
+            definition_digest = canonical_run_group_digest(_definition(context))
         # The board counts failures in the windows this read saw, as the page does.
         windows = {
             group.group_id: (group.task_version_from, group.task_version_to)
@@ -912,6 +1001,14 @@ async def store_model_group_settings(
                     )
             except BenchmarkRevisionNotFound:
                 page = None
-    await store_model_setup(
-        session, settings_row, principal, page, compared, windows=windows
+    if definition_digest is None:
+        definition_digest = await setup_definition_digest(session, settings_row.id)
+    return await store_model_setup(
+        session,
+        settings_row,
+        principal,
+        page,
+        compared,
+        windows=windows,
+        definition_digest=definition_digest,
     )

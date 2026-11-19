@@ -1126,8 +1126,18 @@ whole build. `clear_mark` deletes first, and only a mark with no gathered change
 `score` mark), then turns what is left into the `score` mark: a score that commits between
 the two statements fails the delete's test and the update takes it. A model setup's pass
 stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_refresh.py`).
-Its builds take turns on the setup's advisory lock (`lock_setup`, `analyze-setup:<id>`) and
-never hold the setup's row. A save takes no setup lock (2026-11-16): it takes its owner's
+Its builds compute `model_group_page`, `_document` and `_trial_tasks` without holding the
+setup's advisory lock, then take `lock_setup` (`analyze-setup:<id>`, via
+`lock_and_verify_setup`) only to store and never hold the setup's row. Under `lock_setup`,
+`store_model_setup` checks that `setup_definition_digest` still matches the definition
+digest read before compute; if a save changed the definition while the build computed, it
+writes neither the stale page nor the board, leaves the board marks and `dirty` in place,
+and sets `RebuildPass.again`. `model_group_page` materializes the setup's selected-family
+evidence once (`model_group_evidence`) and classifies all saved groups in a single join
+against one bound `jsonb_to_recordset` relation (`model_group_definitions`,
+`_group_definition_rows`), deriving each group's merged original configurations directly
+from `score_samples`'s kept rows without a second `SELECT DISTINCT` over
+`model_group_samples`. A save takes no setup lock (2026-11-16): it takes its owner's
 save lock and the row (`routers/leaderboard_model_groups.py`), writes the definition, marks
 the setup and returns, so it never waits out a build's `store_model_group_settings`. Its
 board marks can wait on a build only between that build's `clear_mark` and its commit, a few
