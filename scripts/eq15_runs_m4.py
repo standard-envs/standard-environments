@@ -364,7 +364,9 @@ async def _prove(url: str) -> None:
         "ZERO_NUM_SYNC_WORKERS": "1",
         "ZERO_ENABLE_TELEMETRY": "false",
         "ZERO_ENABLE_CRUD_MUTATIONS": "false",
+        # polling-allowed: security ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS M4 revoke
         "ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS": "3600",
+        # polling-allowed: security ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS M4 revoke
         "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS": "3600",
         "ZERO_QUERY_URL": f"http://127.0.0.1:{QUERY_PORT}/query",
         "ZERO_MUTATE_URL": f"http://127.0.0.1:{QUERY_PORT}/disabled",

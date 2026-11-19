@@ -96,7 +96,11 @@ async function main(): Promise<void> {
     ZERO_APP_ID: 'ge_eq15', ZERO_APP_PUBLICATIONS: 'ge_eq15', ZERO_UPSTREAM_DB: url, ZERO_CVR_DB: url, ZERO_CHANGE_DB: url,
     ZERO_REPLICA_FILE: join(replica, 'replica.db'), ZERO_STORAGE_DB_TMP_DIR: replica, SQLITE_TMPDIR: replica, TMPDIR: replica,
     ZERO_PORT: String(PORT), ZERO_CHANGE_STREAMER_PORT: String(PORT + 1), ZERO_NUM_SYNC_WORKERS: '1', ZERO_ENABLE_TELEMETRY: 'false',
-    ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '3600', ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '3600',
+    ZERO_ENABLE_CRUD_MUTATIONS: 'false',
+    // polling-allowed: security ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS M4 revoke
+    ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: '3600',
+    // polling-allowed: security ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS M4 revoke
+    ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS: '3600',
     ZERO_QUERY_URL: `http://127.0.0.1:${address.port}/query`, ZERO_MUTATE_URL: `http://127.0.0.1:${address.port}/disabled`,
     ZERO_ADMIN_PASSWORD: 'eq15-proof-only', ZERO_LOG_LEVEL: 'error'}, stdio: ['ignore', log.fd, log.fd]})];
   const clients: Zero<typeof schema, undefined, Ctx>[] = [];
