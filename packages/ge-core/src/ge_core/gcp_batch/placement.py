@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
+from json import dumps
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
@@ -253,12 +254,24 @@ class CapacityClient(Protocol):
 
     async def machine_type_offered(self, zone: str, machine_type: str) -> bool: ...
 
+    async def machine_types_offered(
+        self, zone: str, machine_types: list[str]
+    ) -> list[bool | BaseException]:
+        """Read zone offers in type order, preserving per-type provider errors."""
+        offers: list[bool | BaseException] = []
+        for machine_type in machine_types:
+            try:
+                offers.append(await self.machine_type_offered(zone, machine_type))
+            except Exception as exc:  # noqa: BLE001 -- callers classify probe errors
+                offers.append(exc)
+        return offers
+
     async def project_quotas(self) -> dict[str, tuple[float, float]]:
         """Project-wide rows such as `CPUS_ALL_REGIONS`: metric -> (limit, usage)."""
         ...
 
 
-class GoogleCapacityClient:
+class GoogleCapacityClient(CapacityClient):
     def __init__(self, *, project: str, credentials: Any) -> None:
         """Regional quota and machine-type reads in `project`, as the worker."""
         from google.cloud import compute_v1
@@ -328,6 +341,35 @@ class GoogleCapacityClient:
         except NotFound:
             return False
         return True
+
+    async def machine_types_offered(
+        self, zone: str, machine_types: list[str]
+    ) -> list[bool | BaseException]:
+        """List predefined sibling shapes in one zone read, including all pages."""
+        from google.api_core.exceptions import NotFound
+        from google.cloud import compute_v1
+
+        # Custom types and attached accelerators require their exact get probes.
+        if len(machine_types) < 2 or any(
+            "custom" in shape.split("-") or "+" in shape for shape in machine_types
+        ):
+            return await super().machine_types_offered(zone, machine_types)
+
+        request = compute_v1.ListMachineTypesRequest(
+            project=self._project,
+            zone=zone,
+            filter=" OR ".join(f"(name = {dumps(shape)})" for shape in machine_types),
+        )
+
+        def listed() -> set[str]:
+            """Consume the Compute pager on the same thread as its first read."""
+            return {item.name for item in self._machine_types.list(request=request)}
+
+        try:
+            offered = await asyncio.to_thread(listed)
+        except NotFound:
+            return [False] * len(machine_types)
+        return [machine_type in offered for machine_type in machine_types]
 
 
 class _CapacityReadFailed(Exception):
@@ -463,22 +505,22 @@ async def _zone_offer_checks(
     """Probe each distinct sibling launch type per zone, sharing the read budget."""
     # Quota fit estimates a count, and the runners still submit siblings independently.
     # A sibling left out of that estimate still needs an offered type.
-    machine_types = dict.fromkeys(machine_type for (machine_type, _), _ in siblings)
-
-    async def probe(zone: str, machine_type: str) -> bool:
-        """Read one zone and type within the sweep's concurrency bound."""
-        async with reads:
-            return await capacity.machine_type_offered(zone, machine_type)
+    machine_types = list(
+        dict.fromkeys(machine_type for (machine_type, _), _ in siblings)
+    )
 
     async def offers_in(zone: str) -> list[bool | BaseException]:
-        """Keep probe errors for the caller's eligibility or waiting verdict."""
-        return await asyncio.gather(
-            *(probe(zone, machine_type) for machine_type in machine_types),
-            return_exceptions=True,
-        )
+        """Read all sibling offers in one zone within the sweep's read budget."""
+        async with reads:
+            return await capacity.machine_types_offered(zone, machine_types)
 
-    results = await asyncio.gather(*(offers_in(zone) for zone in zones))
-    return list(zip(zones, results, strict=True))
+    results = await asyncio.gather(
+        *(offers_in(zone) for zone in zones), return_exceptions=True
+    )
+    return [
+        (zone, [result] if isinstance(result, BaseException) else result)
+        for zone, result in zip(zones, results, strict=True)
+    ]
 
 
 def try_list(candidate: PlacementCandidate, requested: str | None) -> list[str]:

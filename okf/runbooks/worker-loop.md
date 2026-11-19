@@ -604,7 +604,9 @@ The pick and the waiting verdict require each eligible zone to offer every
 distinct type the siblings would launch there (#2157). The quota wave estimates
 how many VMs fit, and runners submit siblings independently, so a type left out
 of the estimate still needs an offer. Siblings whose launches differ only by
-disk size share an offer check.
+disk size share an offer check. When a candidate has multiple predefined launch
+types, Compute lists those types together per zone. Custom types and attached
+accelerators use exact probes. Each sweep reads current offers.
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility

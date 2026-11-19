@@ -28,3 +28,9 @@
   kind: reread
   status: pass
   method: "Read the run-group placement paragraph against _sibling_fit, quota_paced_payload, PlacementDecisionObserver.attempt_started and the runner create path. The placement-decision test for the per-trial launch path and the group sibling tests for partial waves and probe errors passed. Other sections were not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T06:02:20Z"
+  kind: reread
+  status: pass
+  method: "Read the group offer paragraph against GoogleCapacityClient.machine_types_offered, _zone_offer_checks and the Compute list contract. The Google stub test failed with eight individual GETs and passed with four LISTs. A 14-launch, 10-zone stub reproduced 280 GETs versus 20 LISTs per sweep with matching placement and verdict. Other sections and live GCP were not checked."
