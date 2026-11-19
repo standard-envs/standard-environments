@@ -39,14 +39,6 @@ def _tip(remote: str, branch: str) -> str:
     return _git("rev-parse", "FETCH_HEAD")
 
 
-def _renames(base: str, tip: str) -> dict[str, str]:
-    """Each file the target branch renamed since *base*, old path to new: `git
-    merge-tree` carries the PR's edits to the new path."""
-    fields = _git("diff", "-z", "--name-status", "-M", "--diff-filter=R", base, tip)
-    parts = fields.split("\0")
-    return dict(zip(parts[1::3], parts[2::3], strict=False))
-
-
 def _base_branch(pr: int) -> str:
     """Ask GitHub which branch PR *pr* merges into."""
     view = [
@@ -73,6 +65,10 @@ def _report(stage: str, done: subprocess.CompletedProcess[str]) -> int:
 
 def _tier_one() -> int:
     """Import the image's entry points, then collect each test suite on its own."""
+    # Review finding shown invalid (T35): this runs PR code unsandboxed, but only
+    # collaborators of this private repo open PRs, the hook already ran that code on
+    # their machines, and the merge this guards deploys it to production; a PR not
+    # trusted to run here is not one to merge.
     found = IMPORT_SMOKE.search(Path(DOCKERFILE).read_text())
     if found is None:
         raise SystemExit(f"merge-check: no import line in {DOCKERFILE}")
@@ -120,20 +116,23 @@ def check(pr: int, remote: str) -> int:
     merged.check_returncode()
     tree = merged.stdout.split()[0]
     commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
-    base = _git("merge-base", head, tip)
-    changed = _git("diff", "--name-only", "--diff-filter=AMR", base, head).splitlines()
-    renamed = _renames(base, tip)
-    paths = [renamed.get(path, path) for path in changed]
+    # What the merge changes on the branch: an edit moved to a file the branch renamed
+    # counts at its new path, and a deleted file still selects its package's suite.
+    paths = _git("diff", "--name-only", "--no-renames", tip, commit).splitlines()
     with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
         if code := _tier_one():
             return code
-        # Review finding (T35): a test only the base branch changed is not rerun. The
-        # orchestrator chose the PR's side (8 files for #2272, 25 with both sides),
-        # tier 1 still collects every suite, and the runbook states this gap.
-        tests = gate.existing([path for path in paths if gate.test_kind(path)])
+        # The hook's own selection over those paths, without the static checks the
+        # push ran; a test only the branch changed runs when the map ties it to them.
+        roots, web, _ = gate.touched_surfaces(paths, base=tip)
         try:
-            if tests:
-                gate.execute(tests, lint_python=False, lint_web=False)
+            gate.execute(
+                paths,
+                python_roots=roots,
+                full_web=web,
+                lint_python=False,
+                lint_web=False,
+            )
             # As in the gate, a touched package outside `execute` (Zero, motion) runs
             # its own suite.
             gate.run_node_packages(paths)

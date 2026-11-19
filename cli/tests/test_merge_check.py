@@ -1,13 +1,18 @@
 """The merge check tests a PR on the main it will land on, not the main it left."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts import merge_check
 from scripts import run_touched_tests as gate
+
+#: The real GitHub lookup, which the fixture replaces with a fixed answer.
+REAL_BASE_BRANCH = merge_check._base_branch
 
 
 def _test_file(source: str, name: str, check: str) -> str:
@@ -76,6 +81,8 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(merge_check, "PYTHON", (sys.executable,))
     # GitHub's answer for the PR's base branch; a stacked-PR test names another.
     monkeypatch.setattr(merge_check, "_base_branch", lambda pr: "main")
+    # The hook's test map, which needs this repository; one test supplies a choice.
+    monkeypatch.setattr(gate, "touched_surfaces", lambda paths, **_: ([], False, []))
     monkeypatch.chdir(work)
     return work
 
@@ -97,8 +104,15 @@ def _open_pr(work: Path, number: int, base: str, files: dict[str, str]) -> str:
     return sha
 
 
-def _pytest(paths: list[str], **_: object) -> None:
-    """Run *paths* with this interpreter's pytest in the current tree."""
+def _pytest(
+    paths: list[str], *, python_roots: list[str] | None = None, **_: object
+) -> None:
+    """Run the test files among *paths* that exist, and *python_roots*, with this
+    interpreter's pytest in the current tree, as `execute` selects them."""
+    tests = gate.existing([path for path in paths if gate.test_kind(path)])
+    tests += python_roots or []
+    if not tests:
+        return
     subprocess.run(
         [
             sys.executable,
@@ -109,7 +123,7 @@ def _pytest(paths: list[str], **_: object) -> None:
             "-q",
             "-p",
             "no:cacheprovider",
-            *paths,
+            *tests,
         ],
         check=True,
     )
@@ -145,7 +159,7 @@ def test_a_name_main_removed_fails_the_merge_result(
 def test_a_changed_test_that_fails_only_merged_fails_tier_two(
     clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Tier 2 runs the PR's own changed tests on the merge result, and only those."""
+    """Tier 2 hands `execute` the PR's changes on the merge result, none of main's."""
     base = _git(clone, "rev-parse", "HEAD")
     _land_on_main(
         clone,
@@ -176,15 +190,15 @@ def test_a_changed_test_that_fails_only_merged_fails_tier_two(
     )
     ran: list[list[str]] = []
 
-    def execute(paths: list[str], **options: object) -> None:
+    def execute(paths: list[str], **options: Any) -> None:
         """Record what tier 2 asked for, then run it for real."""
         ran.append(paths)
-        _pytest(paths)
+        _pytest(paths, **options)
 
     monkeypatch.setattr(gate, "execute", execute)
 
     assert merge_check.check(8, "origin") == 1
-    assert ran == [[added]]
+    assert ran == [["services/demo/a.py", added]]
     assert "merge-check: changed tests failed" in capsys.readouterr().out
 
 
@@ -354,10 +368,10 @@ def test_a_pr_change_to_a_test_main_renamed_runs_at_its_new_path(
     _open_pr(clone, 16, base, {"services/demo/tests/test_worker.py": added})
     ran: list[list[str]] = []
 
-    def execute(paths: list[str], **options: object) -> None:
+    def execute(paths: list[str], **options: Any) -> None:
         """Record what tier 2 asked for, then run it for real."""
         ran.append(paths)
-        _pytest(paths)
+        _pytest(paths, **options)
 
     monkeypatch.setattr(gate, "execute", execute)
 
@@ -380,4 +394,88 @@ def test_a_pr_touching_a_package_runs_its_suite_on_the_merge_result(
     _open_pr(clone, 17, base, {"services/pkg/feature.txt": "z\n"})
 
     assert merge_check.check(17, "origin") == 1
+    assert "changed tests failed" in capsys.readouterr().out
+
+
+def test_a_pr_deleting_a_package_file_runs_that_package_suite(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A deletion is a change to its package, so the package's suite still runs."""
+    suite = ("sh", "-c", "test -f services/pkg/needed.txt")
+    monkeypatch.setattr(gate, "NODE_PACKAGES", {"services/pkg/": (suite,)})
+    monkeypatch.setattr(gate, "NODE_PACKAGE_INPUTS", {})
+    base = _land_on_main(clone, {"services/pkg/needed.txt": "x\n"})
+    _git(clone, "rm", "-q", "services/pkg/needed.txt")
+    _commit(clone, {})
+    _git(clone, "push", "-q", "origin", "HEAD:refs/pull/18/head")
+    assert _git(clone, "rev-parse", "HEAD~1") == base
+
+    assert merge_check.check(18, "origin") == 1
+    assert "changed tests failed" in capsys.readouterr().out
+
+
+def test_suites_sharing_a_test_file_name_are_collected_apart(
+    clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two suites each holding `test_same.py` collect alone, though not together."""
+    testpaths = '["services/one/tests", "services/two/tests"]'
+    same = "def test_same():\n    pass\n"
+    base = _land_on_main(
+        clone,
+        {
+            "pyproject.toml": f"[tool.pytest.ini_options]\ntestpaths = {testpaths}\n",
+            "services/one/tests/test_same.py": same,
+            "services/two/tests/test_same.py": same,
+        },
+    )
+    _open_pr(clone, 19, base, {"services/demo/b.py": "B = 1\n"})
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(19, "origin") == 0
+
+
+def test_the_cli_builds_on_the_branch_github_names(
+    clone: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`main` asks `gh pr view` for the base branch and checks the PR there."""
+    feature = _commit(clone, {"services/demo/b.py": "B = 1\n"})
+    _git(clone, "push", "-q", "origin", "HEAD:refs/heads/feature")
+    _land_on_main(clone, {"services/demo/b.py": "B = 2\n"})
+    _open_pr(clone, 20, feature, {"services/demo/c.py": "C = 1\n"})
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    view = "pr view 20 --json baseRefName --jq .baseRefName"
+    (tools / "gh").write_text(f'#!/bin/sh\n[ "$*" = "{view}" ] && echo feature\n')
+    (tools / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(merge_check, "_base_branch", REAL_BASE_BRANCH)
+    monkeypatch.setattr(gate, "execute", _pytest)
+    monkeypatch.setattr(sys, "argv", ["merge_check.py", "20"])
+
+    assert merge_check.main() == 0
+    assert "passes on feature" in capsys.readouterr().out
+
+
+def test_an_unchanged_test_the_map_ties_to_a_changed_file_runs(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tier 2 runs what the hook's map chooses for the change, not only its tests."""
+    base = _git(clone, "rev-parse", "HEAD")
+    pinned = _test_file("worker import run", "test_one", "run(['a']) == 1")
+    _land_on_main(clone, {"services/demo/tests/test_worker.py": pinned})
+    doubled = "def run(activities):\n    return 2 * len(activities)\n"
+    _open_pr(clone, 21, base, {"services/demo/worker.py": doubled})
+    worker_tests = ["services/demo/tests/test_worker.py"]
+
+    def surfaces(paths: list[str], **_: object) -> tuple[list[str], bool, list[str]]:
+        """The map's choice: the test importing worker.py, when the merge changes it."""
+        return (worker_tests if "services/demo/worker.py" in paths else [], False, [])
+
+    monkeypatch.setattr(gate, "touched_surfaces", surfaces)
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(21, "origin") == 1
     assert "changed tests failed" in capsys.readouterr().out

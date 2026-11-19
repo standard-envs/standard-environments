@@ -413,14 +413,22 @@ anything runs. Any other git or `gh` failure, such as an unknown PR number, exit
 of `images/control-plane/Dockerfile`, then runs `pytest --collect-only` on each
 `testpaths` suite in its own run, because the api and worker suites both hold a
 `test_human_reviews.py` and one run cannot collect both. Collection needs no
-database and no `GE_` setting. Tier 2 runs the test files the PR added or changed
-since its merge base through the gate's runner (`run_touched_tests.execute`),
-without the lint the push already ran. That runner takes one lane per 25 test
-files, up to four, and `GE_TEST_MAX_LANES` lowers that limit. A test file the base
-branch renamed is run at its new path, where `git merge-tree` put the PR's edits.
-A package outside that runner (`services/zero/`, `motion/`, `landing/`) runs its
-own suite when the PR touches it, through `run_touched_tests.run_node_packages`
-as in the gate. A test that only the base branch changed is not run again.
+database and no `GE_` setting. Tier 2 takes the files where the merge result
+differs from the branch tip, which is the PR's effect on that branch. An edit that
+`git merge-tree` moved into a file the branch renamed counts at the new path, and
+a deleted file still counts. It picks tests for those files with the hook's own
+selection (`run_touched_tests.touched_surfaces`, compared against the tip) and
+runs them through `run_touched_tests.execute`, without the lint and static checks
+the push already ran. That runner takes one lane per 25 test files, up to four,
+and `GE_TEST_MAX_LANES` lowers that limit. A package outside that runner
+(`services/zero/`, `motion/`, `landing/`) runs its own suite when one of those
+files is in it, through `run_touched_tests.run_node_packages` as in the gate. A
+test that only the base branch changed runs only when the map ties it to one of
+those files.
+
+The check runs the PR's code on the merger's machine, with no sandbox. It is meant
+for PRs from collaborators of this private repository, whose code the hook already
+ran on their own machines and whose merge deploys it to production.
 
 After both tiers it asks `gh pr view` for the base branch again and fetches that
 branch once more. If the PR was retargeted or its branch moved during the check,
