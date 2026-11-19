@@ -1596,3 +1596,50 @@ async def test_a_regraded_trials_agent_phase_build_log_is_recorded_staged_and_re
     assert (folder / GRADED / "image-build-tests.jsonl").read_bytes() == GRADER_LOG
     assert not (folder / SOURCE / "exception.txt").exists()
     assert "unrecorded" not in execution["files"]
+
+
+async def test_a_public_regraded_trials_agent_phase_log_stages_for_owners_only(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """#2281: a public benchmark regraded trial's agent-phase folder uses the run
+    folder's owner/admin check (`owned_run_folder_trial`); a non-owner skips it."""
+    from test_agent_phase_run_folder import BUILD_LOG, SOURCE, _regraded_trial
+    from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER
+
+    from ge_api.db.tables import Task
+    from ge_api.plugin_inputs import _Recorder, _stage_trial
+
+    regraded = await _regraded_trial(
+        session, tmp_path / "public-regraded", api_app, grader_log=True
+    )
+    regraded_outputs = api_app.state.lane_output_storage
+    task = await session.get(Task, regraded.task_id)
+    assert task is not None
+    task.provenance = "benchmark_reference"
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.commit()
+    del api_app.state.lane_output_storage
+
+    reads = _reads(api_app, regraded_outputs)
+    agent_route = f"/trials/{regraded.trial_id}/files?phase=agent"
+    agent_path = f"files/{regraded.trial_id}/{SOURCE}/image-build-environment.jsonl"
+
+    stranger_recorder = _Recorder(
+        session, reads, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    )
+    stranger_entries = await _stage_trial(stranger_recorder, regraded.trial_id, ())
+    assert f"/trials/{regraded.trial_id}/files" in stranger_recorder.responses
+    assert agent_route not in stranger_recorder.responses
+    assert agent_path not in {e.path for e in stranger_entries}
+
+    for user_id, role in ((RUNNER, Role.CONTRIBUTOR), (ADMIN, Role.ADMIN)):
+        recorder = _Recorder(session, reads, Principal(user_id=user_id, role=role))
+        entries = await _stage_trial(recorder, regraded.trial_id, ())
+        assert agent_route in recorder.responses
+        assert [row["path"] for row in recorder.responses[agent_route]["files"]] == [
+            f"{SOURCE}/image-build-environment.jsonl"
+        ]
+        assert agent_path in {e.path for e in entries}
+        bucket = await regraded_outputs(None, "agent")
+        (staged,) = [e for e in entries if e.path == agent_path]
+        assert await bucket.get_bytes(staged.digest) == BUILD_LOG

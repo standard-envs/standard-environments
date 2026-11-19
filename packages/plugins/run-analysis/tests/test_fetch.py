@@ -902,3 +902,39 @@ def test_a_transient_agent_phase_listing_failure_leaves_the_execution_incomplete
     assert retry_summary["incomplete"] == []
     assert retry_entry["files"]["complete"] is True
     assert (out / retry_entry["files"]["dir"] / log_path).read_text() == log_body
+
+
+def test_a_truncated_agent_phase_listing_pages_each_directory_with_phase_agent(api, out, capsys):
+    """A truncated `phase=agent` listing keeps `phase=agent` on every directory page
+    and records any directory cut while still downloading the agent-phase build log."""
+    regraded = "4d0bfd8c-04d1-4b74-9adf-d231307c4265"
+    source = "sha256-4a9b592c4694636990fcb5769__qptkoUT"
+    log_path = f"{source}/image-build-environment.jsonl"
+    log_body = '{"event":"buildx","status":"failed","exit":1}\n'
+    base_row = dict(WORLD[f"/trials/{regraded}/files"]["files"][0])
+    route = f"/trials/{regraded}/files"
+    api.world[request_key(route, {"phase": "agent"})] = {
+        "files": [],
+        "truncated": True,
+        "directories": [],
+    }
+    api.world[request_key(route, {"directory": "", "phase": "agent"})] = {
+        "files": [{**base_row, "path": "harbor.log", "size_bytes": 12}],
+        "truncated": False,
+        "directories": [source],
+    }
+    api.world[request_key(route, {"directory": source, "phase": "agent"})] = {
+        "files": [{**base_row, "path": log_path, "size_bytes": len(log_body)}],
+        "truncated": True,
+        "directories": [],
+    }
+    api.world[request_key(f"/trials/{regraded}/files/download", {"path": log_path, "phase": "agent"})] = {
+        "__text__": log_body
+    }
+
+    code, _, index = fetch(out, capsys, EARLY)
+    entry = next(e for e in index["executions"] if e["trial_id"] == regraded)
+    assert code == 0
+    assert entry["files"]["complete"] is True
+    assert {"path": f"{source}/", "size_bytes": None, "reason": "listing_cut"} in entry["files"]["omitted"]
+    assert (out / entry["files"]["dir"] / log_path).read_text() == log_body

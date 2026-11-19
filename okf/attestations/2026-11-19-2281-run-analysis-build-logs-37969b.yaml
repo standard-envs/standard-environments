@@ -1,35 +1,63 @@
 - note: "okf/architectures/run-analysis-plugin.md"
   by: "agy/2281-run-analysis-build-logs"
-  at: "2026-11-19T14:20:19Z"
+  at: "2026-11-19T17:16:00Z"
   kind: reread
   status: pass
-  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), and run-submission.md (lines 2855-3000) against plugin_inputs.py, ra_fetch.py, plugin.toml, and bundle.toml; did not re-read unrelated sections of run-submission.md."
-  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented ?phase=agent build-log recording, staging, and fetching for regraded trials."
+  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), run-submission.md (lines 2855-3000), and dataset-loading-pipeline.md (lines 914-950) against plugin_inputs.py, trial_artifacts.py, routers/trials.py, ra_fetch.py, fetch-rules.toml, plugin.toml, and bundle.toml; did not re-read unrelated sections."
+  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented owned_run_folder_trial gating for ?phase=agent build-log recording, staging, and fetching."
 - note: "okf/architectures/run-analysis-evals.md"
   by: "agy/2281-run-analysis-build-logs"
-  at: "2026-11-19T14:20:19Z"
+  at: "2026-11-19T17:16:00Z"
   kind: reread
   status: pass
-  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), and run-submission.md (lines 2855-3000) against plugin_inputs.py, ra_fetch.py, plugin.toml, and bundle.toml; did not re-read unrelated sections of run-submission.md."
-  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented ?phase=agent build-log recording, staging, and fetching for regraded trials."
+  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), run-submission.md (lines 2855-3000), and dataset-loading-pipeline.md (lines 914-950) against plugin_inputs.py, trial_artifacts.py, routers/trials.py, ra_fetch.py, fetch-rules.toml, plugin.toml, and bundle.toml; did not re-read unrelated sections."
+  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented owned_run_folder_trial gating for ?phase=agent build-log recording, staging, and fetching."
 - note: "okf/architectures/run-submission.md"
   by: "agy/2281-run-analysis-build-logs"
-  at: "2026-11-19T14:20:19Z"
+  at: "2026-11-19T17:16:00Z"
   kind: reread
   status: pass
-  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), and run-submission.md (lines 2855-3000) against plugin_inputs.py, ra_fetch.py, plugin.toml, and bundle.toml; did not re-read unrelated sections of run-submission.md."
-  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented ?phase=agent build-log recording, staging, and fetching for regraded trials."
+  method: "Read run-analysis-plugin.md (lines 1-100), run-analysis-evals.md (lines 1-95), run-submission.md (lines 2855-3000), and dataset-loading-pipeline.md (lines 914-950) against plugin_inputs.py, trial_artifacts.py, routers/trials.py, ra_fetch.py, fetch-rules.toml, plugin.toml, and bundle.toml; did not re-read unrelated sections."
+  details: "Updated run-analysis manifest version to 0.20.0, eval dataset history to 0.17.0, and documented owned_run_folder_trial gating for ?phase=agent build-log recording, staging, and fetching."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T17:16:00Z"
+  kind: reread
+  status: pass
+  method: "Read dataset-loading-pipeline.md (lines 914-950) against trial_artifacts.owned_run_folder_trial, routers/trials.py, and plugin_inputs._stage_trial; did not re-read unrelated sections."
+  details: "Shared trial_artifacts.owned_run_folder_trial across the run-folder routes, resolve_trial_artifacts(phase=agent), and plugin_inputs._stage_trial."
 - note: "okf/architectures/task-qa.md"
   by: "agy/2281-run-analysis-build-logs"
-  at: "2026-11-19T14:20:21Z"
+  at: "2026-11-19T17:16:00Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Grepped task-qa.md for plugin_inputs, _stage_trial, image-build, and phase=agent; only frontmatter covers line 125 matched; did not read the rest of task-qa.md."
   details: "plugin_inputs._stage_trial change for regraded trial agent-phase build logs does not alter Task QA conversation or skill refinement behavior."
-- note: "okf/architectures/run-analysis-plugin.md"
+- note: "okf/architectures/live-events.md"
   by: "agy/2281-run-analysis-build-logs"
-  at: "2026-11-19T15:51:02Z"
-  kind: reread
-  status: pass
-  method: "Read run-analysis-plugin.md against fetch-rules.toml, ra_fetch.py, and plugin_inputs.py after moving agent_phase_paths into fetch-rules.toml; did not re-read unrelated sections."
-  details: "Moved agent_phase_paths build-log pattern into src/config/fetch-rules.toml and added Git rule 8 review notes."
+  at: "2026-11-19T17:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped live-events.md for _owned_run_folder_trial, owned_run_folder_trial, and phase=agent (0 body matches); did not read the rest of live-events.md."
+  details: "Factoring owned_run_folder_trial out of routers/trials.py does not change trial stream or live event behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T17:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped run-outcome-classification.md for owned_run_folder_trial and resolve_trial_artifacts (0 body matches); did not read the rest of run-outcome-classification.md."
+  details: "Adding owned_run_folder_trial in trial_artifacts.py does not alter trial outcome or score classification."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T17:16:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped skill2env-authoring.md for owned_run_folder_trial and resolve_trial_artifacts (0 body matches); did not read the rest of skill2env-authoring.md."
+  details: "Adding owned_run_folder_trial in trial_artifacts.py does not alter Skill2Env generation or validation."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/2281-run-analysis-build-logs"
+  at: "2026-11-19T17:19:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Grepped temporal-orchestration.md for owned_run_folder_trial and phase=agent (0 body matches); did not read the rest of temporal-orchestration.md."
+  details: "Documenting owned_run_folder_trial in dataset-loading-pipeline.md does not change Temporal workflow orchestration."

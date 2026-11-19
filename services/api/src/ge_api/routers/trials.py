@@ -137,6 +137,7 @@ from ge_api.services.trial_artifacts import (
     open_output_member_download,
     open_run_file_download,
     open_run_folder_archive,
+    owned_run_folder_trial,
     project_single_step_transcript,
     projection_eligible,
     read_artifact,
@@ -150,7 +151,6 @@ from ge_api.services.trial_projection import (
     leaderboard_counted_trial_ids,
     load_trial_detail,
     trial_read,
-    viewer_owns,
     visible_trial,
 )
 from ge_api.services.trial_stream import (
@@ -1775,12 +1775,8 @@ async def _owned_run_folder_trial(
 ) -> Trial:
     """The folder holds the run configuration the detail route redacts, so it is
     the submitter's and an admin's only, decided before any tree is fetched."""
-    from ge_api.services.visibility import trial_readable_to
-
-    trial = await session.scalar(
-        sa.select(Trial).where(Trial.trial_id == trial_id, trial_readable_to(principal))
-    )
-    if trial is None or not viewer_owns(trial, principal):
+    trial = await owned_run_folder_trial(session, principal, trial_id)
+    if trial is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )

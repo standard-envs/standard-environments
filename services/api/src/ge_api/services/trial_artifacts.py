@@ -576,6 +576,20 @@ async def resolve_job_trial(
     )
 
 
+async def owned_run_folder_trial(
+    session: AsyncSession, principal: Principal, trial_id: UUID
+) -> Trial | None:
+    """The trial when *principal* may read its run folder (its submitter or an admin,
+    and not foreign private skill evidence); None otherwise."""
+    from ge_api.services.trial_projection import viewer_owns
+    from ge_api.services.visibility import trial_readable_to
+
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.trial_id == trial_id, trial_readable_to(principal))
+    )
+    return trial if trial is not None and viewer_owns(trial, principal) else None
+
+
 async def resolve_trial_artifacts(
     session: AsyncSession,
     principal: Principal,
@@ -589,9 +603,13 @@ async def resolve_trial_artifacts(
 ) -> ResolvedTrialArtifacts | None:
     """Authorize *trial_id* and locate its tree (*phase* as `locate_trial_artifacts`),
     masked by its run's credentials given *secrets*; None if absent or not yours."""
-    trial = await session.scalar(
-        sa.select(Trial).where(
-            Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+    trial = (
+        await owned_run_folder_trial(session, principal, trial_id)
+        if phase is not None
+        else await session.scalar(
+            sa.select(Trial).where(
+                Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+            )
         )
     )
     if trial is None:

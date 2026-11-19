@@ -541,6 +541,7 @@ def fetch_trial(
     trial_id: str,
     dest: Path,
     archive_suffixes: tuple[str, ...],
+    *,
     system_state: re.Pattern[str] | None = None,
     agent_phase_paths: re.Pattern[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
@@ -662,8 +663,8 @@ def main(argv: list[str] | None = None) -> int:
                 execution["trial_id"],
                 args.out / execution["files"]["dir"],
                 archive_suffixes,
-                system_state,
-                agent_phase_paths,
+                system_state=system_state,
+                agent_phase_paths=agent_phase_paths,
             )
         except NotFound:
             # Another contributor's round member, or a run whose files were purged: its facts still count.
