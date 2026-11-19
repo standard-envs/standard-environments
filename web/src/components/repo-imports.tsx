@@ -177,12 +177,20 @@ function useWatchedImports(
   return { imports, start, newest, running };
 }
 
-/** Error alert with a retry button when an import history read fails. */
-function ImportReadError({ onRetry }: { readonly onRetry: () => void }) {
+/** Error alert with a visibly styled Retry button when a repository or import read fails. */
+function ReadRetryAlert({
+  message = "The import history could not be read.",
+  className = "text-err",
+  onRetry,
+}: {
+  readonly message?: string;
+  readonly className?: string;
+  readonly onRetry: () => void;
+}) {
   return (
-    <p role="alert" className="text-err">
-      The import history could not be read.{" "}
-      <Button type="button" variant="ghost" size="sm" onClick={onRetry}>
+    <p role="alert" className={className}>
+      {message}{" "}
+      <Button type="button" size="sm" onClick={onRetry}>
         Retry
       </Button>
     </p>
@@ -220,7 +228,7 @@ export function RepoImportCell({
       ) : imports.data ? (
         <span className="text-faint">not imported yet</span>
       ) : null}
-      {imports.error ? <ImportReadError onRetry={() => void imports.refetch()} /> : null}
+      {imports.error ? <ReadRetryAlert onRetry={() => void imports.refetch()} /> : null}
       {canWrite ? (
         <div>
           <Button
@@ -256,12 +264,11 @@ export function RepoBenchmarkPanel({
   const sources = useRepoSources();
   const kept = repoSetOf(sources.data, benchmarkId);
   const readError = sources.error ? (
-    <p role="alert" className="border-b border-border-soft px-4 py-3 text-[11.5px] text-err">
-      Could not check whether a repository keeps this benchmark.{" "}
-      <Button type="button" variant="ghost" size="sm" onClick={() => void sources.refetch()}>
-        Retry
-      </Button>
-    </p>
+    <ReadRetryAlert
+      message="Could not check whether a repository keeps this benchmark."
+      className="border-b border-border-soft px-4 py-3 text-[11.5px] text-err"
+      onRetry={() => void sources.refetch()}
+    />
   ) : null;
   if (!kept) return readError;
   return (
@@ -403,7 +410,7 @@ function RepoBenchmarkSource({
       ) : imports.data ? (
         <p className="text-faint">Not imported yet.</p>
       ) : null}
-      {imports.error ? <ImportReadError onRetry={() => void imports.refetch()} /> : null}
+      {imports.error ? <ReadRetryAlert onRetry={() => void imports.refetch()} /> : null}
     </section>
   );
 }

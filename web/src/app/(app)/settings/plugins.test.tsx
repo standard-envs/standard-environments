@@ -1115,6 +1115,23 @@ it("keeps cached Harbor checks settings and shows an alert when a refresh fails"
   );
 });
 
+it("keeps the opened plugin view and shows an alert when refreshing the plugin list fails", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings")
+    .mockResolvedValueOnce([UNSET])
+    .mockRejectedValue(new Error("plugins unavailable"));
+  nav.go("/settings?section=plugins&plugin=run-analysis");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+
+  await screen.findByRole("form", { name: "Run analysis settings" });
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ["settings", "plugins"] });
+  });
+
+  expect(screen.getByRole("form", { name: "Run analysis settings" })).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not read the plugins.");
+});
+
 /** The Plugins page at *search* in a fresh query client, as each mark row opens it. */
 function pluginsAt(search: string) {
   nav.go(`/settings?${search}`);
