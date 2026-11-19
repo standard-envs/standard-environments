@@ -341,13 +341,22 @@ _ON = {
     "files": {},
     "key_env": "ANTHROPIC_API_KEY",
 }
+_SIGN_IN = {
+    "harness": "codex",
+    "model": "gpt-6-luna",
+    "effort": "high",
+    "credential": "sign_in",
+    "env": {},
+    "files": {".codex/auth.json": '{"tokens": {"refresh_token": "rt_' + "w" * 40 + '"}}'},
+    "key_env": None,
+}
 
 
 @pytest.mark.parametrize("caller", ["workflow", "action"])
-@pytest.mark.parametrize("on", [True, False])
-def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller, on):
+@pytest.mark.parametrize("pick", ["api_key", "sign_in", "off"])
+def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller, pick):
     """The workflow's and action.yml's `Read the card` runs, taken from their YAML: an on card
-    readies the review step, an Off card writes only `off=true`."""
+    readies the review step and saves a sign-in's login as written; an Off card writes `off=true`."""
     import http.server
     import json
     import os
@@ -366,8 +375,8 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             asked.append((self.path, self.headers["Authorization"], body))
             off = {"detail": {"code": "off", "message": "an admin has switched this plugin off"}}
-            data = json.dumps(_ON if on else off).encode()
-            self.send_response(200 if on else 409)
+            data = json.dumps({"api_key": _ON, "sign_in": _SIGN_IN}.get(pick, off)).encode()
+            self.send_response(409 if pick == "off" else 200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -423,7 +432,13 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
         )
     ]
     variables = dict(line.split("=", 1) for line in job_env.read_text().splitlines())
-    if on:
+    if pick == "sign_in":
+        # Saved before the session, so keep-traces.sh blanks it even after the CLI refreshes it.
+        saved = temp / "open-code-review-order/logins/.codex/auth.json"
+        assert saved.read_text() == _SIGN_IN["files"][".codex/auth.json"]
+        assert saved.stat().st_mode & 0o077 == 0
+        assert output.read_text() == "model=gpt-6-luna\n"
+    elif pick == "api_key":
         assert output.read_text() == "model=claude-haiku-5-5\n"
         assert variables["ANTHROPIC_API_KEY"] == "ge-sk-test.secret"
         assert variables["ANTHROPIC_BASE_URL"] == _ON["env"]["ANTHROPIC_BASE_URL"]
