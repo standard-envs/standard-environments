@@ -15,14 +15,6 @@ run "error_and_above_lines_from_cloud_run_services_and_jobs_reach_the_operator" 
     alert_email = "ops@example.com"
   }
 
-  override_resource {
-    target          = google_monitoring_notification_channel.alerts
-    override_during = plan
-    values = {
-      id = "projects/test/notificationChannels/ops"
-    }
-  }
-
   assert {
     condition = (
       google_monitoring_alert_policy.cloud_run_errors["ge-dev-main"].notification_channels == tolist([google_monitoring_notification_channel.alerts["primary"].id])
