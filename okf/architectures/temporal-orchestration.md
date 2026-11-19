@@ -242,7 +242,8 @@ activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
 beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 5,
 image and runner image 3): its build failures are not typed yet, so an uncapped policy would
 retry a real build failure forever.
-Job and plugin activities share the independent `activity_heartbeat` helper; plugin
+Job and plugin activities share the independent `activity_heartbeat` helper, whose pulses
+repeat the details the last try saved, so a retry never erases a marker a step left; plugin
 imports do not initialize the job service stack.
 Already scheduled activities retain the timeouts recorded in their history. Launch
 cancellation waits for activity completion while a shield keeps the cancellation
@@ -301,6 +302,25 @@ that step's activity". Steps are `JobService` methods wrapped by
 `activities.JobActivities`; each opens its own session, re-locks its row and
 commits. Nothing about a job lives only in workflow history, so a lost server or
 a terminated workflow is recovered from the row.
+
+A finished job, plugin run and conversation revoke their gateway keys in a step of their own
+after finish, so a refused revoke retries that step and never repeats the copies or the filing.
+`job_release_gateway` follows `job_finish`, and `plugin_run_release_gateway` and
+`task_qa_release_gateway` follow their finish, each on `STEP_RETRY` in `workflows/retry.py`
+(2 s doubling to 1 min, no attempt limit; the two non-job steps took Temporal's default retry
+before this).
+Each is behind its own `workflow.patched` id (`release-gateway-after-finish-v1`,
+`plugin-run-release-gateway-after-finish-v1`, `task-qa-release-gateway-after-finish-v1`), so a
+history recorded before it replays the old path. A key the gateway keeps refusing fails the
+step again on each attempt and logs `gateway key for … not revoked`. A job's own key logs a warning
+until the eighth refusal in a row, the first ERROR (`gateway_release_escalation_attempts`, the
+default derived from `STEP_RETRY`: the ack's and finish's tries, then the step's until its wait
+stops growing, about a minute). A judge, plugin-run or conversation key has no counter column, so
+its step logs the same ERROR once, on the first try from the sixth on that reaches it (Temporal's
+own attempt number; a heartbeat marks it sent, so a sixth try lost before logging is made up by
+the seventh; `escalate_stuck_release` in `plugin_runs.py`, which the job step's judge branch
+calls too). A gateway restart raises no ERROR on any of the four. The gateway-route sweep and
+log-context purge rows still run until the follow-up removes them.
 
 ## Ownership and fencing
 

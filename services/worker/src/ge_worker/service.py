@@ -111,6 +111,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
+    forget_released_login_models,
     sweep_stale_login_models,
 )
 from ge_api.services.harbor_checks import record_harbor_checks
@@ -256,6 +257,7 @@ from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
+    GatewayRouteLifecycle,
     GatewayRouteRequest,
     GatewayRuntime,
     GatewayUsage,
@@ -332,6 +334,7 @@ from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.plugin_runs import (
     GatewayActivation,
     activate_gateway,
+    escalate_stuck_release,
     plugin_gateway_route,
 )
 from ge_worker.run_group_concurrency import (
@@ -1008,7 +1011,7 @@ class JobService:
         return self._runtime_on_lane(job, runtime, current_gateway=True)
 
     async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
-        """Mark a finished job's judge route ended; the reconcile revokes its key."""
+        """Mark a finished job's judge route ended, so its key can be revoked."""
         await session.execute(
             sa.update(PluginRunGatewayRoute)
             .where(
@@ -1060,6 +1063,12 @@ class JobService:
             return True
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
+            if row.token_id is None:
+                # Review: a pause hand-back clears `token_id` with the key live, but a
+                # manager's `release` revokes it by alias, and a worker with no manager
+                # never mints (`_gateway_runtime` raises). The manager exists whenever
+                # the deployment's gateway settings do (`adapters/factory.py`).
+                return True
             logger.warning(
                 "gateway route manager is unavailable for release of %s", job.job_id
             )
@@ -6513,7 +6522,13 @@ class JobService:
             if row is None or row.workflow_run_id != run_id:
                 return
             await self._release_gateway_route(row)
+            # Flush first: the sweep locks a job's route row before its judge's, so this
+            # transaction takes them in that order too.
+            await session.flush()
             await self._end_judge_route(session, job_id)
+            # Before the copies below, so a long trace walk never holds a live key.
+            await self._revoke_judge_route(session, job_id)
+            await self._forget_released_entries(session, row)
             await session.commit()
             if row.status is RunStatus.FAILED:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])
@@ -6521,6 +6536,73 @@ class JobService:
         # Last, so no step before the workflow's end waits on trace extraction.
         await self._save_trial_copies(job_id)
         await self.prepare_human_reviews(job_id=job_id)
+
+    async def release_gateway(self, job_id: UUID, run_id: str) -> None:
+        """Revoke a finished job's key and its judge's; raise while either is live."""
+        # Review: not folded into `finish`, which tries the revoke as the job ends; this
+        # step is what a refusal retries. With nothing live a try reads the job and its
+        # judge, runs a 0-row UPDATE, the ownership check and a sweep SELECT per alias,
+        # and calls no gateway.
+        async with self._owned_session(job_id, run_id) as session:
+            row = await session.get(JobSubmission, job_id, populate_existing=True)
+            if row is None or row.workflow_run_id != run_id:
+                return
+            released = await self._release_gateway_route(row)
+            await session.flush()  # the job's route row first, as in `finish`
+            await self._end_judge_route(session, job_id)
+            judge_released = await self._revoke_judge_route(session, job_id)
+            await self._forget_released_entries(session, row)
+            await session.commit()
+        if not judge_released:
+            escalate_stuck_release(f"judge of job {job_id}", [JUDGE_ROLE])
+        if not (released and judge_released):
+            raise RuntimeError(f"gateway key for job {job_id} still not revoked")
+
+    async def _forget_released_entries(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> None:
+        """Delete the login entries this job's released keys held, when their login was
+        revoked or re-keyed and no other key uses them."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None:
+            return
+        judge = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
+        routes = [route for route in (job.gateway_route, judge) if route is not None]
+        await forget_released_login_models(session, lifecycle, routes)
+
+    async def _revoke_judge_route(self, session: AsyncSession, job_id: UUID) -> bool:
+        """Revoke an ended judge route's key now; False while the gateway holds it."""
+        route = await session.get(
+            PluginRunGatewayRoute, (job_id, JUDGE_ROLE), populate_existing=True
+        )
+        if route is None or route.released_at is not None:
+            return True
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None:
+            if route.minted_at is None:
+                return True  # no key was minted, so none is left to revoke
+            logger.warning(
+                "gateway route manager is unavailable for judge of %s", job_id
+            )
+            return False
+        return await self._revoke_plugin_route(lifecycle, route)
+
+    async def _revoke_plugin_route(
+        self, lifecycle: GatewayRouteLifecycle, route: PluginRunGatewayRoute
+    ) -> bool:
+        """Revoke one ended plugin, conversation or judge key; False when refused."""
+        try:
+            await lifecycle.release(plugin_gateway_route(route))
+        except Exception as exc:  # noqa: BLE001 -- the caller asks again
+            logger.warning(
+                "gateway key for run %s role %s still not revoked: %s",
+                route.run_id,
+                route.role,
+                shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+            )
+            return False
+        route.released_at = datetime.now(UTC)
+        return True
 
     # -- housekeeping, each run by a Temporal Schedule --------------------------
 
@@ -6573,18 +6655,8 @@ class JobService:
 
         async def revoke(route: PluginRunGatewayRoute) -> None:
             """Revoke one ended route's key, or back it off after a failure."""
-            try:
-                await lifecycle.release(plugin_gateway_route(route))
-            except Exception as exc:  # noqa: BLE001 -- retried after its backoff
+            if not await self._revoke_plugin_route(lifecycle, route):
                 self._gateway_release_backoff[route.route_id] = time.monotonic() + 300
-                logger.warning(
-                    "gateway key for run %s role %s still not revoked: %s",
-                    route.run_id,
-                    route.role,
-                    shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
-                )
-                return
-            route.released_at = datetime.now(UTC)
 
         # Concurrent, as the job sweep, so an outage holds the batch's locks once.
         await asyncio.gather(*(revoke(route) for route in routes))

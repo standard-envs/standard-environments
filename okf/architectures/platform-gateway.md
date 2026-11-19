@@ -112,7 +112,8 @@ The platform gateway is a LiteLLM proxy that turns operator upstream provider
 credentials (OpenRouter, CheaperInference and DeepSeek today, plus self-hosted servers through the relay) into one
 budgeted virtual key per job. A job's key lives 16 days (`VirtualKeyRequest.duration`,
 2026-10-29; it was 24 h and a 20 h task plus its queue wait reached it): Batch queues a job up
-to 2 days and runs it up to 14, and the terminal sweep revokes the key. This document is about
+to 2 days and runs it up to 14, and the job's own release step revokes the key when it ends (the
+terminal sweep still runs until the follow-up removes it). This document is about
 the addresses: who dials the gateway, from where, and what happens when a lane cannot.
 
 ## Direct policy admission
@@ -343,12 +344,27 @@ caller must ask again; `stop_se_key` does.
 Measured on LiteLLM 1.97.0 with a local proxy on 2026-10-05: such a key reaches only its
 own login's entry; a request for any entry by its alias gets 403; a provider that refuses
 the login's key, or a deleted entry, ends in an error and never in another key; and an
-owner-key entry that carries the same canonical name still answers owner-key runs only.
+owner-key entry that carries the same canonical name still answers owner-key runs only. The
+deleted-entry result differs on 1.100.4 for names an operator route matches (below).
 Letting logins share one `model_name` was measured too and rejected: a key granted the
 bare name is spread across every login's entry.
 
-Terminal release revokes the key and deletes its stored copy; it deletes no login entry.
-`sweep_stale_login_models` runs with the gateway-route sweep and deletes two kinds of
+Terminal release revokes the key and deletes its stored copy, then deletes the entries the
+released keys held that their login no longer needs (`forget_released_login_models`, the sweep
+below limited to those aliases). A revoked login's entry goes at the first release that touches
+it, even while another run still uses it: the revoke already asked each job on it to cancel, and
+the periodic sweep deleted it that way before this change. A replaced key's entry waits for the
+last run holding it.
+
+What a run gets on an entry deleted under it was measured on LiteLLM 1.100.4 on 2026-11-18 (one
+proxy process, the production config's catch-all routes, a local upstream). A canonical name no
+operator route matches gets an error: HTTP 400, no healthy deployment, nothing sent upstream. A
+name an operator route matches, such as `openrouter/<vendor>/<model>` under the static
+`openrouter/anthropic/*` and `openrouter/*` wildcards, gets HTTP 200 on the operator's key: four
+calls over 15 s all did, and the login's key answered again once its entry was written back.
+Neither a gateway with several pods nor the real OpenRouter was measured.
+
+`sweep_stale_login_models` runs with the gateway-route sweep and deletes the same two kinds of
 entry, marking each row removed: those of revoked logins, and those whose key was replaced
 in Stored Credentials once no unreleased run still names the entry. A failed delete stays
 pending for the next pass. The login's next run on that model writes the entry with the new
@@ -751,8 +767,9 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   A task cannot name this deployment's gateway, so `local_runner` writes its host to Harbor's
   `verifier.extra_allowed_hosts` for every judge that calls the gateway; Harbor merges it into a
   verifier allowlist only, and public and offline verifiers keep their policy.
-  When the job ends the worker marks the route ended, and the reconcile that revokes plugin
-  keys revokes this one. Because the launch does this, fresh runs, retries, regrades, rounds
+  When the job ends the worker marks the route ended, and the job's release step revokes this
+  key with the job's own (`release_gateway`); the reconcile that revokes plugin keys still
+  catches one the step did not. Because the launch does this, fresh runs, retries, regrades, rounds
   and added judges share one path. A new provider becomes a judge with no new selector, SQL
   shape or migration once it has two rows: a `PROVIDER_UPSTREAMS` entry, which gives it an
   own-key prefix, and a `MODEL_PROVIDERS` row that serves `ModelSurface.JUDGE` with a catalog

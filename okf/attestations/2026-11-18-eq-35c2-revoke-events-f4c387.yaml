@@ -1,0 +1,109 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:30:33Z"
+  kind: reread
+  status: pass
+  method: "Read the three passages this PR edits (the key's end of life in the overview, the login-entry and release paragraph, and the judge route's release) against ge_worker.service (finish, release_gateway, _forget_released_entries), ge_api.services.gateway_login_models (forget_released_login_models, sweep_stale_login_models(alias=)) and credentials.revoke_credential's cancel request on active jobs; searched the rest of the note for revoke, release, sweep and login entry and found no other claim about when a key or entry goes. The remaining sections were not read."
+  details: "A finished job revokes its key and its judge's key in its own release step, and each release deletes the login entries its keys held that a revoke or re-key made stale; the sweep rows still run until the follow-up."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:30:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph after the JobWorkflow step description against workflows/job_workflow.py (RELEASE_GATEWAY, _STEP_RETRY, _SHORT), workflows/plugin_run.py and workflows/task_qa.py (their patch ids and 5 minute start-to-close), and the activities that raise while a key is live; searched the note for the housekeeping rows and found the sweep line still true. The rest of the note was not read."
+  details: "Names the three release steps, their retry policies and patch ids, and that a history recorded before each replays the old path."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:30:35Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-route paragraph against task_qa.TaskQaActivities (finish, _release_gateway, release_gateway) and workflows/task_qa.py; searched the note for revoke and release and found no other claim about a generation's key. The rest of the note was not read."
+  details: "A release step after a conversation's finish revokes the generation's key and retries alone."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:30:36Z"
+  kind: reread
+  status: pass
+  method: "Read launch step 4 against plugin_runs.PluginRunActivities.release_gateway, release_route and workflows/plugin_run.py; searched the note for finish, revoke and reconcile and found no other claim about a run's key. The rest of the note was not read."
+  details: "A release step after a plugin run's finish revokes its keys and retries alone."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:30:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only for test_plugin_run_workflow.py. Searched the note for revoke, release_gateway, release step, gateway key, patched and PluginRunWorkflow: item 14 names only the timerless patches and no passage describes a step after finish, so no claim moves. Not re-read beyond those hits."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:32:58Z"
+  kind: reread
+  status: pass
+  method: "Read the s and e rows and the sources paragraph against workflows/job_workflow.py: the release step after job_finish is one more activity per job, so the measured 41 steps and 134 events are stale by that step; searched the note for JobWorkflow, steps and events per job. Not remeasured. The rest of the note was not read."
+  details: "Says the 41 steps and 134 events predate job_release_gateway, which adds one step and three events a job."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:32:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because task-qa.md changed. Searched both for revoke, release_gateway, release step, gateway key, virtual key, login entry, patched, TaskQaWorkflow and task_qa_finish and found no hit, so no claim about a conversation's key or release moves. Not re-read beyond that search."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T12:32:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because task-qa.md changed. Searched both for revoke, release_gateway, release step, gateway key, virtual key, login entry, patched, TaskQaWorkflow and task_qa_finish and found no hit, so no claim about a conversation's key or release moves. Not re-read beyond that search."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T20:11:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 1.97.0 measurement paragraph, the login-entry and release paragraph and the new 1.100.4 paragraph against origin/main's sweep_stale_login_models (its ~in_use guard covers only the replaced-key branch, so a revoked login's entry was already deleted while a run used it) and against a local LiteLLM 1.100.4 proxy run on 2026-11-18: deleting a login's entry under a live key gave HTTP 400 for a canonical name no operator route matches and HTTP 200 on the operator's key for an openrouter/anthropic/ name, and the login's key answered again once the entry was written back. Searched okf/ and the in-app guide seeds for 'never another key', 'deleted entry' and 'operator key' and found no other claim about it. A gateway with several pods and the real OpenRouter were not measured; the rest of the note was not read."
+  details: "States the measured deleted-entry result (LiteLLM 1.100.4, 2026-11-18): an error for names no operator route matches, the operator's key for names one matches; a revoked login's entry was already deleted at once by the periodic sweep before this PR."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T22:38:57Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the four governed files this PR changes (workflows/job_workflow.py, plugin_run.py, task_qa.py and activities.py: one replay-guarded release step after finish each, per kind). Searched it for release, revoke, gateway, finish, key, retry and patch: it claims Temporal as the engine, stage-aware activity retries and the replay-safe runner-preparation patch, and says nothing about a run's gateway key or its release; read no code beyond those four files' diffs."
+  details: "No text changed: the decision still holds, and the new release steps are ordinary activities behind replay patches, as the note's retry and replay claims describe."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T22:57:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph after the review fixes against workflows/retry.py (STEP_RETRY, attempts_to_ceiling), workflows/job_workflow.py (its use for job_release_gateway), settings.py (gateway_release_escalation_attempts default 8) and service.py (_record_gateway_release_failure logs the ERROR on the crossing attempt): the eighth refusal in a row is the first ERROR, earlier ones warn. The rest of the note was not read again."
+  details: "Names STEP_RETRY's new home in workflows/retry.py and that a job's refusals warn until the eighth in a row, the first ERROR, derived from the step's retry schedule."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T23:41:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against workflows/plugin_run.py and workflows/task_qa.py (retry_policy=STEP_RETRY on both release steps), plugin_runs.escalate_stuck_release and its three call sites (PluginRunActivities.release_gateway, TaskQaActivities.release_gateway, JobService.release_gateway judge branch), and workflows/retry.py attempts_to_ceiling; searched both notes for retry, default, escalation and ERROR; did not re-read the rest of either note."
+  details: "The plugin-run and conversation release steps now run on STEP_RETRY, and a judge, plugin-run or conversation key still refused at the step's sixth try logs the one ERROR, as a job's own key does at its eighth refusal."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-18T23:41:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against workflows/plugin_run.py and workflows/task_qa.py (retry_policy=STEP_RETRY on both release steps), plugin_runs.escalate_stuck_release and its three call sites (PluginRunActivities.release_gateway, TaskQaActivities.release_gateway, JobService.release_gateway judge branch), and workflows/retry.py attempts_to_ceiling; searched both notes for retry, default, escalation and ERROR; did not re-read the rest of either note."
+  details: "The plugin-run and conversation release steps now run on STEP_RETRY, and a judge, plugin-run or conversation key still refused at the step's sixth try logs the one ERROR, as a job's own key does at its eighth refusal."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-19T00:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against plugin_runs.escalate_stuck_release (it logs from the sixth try and records the log with an activity heartbeat that the next try reads as heartbeat_details) and its three call sites; the heartbeat carry-over was checked on Temporal's time-skipping test server. Not read: the other paragraphs of either note."
+  details: "A judge, plugin-run or conversation key logs the one ERROR on the first try from the sixth on that reaches it; a sixth try lost before logging is made up by the seventh."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-19T00:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release-step paragraph (temporal-orchestration.md) and the gateway-route paragraph (task-qa.md) against plugin_runs.escalate_stuck_release (it logs from the sixth try and records the log with an activity heartbeat that the next try reads as heartbeat_details) and its three call sites; the heartbeat carry-over was checked on Temporal's time-skipping test server. Not read: the other paragraphs of either note."
+  details: "A judge, plugin-run or conversation key logs the one ERROR on the first try from the sixth on that reaches it; a sixth try lost before logging is made up by the seventh."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-revoke-events"
+  at: "2026-11-19T00:47:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the activity-heartbeat paragraph and the release-step escalation paragraph against activity_heartbeat.heartbeating (its beat repeats activity.info().heartbeat_details) and plugin_runs.escalate_stuck_release; the job activity's @boundary keepalive is the only one that wraps a release step. Not read: the rest of the note."
+  details: "The shared keepalive repeats the details the last try saved, so the escalation heartbeat survives a job step's retries."

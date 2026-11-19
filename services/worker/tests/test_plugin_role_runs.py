@@ -414,6 +414,44 @@ async def test_a_roles_failed_revoke_leaves_only_its_route_for_the_reconcile(
     )
 
 
+async def test_the_release_step_names_only_the_role_whose_key_is_still_live(
+    sessions, store, tmp_path, role_plugin
+) -> None:
+    """One role's refused revoke fails the step for that role alone, after the other
+    role's key was released and its row saved; the retry revokes only the writer."""
+
+    class WriterRefused(KeyedGateway):
+        """A gateway that refuses the writer's revoke until told otherwise."""
+
+        refuse = True
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Refuse the writer's key while `refuse` holds."""
+            if self.refuse and route.job_id == role_route_id(analysis_id, "writer"):
+                raise OSError("gateway unavailable")
+            await super().release(route)
+
+    analysis_id = await _seed_two_roles(sessions, store)
+    gateway = WriterRefused()
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+    )
+    activities = PluginRunActivities(deps)
+
+    with pytest.raises(RuntimeError, match="writer"):
+        await activities.release_gateway(str(analysis_id))
+    async with sessions() as session:
+        reader = await session.get(PluginRunGatewayRoute, (analysis_id, "reader"))
+    assert reader is not None and reader.released_at is not None
+    gateway.refuse = False
+    await activities.release_gateway(str(analysis_id))
+
+    assert [r.job_id for r in gateway.released] == [
+        role_route_id(analysis_id, "reader"),
+        role_route_id(analysis_id, "writer"),
+    ]
+
+
 async def test_a_later_roles_suspended_payer_stops_a_run_already_executing(
     sessions, store, tmp_path, role_plugin
 ) -> None:

@@ -11,7 +11,11 @@ from uuid import uuid4
 
 import pytest
 from temporalio import activity
-from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
+from temporalio.client import (
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowHistory,
+)
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
@@ -20,6 +24,7 @@ from temporalio.worker import Worker
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_worker.plugin_runs import STARTED_CANCELLED, STARTED_FAILURE, Launched, Seen
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
+from ge_worker.workflows.retry import STEP_RETRY
 
 LAUNCHED = Launched(
     execution="projects/p/locations/r/jobs/ge-plugin-run/executions/e1",
@@ -45,9 +50,10 @@ class FakeRun:
         poll_failures: int = 0,
         hold_stage: asyncio.Event | None = None,
         waiting_sources: int = 0,
+        release_refusals: int = 0,
     ) -> None:
-        """A run that goes as these arguments say; the first *poll_failures* looks
-        fail as a Cloud Run API outage would."""
+        """A run that goes as these arguments say; the first *poll_failures* looks and
+        *release_refusals* releases fail, as a Cloud Run or gateway outage would."""
         self.skill, self.launched, self.states = skill, launched, list(states)
         self.launch_error = launch_error
         self.started_before_failure = started_before_failure
@@ -56,8 +62,11 @@ class FakeRun:
         self.poll_failures = poll_failures
         self.hold_stage = hold_stage
         self.waiting_sources = waiting_sources
+        self.release_refusals = release_refusals
         self.calls: list[tuple[str, object]] = []
         self.deadlines: list[str | None] = []
+        self.released: list[str] = []
+        self.finishes_seen_at_release: list[int] = []
 
     @activity.defn(name="plugin_run_stage")
     async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
@@ -116,6 +125,17 @@ class FakeRun:
         """Record how the run is filed."""
         self.calls.append(("finish", (seen.state, launched)))
 
+    @activity.defn(name="plugin_run_release_gateway")
+    async def release_gateway(self, analysis_id: str) -> None:
+        """Record the release and how many finishes came first; refuse while told to."""
+        self.finishes_seen_at_release.append(
+            sum(1 for name, _ in self.calls if name == "finish")
+        )
+        if self.release_refusals:
+            self.release_refusals -= 1
+            raise RuntimeError("gateway unavailable")
+        self.released.append(analysis_id)
+
 
 async def _wake_until_done(
     env: WorkflowEnvironment,
@@ -152,7 +172,13 @@ async def _run(
             workflow_runner=UnsandboxedWorkflowRunner()
             if unsandboxed
             else SandboxedWorkflowRunner(),
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -185,6 +211,116 @@ async def test_a_run_is_followed_until_it_ends_then_filed() -> None:
         "finish",
     ]
     assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
+
+
+async def test_a_refused_gateway_release_is_retried_without_filing_again() -> None:
+    """The run's key is released in a step of its own after finish, which a refusal
+    repeats alone: the run is filed once, and the release lands on its second try."""
+    fake = FakeRun(release_refusals=1)
+
+    calls = await _run(fake)
+
+    assert [name for name, _ in calls].count("finish") == 1
+    assert fake.finishes_seen_at_release == [1, 1]
+    assert fake.released == ["a1"]
+
+
+def _release_policy(
+    history: WorkflowHistory, release: str
+) -> tuple[timedelta, float, timedelta]:
+    """The initial wait, growth and longest wait the server recorded when it scheduled
+    the activity named *release*."""
+    scheduled = [
+        event.activity_task_scheduled_event_attributes
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+    policy = next(a.retry_policy for a in scheduled if a.activity_type.name == release)
+    return (
+        policy.initial_interval.ToTimedelta(),
+        policy.backoff_coefficient,
+        policy.maximum_interval.ToTimedelta(),
+    )
+
+
+_STEP_SCHEDULE = (
+    STEP_RETRY.initial_interval,
+    STEP_RETRY.backoff_coefficient,
+    STEP_RETRY.maximum_interval,
+)
+
+
+async def test_a_plugin_runs_release_step_is_scheduled_on_the_job_steps_retry() -> None:
+    """The release step retries 2 s doubling to 1 min as a job's does, not on
+    Temporal's default."""
+    empty = Launched(execution="", secret_version="", secret_ref="")
+    fake = FakeRun(launched=empty)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.finish, fake.release_gateway],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+
+    assert _release_policy(history, "plugin_run_release_gateway") == _STEP_SCHEDULE
+
+
+class FakeConversation:
+    """Conversation activities that launch nothing, so the workflow goes straight to
+    its finish and release steps."""
+
+    @activity.defn(name="task_qa_launch")
+    async def launch(self, session_id: str, generation: int) -> str:
+        """Start no execution."""
+        return ""
+
+    @activity.defn(name="task_qa_finish")
+    async def finish(
+        self, session_id: str, generation: int, execution: str, error: str
+    ) -> None:
+        """Accept the retirement."""
+
+    @activity.defn(name="task_qa_release_gateway")
+    async def release_gateway(self, session_id: str, generation: int) -> None:
+        """Accept the release."""
+
+
+async def test_a_conversations_release_step_is_scheduled_on_the_job_steps_retry() -> (
+    None
+):
+    """The release step retries 2 s doubling to 1 min as a job's does, not on
+    Temporal's default."""
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = FakeConversation()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=[fake.launch, fake.finish, fake.release_gateway],
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["s1", 1],
+                id=f"task-qa-{uuid4()}",
+                task_queue=queue,
+            )
+            await handle.result()
+            history = await handle.fetch_history()
+
+    assert _release_policy(history, "task_qa_release_gateway") == _STEP_SCHEDULE
 
 
 async def test_a_launch_that_fails_is_still_filed_and_its_secret_deleted() -> None:
@@ -248,7 +384,13 @@ async def test_a_workflow_cancelled_mid_stage_files_without_waiting_for_it() -> 
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -279,7 +421,13 @@ async def test_a_cancelled_workflow_still_files_and_cleans_up() -> None:
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -307,7 +455,13 @@ async def test_a_workflow_cancelled_during_staging_is_filed_cancelled() -> None:
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -377,7 +531,13 @@ async def test_workflow_cancel_during_launch_retains_started_handle():
             max_heartbeat_throttle_interval=timedelta(milliseconds=20),
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -406,7 +566,13 @@ async def test_nonheartbeating_launch_keeps_cancellation_after_returning_handle(
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -519,7 +685,13 @@ async def test_a_running_execution_holds_no_timer_and_one_wake_buys_one_look() -
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -552,7 +724,13 @@ async def test_a_comparison_waits_on_a_wake_with_its_deadline_recorded_by_stage(
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
@@ -585,7 +763,13 @@ async def test_a_source_that_never_finishes_fails_the_comparison_at_the_deadline
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
-            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+            activities=[
+                fake.stage,
+                fake.launch,
+                fake.poll,
+                fake.finish,
+                fake.release_gateway,
+            ],
         ):
             handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,

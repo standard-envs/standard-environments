@@ -25,6 +25,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    GatewayLoginModel,
     Identity,
     IdentityDeletion,
     JobSubmission,
@@ -2451,6 +2452,7 @@ class FakeGateway:
     def __init__(self) -> None:
         """No entries and no keys yet."""
         self.registered: list[LoginModelRegistration] = []
+        self.forgotten: list[str] = []
         self.prepared: list[GatewayRouteRequest] = []
         self.released: list[GatewayRoute] = []
 
@@ -2463,7 +2465,8 @@ class FakeGateway:
         self.registered.append(registration)
 
     async def forget_login_model(self, alias: str) -> None:
-        """Nothing to remove in these tests."""
+        """Record the entry removed."""
+        self.forgotten.append(alias)
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
         """Mint the run's key."""
@@ -2844,6 +2847,67 @@ async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     assert route is not None and route.released_at is not None
 
 
+async def _launched_run_on_a_login(sessions, store, tmp_path, gateway, *, revoked):  # noqa: ANN001, ANN202
+    """A routed run that has launched, with its login revoked while it ran when
+    *revoked*: its activities and its id."""
+    analysis_id = await _seed(sessions, store)
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+    if revoked:
+        async with sessions() as session, session.begin():
+            analysis = await session.get(Analysis, analysis_id)
+            credential = await session.get(UserCredential, analysis.credential_id)
+            credential.revoked_at = datetime.now(UTC)
+    return activities, analysis_id
+
+
+async def test_a_finish_removes_the_entry_of_a_login_revoked_while_the_run_ran(
+    sessions, store, tmp_path
+) -> None:
+    """The run holding a revoked login's entry removes it as its key is revoked,
+    with no sweep to wait for."""
+    gateway = FakeGateway()
+    activities, analysis_id = await _launched_run_on_a_login(
+        sessions, store, tmp_path, gateway, revoked=True
+    )
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    assert gateway.forgotten == ["ge-own-test-gpt-6-luna"]
+    async with sessions() as session:
+        entry = await session.get(GatewayLoginModel, "ge-own-test-gpt-6-luna")
+    assert entry is not None and entry.removed_at is not None
+
+
+async def test_a_finish_keeps_the_entry_of_a_login_that_is_still_valid(
+    sessions, store, tmp_path
+) -> None:
+    """A login's next run reuses its entry, so a release leaves a valid one's alone."""
+    gateway = FakeGateway()
+    activities, analysis_id = await _launched_run_on_a_login(
+        sessions, store, tmp_path, gateway, revoked=False
+    )
+
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    assert len(gateway.released) == 1 and gateway.forgotten == []
+    async with sessions() as session:
+        entry = await session.get(GatewayLoginModel, "ge-own-test-gpt-6-luna")
+    assert entry is not None and entry.removed_at is None
+
+
 async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
     sessions, store, tmp_path
 ) -> None:
@@ -2874,6 +2938,196 @@ async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
         route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None
     assert route.ended_at is not None and route.released_at is None
+
+
+# Review (module size): the release tests below share this module's `_seed`, `_route`
+# and `FakeGateway` and extend the `finish` tests above them; no rule caps a test
+# module's size, and a split would only move those imports.
+async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_answers(
+    sessions, store, tmp_path
+) -> None:
+    """The step after finish raises while the key is live, so Temporal retries it alone;
+    once the gateway answers it revokes the key once and passes."""
+
+    class Flaky(FakeGateway):
+        """A gateway that refuses revokes until told otherwise."""
+
+        refuse = True
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Refuse while `refuse` holds."""
+            if self.refuse:
+                raise OSError("gateway unavailable")
+            await super().release(route)
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Flaky()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    with pytest.raises(RuntimeError, match="not revoked"):
+        await activities.release_gateway(str(analysis_id))
+    gateway.refuse = False
+    await activities.release_gateway(str(analysis_id))
+    await activities.release_gateway(str(analysis_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.released_at is not None
+    assert len(gateway.released) == 1
+
+
+async def test_a_refused_release_keeps_the_time_the_route_first_ended(
+    sessions, store, tmp_path
+) -> None:
+    """Each retry of a refused release leaves `ended_at` where finish put it, so the
+    route's age is the outage's length."""
+
+    class Unreachable(FakeGateway):
+        """A gateway whose revoke always fails."""
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Fail the revoke."""
+            raise OSError("gateway unavailable")
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Unreachable()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+    first_ended = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+        assert route is not None
+        route.ended_at = first_ended
+        await session.commit()
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="not revoked"):
+            await activities.release_gateway(str(analysis_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.released_at is None
+    assert route.ended_at == first_ended
+
+
+@pytest.mark.parametrize(
+    ("lost", "errors"),
+    [(None, [0, 0, 0, 0, 0, 1, 1, 1]), (6, [0, 0, 0, 0, 0, 1, 1])],
+)
+async def test_a_key_live_at_the_release_steps_ceiling_logs_one_error(
+    sessions, store, tmp_path, caplog, lost, errors
+) -> None:
+    """The sixth try (after waits of 2, 4, 8, 16 and 32 s) logs the one ERROR for a key
+    the gateway keeps refusing; if that try is lost unlogged, the next one does."""
+    import logging
+
+    from retrying_activity import RetryingActivity
+
+    class Unreachable(FakeGateway):
+        """A gateway whose revoke always fails."""
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Fail the revoke."""
+            raise OSError("gateway unavailable")
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Unreachable()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = PluginRunActivities(deps)
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+    retries, errors_after = RetryingActivity(), []
+    caplog.clear()
+    for attempt in (n for n in range(1, 9) if n != lost):
+        with pytest.raises(RuntimeError, match="not revoked"):
+            await retries.attempt(attempt, activities.release_gateway, str(analysis_id))
+        errors_after.append(sum(r.levelno == logging.ERROR for r in caplog.records))
+
+    assert errors_after == errors
+    error = next(r for r in caplog.records if r.levelno == logging.ERROR)
+    assert "requires operator attention" in error.getMessage()
+    assert str(analysis_id) in error.getMessage()
+
+
+async def test_the_release_step_leaves_another_stacks_run_alone(
+    sessions, store, tmp_path
+) -> None:
+    """A run another stack owns keeps its route: this stack neither revokes its key nor
+    raises over it."""
+    _, theirs = await _two_stacks(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, theirs, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    await PluginRunActivities(deps, deployment="local-djb").release_gateway(str(theirs))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (theirs, DEFAULT_ROLE))
+    assert gateway.released == []
+    assert route is not None and route.ended_at is None
+
+
+async def test_the_release_step_passes_for_a_run_that_minted_no_key_when_no_gateway(
+    sessions, store, tmp_path
+) -> None:
+    """A run that ended before its launch minted nothing, so a worker with no gateway
+    has no key to revoke and the step ends instead of retrying for ever."""
+    analysis_id = await _seed(sessions, store)
+    await _route(sessions, analysis_id, FakeGateway())
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=None
+    )
+
+    await PluginRunActivities(deps).release_gateway(str(analysis_id))
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    assert route is not None and route.ended_at is not None and route.minted_at is None
+
+
+async def test_the_release_step_raises_for_a_minted_key_when_no_gateway_can_revoke(
+    sessions, store, tmp_path
+) -> None:
+    """A key that was minted stays live while the worker has no gateway, so the step
+    says so on every retry."""
+    analysis_id = await _seed(sessions, store)
+    await _route(sessions, analysis_id, FakeGateway())
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+        route.minted_at = datetime.now(UTC)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=None
+    )
+
+    with pytest.raises(RuntimeError, match="not revoked"):
+        await PluginRunActivities(deps).release_gateway(str(analysis_id))
 
 
 async def test_a_stopped_runs_key_is_revoked_even_when_filing_fails(

@@ -8,12 +8,14 @@ from temporalio import workflow
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
     from ge_worker.plugin_runs import Seen
-    from ge_worker.workflows.retry import ONE_ATTEMPT
+    from ge_worker.workflows.retry import ONE_ATTEMPT, STEP_RETRY
 
 
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
 #: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "task-qa-timerless-v1"
+#: A generation that finished before this step existed replays without it.
+RELEASE_GATEWAY = "task-qa-release-gateway-after-finish-v1"
 
 
 @workflow.defn(name="TaskQaWorkflow")
@@ -69,3 +71,12 @@ class TaskQaWorkflow:
                 args=[session_id, generation, execution, error],
                 start_to_close_timeout=timedelta(minutes=5),
             )
+            # Its own step, so a refused revoke retries alone, not the retirement.
+            # Review: no retry limit, as in the plugin run workflow (Code rule 12).
+            if workflow.patched(RELEASE_GATEWAY):
+                await workflow.execute_activity(
+                    "task_qa_release_gateway",
+                    args=[session_id, generation],
+                    start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=STEP_RETRY,
+                )

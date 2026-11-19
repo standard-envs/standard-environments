@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
@@ -51,7 +52,10 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.gateway_login_models import ensure_login_model
+from ge_api.services.gateway_login_models import (
+    ensure_login_model,
+    forget_released_login_models,
+)
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import (
@@ -117,6 +121,7 @@ from ge_worker.metering import (
     cloud_run_recorder,
     plugin_run_attempt_key,
 )
+from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
 logger = logging.getLogger(__name__)
 
@@ -286,6 +291,20 @@ class PluginRunActivities:
         if self._deps is None:
             raise PluginRunUnavailable(_NO_JOB)
         return self._deps
+
+    async def _owned_elsewhere(self, deps: PluginRunDeps, analysis_id: str) -> bool:
+        """Whether another stack owns the run, by its row or its deleted-run record."""
+        async with deps.sessions() as session:
+            owner = await session.scalar(
+                sa.select(Analysis.deployment)
+                .where(Analysis.analysis_id == UUID(analysis_id))
+                .union_all(
+                    sa.select(DeletedAnalysisRun.deployment).where(
+                        DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                    )
+                )
+            )
+        return owner is not None and owner != self._deployment
 
     @activity.defn(name="dispatch_start_plugin_runs")
     async def start_workflows(self) -> int:
@@ -645,17 +664,7 @@ class PluginRunActivities:
         """File the result and publish rotations before deleting the run secret;
         failed attempts retain it for retry."""
         deps = self._ready()
-        async with deps.sessions() as session:
-            owner = await session.scalar(
-                sa.select(Analysis.deployment)
-                .where(Analysis.analysis_id == UUID(analysis_id))
-                .union_all(
-                    sa.select(DeletedAnalysisRun.deployment).where(
-                        DeletedAnalysisRun.analysis_id == UUID(analysis_id)
-                    )
-                )
-            )
-        if owner is not None and owner != self._deployment:
+        if await self._owned_elsewhere(deps, analysis_id):
             # Another stack owns this run: stop only an execution this workflow started.
             # Review note (PR 1048): no usage close here; the attempt key is per
             # analysis, so the owning stack's finish closes it from the run it made.
@@ -753,9 +762,31 @@ class PluginRunActivities:
         await keep_findings(deps.sessions, deps.storage, UUID(analysis_id))
         await _collect_refinement(deps, analysis_id)
 
+    @activity.defn(name="plugin_run_release_gateway")
+    async def release_gateway(self, analysis_id: str) -> None:
+        """Revoke the run's keys once it is filed; raise while one is live, so the
+        workflow retries this step alone."""
+        deps = self._ready()
+        if await self._owned_elsewhere(deps, analysis_id):
+            return
+        async with deps.sessions() as session, session.begin():
+            live = await release_route(deps, session, analysis_id)
+        if live:
+            escalate_stuck_release(f"run {analysis_id}", live)
+            raise RuntimeError(
+                f"gateway key for run {analysis_id} not revoked: {', '.join(live)}"
+            )
+
     def all(self) -> list[Any]:
         """The activities the control worker registers."""
-        return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
+        return [
+            self.start_workflows,
+            self.stage,
+            self.launch,
+            self.poll,
+            self.finish,
+            self.release_gateway,
+        ]
 
 
 async def activate_gateway(
@@ -883,29 +914,53 @@ def _key_is_live(route: PluginRunGatewayRoute) -> bool:
     )
 
 
+def escalate_stuck_release(subject: str, live: Sequence[str]) -> None:
+    """Log one ERROR once a refused release step reaches the try where `STEP_RETRY`'s
+    wait stops growing; a heartbeat marks it sent, so a lost try is made up later."""
+    if not activity.in_activity():
+        return
+    info = activity.info()
+    if info.attempt < attempts_to_ceiling(STEP_RETRY) or info.heartbeat_details:
+        return
+    logger.error(
+        "gateway release requires operator attention for %s: %s",
+        subject,
+        ", ".join(live),
+    )
+    activity.heartbeat("escalated")
+
+
 async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
-    """Mark a gateway-routed run ended and revoke its key; a failed revoke is logged
-    and retried by the worker's reconcile, which sweeps ended, unreleased routes."""
+    """Mark a gateway-routed run ended and revoke its key; a refusal is logged, and the
+    workflow's release step after finish retries it."""
     async with deps.sessions() as session, session.begin():
         await release_route(deps, session, run_id)
 
 
 async def release_route(
     deps: PluginRunDeps, session: AsyncSession, run_id: str
-) -> None:
+) -> list[str]:
     """`release_gateway` inside the caller's transaction, so a caller already holding a
-    connection never waits on the pool for a second one; each role's key on its own."""
-    routes = await session.scalars(
-        sa.select(PluginRunGatewayRoute)
-        .where(PluginRunGatewayRoute.run_id == UUID(run_id))
-        .order_by(PluginRunGatewayRoute.role)
-        .with_for_update()
+    connection never waits on the pool; revokes each key alone; returns live roles."""
+    live: list[str] = []
+    routes = list(
+        await session.scalars(
+            sa.select(PluginRunGatewayRoute)
+            .where(PluginRunGatewayRoute.run_id == UUID(run_id))
+            .order_by(PluginRunGatewayRoute.role)
+            .with_for_update()
+        )
     )
     for route in routes:
         if route.released_at is not None:
             continue
-        route.ended_at = datetime.now(UTC)
+        route.ended_at = route.ended_at or datetime.now(UTC)
         if deps.gateway is None:
+            # Review: `main` reported nothing live here. A worker with no gateway cannot
+            # mint (`activate_gateway` raises), and a mint whose commit failed goes by
+            # alias in `plugin_run_finish`, so only a recorded mint is left live.
+            if route.minted_at is not None:
+                live.append(route.role)
             continue
         try:
             await deps.gateway.release(plugin_gateway_route(route))
@@ -916,8 +971,16 @@ async def release_route(
                 route.role,
                 scrub(f"{type(exc).__name__}: {exc}")[:300],
             )
+            live.append(route.role)
             continue
         route.released_at = datetime.now(UTC)
+    # The login's entry goes with its last key once its login is revoked or re-keyed.
+    # Review: not moved out of this transaction; `release` above already holds these
+    # route rows across a gateway call, the client ends each call within its timeout,
+    # and a launch writing the same login's entry waits at most one such call.
+    if deps.gateway is not None:
+        await forget_released_login_models(session, deps.gateway, routes)
+    return live
 
 
 async def _announce_launch(deps: PluginRunDeps, analysis_id: str) -> None:
@@ -1287,5 +1350,6 @@ __all__ = [
     "NO_ROUTE",
     "PluginRunUnavailable",
     "Seen",
+    "escalate_stuck_release",
     "plugin_run_workflow_id",
 ]

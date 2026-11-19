@@ -294,6 +294,46 @@ async def test_release_retries_secret_deletion_after_key_is_already_absent(
         await secrets.get(route.secret_ref)
 
 
+async def test_releasing_a_released_route_again_is_harmless(tmp_path: Path) -> None:
+    """A retried release after a full one finds the key and the secret gone."""
+    revokes: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """A gateway whose first key delete lands and whose later ones find it gone."""
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
+        if request.url.path == "/key/generate":
+            return httpx.Response(
+                200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+            )
+        revokes.append(request.url.path)
+        if len(revokes) == 1:
+            return httpx.Response(200, json={"deleted_keys": ["hashed-token-id"]})
+        return missing_key()
+
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        route = await lifecycle.prepare(
+            GatewayRouteRequest(
+                job_id=JOB_ID,
+                user_id="contributor-7",
+                model="openrouter/openai/gpt-4.1",
+            )
+        )
+        await lifecycle.release(route)
+        await lifecycle.release(route)
+
+    assert revokes == ["/key/delete", "/key/delete"]
+    with pytest.raises(SecretNotFound):
+        await secrets.get(route.secret_ref)
+
+
 async def test_prepare_compensates_when_secret_storage_fails() -> None:
     calls: list[str] = []
 

@@ -17,6 +17,15 @@ RESTART_SAFE = RetryPolicy(
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=2),
 )
+# Review finding shown invalid: this ceiling refuses no work, it only bounds the wait
+# before a live key's revoke is asked again; `RESTART_SAFE` has one too, and without it
+# Temporal waits up to 100 times the initial interval (200 s).
+#: Idempotent job steps retry through worker faults; the row decides what they do.
+STEP_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(minutes=1),
+)
 #: One attempt; each activity on it gives its reason in `RESTART_EXEMPT` (a second paid
 #: execution, the job's own recovery, or the next scheduled sweep).
 ONE_ATTEMPT = RetryPolicy(maximum_attempts=1)
@@ -39,6 +48,18 @@ async def wait_after_failure(failed: int, asked: Callable[[], bool]) -> None:
         await workflow.wait_condition(
             asked, timeout=None if endless else FIRST_FAILURE_WAIT * doubled
         )
+
+
+def attempts_to_ceiling(policy: RetryPolicy) -> int:
+    """Tries made, every one refused, by the time the policy's wait stops growing."""
+    tries, wait = 1, policy.initial_interval
+    while (
+        policy.maximum_interval is not None
+        and policy.backoff_coefficient > 1
+        and wait < policy.maximum_interval
+    ):
+        tries, wait = tries + 1, wait * policy.backoff_coefficient
+    return tries
 
 
 #: Activities on a capped policy, each with why losing an attempt to a restart is safe.
@@ -83,6 +104,8 @@ __all__ = [
     "ONE_ATTEMPT",
     "RESTART_EXEMPT",
     "RESTART_SAFE",
+    "STEP_RETRY",
     "THREE_ATTEMPTS",
+    "attempts_to_ceiling",
     "wait_after_failure",
 ]

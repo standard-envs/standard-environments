@@ -694,9 +694,14 @@ async def test_workflow_always_retires_generation(monkeypatch):
     from ge_worker.workflows import task_qa
 
     for results, execution, error in [
-        (["", None], "", ""),
+        (["", None, None], "", ""),
         (
-            ["execution", Seen(state=ExecutionState.FAILED, message="lost"), None],
+            [
+                "execution",
+                Seen(state=ExecutionState.FAILED, message="lost"),
+                None,
+                None,
+            ],
             "execution",
             "lost",
         ),
@@ -704,9 +709,30 @@ async def test_workflow_always_retires_generation(monkeypatch):
         execute = AsyncMock(side_effect=results)
         monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
         monkeypatch.setattr(task_qa.workflow, "deprecate_patch", lambda _patch: None)
+        monkeypatch.setattr(task_qa.workflow, "patched", lambda _patch: True)
         await task_qa.TaskQaWorkflow().run("session", 1)
-        assert execute.call_args.args == ("task_qa_finish",)
-        assert execute.call_args.kwargs["args"] == ["session", 1, execution, error]
+        finish, release = execute.call_args_list[-2:]
+        assert finish.args == ("task_qa_finish",)
+        assert finish.kwargs["args"] == ["session", 1, execution, error]
+        assert release.args == ("task_qa_release_gateway",)
+        assert release.kwargs["args"] == ["session", 1]
+
+
+async def test_a_generation_finished_before_the_release_step_skips_it(monkeypatch):
+    """A history recorded without the marker replays finish as its last step."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker.workflows import task_qa
+
+    execute = AsyncMock(side_effect=["", None])
+    monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
+    monkeypatch.setattr(task_qa.workflow, "deprecate_patch", lambda _patch: None)
+    monkeypatch.setattr(task_qa.workflow, "patched", lambda _patch: False)
+    await task_qa.TaskQaWorkflow().run("session", 1)
+    assert [call.args for call in execute.call_args_list] == [
+        ("task_qa_launch",),
+        ("task_qa_finish",),
+    ]
 
 
 async def test_stop_racing_with_launch_cancels_the_returned_execution(
@@ -888,13 +914,17 @@ async def test_a_cancelled_generation_closes_only_once_its_execution_stopped(
 
 
 class _FakeQa:
-    """The workflow's three activities, with the states each poll sees in order."""
+    """The workflow's four activities, with the states each poll sees in order."""
 
-    def __init__(self, *states) -> None:  # noqa: ANN002
-        """The states each poll sees, in order."""
+    def __init__(self, *states, release_refusals: int = 0) -> None:  # noqa: ANN002
+        """The states each poll sees, in order; the first *release_refusals* releases
+        fail as a gateway outage would."""
         from temporalio import activity
 
         self.states, self.calls = list(states), []
+        self.release_refusals = release_refusals
+        self.released: list[tuple[str, int]] = []
+        self.finishes_seen_at_release: list[int] = []
 
         @activity.defn(name="task_qa_launch")
         async def launch(session_id: str, generation: int) -> str:
@@ -917,7 +947,18 @@ class _FakeQa:
             """Record how the generation is retired."""
             self.calls.append(f"finish:{error}")
 
-        self.activities = [launch, poll, finish]
+        @activity.defn(name="task_qa_release_gateway")
+        async def release_gateway(session_id: str, generation: int) -> None:
+            """Record the release and the finishes before it; refuse while told to."""
+            self.finishes_seen_at_release.append(
+                sum(1 for call in self.calls if call.startswith("finish"))
+            )
+            if self.release_refusals:
+                self.release_refusals -= 1
+                raise RuntimeError("gateway unavailable")
+            self.released.append((session_id, generation))
+
+        self.activities = [launch, poll, finish, release_gateway]
 
 
 async def test_task_qa_follows_its_execution_on_wakes_with_no_timer() -> None:
@@ -964,6 +1005,37 @@ async def test_task_qa_follows_its_execution_on_wakes_with_no_timer() -> None:
 
     assert fake.calls == ["launch", "poll", "poll", "poll", "finish:"]
     assert not any(e.HasField("timer_started_event_attributes") for e in events)
+
+
+async def test_a_refused_gateway_release_is_retried_without_finishing_again() -> None:
+    """A refused key release repeats alone after finish: the generation retires once,
+    and the release lands on its second try."""
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = _FakeQa(ExecutionState.SUCCEEDED, release_refusals=1)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=fake.activities,
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["session", 2],
+                id=f"task-qa/{uuid4()}/2",
+                task_queue=queue,
+            )
+            await handle.result()
+
+    assert fake.calls.count("finish:") == 1
+    assert fake.finishes_seen_at_release == [1, 1]
+    assert fake.released == [("session", 2)]
 
 
 async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
@@ -1078,6 +1150,157 @@ async def test_a_generations_release_holds_one_connection(
     await activities._release_gateway(str(session_id), 1)
 
     assert peak.peak == 1 and len(gateway.released) == 1
+
+
+async def _launched_generation(sessions, store, tmp_path, gateway):  # noqa: ANN001, ANN202
+    """A conversation routed through *gateway* whose first generation has launched:
+    its activities, the session id, and the execution the launch returned."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db:
+        analysis_id = await db.scalar(sa.select(Analysis.analysis_id))
+    await _route(sessions, analysis_id, gateway, run_id=session_id)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = TaskQaActivities(
+        deps, None, "test", "qa-test", "https://api.example.test", sessions
+    )
+    return activities, session_id, await activities.launch(str(session_id), 1)
+
+
+# Review (module size): the release tests below share this module's
+# `_launched_generation` and `FakeGateway` and extend the finish tests above them; no
+# rule caps a test module's size, and a split would only move those imports.
+async def test_a_refused_revoke_makes_the_release_step_raise_until_the_gateway_answers(
+    sessions, store, tmp_path
+) -> None:
+    """Finish files the generation and drops its secret even when the gateway refuses
+    the revoke; the step after it raises until the key is revoked, then revokes once."""
+
+    class Flaky(FakeGateway):
+        """A gateway that refuses revokes until told otherwise."""
+
+        refuse = True
+
+        async def release(self, route):  # noqa: ANN001, ANN202
+            """Refuse while `refuse` holds."""
+            if self.refuse:
+                raise OSError("gateway unavailable")
+            await super().release(route)
+
+    gateway = Flaky()
+    activities, session_id, launched = await _launched_generation(
+        sessions, store, tmp_path, gateway
+    )
+    await activities.finish(str(session_id), 1, launched, "")
+
+    with pytest.raises(RuntimeError, match="not revoked"):
+        await activities.release_gateway(str(session_id), 1)
+    gateway.refuse = False
+    await activities.release_gateway(str(session_id), 1)
+    await activities.release_gateway(str(session_id), 1)
+
+    async with sessions() as db:
+        route = await db.get(PluginRunGatewayRoute, (session_id, DEFAULT_ROLE))
+    assert route is not None and route.released_at is not None
+    assert len(gateway.released) == 1
+
+
+@pytest.mark.parametrize(
+    ("lost", "errors"),
+    [(None, [0, 0, 0, 0, 0, 1, 1, 1]), (6, [0, 0, 0, 0, 0, 1, 1])],
+)
+async def test_a_key_live_at_the_release_steps_ceiling_logs_one_error(
+    sessions, store, tmp_path, caplog, lost, errors
+) -> None:
+    """The sixth try (after waits of 2, 4, 8, 16 and 32 s) logs the one ERROR for a key
+    the gateway keeps refusing; if that try is lost unlogged, the next one does."""
+    import logging
+
+    from retrying_activity import RetryingActivity
+
+    class Unreachable(FakeGateway):
+        """A gateway whose revoke always fails."""
+
+        async def release(self, route):  # noqa: ANN001, ANN202
+            """Fail the revoke."""
+            raise OSError("gateway unavailable")
+
+    activities, session_id, launched = await _launched_generation(
+        sessions, store, tmp_path, Unreachable()
+    )
+    await activities.finish(str(session_id), 1, launched, "")
+    retries, errors_after = RetryingActivity(), []
+    caplog.clear()
+    for attempt in (n for n in range(1, 9) if n != lost):
+        with pytest.raises(RuntimeError, match="not revoked"):
+            await retries.attempt(
+                attempt, activities.release_gateway, str(session_id), 1
+            )
+        errors_after.append(sum(r.levelno == logging.ERROR for r in caplog.records))
+
+    assert errors_after == errors
+    error = next(r for r in caplog.records if r.levelno == logging.ERROR)
+    assert "requires operator attention" in error.getMessage()
+    assert str(session_id) in error.getMessage()
+
+
+async def test_a_conversations_release_removes_the_entry_of_a_revoked_login(
+    sessions, store, tmp_path
+) -> None:
+    """The generation that held a revoked login's entry last removes it as its key is
+    revoked, as a plugin run does."""
+    gateway = FakeGateway()
+    activities, session_id, launched = await _launched_generation(
+        sessions, store, tmp_path, gateway
+    )
+    async with sessions() as db, db.begin():
+        credential_id = await db.scalar(sa.select(Analysis.credential_id))
+        credential = await db.get(UserCredential, credential_id)
+        credential.revoked_at = datetime.now(UTC)
+
+    await activities.finish(str(session_id), 1, launched, "")
+    await activities.release_gateway(str(session_id), 1)
+
+    assert gateway.forgotten == ["ge-own-test-gpt-6-luna"]
+
+
+async def test_the_release_step_leaves_a_newer_generations_key_alone(
+    sessions, store, tmp_path
+) -> None:
+    """A superseded generation's release step revokes nothing and raises nothing: the
+    newer generation holds the key and revokes it at its own finish."""
+    gateway = FakeGateway()
+    activities, session_id, _ = await _launched_generation(
+        sessions, store, tmp_path, gateway
+    )
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        row.generation, row.status = 2, "starting"
+
+    await activities.release_gateway(str(session_id), 1)
+
+    assert gateway.released == []
+
+
+async def test_the_release_step_leaves_another_stacks_conversation_alone(
+    sessions, store, tmp_path
+) -> None:
+    """A conversation another stack owns keeps its key: this stack's step returns
+    before it reads the route."""
+    gateway = FakeGateway()
+    activities, session_id, _ = await _launched_generation(
+        sessions, store, tmp_path, gateway
+    )
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        row.deployment = "another-stack"
+
+    await activities.release_gateway(str(session_id), 1)
+
+    assert gateway.released == []
 
 
 async def test_a_generation_on_an_api_key_with_no_route_never_reaches_a_secret(

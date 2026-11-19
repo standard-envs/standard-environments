@@ -18,7 +18,7 @@ with workflow.unsafe.imports_passed_through():
         Launched,
         Seen,
     )
-    from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE
+    from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE, STEP_RETRY
 
 #: Staging authorizes and lists every trial; a run of a whole round takes minutes.
 # Review (unbounded staging retries, PR 1409): by decision, no cap or attempt budget.
@@ -29,6 +29,8 @@ _STEP_TIMEOUT = timedelta(minutes=5)
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
 #: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "plugin-run-timerless-v1"
+#: A run that finished before this step existed replays without it.
+RELEASE_GATEWAY = "plugin-run-release-gateway-after-finish-v1"
 #: A look at a long run outlasts a short Cloud Run API outage; half an hour of failed
 #: looks ends it, and finish then stops the execution.
 _POLL_OUTAGE = timedelta(minutes=30)
@@ -152,6 +154,16 @@ class PluginRunWorkflow:
                 args=[analysis_id, seen, launched],
                 start_to_close_timeout=_STEP_TIMEOUT,
             )
+            # Its own step, so a refused revoke retries alone, not the filing.
+            # Review: no retry limit; a live key is retried until it is revoked, as the
+            # sweep did, and a limit with no incident behind it is a cap (Code rule 12).
+            if workflow.patched(RELEASE_GATEWAY):
+                await workflow.execute_activity(
+                    "plugin_run_release_gateway",
+                    analysis_id,
+                    start_to_close_timeout=_STEP_TIMEOUT,
+                    retry_policy=STEP_RETRY,
+                )
 
     async def _wait(self) -> None:
         """Wait for a `wake` with no timer."""
