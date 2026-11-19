@@ -2453,13 +2453,19 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
-      // One click. A new listing shows up on the next agents read.
+      // Review (q-refresh Codex), shown invalid: a stored good list still serves while
+      // the worker lists (`user_listed_catalog`), so this invalidation re-reads that list.
+      // A picker hears `listings:` only while a row is `listing`. Settings names the queue
+      // and does not wait for observedAt; `relist` on the card still does.
       "credentials.refreshModels": async (credentialId: string) => {
         const queued = await api.refreshCredentialModels(credentialId);
         await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
         return queued;
       },
-      // One click, no provider: the server clears every cached catalog.
+      // Review (q-refresh Codex), shown invalid: `clear_cache` drops the server cache and
+      // returns the cleared ids; it does not notify `platform_models`. The next catalog
+      // read re-fetches. Agents and judgeCatalog keep their client cache until their own
+      // events, which is the click the guide describes.
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
