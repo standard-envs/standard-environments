@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {MAX_REQUEST_BYTES} from './body.ts';
 import {handleRequest} from './handler.ts';
-import {queryServerPort} from './config.ts';
+import {QUERY_PATH, queryServerPort} from './config.ts';
 
 const authorizationURL = process.env.GE_ZERO_AUTHORIZE_URL;
 if (!authorizationURL) throw new Error('GE_ZERO_AUTHORIZE_URL is required');
@@ -12,7 +12,7 @@ const server = createServer(async (incoming, outgoing) => {
       outgoing.writeHead(200, {'Content-Type': 'application/json'}).end('{"status":"ok"}');
       return;
     }
-    if (new URL(incoming.url ?? '/', 'http://localhost').pathname !== '/query') {outgoing.writeHead(404).end(); return;}
+    if (new URL(incoming.url ?? '/', 'http://localhost').pathname !== QUERY_PATH) {outgoing.writeHead(404).end(); return;}
     const headers = new Headers();
     for (const [key, value] of Object.entries(incoming.headers)) {
       if (value) headers.set(key, Array.isArray(value) ? value.join(', ') : value);
