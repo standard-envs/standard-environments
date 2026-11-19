@@ -16,7 +16,8 @@ from temporalio import activity
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
@@ -72,14 +73,22 @@ class Passes:
 
 
 @asynccontextmanager
-async def _running(passes: Passes) -> AsyncIterator[Client]:
-    """A time-skipping Temporal client with a worker serving the scripted pass."""
+async def _running(
+    passes: Passes, *, unsandboxed: bool = False
+) -> AsyncIterator[Client]:
+    """A time-skipping Temporal client with a worker serving the scripted pass; the
+    sandbox re-imports the workflow, so a test that patches it sets *unsandboxed*."""
     async with await WorkflowEnvironment.start_time_skipping() as env:
         worker = Worker(
             env.client,
             task_queue=SETTINGS.control_task_queue,
             workflows=[GatewayCleanupWorkflow],
             activities=[passes.run],
+            workflow_runner=(
+                UnsandboxedWorkflowRunner()
+                if unsandboxed
+                else SandboxedWorkflowRunner()
+            ),
         )
         async with worker:
             yield env.client
@@ -202,9 +211,10 @@ async def test_the_refused_passes_in_a_row_survive_a_continue_as_new(
     from where the last run stopped."""
     monkeypatch.setattr(cleanup_workflow, "PASSES_PER_EXECUTION", 2)
     passes = Passes([REFUSED, REFUSED, REFUSED, True])
-    async with _running(passes) as client:
+    async with _running(passes, unsandboxed=True) as client:
         await _result(await _ask(client))
     assert passes.waits() == [30, 60, 120]
+    assert len(set(passes.runs)) == 2
 
 
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:

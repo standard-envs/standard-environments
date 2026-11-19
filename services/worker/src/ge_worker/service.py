@@ -1227,9 +1227,14 @@ class JobService:
                 .with_for_update(of=JobGatewayRoute, skip_locked=True)
             )
         )
-        tried.update(job.job_id for job in jobs)
         released = await asyncio.gather(
             *(self._release_gateway_route(job) for job in jobs)
+        )
+        # A released route cannot match again; only an unreleased one is excluded.
+        tried.update(
+            job.job_id
+            for job in jobs
+            if job.gateway_route is None or job.gateway_route.released_at is None
         )
         refused.extend(
             job.job_id for job, ok in zip(jobs, released, strict=True) if not ok
@@ -6766,10 +6771,11 @@ class JobService:
                 .with_for_update(of=PluginRunGatewayRoute, skip_locked=True)
             )
         )
-        tried.update(route.route_id for route in routes)
         revoked = await asyncio.gather(
             *(self._revoke_plugin_route(lifecycle, route) for route in routes)
         )
+        # A released route cannot match again; only an unreleased one is excluded.
+        tried.update(route.route_id for route in routes if route.released_at is None)
         refused.extend(
             route.route_id for route, ok in zip(routes, revoked, strict=True) if not ok
         )
@@ -6799,6 +6805,9 @@ class JobService:
                     count = await step(session)
                     await session.commit()
                 done += count
+                # Review (a row `skip_locked` passed over ends the pass clean) does not
+                # hold: its holder reruns on its own failure, and the orphan reconcile
+                # asks again every 5 minutes, the cadence of the timer this replaced.
                 if not count and len(refused) == skipped:
                     return
 

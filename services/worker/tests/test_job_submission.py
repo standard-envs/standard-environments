@@ -9341,6 +9341,78 @@ async def test_the_cleanup_pass_releases_a_running_plugin_route_of_a_revoked_log
     assert [released.job_id for released in lifecycle.released] == [run_id]
 
 
+async def test_a_job_release_page_sends_back_only_the_routes_it_left_unreleased(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A released route drops out of its own query, so the next page excludes the
+    refused route alone; sending every route back grows the bind with each page."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-job-page-tried"
+    )
+    jobs = [_own_key_job(lifecycle, credential) for _ in range(2)]
+    for job in jobs:
+        job.status = RunStatus.SUCCEEDED
+    session.add_all(jobs)
+    await session.commit()
+    lifecycle.failed_releases = 1
+    tried: set[UUID] = set()
+    refused: list[UUID] = []
+
+    assert await service._release_job_routes(session, tried, refused) == 2
+
+    left = [job.job_id for job in jobs if job.gateway_route.released_at is None]
+    assert len(left) == 1
+    assert (tried, refused) == ({left[0]}, left)
+
+
+async def test_a_job_release_page_keeps_excluding_a_route_no_manager_passes(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """With no route manager a route that minted no key passes unreleased; it stays
+    excluded, or every later page would select it again."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-job-page-no-manager"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.SUCCEEDED
+    session.add(job)
+    await session.commit()
+    service._services = replace(service._services, gateway_route_lifecycle=None)
+    tried: set[UUID] = set()
+    refused: list[UUID] = []
+
+    assert await service._release_job_routes(session, tried, refused) == 1
+
+    assert (tried, refused) == ({job.job_id}, [])
+
+
+async def test_a_plugin_release_page_sends_back_only_the_routes_it_left_unreleased(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """As for job routes: a revoked key drops out of its own query, so only the route
+    the gateway refused is excluded from the next page."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-page-tried"
+    )
+    jobs = [_own_key_job(lifecycle, credential) for _ in range(2)]
+    session.add_all(jobs)
+    await session.flush()
+    routes = [_judge_route_row(lifecycle, job, credential) for job in jobs]
+    for route in routes:
+        route.ended_at = datetime.now(UTC)
+    session.add_all(routes)
+    await session.commit()
+    lifecycle.failed_releases = 1
+    tried: set[UUID] = set()
+    refused: list[UUID] = []
+
+    assert await service._release_plugin_routes(session, lifecycle, tried, refused) == 2
+
+    left = [route.route_id for route in routes if route.released_at is None]
+    assert len(left) == 1
+    assert (tried, refused) == ({left[0]}, left)
+
+
 async def test_the_cleanup_pass_retries_one_roles_failed_revoke_not_its_sibling(
     session, users, bundle_storage, tmp_path
 ) -> None:
