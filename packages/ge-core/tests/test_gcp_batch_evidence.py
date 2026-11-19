@@ -591,6 +591,7 @@ class InPlaceTree:
         settled: bool = False,
         extra_files: dict[str, bytes] | None = None,
     ) -> None:
+        """Write an attested agent-phase trial tree and its handle on disk."""
         self.job_id = uuid4()
         self.trial_id = uuid4()
         self.job_dir = tmp_path / str(self.job_id)

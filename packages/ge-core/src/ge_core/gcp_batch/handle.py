@@ -180,8 +180,10 @@ class GcpBatchHandle(BaseModel):
     #: The task cannot be regraded, so the agent phase grades in place and is the
     #: job's only phase; older handles read False.
     graded_in_place: bool = False
-    #: The agent phase recorded no agent output to regrade, so it settled the job and
-    #: its tree is the result. No schema bump, as for `grader_machine_type`.
+    #: Whether an outputless agent phase settled the job without a grader phase.
+    # A worker predating `settled_at_agent` drops it and runs today's grader
+    # transition; bumping the schema would make that worker refuse every handle a
+    # newer worker wrote, stranding running jobs for the length of the rollout.
     settled_at_agent: bool = False
 
     @property
