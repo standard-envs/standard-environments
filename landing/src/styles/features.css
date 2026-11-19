@@ -2,7 +2,7 @@
 
 .problemGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 380px);
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 450px);
   gap: clamp(28px, 4.5vw, 64px);
   align-items: center;
   margin-top: 10px;
@@ -19,7 +19,7 @@
 }
 .problemGrid .loopDiagram {
   width: 100%;
-  max-width: 360px;
+  max-width: 440px;
   justify-self: end;
 }
 
@@ -143,6 +143,20 @@
   50% { opacity: 1; visibility: visible; }
 }
 
+@keyframes fade3Slide0 {
+  0% { opacity: 1; visibility: visible; }
+  33.333% { opacity: 0; visibility: hidden; }
+}
+@keyframes fade3Slide1 {
+  0% { opacity: 0; visibility: hidden; }
+  33.333% { opacity: 1; visibility: visible; }
+  66.667% { opacity: 0; visibility: hidden; }
+}
+@keyframes fade3Slide2 {
+  0% { opacity: 0; visibility: hidden; }
+  66.667% { opacity: 1; visibility: visible; }
+}
+
 @keyframes fade4Slide0 {
   0% { opacity: 1; visibility: visible; }
   25% { opacity: 0; visibility: hidden; }
@@ -169,6 +183,19 @@
 .slideshow[data-slideshow="2"]:not([data-picked]) .slideImg[data-slide="1"],
 .slideshow[data-slideshow="2"]:not([data-picked]) .slideBtn[data-slide-btn="1"]::before {
   animation: fade2Slide1 11s step-end infinite;
+}
+
+.slideshow[data-slideshow="3"]:not([data-picked]) .slideImg[data-slide="0"],
+.slideshow[data-slideshow="3"]:not([data-picked]) .slideBtn[data-slide-btn="0"]::before {
+  animation: fade3Slide0 15s step-end infinite;
+}
+.slideshow[data-slideshow="3"]:not([data-picked]) .slideImg[data-slide="1"],
+.slideshow[data-slideshow="3"]:not([data-picked]) .slideBtn[data-slide-btn="1"]::before {
+  animation: fade3Slide1 15s step-end infinite;
+}
+.slideshow[data-slideshow="3"]:not([data-picked]) .slideImg[data-slide="2"],
+.slideshow[data-slideshow="3"]:not([data-picked]) .slideBtn[data-slide-btn="2"]::before {
+  animation: fade3Slide2 15s step-end infinite;
 }
 
 .slideshow[data-slideshow="4"]:not([data-picked]) .slideImg[data-slide="0"],
@@ -330,7 +357,7 @@
   }
   .problemGrid .loopDiagram {
     justify-self: start;
-    max-width: 320px;
+    max-width: 380px;
   }
   .bespokeDiagram {
     max-width: 620px;
