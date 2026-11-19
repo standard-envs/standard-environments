@@ -4,7 +4,7 @@ built as production builds them: first_pass, an upholding validator, finalize, t
 import json
 
 import pytest
-from conftest import RUNNER, SAME_LINES
+from code_review_fixtures import RUNNER, SAME_LINES
 
 from review_core.aggregator.pipeline import finalize, first_pass
 from review_core.ci.github import BOT, posted_findings, pr_diff, publish
@@ -117,7 +117,7 @@ def test_an_earlier_comment_holding_three_findings_reads_back_as_three(same_line
 def test_a_place_whose_top_finding_runs_off_the_diff_is_anchored_at_a_member_on_it(same_lines):
     """The most severe finding ends past the hunk; its place still goes inline, at the first
     member whose end line is on the diff, rather than every finding moving to the body."""
-    from conftest import git
+    from code_review_fixtures import git
 
     out, repo, _, _ = same_lines
     source = repo / RUNNER
