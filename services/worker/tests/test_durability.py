@@ -6058,3 +6058,64 @@ async def test_preview_retirement_recovers_when_terminal_read_fails_once(
     finally:
         wait.cancel()
         await asyncio.gather(wait, return_exceptions=True)
+
+
+async def test_preview_read_backoff_starts_over_after_a_successful_read(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A good read ends a failure streak, so the next failed read waits the first
+    backoff again."""
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    parked = asyncio.Event()
+    relived = asyncio.Event()
+    read_row = service._job_is_live
+    reads = 0
+
+    async def flaky_read(job_id):
+        """Fail reads 2, 3 and 5; the others read the row."""
+        nonlocal reads
+        reads += 1
+        if reads in (2, 3, 5):
+            raise OSError("transient database failure")
+        live = await read_row(job_id)
+        if reads == 1:
+            parked.set()
+        elif reads == 4:
+            relived.set()
+        return live
+
+    monkeypatch.setattr(service, "_job_is_live", flaky_read)
+    monkeypatch.setattr("ge_worker.service._PREVIEW_RETIRE_RETRY_SECONDS", 0.01)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    wait = service._preview_waits[job.job_id]
+    await asyncio.wait_for(parked.wait(), timeout=10)
+    original_wait_for = asyncio.wait_for
+    delays = []
+
+    async def record(awaitable, *, timeout):
+        """Record each failure backoff and wait it out for real."""
+        delays.append(timeout)
+        return await original_wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", record)
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    live_again = asyncio.create_task(relived.wait())
+    try:
+        await asyncio.wait({live_again}, timeout=10)
+        assert live_again.done()
+        job.status = RunStatus.FAILED
+        await session.flush()
+        worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+        await asyncio.wait({wait}, timeout=5)
+        assert wait.done()
+        assert delays == [0.01, 0.02, 0.01]
+        assert watcher.retired == [Path(job.output_dir)]
+    finally:
+        live_again.cancel()
+        wait.cancel()
+        await asyncio.gather(live_again, wait, return_exceptions=True)

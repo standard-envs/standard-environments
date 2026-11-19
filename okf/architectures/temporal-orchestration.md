@@ -620,7 +620,8 @@ triggers send that subject on `ge_live_changes`; each notice, and each listener 
 the row, and a row that is no longer running with no terminal status, or is gone, retires the
 watcher. After a failed read of the row, the wait reads it again on the next notice or after
 backoff, whichever comes first. A failed retirement retries after backoff; it reads the row again only on a new
-notice. Both backoffs double up to the existing job-step retry interval. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+notice. Both use one backoff, which doubles up to the existing job-step retry interval and
+starts over after a read that succeeds. A worker that retires its own watcher ends its wait. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`

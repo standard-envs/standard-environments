@@ -26,3 +26,24 @@
   status: unknown
   method: "Dependency-only: named because test_durability.py, a listed source, gained test_preview_retirement_recovers_when_terminal_read_fails_once; searched both notes for preview, retire and the tests they describe, and none is the new test. Neither note was re-read."
   details: "test_durability.py gained one preview-retirement test; no test or behaviour these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-preview-watcher"
+  at: "2026-11-19T00:27:26Z"
+  kind: reread
+  status: pass
+  method: "Read the live-preview wait passage against JobService._retire_when_not_live and _notice_or_backoff, its read-failure and retirement-failure waits and the reset after a good read; other passages not re-read."
+  details: "A failed row read in the preview wait reads again on the next notice or after backoff; read and retirement failures share one doubling backoff to the job-step retry interval, reset by a successful read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-preview-watcher"
+  at: "2026-11-19T00:28:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_durability.py, a listed source, also gained test_preview_read_backoff_starts_over_after_a_successful_read; searched both notes for preview, retire and backoff, and neither describes it. Neither note was re-read."
+  details: "test_durability.py gained a second preview-wait test; no test or behaviour these notes describe changed."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/eq-preview-watcher"
+  at: "2026-11-19T00:28:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_durability.py, a listed source, also gained test_preview_read_backoff_starts_over_after_a_successful_read; searched both notes for preview, retire and backoff, and neither describes it. Neither note was re-read."
+  details: "test_durability.py gained a second preview-wait test; no test or behaviour these notes describe changed."
