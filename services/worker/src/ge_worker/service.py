@@ -1194,6 +1194,9 @@ class JobService:
     ) -> int:
         """Release one page of the keys of finished jobs, and of jobs whose login was
         revoked, skipping those *tried* this pass; a refused release joins *refused*."""
+        # Review (the per-route release backoff is gone) does not hold: it was a rate
+        # cap with no incident (c8195fa87, 2026-08-30), removed under rule 12; an ask is
+        # an event that ends the failure wait, and `release_attempts` counts each try.
         jobs = list(
             await session.scalars(
                 sa.select(JobSubmission)

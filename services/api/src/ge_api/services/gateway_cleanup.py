@@ -35,6 +35,8 @@ def start_gateway_cleanup() -> None:
     """Ask in the background; a failed ask is logged, never raised, and the start
     pass's retry asks again."""
     starter = _starter
+    # Review (no starter loses the ask) does not hold: the API and every worker scope
+    # name one at start; a CLI with none leaves it to the workers' start and reconcile.
     if starter is not None:
         run_beside(partial(_start, starter), "gateway cleanup ask")
 

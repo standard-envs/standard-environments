@@ -55,7 +55,10 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
-from ge_api.services.gateway_cleanup import request_gateway_cleanup
+from ge_api.services.gateway_cleanup import (
+    request_gateway_cleanup,
+    start_gateway_cleanup,
+)
 from ge_api.services.last_used import stamp_last_used
 from ge_api.services.user_cli_models import forget_sign_in, request_sign_in_listings
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
@@ -1072,8 +1075,8 @@ async def preflight_probe(
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
-    """The refusal raised next rolls the request back; the revocation must not
-    go with it. A caller-owned transaction (tests) keeps the flushed row."""
+    """Commit the revocation on its own connection so the refusal's rollback keeps
+    it, then ask its cleanup; a caller-owned transaction (tests) keeps the row."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         return
@@ -1089,6 +1092,7 @@ async def _persist_revocation(
                 .values(revoked_at=moment)
             )
             await connection.commit()
+            start_gateway_cleanup()
         except sa.exc.DBAPIError as exc:
             await connection.rollback()
             logger.warning(

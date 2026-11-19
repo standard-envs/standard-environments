@@ -138,3 +138,10 @@
   status: unknown
   method: "Dependency-only: Named because task-qa.md changed (one sentence now says the gateway cleanup pass, not the release step, deletes the stale login entry). Searched the note for gateway cleanup, login entry, release key or route, task_qa_release_gateway, sweep_stale, replaced key and revoke and found none. The rest of the note was not read."
   details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35c2-release-ask"
+  at: "2026-11-19T05:20:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway cleanup writers sentence and the new probe-rejection sentence against credentials._persist_revocation (start_gateway_cleanup after its own commit) and gateway_cleanup.start_gateway_cleanup; the rest of the section was read in the earlier stamp, not again."
+  details: "Names the live-probe rejection as a cleanup writer: it revokes on its own connection and starts the workflow directly."

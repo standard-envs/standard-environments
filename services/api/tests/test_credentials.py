@@ -5235,6 +5235,73 @@ async def test_a_probe_rejection_outlives_the_request_rollback(
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
+async def test_a_probe_rejection_asks_for_the_revoked_logins_cleanup(
+    engine, tmp_path: Path
+) -> None:
+    """The revocation commits on its own connection as the request rolls back, so
+    it asks for the gateway cleanup itself, which the rolled-back flush cannot."""
+    from ge_api.db.background import drain_beside
+    from ge_api.services.credentials import CredentialUnusable, preflight_probe
+    from ge_api.services.gateway_cleanup import set_gateway_cleanup_starter
+
+    asked: list[int] = []
+
+    async def start() -> None:
+        """Record one cleanup ask."""
+        asked.append(1)
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"probe-ask-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "probe-ask")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+    set_gateway_cleanup_starter(start)
+    try:
+        async with factory() as setup:
+            credential = await register_credential(
+                setup,
+                store,
+                user_id=user_id,
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                secret="sk-ant-oat01-" + "q" * 40,
+                salt="anthropic-probe-ask",
+                label="main_sub",
+            )
+            await setup.commit()
+            credential_id = credential.credential_id
+        await drain_beside()
+        asked.clear()
+
+        def respond(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+        async with factory() as request_session:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(respond)
+            ) as http:
+                with pytest.raises(CredentialUnusable, match="rejected by anthropic"):
+                    await preflight_probe(
+                        request_session,
+                        store,
+                        user_id=user_id,
+                        credential_ids=[credential_id],
+                        http=http,
+                    )
+            await request_session.rollback()
+        await drain_beside()
+
+        assert asked == [1]
+    finally:
+        set_gateway_cleanup_starter(None)
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(UserCredential).where(UserCredential.user_id == user_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
 async def test_the_preflight_gate_probes_the_credential_selection_picked(
     client: httpx.AsyncClient,
     session: AsyncSession,
