@@ -130,7 +130,8 @@ def upgrade_until_applied(
 ) -> None:
     """Run `upgrade`, starting it again each time it loses a lock to live traffic.
 
-    A lost attempt resumes after its last stamp; `holder` names its winner. Others fail.
+    Each retry starts after the last stamp. `holder` describes a likely blocker.
+    Errors other than a deadlock or lock timeout fail the run.
     """
     attempt = 1
     # No attempt limit: a deadlock needs live traffic to collide at that moment, every

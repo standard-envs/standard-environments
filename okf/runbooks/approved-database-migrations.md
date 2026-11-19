@@ -144,12 +144,15 @@ when an earlier revision in the run committed through an `autocommit_block`. The
 is still not replayed (`LockLossAfterCommit`): a revision whose own `autocommit_block` committed
 before its later statement lost, because that revision's stamp is written only at its end.
 
-Any other error still fails the run. A failed run leaves every revision before the failing one
-applied and stamped: the next migrate run resumes there, and Deploy refuses a release until the
-head matches. A fix therefore goes forward in a new revision; reverting an applied revision's file
-would leave the database stamped at a revision the code no longer has. A downgrade that a revision
-refuses also stops at that revision: every revision above it stays downgraded, and
-`alembic_version` holds the refusing revision.
+Any other error still fails the run. Alembic preserves every earlier revision and its stamp.
+The next run starts with the failed revision, and Deploy waits until the database reaches
+the expected head. Correct the cause of a rolled-back revision before retrying it. If a
+revision committed part of its work, use its tested recovery procedure to reconcile those
+changes before retrying. Alembic must finish and stamp the failed revision before it can
+run a follow-up revision. Keep already stamped revision files in the migration chain.
+
+A downgrade stops at the revision that refuses it. Every revision above it stays downgraded,
+and `alembic_version` holds the refusing revision.
 
 A migration that changes many trials in one statement queues one `score_refresh_queue` row
 per job, and the flush that follows fires the stored page flag trigger once per queued row.

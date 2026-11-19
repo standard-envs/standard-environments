@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for alembic, autocommit, migration run/transaction/operation, transaction_per, fingerprint, publication notification and 'before each': campaigns.md has none; zero-comparison-2026-10-20.md mentions only SQL statement fingerprints in traces, unrelated. Neither states when migrations commit or notify. Not otherwise re-read."
   details: "Attestation only: zero-display-sync.md now says every revision's commit delivers its own publication notification; nothing these notes state changes."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/1976-per-revision-migration-tx"
+  at: "2026-11-19T00:37:43Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery paragraph against replay_only_from_a_stamp, the same-revision autocommit integration test, and the existing Running and verifying instructions. Did not reread the rest of the runbook."
+  details: "The next upgrade must finish the failed revision before any follow-up revision can run. The runbook now calls for correcting a rolled-back failure or reconciling committed work before retrying."
