@@ -21,7 +21,7 @@ export const publicQueries = defineQueries({
     runs: defineQuery(({args}: {args: {listing: string; chunk: number}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `runs:${args.chunk}`)),
     // See more's figures load only when it opens, so By task's parts wait for this query: it reads the unchunked
-    // `bytask:<measure>` name and every chunk `bytask:<measure>:<n>`, `\`-escaping `_` and `%` in the measure.
+    // `bytask:<measure>` name and every chunk `bytask:<measure>:<n>`, `\`-escaping `\`, `_` and `%` in the measure.
     bytask: defineQuery(({args}: {args: {listing: string; measure: string}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing)
         .where(({or, cmp}) => or(
