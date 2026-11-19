@@ -37,9 +37,8 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
         # Playwright 1.65 307s Chrome for Testing to GCS: 403 in job d25e6d04.
         "cdn.playwright.dev": ("storage.googleapis.com",),
-        # The go that go.dev installs fetches modules and toolchains from the proxy,
-        # whose zips 302 to GCS: 403 in job 37f0ec2b. A listed host brings only its own
-        # row, so go.dev names GCS too.
+        # Go's module proxy, whose zips 302 to GCS: 403 in job 37f0ec2b. A listed host
+        # brings only its own row, so go.dev names GCS too.
         "go.dev": ("proxy.golang.org", "sum.golang.org", "storage.googleapis.com"),
         "proxy.golang.org": ("storage.googleapis.com",),
         # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.
