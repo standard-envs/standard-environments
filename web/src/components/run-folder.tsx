@@ -443,8 +443,16 @@ export function RunFolder({
         <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
           Failed to load the {title}: {(listing.error as Error).message}
         </p>
+      ) : root?.unavailable && phase ? (
+        <p role="alert" className="p-3 font-mono text-[11.5px] text-warn">
+          This trial&apos;s {title} is unavailable in storage.
+        </p>
       ) : !populated && !root?.truncated ? (
-        <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>
+        <p className="p-3 text-[12px] text-faint">
+          {phase
+            ? `This trial's ${title} left no retained files.`
+            : "This run left no retained files."}
+        </p>
       ) : null}
       {root?.truncated ? (
         <p className="px-3 pb-2 font-mono text-[10.5px] text-warn">

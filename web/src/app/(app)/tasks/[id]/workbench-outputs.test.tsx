@@ -721,32 +721,38 @@ async function agentPhaseFilesFetch(input: RequestInfo | URL): Promise<Response>
   return Response.json(RETRY_STATE_UNAVAILABLE);
 }
 
+/** Render the workbench Outputs tab for a transcript fixture and assert agent-phase folder visibility and fetch behavior. */
+async function assertAgentPhaseFolderGating(
+  transcript: Partial<Transcript>,
+  offered: boolean,
+): Promise<void> {
+  const user = userEvent.setup();
+  const { fetchTranscript } = await renderActiveWorkbench({
+    transcript,
+    fetchImpl: agentPhaseFilesFetch,
+  });
+
+  await waitFor(() => expect(fetchTranscript).toHaveBeenCalled());
+  await fetchTranscript.mock.results[0]?.value;
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+  expect(await screen.findByRole("heading", { name: "run folder" })).toBeInTheDocument();
+
+  if (offered) {
+    expect(await screen.findByRole("heading", { name: "agent phase folder" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "show agent phase folder" }));
+    expect(
+      await screen.findByRole("button", { name: "image-build-environment.jsonl" }),
+    ).toBeInTheDocument();
+  } else {
+    expect(screen.queryByRole("heading", { name: "agent phase folder" })).toBeNull();
+  }
+}
+
 it.each([
   [{ canAnalyze: true, agentPhaseFolder: true }, true],
   [{ canAnalyze: true, agentPhaseFolder: false }, false],
   [{ canAnalyze: false, agentPhaseFolder: true }, false],
 ] as const)(
   "workbench Outputs tab offers the agent phase folder only when shouldOfferAgentPhaseFolder holds (#2281)",
-  async (transcript, offered) => {
-    const user = userEvent.setup();
-    const { fetchTranscript } = await renderActiveWorkbench({
-      transcript,
-      fetchImpl: agentPhaseFilesFetch,
-    });
-
-    await waitFor(() => expect(fetchTranscript).toHaveBeenCalled());
-    await fetchTranscript.mock.results[0]?.value;
-    await user.click(await screen.findByRole("tab", { name: "Outputs" }));
-    expect(await screen.findByRole("heading", { name: "run folder" })).toBeInTheDocument();
-
-    if (offered) {
-      expect(await screen.findByRole("heading", { name: "agent phase folder" })).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "show agent phase folder" }));
-      expect(
-        await screen.findByRole("button", { name: "image-build-environment.jsonl" }),
-      ).toBeInTheDocument();
-    } else {
-      expect(screen.queryByRole("heading", { name: "agent phase folder" })).toBeNull();
-    }
-  },
+  assertAgentPhaseFolderGating,
 );

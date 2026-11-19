@@ -269,3 +269,29 @@ it("keeps the run folder and the agent folder apart on one page and one client (
   expect(await screen.findByRole("button", { name: "result.json" })).toBeInTheDocument();
   expect(fetchSpy).toHaveBeenCalledTimes(2);
 });
+
+/** Render an agent phase folder whose listing route answers 404 and assert the missing-tree alert. */
+async function assertMissingAgentPhaseTreeAlert() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ detail: `no trial ${TRIAL}` }), { status: 404 })),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RunFolder trialId={TRIAL} devUserId="dev-admin" defaultShown phase="agent" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This trial's agent phase folder is unavailable in storage.",
+  );
+  expect(screen.queryByText("This run left no retained files.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "download folder" })).toBeNull();
+}
+
+it(
+  "reports a missing agent phase tree as unavailable instead of empty",
+  assertMissingAgentPhaseTreeAlert,
+);

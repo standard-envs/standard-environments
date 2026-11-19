@@ -247,7 +247,10 @@ the run's job and, where `can_analyze` allows, Harbor's Analyze, whose report op
 under the table. The run pane's **Outputs** tab shows the retained outputs, the run
 folder (`RunFolder`), and, when `shouldOfferAgentPhaseFolder` (`components/run-folder.tsx`)
 holds for a regraded trial, the **agent phase folder** (`phase="agent"`) below it (#2281;
-the draft workbench `/tasks/drafts/{id}` has no Outputs tab or run folder).
+the draft workbench `/tasks/drafts/{id}` has no Outputs tab or run folder). When the
+`phase="agent"` listing returns 404 (stored agent tree missing), `fetchTrialFiles` marks the
+listing `unavailable` and `RunFolder` shows an unavailable-in-storage alert instead of an empty
+folder.
 
 The Files section shows the bundle in the harness library's source browser
 (`components/source-browser.tsx`): path search, a paged tree, and a line-numbered
