@@ -73,3 +73,4 @@ runs:
         path: ${{ runner.temp }}/open-code-review-traces
         if-no-files-found: warn
         include-hidden-files: true
+        retention-days: 14

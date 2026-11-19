@@ -408,11 +408,11 @@ def _forms(text: str) -> tuple[str, str]:
     return text, re.sub(r"\s+", "", text.replace("\\", ""))
 
 
-def _encodings(secret: str) -> list[str]:
+def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
     """The secret as a misled reviewer might copy it: as is, reversed, hex and base64.
 
     Base64 of a larger text shifts with the secret's byte offset, so each of the three
-    alignments gives its own run of characters that only that secret produces.
+    alignments gives its own run of characters (at least `floor`) that only it produces.
     """
     raw = secret.encode()
     found = [secret, secret[::-1], raw.hex()]
@@ -420,7 +420,7 @@ def _encodings(secret: str) -> list[str]:
         start, end = (4 if k else 0), (k + len(raw)) // 3 * 4
         for encode in (base64.b64encode, base64.urlsafe_b64encode):
             core = encode(b"\0" * k + raw).decode()[start:end]
-            if len(core) >= MIN_CREDENTIAL:
+            if len(core) >= floor:
                 found.append(core)
     return found
 

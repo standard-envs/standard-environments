@@ -1,0 +1,20 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ocr-keep-traces-followup"
+  at: "2026-11-19T20:24:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet and the Open Code Review intro line against keep-traces.sh (name rule and any-length values, _encodings floor=1, written_as with Go escapes, _forms pass, link warning), both upload steps' retention-days, and the ten keep-traces tests; each new test failed on the prior script (run before the fix: 6 failed, 30 passed); rest of the note not re-read."
+  details: "Follow-up to #2287's fifth review round: shared credential helpers named, retention 14 days, separator and Go-escape forms, short values, link warning."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/ocr-keep-traces-followup"
+  at: "2026-11-19T20:24:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the Plugins-guide sentence this PR adds, against settings-plugins.json blocks external-li-10 to 12 and the new test in test_docs_seed_content.py; rest of the note not re-read."
+  details: "Plugins guide names the Open Code Review traces artifact; a test holds it to the workflow."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-keep-traces-followup"
+  at: "2026-11-19T20:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read: the workflow and action upload steps gained retention-days; no eval file changed."
