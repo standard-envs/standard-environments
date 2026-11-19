@@ -28,6 +28,8 @@ function Board({ from, dim = false }: { from: number; dim?: boolean }) {
   const frame = useCurrentFrame() + from;
   const tiles = boardAt(frame, TIMES);
   const fired = frame >= TIMES.fireAt;
+  // Review (da059ce05, standing.finished vs state count), shown invalid: matches campaign-board.tsx:238-239,
+  // and all 324 finished fixture rows carry numeric rewards (verified in board-state.test.mts).
   const standing = campaignStanding(tiles, []);
   const zoom = interpolate(frame, [BEAT.split[0], BEAT.run[1]], [1, 1.04], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (

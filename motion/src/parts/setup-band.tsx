@@ -19,7 +19,10 @@ export function SetupBand({ every = 22 }: { every?: number }) {
       <div className="rounded-lg border border-border bg-panel p-4">
         <CampaignSetupFields
           campaign={{
-            ...recordedCampaign,
+            benchmark: recordedCampaign.benchmark,
+            benchmarkOrg: recordedCampaign.benchmarkOrg,
+            datasetId: recordedCampaign.datasetId,
+            customBenchmarkId: recordedCampaign.customBenchmarkId,
             ...setup,
           }}
         />

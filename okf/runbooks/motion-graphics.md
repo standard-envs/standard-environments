@@ -48,8 +48,8 @@ and with a plain header action button in place of `EndCampaignAction`, `Campaign
 - `remotion.config.ts` aliases `@` to `web/src`, replaces `next/navigation` and `next/link` with
   the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's; `tsconfig.json` includes `src`, `tests` and `remotion.config.ts`, resolves `@types/node` and `@types/react` from motion's own `devDependencies`, and enables `allowImportingTsExtensions` because `tests/*.test.mts` and transitive `services/zero/src/*.ts` imports carry `.ts` specifiers.
 - A change to a web file motion imports must keep `pnpm run typecheck` and `pnpm test` green here: the pre-push hook runs
-  them for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` spreads `recordedCampaign` from `src/fixture.ts`,
-  which supplies `datasetId` and `customBenchmarkId` for the board's Benchmark button link.
+  them for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` picks `benchmark`, `benchmarkOrg`,
+  `datasetId` and `customBenchmarkId` from `recordedCampaign` in `src/fixture.ts` for the board's Benchmark button link.
 - `src/style.css` imports `web/src/app/globals.css`, adds web's components as Tailwind sources and
   turns off CSS transitions and animations, because each scene is drawn from the frame number alone.
 - Data is recorded from dev's API into `fixtures/*.raw.json` and parsed with the app's own

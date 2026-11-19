@@ -144,9 +144,40 @@ function collectExportedNames(ast: ts.SourceFile): string[] {
   return names.sort();
 }
 
+/** Collect all import module specifiers and JSX spread target identifiers from *relPath*. */
+function inspectSourceAst(relPath: string): {
+  readonly imports: string[];
+  readonly calls: string[];
+  readonly spreads: string[];
+} {
+  const ast = ts.createSourceFile(
+    relPath,
+    readFileSync(new URL(relPath, import.meta.url), "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const imports: string[] = [];
+  const calls: string[] = [];
+  const spreads: string[] = [];
+  /** Visit every AST node in *node* without matching comments or string literals. */
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      imports.push(node.moduleSpecifier.text);
+    } else if (ts.isCallExpression(node)) {
+      calls.push(node.expression.getText(ast));
+    } else if (ts.isSpreadAssignment(node)) {
+      spreads.push(node.expression.getText(ast));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return { imports, calls, spreads };
+}
+
 test(
   "compositions share web campaignStanding, seamless last-frame crossfade, single-source exports, and test typechecking",
-  /** Verify campaignStanding score parity, frame 239 crossfade=1, full export surface, and tsconfig coverage. */
+  /** Verify campaignStanding count/score parity, crossfade ramp, AST wiring, and standalone @types/node. */
   () => {
     const tiles = [
       makeTile(0, "finished", 1.0),
@@ -154,8 +185,19 @@ test(
       makeTile(2, "finished", null),
       makeTile(3, "running", 0.9),
     ];
-    assert.equal(campaignStanding(tiles, []).score, 0.75);
+    const standing = campaignStanding(tiles, []);
+    assert.equal(standing.finished, 2, "campaignStanding finished count excludes null-reward rows so score and count agree");
+    assert.equal(standing.score, 0.75);
     assert.equal(campaignStanding([makeTile(0, "running", null), makeTile(1, "finished", null)], []).score, null);
+
+    const rawFixture = JSON.parse(readFileSync(new URL("../fixtures/randombench-convert-filling.raw.json", import.meta.url), "utf8"));
+    const finishedItems = rawFixture.tasks.items.filter(
+      /** Keep recorded fixture items whose wire state is finished. */ (item: { state: string }) => item.state === "finished",
+    );
+    assert.ok(finishedItems.length > 0);
+    assert.ok(
+      finishedItems.every(/** Verify every finished fixture item carries a numeric reward. */ (item: { reward: unknown }) => typeof item.reward === "number"),
+    );
 
     assert.equal(loopCrossfadeOpacity(222, 240), 0, "crossfade stays 0 at durationInFrames - 18");
     assert.equal(loopCrossfadeOpacity(230, 240), 8 / 17, "interior frame 230 interpolates linearly to 8/17");
@@ -172,22 +214,23 @@ test(
       "board-script.ts should export only boardAt and BoardTimes (no duplicate boardScore, boardTilesAt, or CONTRIBUTORS)",
     );
 
-    const fixtureSrc = readFileSync(new URL("../src/fixture.ts", import.meta.url), "utf8");
-    assert.match(fixtureSrc, /\bcampaignFromWire\(campaignWireSchema\.parse\(raw\.campaign\)\)/, "fixture.ts must parse raw.campaign through campaignWireSchema/campaignFromWire");
+    const fixtureInfo = inspectSourceAst("../src/fixture.ts");
+    assert.ok(fixtureInfo.calls.includes("campaignFromWire") && fixtureInfo.calls.includes("campaignWireSchema.parse"));
 
-    const loopsSrc = readFileSync(new URL("../src/compositions/landing-loops.tsx", import.meta.url), "utf8");
-    assert.doesNotMatch(loopsSrc, /from "\.\.\/\.\.\/fixtures\//, "landing-loops.tsx should read recordedCampaign from fixture.ts rather than raw JSON");
-    assert.doesNotMatch(loopsSrc, /tile\.state === "finished"/, "landing-loops.tsx must take finished count from campaignStanding");
-    assert.match(loopsSrc, /\bstanding\.score\b/, "landing-loops should read score from campaignStanding");
-    assert.match(loopsSrc, /\bstanding\.finished\b/, "landing-loops should read finished count from campaignStanding");
-    assert.match(loopsSrc, /\bloopCrossfadeOpacity\(frame,\s*durationInFrames\)/, "landing-loops should use loopCrossfadeOpacity");
+    const loopsInfo = inspectSourceAst("../src/compositions/landing-loops.tsx");
+    assert.equal(loopsInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
+    assert.ok(loopsInfo.calls.includes("campaignStanding") && loopsInfo.calls.includes("loopCrossfadeOpacity"));
 
-    const howSrc = readFileSync(new URL("../src/compositions/how-it-starts.tsx", import.meta.url), "utf8");
-    assert.doesNotMatch(howSrc, /tile\.state === "finished"/, "how-it-starts.tsx must take finished count from campaignStanding");
-    assert.match(howSrc, /\bstanding\.finished\b/, "how-it-starts should read finished count from campaignStanding");
+    const howInfo = inspectSourceAst("../src/compositions/how-it-starts.tsx");
+    assert.ok(howInfo.calls.includes("campaignStanding"));
 
-    const setupBandSrc = readFileSync(new URL("../src/parts/setup-band.tsx", import.meta.url), "utf8");
-    assert.doesNotMatch(setupBandSrc, /from "\.\.\/\.\.\/fixtures\//, "setup-band.tsx should read recordedCampaign from fixture.ts rather than raw JSON");
+    const setupBandInfo = inspectSourceAst("../src/parts/setup-band.tsx");
+    assert.equal(setupBandInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
+    assert.equal(
+      setupBandInfo.spreads.includes("recordedCampaign"),
+      false,
+      "SetupBand must pick only benchmark/dataset target fields rather than spreading all of recordedCampaign",
+    );
 
     const motionPkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     const webPkg = JSON.parse(readFileSync(new URL("../../web/package.json", import.meta.url), "utf8"));

@@ -122,7 +122,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">In-app plugins</span>
             <h3>Built-in agent plugins on the model and key you choose</h3>
-            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick, with per-role model and credential routing controlled in <b>Settings → Plugins</b>.</p>
+            <p>Run <b>Benchmark builder</b>, <b>SE Analyze</b>, <b>Task QA</b>, and <b>Skill refinement</b> on the CLI, model, and saved subscription or API key you pick in <b>Settings → Plugins</b>.</p>
           </div>
           <FeatureFrames kind="plugins" />
         </article>
@@ -149,7 +149,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
               catalog and credential_usage reads; revoke sweeps: sweep_stale_login_models, purge_revoked_job_log_contexts. */}
           <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again. A run on an API key usually goes through our gateway and gets a short-lived key for that job; a harness that can only use its provider's own key is given yours. A saved sign-in goes to the runs and plugin runners you start with it, and to its own provider when we refresh it, list its models or check its usage. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our saved copy at once, and background sweeps then remove the gateway's copy and older copies kept to mask past run logs.</p>
           <h3>Isolated runs.</h3>
-          <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
+          <p>Each run gets its own machine. The grader runs in a separate isolated sandbox and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
           <p>A <code>se.toml</code> file says where your evals live and how to rebuild them. Each prompt change you commit becomes a new version of your benchmark, so the tests keep up with the code.</p>
         </div>
