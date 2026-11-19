@@ -37,10 +37,14 @@ from ge_api.db.tables import (
 )
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.machine_types import launched_on
-from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
+from ge_core.gcp_batch.placement import (
+    BOOT_DISK_METRIC,
+    PlacementCandidate,
+    phase_placement,
+)
 from ge_core.gcp_batch.shape import LaunchNeed, at_once_of, trial_count
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.ports.runner import JobSpec
+from ge_core.ports.runner import JobSpec, RunStatus
 from ge_worker import store
 from ge_worker.service import _sibling_needs
 from ge_worker.studio_admission import reserve_lanes
@@ -502,6 +506,112 @@ async def test_a_gpu_group_re_picks_the_region_holding_its_cpu_siblings(
     pick = service._group_eligible_from(jobs[0], runner)
     first, *_ = await pick(0, 3)
     assert first is not None and (first.index, first.available_vm_count) == (1, 3)
+
+
+async def _gpu_group_on_candidate_types(session, headroom):
+    """A GPU sibling and two unnamed CPU siblings, default e2-standard-4 while each
+    candidate tries n2-standard-8, with *headroom* per region; its service and jobs."""
+    _, jobs = await _seed_group(session, count=3)
+    session.add(
+        JobSandboxGpu(job_id=jobs[0].job_id, phase="agent", count=1, gpu_types=["L4"])
+    )
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    cpu = {"boot_disk_gb": 50, "own_type": "e2-standard-4"}
+    runner = NeedsRunner(
+        capacity=FakeCapacity(headroom),
+        needs={
+            jobs[0].job_id: {"boot_disk_gb": 50, "own_type": "g2-standard-4"},
+            jobs[1].job_id: cpu,
+            jobs[2].job_id: cpu,
+        },
+    )
+    gcp = _two_regions("n2-standard-8").model_copy(
+        update={"machine_type": "e2-standard-4"}
+    )
+    service = _service(session, runner, gcp=gcp)
+    await _admit(service, session, *jobs)
+    return service, runner, gcp, jobs
+
+
+async def test_a_gpu_group_re_pick_prices_a_cpu_sibling_on_the_candidates_own_type(
+    session, users
+) -> None:
+    """Default e2-standard-4 but each candidate tries n2-standard-8: us-east1 has CPUS
+    to spare and no N2_CPUS, so the group goes to us-east4 (#2326)."""
+    service, runner, _, jobs = await _gpu_group_on_candidate_types(
+        session,
+        {
+            "us-east1": {"N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+            "us-east4": {"NVIDIA_L4_GPUS": 4.0},
+        },
+    )
+    first, *_ = await service._group_eligible_from(jobs[0], runner)(0, 3)
+    assert first is not None and (first.index, first.available_vm_count) == (1, 3)
+
+
+async def test_a_gpu_group_with_no_room_waits_on_the_candidates_cpu_row(
+    session, users
+) -> None:
+    """With the GPU sibling done and no N2_CPUS left, the verdict names it, not CPUS."""
+    service, runner, _, jobs = await _gpu_group_on_candidate_types(
+        session,
+        {
+            "us-east1": {"N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+            "us-east4": {"N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+        },
+    )
+    jobs[0].status = RunStatus.SUCCEEDED
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    fitted, metric, *_ = await service._group_eligible_from(jobs[0], runner)(0, 2)
+    assert (fitted, metric) == (None, "N2_CPUS")
+
+
+async def test_a_gpu_groups_first_placement_prices_a_cpu_sibling_on_the_candidates_type(
+    session, users
+) -> None:
+    """The first sibling's sweep skips us-east1, which has no N2_CPUS, as a re-pick."""
+    service, runner, gcp, _ = await _gpu_group_on_candidate_types(
+        session,
+        {
+            "us-east1": {"N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+            "us-east4": {"NVIDIA_L4_GPUS": 4.0},
+        },
+    )
+    led, requested = phase_placement(
+        gcp, {"gpus": {"agent": {"count": 1, "types": ["L4"]}}}
+    )
+    cpu = LaunchNeed(boot_disk_gb=50, own_type="e2-standard-4")
+    first = await service._first_eligible_placement(
+        runner,
+        settings=led,
+        requested_machine_type=requested,
+        vm_count=3,
+        needs={LaunchNeed(boot_disk_gb=50, own_type="g2-standard-4"): 1, cpu: 2},
+    )
+    assert (first.index, first.available_vm_count) == (1, 3)
+
+
+async def test_a_gpu_groups_launched_cpu_sibling_follows_on_the_candidates_type(
+    session, users
+) -> None:
+    """Launched after the GPU sibling, a CPU sibling notes the group's GPU shape, and a
+    re-pick still counts it on n2-standard-8: us-east1 has N2_CPUS, no CPUS (#2326)."""
+    service, runner, _, jobs = await _gpu_group_on_candidate_types(
+        session,
+        {
+            "us-east1": {"CPUS": 0.0, "N2_CPUS": 16.0, "NVIDIA_L4_GPUS": 4.0},
+            "us-east4": {"CPUS": 0.0, "N2_CPUS": 0.0, "NVIDIA_L4_GPUS": 4.0},
+        },
+    )
+    await _launch(service, session, jobs[0])
+    await _launch(service, session, jobs[1])
+    kept = await session.get(JobLaunchNeed, jobs[1].job_id)
+    assert kept is not None and kept.submitted_on == "g2-standard-4"
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    again, *_ = await service._group_eligible_from(jobs[0], runner)(0, 3)
+    assert again is not None and (again.index, again.available_vm_count) == (0, 3)
 
 
 async def test_a_re_pick_counts_the_trials_per_vm_a_lane_reservation_left(

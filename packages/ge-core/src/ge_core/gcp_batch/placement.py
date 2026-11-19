@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import Counter
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from json import dumps
@@ -34,6 +36,7 @@ from ge_core.gcp_batch.machine_types import (
     PlacementConfigError,
     hosting,
     launch_resolver,
+    launch_type,
     launches,
     machine_family,
     machine_memory_mb,
@@ -536,6 +539,46 @@ def try_list(candidate: PlacementCandidate, requested: str | None) -> list[str]:
     return list(dict.fromkeys([requested, *candidate.machine_types[1:]]))
 
 
+def _lead(cpu_settings: GcpBatchSettings | None, index: int) -> str | None:
+    """The first type the runner tries at candidate *index* for a CPU job that names
+    none; None without *cpu_settings*."""
+    if cpu_settings is None:
+        return None
+    # Review finding shown invalid: the worker passes its settings and the copy
+    # `for_shapes` makes of them, which keeps the placements' length and order.
+    return try_list(cpu_settings.placements[index], None)[0]
+
+
+# Review finding shown invalid: no module size rule holds (the runner has 4,503 lines,
+# the worker service 7,505), the quota fit already lives in `quota_fit`, and these two
+# helpers serve `eligible_candidates` and `binding_metric` here: a split is its own PR.
+def _at_lead(
+    needs: Mapping[LaunchNeed, int] | None,
+    cpu_settings: GcpBatchSettings | None,
+    lead: str | None,
+) -> Mapping[LaunchNeed, int] | None:
+    """*needs* with each CPU sibling the runner places from the candidate's own list
+    (not named, no larger than the default, none launched on a CPU type) at *lead*."""
+    if cpu_settings is None or not needs:
+        return needs
+    base = cpu_settings.machine_type
+    counts: Counter[LaunchNeed] = Counter()
+    for need, siblings in needs.items():
+        # A launched one notes the group's GPU shape (`_keep_submitted_on`) and still
+        # follows by the list; a CPU type there is the one it really launched on.
+        listed = (
+            need.own_type == base
+            and need.floor is None
+            and (need.submitted_on is None or _gpu_of(need.submitted_on) is not None)
+            and launch_type(need, base) == base
+        )
+        # The runner records no type for one the default holds (`_derived_shape`), so
+        # its declared size goes: only the lead's own type is launched.
+        sibling = replace(need, own_type=lead, cpus=0, memory_mib=0) if listed else need
+        counts[sibling] += siblings
+    return counts
+
+
 def _group_shapes(
     settings: GcpBatchSettings,
     requested: str | None,
@@ -603,6 +646,7 @@ async def group_eligible_candidates(
     boot_disk_gb: int | None = None,
     stockouts: Mapping[tuple[str, str], datetime] | None = None,
     needs: Mapping[LaunchNeed, int] | None = None,
+    cpu_settings: GcpBatchSettings | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by available_vm_count descending (183) among unmarked candidates;
     stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
@@ -618,6 +662,7 @@ async def group_eligible_candidates(
             provisioning_model=provisioning_model,
             boot_disk_gb=boot_disk_gb,
             needs=needs,
+            cpu_settings=cpu_settings,
             _resolve=resolve,
         )
         by_type[machine_type] = {
@@ -718,30 +763,42 @@ async def eligible_candidates(
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
     needs: Mapping[LaunchNeed, int] | None = None,
+    cpu_settings: GcpBatchSettings | None = None,
     _resolve: LaunchResolver | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by capacity (183), with room for at least one VM (180) and zones
-    offering every sibling launch type."""
+    offering every sibling launch type; *cpu_settings* are the pre-GPU-shape ones."""
     # An unmapped family or malformed shape is refused before any read (KTD10).
     quota_metric_for(machine_type, provisioning_model)
     machine_vcpus(machine_type)
-    _gpu_of(machine_type)
-    siblings = launches(
-        machine_type,
-        boot_disk_gb or settings.boot_disk_gb,
-        vm_count,
-        needs,
-        resolve=_resolve,
-    )
-    if not siblings:
+    # Each candidate's own first CPU type prices a GPU-led group's unnamed CPU siblings
+    # (#2326); a CPU group sizes them on its own type.
+    cpu = cpu_settings if _gpu_of(machine_type) is not None else None
+    # Review finding shown invalid: before #2326 every candidate priced the configured
+    # type alone, which no list need hold; pricing a fall-through to a later listed type
+    # is named left out in the PR, and the first type holds until the sibling launches.
+    leads = [_lead(cpu, i) for i in range(len(settings.placements))]
+    disk = boot_disk_gb or settings.boot_disk_gb
+    by_lead = {
+        lead: launches(
+            machine_type,
+            disk,
+            vm_count,
+            _at_lead(needs, cpu, lead),
+            resolve=_resolve,
+        )
+        for lead in dict.fromkeys(leads)
+    }
+    if not any(by_lead.values()):
         return []  # no type of this family holds any sibling's need
     try:
         project = await _project_quotas(capacity)
     except _CapacityReadFailed:
         logger.debug("global quota read failed; deferring eligibility (frlM_)")
         return []  # unknown project cap: poll again rather than launch unbound
-    taken, short = _sibling_fit(siblings, partial(_launch_rows, project))
-    if not taken and short is not None:
+    fits = [_sibling_fit(s, partial(_launch_rows, project)) for s in by_lead.values()]
+    short = next((row for taken, row in fits if not taken and row is not None), None)
+    if short is not None and not any(taken for taken, _ in fits):
         logger.warning(
             "%s has %.0f of headroom (limit %.0f); no sibling of this group fits: "
             "raise %s before it can place any",
@@ -756,6 +813,9 @@ async def eligible_candidates(
     async def check(
         index: int, candidate: PlacementCandidate
     ) -> EligibleCandidate | None:
+        siblings = by_lead[leads[index]]
+        if not siblings:
+            return None  # no type of this candidate's CPU family holds any sibling
         async with reads:
             quotas = await capacity.region_quotas(candidate.region)
         rows = partial(
@@ -908,6 +968,7 @@ async def binding_metric(
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
     needs: Mapping[LaunchNeed, int] | None = None,
+    cpu_settings: GcpBatchSettings | None = None,
 ) -> BindingMetric:
     """The metric holding every candidate at zero (183, fpFEO): a real metric means
     raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""
@@ -920,14 +981,17 @@ async def binding_metric(
     resolve = launch_resolver()
     tried, needs = _group_shapes(settings, requested_machine_type, needs, resolve)
 
-    for candidate, shapes in zip(settings.placements, tried, strict=True):
+    for index, (candidate, shapes) in enumerate(
+        zip(settings.placements, tried, strict=True)
+    ):
         for machine_type in shapes:
+            cpu = cpu_settings if _gpu_of(machine_type) is not None else None
             # Zero means no sibling fits alone: the row refusing the smallest binds.
             siblings = launches(
                 machine_type,
                 boot_disk_gb or settings.boot_disk_gb,
                 1,
-                needs,
+                _at_lead(needs, cpu, _lead(cpu, index)),
                 resolve=resolve,
             )
             if not siblings:

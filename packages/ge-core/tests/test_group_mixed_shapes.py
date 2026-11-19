@@ -18,6 +18,7 @@ from ge_core.gcp_batch.placement import (
     binding_metric,
     eligible_candidates,
     group_eligible_candidates,
+    phase_placement,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 
@@ -350,3 +351,265 @@ def test_the_type_a_launch_was_noted_on_is_the_groups_not_the_siblings():
     gpu = replace(GPU, submitted_on="e2-standard-8")
     assert launched_on(cpu, "g2-standard-8") == "e2-standard-8"
     assert launched_on(gpu, "e2-standard-8") == "g2-standard-8"
+
+
+#: An unnamed CPU sibling declaring no size: the runner tries the candidate's own list.
+UNSIZED = LaunchNeed(boot_disk_gb=50, own_type="e2-standard-4")
+#: The host `phase_placement` takes for one L4 at the default type's 4 vCPUs.
+GPU_HOST = "g2-standard-4"
+#: What `phase_placement` takes for a GPU phase: the group is fitted on GPU shapes.
+GPU_PHASE = {"gpus": {"agent": {"count": 1, "types": ["L4"]}}}
+
+
+def _led(*leads: str):
+    """The real settings (default e2-standard-4, one candidate per CPU *lead*) and the
+    GPU-led copy `phase_placement` hands the group fit."""
+    real = _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-b"],
+                subnetwork=SUBNET,
+                machine_types=[lead],
+            )
+            for region, lead in zip(("us-east1", "us-east4"), leads, strict=False)
+        ]
+    )
+    return real, phase_placement(real, GPU_PHASE)[0]
+
+
+def _led_capacity(
+    regions: dict[str, set[str]], *, cpus: float = 200.0, n2: float = 200.0
+) -> FakeCapacity:
+    """Each region with *cpus* CPUS and *n2* N2_CPUS free; its zone offers its types."""
+    quotas = _quotas(*regions, cpus=cpus)
+    quotas |= {(region, "N2_CPUS"): (n2, 0.0) for region in regions}
+    return FakeCapacity(quotas, {f"{region}-b": t for region, t in regions.items()})
+
+
+async def _led_fit(real, gpu, capacity, needs: Counter[LaunchNeed]):
+    """The one candidate's fit of *needs* on the GPU shape, with the real settings."""
+    found = await eligible_candidates(
+        gpu,
+        capacity,
+        machine_type=gpu.placements[0].machine_types[0],
+        vm_count=sum(needs.values()),
+        needs=needs,
+        cpu_settings=real,
+    )
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+@pytest.mark.parametrize(
+    "need", [UNSIZED, CPU], ids=["unsized", "declared_within_the_default"]
+)
+async def test_a_gpu_led_group_prices_an_unnamed_cpu_sibling_on_the_candidates_type(
+    need: LaunchNeed,
+):
+    """Candidate list [n2-standard-8], 16 N2 vCPUs, a zone with no n2-standard-4: two
+    siblings fit, as the runner launches each on the list's own n2-standard-8."""
+    real, gpu = _led("n2-standard-8")
+    capacity = _led_capacity(
+        {"us-east1": {GPU_HOST, "n2-standard-8"}}, cpus=0.0, n2=16.0
+    )
+    fitted = await _led_fit(real, gpu, capacity, Counter({need: 3}))
+    assert fitted is not None and fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(metric="N2_CPUS", headroom=16.0, limit=16.0)
+
+
+async def test_a_cpu_group_still_sizes_a_sibling_on_its_own_type():
+    """A CPU group on e2-standard-8 sizes the 4-vCPU sibling to e2-standard-4, so all
+    three fit 12 CPUS; only a GPU-led group counts at the candidate's first type."""
+    real, _ = _led("e2-standard-8")
+    capacity = _led_capacity(
+        {"us-east1": {"e2-standard-4", "e2-standard-8"}}, cpus=12.0, n2=0.0
+    )
+    found = await eligible_candidates(
+        real,
+        capacity,
+        machine_type="e2-standard-8",
+        vm_count=3,
+        needs=Counter({CPU: 3}),
+        cpu_settings=real,
+    )
+    assert [(f.index, f.available_vm_count) for f in found] == [(0, 3)]
+
+
+async def test_the_binding_metric_sizes_a_cpu_groups_sibling_on_its_own_type():
+    """A CPU group on e2-standard-8 sizes the 4-vCPU sibling to e2-standard-4, which 6
+    free CPUS hold, so no row binds."""
+    real = _region("e2-standard-8")
+    capacity = _capacity(
+        "e2-standard-8", l4=None, cpus=6.0, offered={"e2-standard-4", "e2-standard-8"}
+    )
+    held = await binding_metric(
+        real,
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({CPU: 1}),
+        cpu_settings=real,
+    )
+    assert held.metric is None and held.eligible_now
+
+
+async def test_a_gpu_led_group_waits_on_the_candidates_cpu_row_not_the_defaults():
+    """Plenty of CPUS but no N2_CPUS: the sibling's n2 launch has no room."""
+    real, gpu = _led("n2-standard-8")
+    offers = {GPU_HOST, "n2-standard-8", "e2-standard-4"}
+    capacity = _led_capacity({"us-east1": offers}, cpus=200.0, n2=0.0)
+    assert await _led_fit(real, gpu, capacity, Counter({UNSIZED: 1})) is None
+    held = await binding_metric(
+        gpu,
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert held.metric == "N2_CPUS"
+
+
+async def test_a_gpu_led_groups_zone_must_offer_the_candidates_cpu_type():
+    """A zone offering the unused default but not the candidate's n2 refuses it."""
+    real, gpu = _led("n2-standard-8")
+    capacity = _led_capacity({"us-east1": {GPU_HOST, "e2-standard-4"}})
+    assert await _led_fit(real, gpu, capacity, Counter({UNSIZED: 1})) is None
+
+
+async def test_a_gpu_led_group_prices_each_candidate_on_its_own_first_type():
+    """One candidate leads with n2 and holds 1 of 2 siblings; the other leads with the
+    default e2, holds both, and so ranks first."""
+    real, gpu = _led("n2-standard-8", "e2-standard-4")
+    capacity = _led_capacity(
+        {
+            "us-east1": {GPU_HOST, "n2-standard-8"},
+            "us-east4": {GPU_HOST, "e2-standard-4"},
+        },
+        n2=8.0,
+        cpus=8.0,
+    )
+    found = await group_eligible_candidates(
+        gpu,
+        capacity,
+        requested_machine_type=None,
+        vm_count=2,
+        needs=Counter({UNSIZED: 2}),
+        cpu_settings=real,
+    )
+    assert [(f.index, f.machine_type, f.available_vm_count) for f in found] == [
+        (1, GPU_HOST, 2),
+        (0, GPU_HOST, 1),
+    ]
+
+
+def _listing(*types: str):
+    """The real settings with one candidate trying *types* in order, and its GPU-led
+    copy."""
+    real = _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                subnetwork=SUBNET,
+                machine_types=list(types),
+            )
+        ]
+    )
+    return real, phase_placement(real, GPU_PHASE)[0]
+
+
+async def test_a_gpu_led_group_counts_a_sibling_at_the_first_listed_type_alone():
+    """The candidate tries n2-standard-8 then e2-standard-4: with no N2_CPUS the group
+    waits on it although the later type has CPUS, as the sibling counts at the first."""
+    real, gpu = _listing("n2-standard-8", "e2-standard-4")
+    offers = {GPU_HOST, "n2-standard-8", "e2-standard-4"}
+    capacity = _led_capacity({"us-east1": offers}, cpus=200.0, n2=0.0)
+    assert await _led_fit(real, gpu, capacity, Counter({UNSIZED: 1})) is None
+    held = await binding_metric(
+        gpu,
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert held.metric == "N2_CPUS"
+
+
+async def test_a_gpu_led_groups_zone_must_offer_the_first_listed_type():
+    """A zone offering the later listed type but not the first refuses the group."""
+    real, gpu = _listing("n2-standard-8", "e2-standard-4")
+    capacity = _led_capacity({"us-east1": {GPU_HOST, "e2-standard-4"}})
+    assert await _led_fit(real, gpu, capacity, Counter({UNSIZED: 1})) is None
+
+
+async def test_a_gpu_led_group_takes_the_candidate_whose_first_type_fits_the_project():
+    """Project CPUS_ALL_REGIONS holds 6 vCPUs: the e2-standard-4 lead fits and the
+    n2-standard-8 one does not, so only the first is picked; with 2 left none is."""
+    real, gpu = _led("e2-standard-4", "n2-standard-8")
+    capacity = _led_capacity(
+        {
+            "us-east1": {GPU_HOST, "e2-standard-4"},
+            "us-east4": {GPU_HOST, "n2-standard-8"},
+        }
+    )
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 58.0)
+    found = await eligible_candidates(
+        gpu,
+        capacity,
+        machine_type=GPU_HOST,
+        vm_count=1,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert [f.index for f in found] == [0]
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 62.0)
+    assert not await eligible_candidates(
+        gpu,
+        capacity,
+        machine_type=GPU_HOST,
+        vm_count=1,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    held = await binding_metric(
+        gpu,
+        capacity,
+        requested_machine_type=None,
+        needs=Counter({UNSIZED: 1}),
+        cpu_settings=real,
+    )
+    assert held.metric == GLOBAL_CPUS_METRIC
+
+
+@pytest.mark.parametrize(
+    ("need", "wave"),
+    [
+        (replace(CPU, cpus=8, memory_mib=16384), 1),
+        (replace(UNSIZED, submitted_on="e2-standard-4"), 2),
+        (replace(UNSIZED, floor="e2-standard-4"), 2),
+    ],
+    ids=["sized_past_the_default", "already_launched", "named"],
+)
+async def test_a_gpu_led_group_keeps_counting_a_sibling_the_runner_does_not_list_place(
+    need: LaunchNeed, wave: int
+):
+    """A sibling sized past the default, launched, or named keeps its type, so it draws
+    CPUS (8 free) whatever the candidate leads with."""
+    real, gpu = _led("n2-standard-8")
+    offers = {GPU_HOST, "e2-standard-4", "e2-standard-8"}
+    capacity = _led_capacity({"us-east1": offers}, cpus=8.0, n2=0.0)
+    fitted = await _led_fit(real, gpu, capacity, Counter({need: 2}))
+    assert fitted is not None and fitted.available_vm_count == wave
+
+
+async def test_a_gpu_led_group_prices_a_launched_cpu_sibling_on_the_candidates_type():
+    """A CPU sibling launched in a GPU-led group notes its GPU shape; a re-pick counts
+    it on the candidate's n2-standard-8, not on CPUS (0), as the first fit did."""
+    real, gpu = _led("n2-standard-8")
+    launched = replace(UNSIZED, submitted_on=GPU_HOST)
+    capacity = _led_capacity(
+        {"us-east1": {GPU_HOST, "n2-standard-8"}}, cpus=0.0, n2=16.0
+    )
+    fitted = await _led_fit(real, gpu, capacity, Counter({launched: 3}))
+    assert fitted is not None and fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(metric="N2_CPUS", headroom=16.0, limit=16.0)
