@@ -351,6 +351,9 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.task_qa import session_revoked
+
+# The retirement wait intentionally shares the job-step retry ceiling, so a
+# change to that policy also changes this failure-only backoff.
 from ge_worker.workflows.job_workflow import _STEP_RETRY
 from ge_worker.workflows.payloads import JobLook, Phase
 
