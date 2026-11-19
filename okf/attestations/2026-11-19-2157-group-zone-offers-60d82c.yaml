@@ -1,0 +1,36 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T03:19:31Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group placement and sibling sizing passages against launches, eligible_candidates, and binding_metric. Reproduced the missing offer with test_group_zone_must_offer_every_siblings_launch_type, then verified the pick and verdict with and without the larger type. Other sections and live GCP were not checked."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T03:19:31Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group placement and sibling sizing passages against launches, eligible_candidates, and binding_metric. Reproduced the missing offer with test_group_zone_must_offer_every_siblings_launch_type, then verified the pick and verdict with and without the larger type. Other sections and live GCP were not checked."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T03:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for placement, zone offers, sibling types, and waves. The note describes estate limits and measured throughput. It does not describe group zone eligibility. The rest of the note was not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T03:19:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for placement.py, group eligibility, sibling launches, zone offers, and binding_metric. The placement source is listed. The body does not describe the group offer rule. The rest of the note was not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T05:31:44Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group placement paragraph against _sibling_fit, quota_paced_payload, PlacementDecisionObserver.attempt_started and the runner create path. The placement-decision test for the per-trial launch path and the group sibling tests for partial waves and probe errors passed. Other sections were not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2157-group-zone-offers"
+  at: "2026-11-19T06:02:20Z"
+  kind: reread
+  status: pass
+  method: "Read the group offer paragraph against GoogleCapacityClient.machine_types_offered, _zone_offer_checks and the Compute list contract. The Google stub test failed with eight individual GETs and passed with four LISTs. A 14-launch, 10-zone stub reproduced 280 GETs versus 20 LISTs per sweep with matching placement and verdict. Other sections and live GCP were not checked."

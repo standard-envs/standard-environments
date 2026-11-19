@@ -43,6 +43,7 @@ from ge_core.gcp_batch.placement import (
     INSTANCES_METRIC,
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
+    CapacityClient,
 )
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
@@ -393,7 +394,7 @@ class FakeReservations:
         return [(n, z) for n, (z, _) in self.held.items() if n.startswith(prefix)]
 
 
-class FakeCapacity:
+class FakeCapacity(CapacityClient):
     """Everything offered with ample quota unless a test says otherwise."""
 
     def __init__(self) -> None:

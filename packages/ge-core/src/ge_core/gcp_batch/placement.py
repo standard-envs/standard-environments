@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
+from json import dumps
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
@@ -50,6 +51,7 @@ from ge_core.gcp_batch.transport import compute_rest_transport
 
 if TYPE_CHECKING:
     from ge_core.config import GcpBatchSettings
+    from ge_core.gcp_batch.machine_types import Launches
 
 logger = logging.getLogger(__name__)
 
@@ -252,12 +254,24 @@ class CapacityClient(Protocol):
 
     async def machine_type_offered(self, zone: str, machine_type: str) -> bool: ...
 
+    async def machine_types_offered(
+        self, zone: str, machine_types: list[str]
+    ) -> list[bool | BaseException]:
+        """Read zone offers in type order, preserving per-type provider errors."""
+        offers: list[bool | BaseException] = []
+        for machine_type in machine_types:
+            try:
+                offers.append(await self.machine_type_offered(zone, machine_type))
+            except Exception as exc:  # noqa: BLE001 -- callers classify probe errors
+                offers.append(exc)
+        return offers
+
     async def project_quotas(self) -> dict[str, tuple[float, float]]:
         """Project-wide rows such as `CPUS_ALL_REGIONS`: metric -> (limit, usage)."""
         ...
 
 
-class GoogleCapacityClient:
+class GoogleCapacityClient(CapacityClient):
     def __init__(self, *, project: str, credentials: Any) -> None:
         """Regional quota and machine-type reads in `project`, as the worker."""
         from google.cloud import compute_v1
@@ -327,6 +341,37 @@ class GoogleCapacityClient:
         except NotFound:
             return False
         return True
+
+    async def machine_types_offered(
+        self, zone: str, machine_types: list[str]
+    ) -> list[bool | BaseException]:
+        """List predefined sibling shapes in one zone read, including all pages."""
+        from google.api_core.exceptions import NotFound
+        from google.cloud import compute_v1
+
+        # Custom types and attached accelerators require their exact get probes.
+        if len(machine_types) < 2 or any(
+            "custom" in shape.split("-") or "+" in shape for shape in machine_types
+        ):
+            return await super().machine_types_offered(zone, machine_types)
+
+        request = compute_v1.ListMachineTypesRequest(
+            project=self._project,
+            zone=zone,
+            filter=" OR ".join(f"(name = {dumps(shape)})" for shape in machine_types),
+        )
+
+        def listed() -> set[str]:
+            """Consume the Compute pager on the same thread as its first read."""
+            return {item.name for item in self._machine_types.list(request=request)}
+
+        try:
+            offered = await asyncio.to_thread(listed)
+        except NotFound:
+            return [False] * len(machine_types)
+        # Git rule 3 sizes the PR diff. Both offer paths use the existing Compute
+        # adapter. Extracting it and updating its imports is separate work.
+        return [machine_type in offered for machine_type in machine_types]
 
 
 class _CapacityReadFailed(Exception):
@@ -451,6 +496,33 @@ def _offered(region: str, zone: str, result: bool | BaseException) -> bool:
         return False
     assert isinstance(result, bool)
     return result
+
+
+async def _zone_offer_checks(
+    capacity: CapacityClient,
+    reads: asyncio.Semaphore,
+    zones: list[str],
+    siblings: Launches,
+) -> list[tuple[str, list[bool | BaseException]]]:
+    """Probe each distinct sibling launch type per zone, sharing the read budget."""
+    # Quota fit estimates a count, and the runners still submit siblings independently.
+    # A sibling left out of that estimate still needs an offered type.
+    machine_types = list(
+        dict.fromkeys(machine_type for (machine_type, _), _ in siblings)
+    )
+
+    async def offers_in(zone: str) -> list[bool | BaseException]:
+        """Read all sibling offers in one zone within the sweep's read budget."""
+        async with reads:
+            return await capacity.machine_types_offered(zone, machine_types)
+
+    results = await asyncio.gather(
+        *(offers_in(zone) for zone in zones), return_exceptions=True
+    )
+    return [
+        (zone, [result] if isinstance(result, BaseException) else result)
+        for zone, result in zip(zones, results, strict=True)
+    ]
 
 
 def try_list(candidate: PlacementCandidate, requested: str | None) -> list[str]:
@@ -641,8 +713,8 @@ async def eligible_candidates(
     boot_disk_gb: int | None = None,
     needs: Mapping[LaunchNeed, int] | None = None,
 ) -> list[EligibleCandidate]:
-    """Ranked by capacity (183), filtered to zones offering `machine_type` with room
-    for one VM or more (180: partial fits are eligible)."""
+    """Ranked by capacity (183), with room for at least one VM (180) and zones
+    offering every sibling launch type."""
     # An unmapped family or malformed shape is refused before any read (KTD10).
     quota_metric_for(machine_type, provisioning_model)
     machine_vcpus(machine_type)
@@ -673,10 +745,6 @@ async def eligible_candidates(
         return []
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
 
-    async def offered_in(zone: str) -> bool:
-        async with reads:
-            return await capacity.machine_type_offered(zone, machine_type)
-
     async def check(
         index: int, candidate: PlacementCandidate
     ) -> EligibleCandidate | None:
@@ -705,14 +773,14 @@ async def eligible_candidates(
                 limit=binding.limit,
             )
         )
-        offered = await asyncio.gather(
-            *(offered_in(z) for z in candidate.zones), return_exceptions=True
-        )
-        zones = [
-            zone
-            for zone, ok in zip(candidate.zones, offered, strict=True)
-            if _offered(candidate.region, zone, ok)
-        ]
+        zones = []
+        for zone, offers in await _zone_offer_checks(
+            capacity, reads, candidate.zones, siblings
+        ):
+            # Visit every result so a failed probe still reaches the error handler.
+            offered = [_offered(candidate.region, zone, result) for result in offers]
+            if all(offered):
+                zones.append(zone)
         if candidate.zones and not zones:
             return None  # a zoneless candidate is region-level placement (R1)
         return EligibleCandidate(
@@ -820,7 +888,7 @@ class BindingMetric(NamedTuple):
     metric: str | None
     headroom: float = 0.0
     limit: float = 0.0
-    #: Quota fits and a zone offers the type: an empty eligibility sweep is stale.
+    #: Quota fits and a zone offers all launch types: an empty sweep is stale.
     eligible_now: bool = False
 
 
@@ -842,10 +910,6 @@ async def binding_metric(
     eligible_now = False
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
     tried, needs = _group_shapes(settings, requested_machine_type, needs)
-
-    async def offered_in(zone: str, machine_type: str) -> bool:
-        async with reads:
-            return await capacity.machine_type_offered(zone, machine_type)
 
     for candidate, shapes in zip(settings.placements, tried, strict=True):
         for machine_type in shapes:
@@ -900,17 +964,21 @@ async def binding_metric(
                 headroom_confirmed = True
                 eligible_now = True  # frvNt: region-level placement needs no probe
                 continue
-            offered = await asyncio.gather(
-                *(offered_in(z, machine_type) for z in candidate.zones),
-                return_exceptions=True,
+            zone_offers = await _zone_offer_checks(
+                capacity, reads, candidate.zones, siblings
             )
-            for zone, ok in zip(candidate.zones, offered, strict=True):
-                if isinstance(ok, BaseException):
-                    _refuse_if_denied(f"zone {zone}", ok)  # frvNv
-            if any(isinstance(ok, BaseException) for ok in offered):
+            failed = False
+            for zone, offers in zone_offers:
+                for result in offers:
+                    if isinstance(result, BaseException):
+                        _refuse_if_denied(f"zone {zone}", result)  # frvNv
+                        failed = True
+            if failed:
                 inconclusive = True
                 continue
-            if any(ok is True for ok in offered):
+            if any(
+                all(result is True for result in offers) for _, offers in zone_offers
+            ):
                 eligible_now = True  # quota and an offered zone: eligible (frL_R)
             # Confirmed headroom here means stockout elsewhere, decided only after
             # every candidate is checked (fo2VG, fo2ls).
