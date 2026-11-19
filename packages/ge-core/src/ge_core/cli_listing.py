@@ -232,6 +232,7 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 **pinned_signin(pinned_cli("cursor")),
             ),
             # Direct API-key groups; openrouter uses the shared platform_catalogs row.
+            # The worker populates these `*` lists before surface readers switch over.
             *(
                 ListingRow(
                     harness=provider_id,
