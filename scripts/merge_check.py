@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test a PR on the branch it merges into, once, just before the merge.
-Exit 0 passed, 1 failed or conflicted, 2 git failed, 3 its base moved meanwhile."""
+Exit 0 passed, 1 failed or conflicted, 2 a command failed, 3 the base moved since."""
 
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ DOCKERFILE = "images/control-plane/Dockerfile"
 IMPORT_SMOKE = re.compile(r'python -c "import ([\w., ]+);')
 #: The author of the throwaway merge commit, which never leaves this checkout.
 AUTHOR = ("-c", "user.name=merge-check", "-c", "user.email=merge-check@localhost")
+#: The hook's refusal of new polling, run from this checkout as the hook runs its own.
+POLLING_POLICY = Path(__file__).with_name("polling_policy.py")
 
 
 def _git(*args: str) -> str:
@@ -119,28 +121,29 @@ def check(pr: int, remote: str) -> int:
     # NUL-separated since git quotes a non-ASCII name otherwise.
     names = _git("diff", "--name-only", "-z", "--no-renames", tip, commit)
     paths = [path for path in names.split("\0") if path]
+    if POLLING_POLICY.is_file():
+        done = subprocess.run(
+            [*PYTHON, str(POLLING_POLICY), "--check-diff", tip, commit],
+            capture_output=True,
+            text=True,
+        )
+        if done.returncode:
+            return _report("polling policy", done)
     # Review finding shown invalid (T35): these helpers are private, but both scripts
     # live and ship together, and a change to `run_touched_tests.py` makes the hook run
     # `test_merge_check.py`, which drives both helpers for real.
     with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
         if code := _tier_one():
             return code
-        # The hook's own selection over those paths, without the static checks the
-        # push ran; a test only the branch changed runs when the map ties it to them.
-        roots, web, _ = gate.touched_surfaces(paths, base=tip)
+        # The hook's own gate over those paths: its selection, static checks and
+        # refusal of code no test reaches, so nothing a push refuses passes here.
         try:
-            gate.execute(
-                paths,
-                python_roots=roots,
-                full_web=web,
-                lint_python=False,
-                lint_web=False,
-            )
-            # As in the gate, a touched package outside `execute` (Zero, motion) runs
-            # its own suite.
-            gate.run_node_packages(paths)
+            gate.execute_gate(paths, base=tip)
+        except ValueError as refused:
+            print(f"merge-check: {refused}", flush=True)
+            return 1
         except subprocess.CalledProcessError:
-            print("merge-check: changed tests failed", flush=True)
+            print("merge-check: the gate failed on the merge result", flush=True)
             return 1
     # `--match-head-commit` pins the head only, so a retarget meanwhile also exits 3.
     if (target := _base_branch(pr)) != branch:
@@ -167,6 +170,9 @@ def main() -> int:
     except subprocess.CalledProcessError as error:
         print(f"merge-check: {shlex.join(error.cmd)} exited {error.returncode}")
         print(error.stderr or "", flush=True)
+        return 2
+    except OSError as error:  # a command that could not start, such as a missing gh
+        print(f"merge-check: {error}", flush=True)
         return 2
 
 

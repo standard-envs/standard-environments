@@ -13,6 +13,8 @@ from scripts import run_touched_tests as gate
 
 #: The real GitHub lookup, which the fixture replaces with a fixed answer.
 REAL_BASE_BRANCH = merge_check._base_branch
+#: The hook's real test selection, which the fixture replaces with an empty one.
+REAL_TOUCHED_SURFACES = gate.touched_surfaces
 
 
 def _test_file(source: str, name: str, check: str) -> str:
@@ -20,7 +22,11 @@ def _test_file(source: str, name: str, check: str) -> str:
     return f"from services.demo.{source}\n\n\ndef {name}():\n    assert {check}\n"
 
 
-PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["services/demo/tests"]\n'
+PYPROJECT = (
+    "[tool.pytest.ini_options]\n"
+    'testpaths = ["services/demo/tests"]\n'
+    'pythonpath = ["services/demo/src"]\n'
+)
 DOCKERFILE = (
     "FROM python\n"
     "RUN set -eux; \\\n"
@@ -81,8 +87,10 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(merge_check, "PYTHON", (sys.executable,))
     # GitHub's answer for the PR's base branch; a stacked-PR test names another.
     monkeypatch.setattr(merge_check, "_base_branch", lambda pr: "main")
-    # The hook's test map, which needs this repository; one test supplies a choice.
+    # The hook's test selection, empty here; the tests of selection use the real one.
     monkeypatch.setattr(gate, "touched_surfaces", lambda paths, **_: ([], False, []))
+    # The hook's make targets, which need this repository's Makefile.
+    monkeypatch.setattr(gate, "production_gate", lambda paths: ("", ""))
     monkeypatch.chdir(work)
     return work
 
@@ -199,7 +207,7 @@ def test_a_changed_test_that_fails_only_merged_fails_tier_two(
 
     assert merge_check.check(8, "origin") == 1
     assert ran == [["services/demo/a.py", added]]
-    assert "merge-check: changed tests failed" in capsys.readouterr().out
+    assert "merge-check: the gate failed on the merge result" in capsys.readouterr().out
 
 
 def test_a_head_that_already_holds_main_is_still_checked(
@@ -377,7 +385,7 @@ def test_a_pr_change_to_a_test_main_renamed_runs_at_its_new_path(
 
     assert merge_check.check(16, "origin") == 1
     assert ran == [["services/demo/tests/test_dispatch.py"]]
-    assert "changed tests failed" in capsys.readouterr().out
+    assert "the gate failed on the merge result" in capsys.readouterr().out
 
 
 def test_a_pr_touching_a_package_runs_its_suite_on_the_merge_result(
@@ -394,7 +402,7 @@ def test_a_pr_touching_a_package_runs_its_suite_on_the_merge_result(
     _open_pr(clone, 17, base, {"services/pkg/feature.txt": "z\n"})
 
     assert merge_check.check(17, "origin") == 1
-    assert "changed tests failed" in capsys.readouterr().out
+    assert "the gate failed on the merge result" in capsys.readouterr().out
 
 
 def test_a_pr_deleting_a_package_file_runs_that_package_suite(
@@ -411,7 +419,7 @@ def test_a_pr_deleting_a_package_file_runs_that_package_suite(
     assert _git(clone, "rev-parse", "HEAD~1") == base
 
     assert merge_check.check(18, "origin") == 1
-    assert "changed tests failed" in capsys.readouterr().out
+    assert "the gate failed on the merge result" in capsys.readouterr().out
 
 
 def test_suites_sharing_a_test_file_name_are_collected_apart(
@@ -463,23 +471,64 @@ def test_the_cli_builds_on_the_branch_github_names(
 def test_an_unchanged_test_the_map_ties_to_a_changed_file_runs(
     clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Tier 2 runs what the hook's map chooses for the change, not only its tests."""
-    base = _git(clone, "rev-parse", "HEAD")
-    pinned = _test_file("worker import run", "test_one", "run(['a']) == 1")
+    """Tier 2 runs what the hook's own selector chooses for the merged change."""
+    source = "services/demo/src/demo_core/worker.py"
+    counted = "def run(activities):\n    return len(activities)\n"
+    package = {"services/demo/src/demo_core/__init__.py": "", source: counted}
+    base = _land_on_main(clone, package)
+    pinned = "from demo_core.worker import run\n\n\ndef test_one():\n"
+    pinned += "    assert run(['a']) == 1\n"
     _land_on_main(clone, {"services/demo/tests/test_worker.py": pinned})
     doubled = "def run(activities):\n    return 2 * len(activities)\n"
-    _open_pr(clone, 21, base, {"services/demo/worker.py": doubled})
-    worker_tests = ["services/demo/tests/test_worker.py"]
-
-    def surfaces(paths: list[str], **_: object) -> tuple[list[str], bool, list[str]]:
-        """The map's choice: the test importing worker.py, when the merge changes it."""
-        return (worker_tests if "services/demo/worker.py" in paths else [], False, [])
-
-    monkeypatch.setattr(gate, "touched_surfaces", surfaces)
+    _open_pr(clone, 21, base, {source: doubled})
+    monkeypatch.setattr(gate, "touched_surfaces", REAL_TOUCHED_SURFACES)
     monkeypatch.setattr(gate, "execute", _pytest)
 
     assert merge_check.check(21, "origin") == 1
-    assert "changed tests failed" in capsys.readouterr().out
+    assert "the gate failed on the merge result" in capsys.readouterr().out
+
+
+def test_a_merged_code_file_no_test_reaches_is_refused_as_the_hook_does(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A push refuses code no test imports or reads, so the merge check does too."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(clone, {"services/demo/b.py": "B = 2\n"})
+    _open_pr(clone, 24, base, {"services/demo/orphan.py": "Z = 1\n"})
+    monkeypatch.setattr(gate, "touched_surfaces", REAL_TOUCHED_SURFACES)
+    monkeypatch.setattr(gate, "execute", _pytest)
+
+    assert merge_check.check(24, "origin") == 1
+    assert "unmapped code ['services/demo/orphan.py']" in capsys.readouterr().out
+
+
+def test_a_missing_command_exits_2_naming_it(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A command that cannot start, like `gh` absent from PATH, is a command failure."""
+    monkeypatch.setenv("PATH", str(clone / "no-such-bin"))
+    monkeypatch.setattr(merge_check, "_base_branch", REAL_BASE_BRANCH)
+    monkeypatch.setattr(sys, "argv", ["merge_check.py", "25"])
+
+    assert merge_check.main() == 2
+    assert "'gh'" in capsys.readouterr().out
+
+
+def test_new_polling_in_what_the_merge_adds_is_refused_as_the_hook_does(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A `--no-verify` push skips the hook's polling check; the merge result gets it."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _land_on_main(clone, {"services/demo/b.py": "B = 2\n"})
+    loop = "import time\n\n\ndef wait(ready):\n    while not ready():\n"
+    loop += "        time.sleep(1)\n"
+    _open_pr(clone, 26, base, {"services/demo/c.py": loop})
+    monkeypatch.setattr(gate, "execute", pytest.fail)
+
+    assert merge_check.check(26, "origin") == 1
+    out = capsys.readouterr().out
+    assert "merge-check: polling policy failed" in out
+    assert "services/demo/c.py: wait [loop-sleep] 0 -> 1" in out
 
 
 def test_a_changed_test_with_a_non_ascii_name_still_runs(
@@ -493,7 +542,7 @@ def test_a_changed_test_with_a_non_ascii_name_still_runs(
     monkeypatch.setattr(gate, "execute", _pytest)
 
     assert merge_check.check(22, "origin") == 1
-    assert "changed tests failed" in capsys.readouterr().out
+    assert "the gate failed on the merge result" in capsys.readouterr().out
 
 
 def test_a_pr_from_a_fork_is_refused_before_its_code_runs(

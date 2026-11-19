@@ -407,9 +407,15 @@ fetch refspec names only main can still check a stacked PR. A head that already
 contains the branch is checked too, because a `--no-verify` push skips the gate.
 
 It builds the squash result with `git merge-tree` and checks it out detached in
-the gate's temp folder. A conflict (`git merge-tree` exit 1) exits 1 before
-anything runs. Any other git or `gh` failure, such as an unknown PR number, exits
-2 and names the command. Tier 1 imports the entry points named on the import line
+the gate's temp folder, which `run_touched_tests._pushed_tree` also makes every
+command's `TMPDIR`, as in the hook. A conflict (`git merge-tree` exit 1) exits 1 before anything runs. It then
+runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to
+the merge result, as the hook does for a pushed range, and exits 1 when that
+refuses new polling, since a `--no-verify` push skipped that check. The hook's
+review-receipt check is not repeated, because a receipt belongs to the branch's
+commits, which the merge does not change. Any other git or `gh` failure, such as an unknown PR number, exits
+2 and names the command, as does a command that cannot start, such as `gh` missing
+from `PATH`. Tier 1 imports the entry points named on the import line
 of `images/control-plane/Dockerfile` from the merged source tree. Each wheel in that
 image packs its whole `src/<package>` folder, so the same modules load, and the
 wheels themselves are built and checked by Build images. It then runs
@@ -419,15 +425,16 @@ both. Collection needs no
 database and no `GE_` setting. Tier 2 takes the files where the merge result
 differs from the branch tip, which is the PR's effect on that branch. An edit that
 `git merge-tree` moved into a file the branch renamed counts at the new path, and
-a deleted file still counts. It picks tests for those files with the hook's own
-selection (`run_touched_tests.touched_surfaces`, compared against the tip) and
-runs them through `run_touched_tests.execute`, without the lint and static checks
-the push already ran. That runner takes one lane per 25 test files, up to four,
-and `GE_TEST_MAX_LANES` lowers that limit. A package outside that runner
-(`services/zero/`, `motion/`, `landing/`) runs its own suite when one of those
-files is in it, through `run_touched_tests.run_node_packages` as in the gate. A
-test that only the base branch changed runs only when the map ties it to one of
-those files.
+a deleted file still counts. It runs the hook's own gate over those files
+(`run_touched_tests.execute_gate`, compared against the tip), so the merge result
+gets the same selection, make targets, lint and static checks a push gets, and
+exits 1 on anything the push would refuse. That includes a code file no test
+imports or reads, which the gate refuses as unmapped code. The test runner takes
+one lane per 25 test files, up to four, and `GE_TEST_MAX_LANES` lowers that limit.
+A package outside that runner (`services/zero/`, `motion/`, `landing/`) runs its
+own suite when one of those files is in it, through
+`run_touched_tests.run_node_packages` as in the gate. A test that only the base
+branch changed runs only when the map ties it to one of those files.
 
 The check runs the PR's code on the merger's machine, with no sandbox, which is the
 same trust as checking out the branch and running its tests. It refuses a PR from a
