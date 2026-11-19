@@ -701,6 +701,9 @@ async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_releas
     assert row.versions["0.159.3"]["api_key"]["models"] == MODELS
 
 
+# Review (2026-11-19), shown invalid: 1,000 lines prompts inspection.
+# These startup cases share request_unlisted_groups, _user and _record.
+# PR #2319 moved a lock case to its established lock-test module.
 @pytest.mark.parametrize(
     "sign_ins, expected",
     [((A, B), 1), ((A,), 0)],
