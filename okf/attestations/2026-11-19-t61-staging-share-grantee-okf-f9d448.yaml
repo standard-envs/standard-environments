@@ -1,7 +1,7 @@
 - note: "okf/architectures/run-analysis-plugin.md"
   by: "lane7/t61-staging-share-grantee-okf"
-  at: "2026-11-19T19:26:17Z"
+  at: "2026-11-19T20:07:21Z"
   kind: reread
   status: pass
-  method: "Read the updated Stage bullet against services/api/src/ge_api/plugin_inputs.py (_stage_trial), routers/jobs.py (_readable_job), routers/trials.py (_owned_run_folder_trial), services/trial_artifacts.py (owned_run_folder_trial, resolve_trial_artifacts) and services/trial_records.py (recorded). The rest of the note was not re-read."
-  details: "Documented who gets what in default-tree (phase=None) run-analysis staging per principal ruling (#2366, 2026-11-19): share grantees admitted by _readable_job intentionally get recorded evidence files staged (never run config), strangers get 404 before staging, and /trials/{id}/files* plus phase=agent staging stay owner-only."
+  method: "Read the updated Stage bullet (line 59) against services/api/src/ge_api/services/analyses.py (resolve_target, lines 242-286), routers/jobs.py (get_job line 507, _readable_job lines 116-137), plugin_inputs.py (_Recorder.job lines 148-160, record_inputs lines 302-325, _stage_trial lines 334-430), services/trial_artifacts.py (owned_run_folder_trial, resolve_trial_artifacts) and services/trial_records.py (recorded). The rest of the note was not re-read."
+  details: "Documented exact launch and staging admission rules for default-tree (phase=None) run-analysis staging (#2366): resolve_target gates jobs/run_group to owners and share grantees while round targets admit signed-in round readers; get_job calls _readable_job(..., board=True), admitting owners/admins, share grantees (intended per principal 2026-11-19), and signed-in viewers of readable campaign board jobs while returning 404 for other foreign jobs; admitted trials stage only recorded evidence (never run config), and /trials/{id}/files* plus phase=agent staging stay owner-only."
