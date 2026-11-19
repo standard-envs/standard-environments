@@ -7,9 +7,8 @@ import json
 import pytest
 import ra_check
 import ra_common
+import ra_report
 from ra_test_support import (
-    ATTEMPT_PROSE,
-    ATTEMPT_PROSE_0_19,
     LATE,
     TASK_FAILED_THEN_PASSED,
     TASK_PASSED_ONCE,
@@ -130,7 +129,7 @@ def test_a_new_attempt_leaves_its_task_pending_until_it_has_a_file_and_the_summa
     entry = next(
         e for e in block_for(index, TASK_THREE_FAILURES)["executions"] if e["execution_id"] == newest["execution_id"]
     )
-    (out / ra_common.attempt_path(index, unit, newest)).write_text(ATTEMPT_PROSE + fenced(entry))
+    (out / ra_common.attempt_path(index, unit, newest)).write_text(fenced(entry))
     code, printed, ledger = check(out, capsys)
     assert ledger[TASK_THREE_FAILURES]["state"] == "invalid"
     assert f"attempts is missing {newest['execution_id']}" in printed["problems"][0]["message"]
@@ -209,48 +208,30 @@ def test_a_list_where_a_string_belongs_is_named_instead_of_crashing(analyzed, ou
     assert code == 1 and "error_type must be a string" in message and "execution_id must be" in message
 
 
-def test_an_attempt_without_the_failure_and_grader_analyses_is_refused(analyzed, out, capsys):
-    """A 0.19.0-shaped attempt (Strengths and Weaknesses, no analyses) is refused; a 0.20.0 one passes."""
+@pytest.mark.parametrize(
+    ("headings", "quote"),
+    [
+        pytest.param(("Main finding",), "", id="flexible-headings"),
+        pytest.param(None, "~~~markdown\n## Weaknesses\n~~~\n\n", id="tilde-quote"),
+        pytest.param(None, "````markdown\n```text\n## Weaknesses\n```\n````\n\n", id="nested-backtick-quote"),
+    ],
+)
+def test_a_valid_attempt_with_flexible_prose_is_included_in_results(analyzed, out, capsys, headings, quote):
+    """Keep attempts with valid typed data even when their prose uses different headings."""
     unit = task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]
-    failed = next(e for e in unit["executions"] if not e["passed"])
-    attempt = out / ra_common.attempt_path(analyzed, unit, failed)
-    entries = block_for(analyzed, TASK_FAILED_THEN_PASSED)["executions"]
-    block = fenced(next(e for e in entries if e["execution_id"] == failed["execution_id"]))
-    attempt.write_text(ATTEMPT_PROSE_0_19 + block)
+    failed = next(execution for execution in unit["executions"] if not execution["passed"])
+    attempt_path = ra_common.attempt_path(analyzed, unit, failed)
+    attempt = out / attempt_path
+    entry = ra_check.parse_block(attempt.read_text())
+    sections = headings or ("Failure analysis", "Grader analysis", "Setup and infrastructure")
+    prose = "".join(f"## {heading}\n\n" for heading in sections)
+    attempt.write_text(prose + quote + fenced(entry))
+
     code, printed, ledger = check(out, capsys)
-    message = " | ".join(p["message"] for p in printed["problems"] if p["task_id"] == TASK_FAILED_THEN_PASSED)
-    assert code == 1 and ledger[TASK_FAILED_THEN_PASSED]["state"] == "invalid"
-    for name in ("Failure analysis", "Grader analysis", "Setup and infrastructure"):
-        assert f"needs a `## {name}` section" in message
-    assert "`## Strengths`" in message and "`## Weaknesses`" in message
-    attempt.write_text(ATTEMPT_PROSE + block)
-    assert check(out, capsys)[0] == 0
 
-
-def test_a_heading_inside_a_quoted_fence_is_not_a_section():
-    """A grader report quoted in a fence may hold `## Weaknesses`; a heading only inside a fence is no section."""
-    quoted = "```\n## Weaknesses\n- the total is wrong\n```\n"
-    assert ra_check.check_sections(ATTEMPT_PROSE + quoted) == []
-    fenced_only = ATTEMPT_PROSE.replace("## Grader analysis\n", "```\n## Grader analysis\n```\n")
-    assert ra_check.check_sections(fenced_only) == ["needs a `## Grader analysis` section"]
-
-
-def test_a_tilde_or_indented_fence_hides_its_headings():
-    """Review (PR 2356): a `~~~` quote, or a fence opened up to three spaces in, keeps its
-    `## Weaknesses` out of the sections."""
-    tilde = "~~~markdown\n## Weaknesses\n- the total is wrong\n~~~\n"
-    assert ra_check.check_sections(ATTEMPT_PROSE + tilde) == []
-    indented = "   ```\n## Weaknesses\n   ```\n"
-    assert ra_check.check_sections(ATTEMPT_PROSE + indented) == []
-
-
-def test_only_a_bare_fence_at_least_as_long_closes_a_quote():
-    """Review (PR 2356): a three-backtick block inside a four-backtick quote, or a fence line naming
-    a language, leaves the quote open, so its `## Weaknesses` is no section."""
-    longer = "````markdown\n```\n## Weaknesses\n- the total is wrong\n```\n````\n"
-    assert ra_check.check_sections(ATTEMPT_PROSE + longer) == []
-    named = "```\nlog\n```text\n## Weaknesses\n```\n"
-    assert ra_check.check_sections(ATTEMPT_PROSE + named) == []
+    assert printed["problems"] == []
+    assert code == 0 and ledger[TASK_FAILED_THEN_PASSED]["state"] == "valid"
+    assert attempt_path in ra_report.csv_text(ra_report.Run(out))
 
 
 def test_an_attempt_listed_twice_in_the_summary_is_named(analyzed, out, capsys):
