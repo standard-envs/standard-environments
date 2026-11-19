@@ -1,4 +1,4 @@
-"""Follow-origin setting resolution and lock-free owner-only writes (#1841 S5)."""
+"""Follow-origin setting resolution and lock-free owner-only writes."""
 
 from __future__ import annotations
 

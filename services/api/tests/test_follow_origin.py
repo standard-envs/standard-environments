@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from alembic import command
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
 from test_fork_update import _behind, _edit, _save, _update
 from test_migrations import _alembic_config
@@ -594,3 +598,176 @@ def test_database_check_constraints_and_single_head(migrated_database: str) -> N
                 {"u": user_id},
             )
         engine.dispose()
+
+
+async def _exercise_concurrent_put(
+    api_app,
+    factory,
+    get_session,
+    path: str,
+    first_mode: str,
+    second_mode: str,
+) -> tuple[httpx.Response, httpx.Response]:
+    """Send two simultaneous PUTs to *path* so the second commits after the first."""
+    call_index = 0
+    first_ready = asyncio.Event()
+    second_sent = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def _isolated_session() -> AsyncIterator[AsyncSession]:
+        """Open one independent DB session per concurrent HTTP request."""
+        nonlocal call_index
+        call_index += 1
+        mine = call_index
+        async with factory() as db:
+            if mine == 1:
+                real_commit = db.commit
+
+                async def _gated_commit() -> None:
+                    """Wait until the second PUT dispatches its UPDATE."""
+                    first_ready.set()
+                    await release_first.wait()
+                    await real_commit()
+
+                db.commit = _gated_commit  # type: ignore[method-assign]
+            elif mine == 2:
+
+                def _on_exec(_state) -> None:
+                    """Signal as soon as the second session sends its UPDATE."""
+                    second_sent.set()
+
+                sa.event.listen(db.sync_session, "do_orm_execute", _on_exec)
+            yield db
+
+    api_app.dependency_overrides[get_session] = _isolated_session
+    transport = httpx.ASGITransport(app=api_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+
+        async def _drive() -> tuple[httpx.Response, httpx.Response]:
+            """Run both PUTs concurrently and return both responses."""
+            first = asyncio.create_task(
+                http.put(path, json={"follow_origin": first_mode})
+            )
+            await first_ready.wait()
+            second = asyncio.create_task(
+                http.put(path, json={"follow_origin": second_mode})
+            )
+            await second_sent.wait()
+            release_first.set()
+            return await asyncio.gather(first, second)
+
+        return await asyncio.wait_for(_drive(), timeout=10.0)
+
+
+@pytest.mark.parametrize(
+    ("first_mode", "second_mode"), [("auto", "manual"), ("manual", "auto")]
+)
+async def test_concurrent_puts_both_return_200_and_store_the_last_committed_value(
+    engine, api_app, first_mode: str, second_mode: str
+) -> None:
+    """Two simultaneous PUTs on the same row both answer 200 and keep the second."""
+    from ge_api.deps import get_current_user, get_session
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"concurrent-{uuid4()}"
+    principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+    bench_id = uuid4()
+    origin_id = uuid4()
+    fork_id = uuid4()
+    origin_digest = "sha256:" + uuid4().hex + uuid4().hex
+    fork_digest = "sha256:" + uuid4().hex + uuid4().hex
+
+    async with factory() as db:
+        db.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await db.flush()
+        db.add(
+            CustomBenchmark(
+                benchmark_id=bench_id,
+                owner_id=user_id,
+                name=f"bench-{bench_id}",
+                domain_keys=["software_computing"],
+                capability_keys=["coding_software_maintenance"],
+                taxonomy_version="v1",
+            )
+        )
+        db.add(
+            Task(
+                task_id=origin_id,
+                org="concurrent",
+                name=f"origin-{origin_id}",
+                version=1,
+                digest=origin_digest,
+                state="accepted",
+                provenance="contributed",
+                contributor_id=user_id,
+                title="Origin",
+            )
+        )
+        db.add(
+            Task(
+                task_id=fork_id,
+                org="concurrent",
+                name=f"fork-{fork_id}",
+                version=1,
+                digest=fork_digest,
+                forked_from_digest=origin_digest,
+                state="accepted",
+                provenance="contributed",
+                contributor_id=user_id,
+                title="Fork",
+            )
+        )
+        await db.commit()
+
+    previous_session = api_app.dependency_overrides.get(get_session)
+    previous_user = api_app.dependency_overrides.get(get_current_user)
+    api_app.dependency_overrides[get_current_user] = lambda: principal
+
+    try:
+        for path, read_stmt in (
+            (
+                f"/forks/{fork_id}/follow-origin",
+                sa.select(Task.follow_origin).where(Task.task_id == fork_id),
+            ),
+            (
+                f"/custom-benchmarks/{bench_id}/follow-origin",
+                sa.select(CustomBenchmark.follow_origin).where(
+                    CustomBenchmark.benchmark_id == bench_id
+                ),
+            ),
+            (
+                "/settings/follow-origin",
+                sa.select(User.follow_origin).where(User.user_id == user_id),
+            ),
+        ):
+            res_one, res_two = await _exercise_concurrent_put(
+                api_app, factory, get_session, path, first_mode, second_mode
+            )
+            assert res_one.status_code == 200, res_one.text
+            assert res_two.status_code == 200, res_two.text
+            assert res_one.json()["follow_origin"] == first_mode
+            assert res_two.json()["follow_origin"] == second_mode
+            async with factory() as db:
+                assert await db.scalar(read_stmt) == second_mode
+    finally:
+        if previous_session is None:
+            api_app.dependency_overrides.pop(get_session, None)
+        else:
+            api_app.dependency_overrides[get_session] = previous_session
+        if previous_user is None:
+            api_app.dependency_overrides.pop(get_current_user, None)
+        else:
+            api_app.dependency_overrides[get_current_user] = previous_user
+        async with factory() as db:
+            await db.execute(
+                sa.delete(Task).where(Task.task_id.in_([fork_id, origin_id]))
+            )
+            await db.execute(
+                sa.delete(CustomBenchmark).where(
+                    CustomBenchmark.benchmark_id == bench_id
+                )
+            )
+            await db.execute(sa.delete(User).where(User.user_id == user_id))
+            await db.commit()
