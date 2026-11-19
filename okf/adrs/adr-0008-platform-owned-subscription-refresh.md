@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform"
-description: "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one."
+description: "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, at submission and before use, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one."
 resource: "services/api/src/ge_api/services/credentials.py"
 tags:
   - adr
@@ -78,7 +78,7 @@ not touch.
    deleted; `expires_at` is read from the new access token's `exp`.
    Since 2026-10-19 each refreshable `(provider, kind)` is a `SubscriptionRefresh`
    row in `SUBSCRIPTION_REFRESH` (`ge_core/credentials/oauth_refresh.py`): its
-   refresher, its expiry reader, its preflight lead and an optional sweep lead. Since
+   refresher, its expiry reader, its preflight lead and whether its token must cover the declared run. Since
    2026-10-29 a row with `covers_run` (codex) is refreshed at launch until the token outlives
    the task's declared agent time plus its lead, so an 8 h agent phase never meets expiry;
    a refreshed codex token itself lasts at least 7 d 18 h (the freshest stored one on 2026-10-29), so a codex run longer than that would still meet expiry. grok's 6 h access token has no refresh in the trial copy, so a grok run past about 5 h will meet an expired token. The lane refuses neither launch (no task declares more than 24 h, and no grok run has failed this way), and both limits are an open question for the principal. The same lead covers a subscription judge: both phases' declared clocks plus overhead for each trial run in turn, counted by `shape.phase_seconds` and `shape.trial_waves` as the Batch run limit counts them, at one trial at a time because admission stamps the trials run at once only after this check.
@@ -87,23 +87,20 @@ not touch.
    `https://auth.x.ai/oauth2/token` and writes the rotated `key`, `refresh_token`
    and `expires_at` back into the `grok login` file (shape probed live 2026-10-18,
    refresh exercised live 2026-10-19).
-2. **Two triggers.** Once per reconcile pass the worker selects due, non-revoked
-   credentials across every `SUBSCRIPTION_REFRESH` pair (Codex's
-   `openai/oauth_subscription` and Grok's `xai/oauth_subscription`), at most
-   `SWEEP_BATCH_LIMIT` a pass and skipping ones in refusal backoff or held by a
-   running native-auth job, and rotates any whose expiry is within `GE_WORKER_CREDENTIAL_REFRESH_LEAD_SECONDS`
-   (default six hours) or unknown, or within its row's `sweep_lead` when that is
-   shorter: a Grok token lives six hours, so the worker's lead alone would rotate
-   it on every five-minute pass, and its row sets five hours. Submit runs a
-   preflight on the credentials the request names and rotates any expiring within
-   its row's `preflight_lead` (Codex one hour, Grok five, the agent-phase
-   ceiling, since a Grok trial's copy carries no refresh token), so a run never
-   launches on a token that dies mid-grade. A refusal from the provider is
-   logged as "re-login required" and left to the ordinary health check to
-   refuse the run by name; the platform never guesses. Since 2026-10-02 a
-   third: the main VM's model-listing sweep refreshes a subscription due within
-   an hour before it lists with it, holding the same refresh lock, and writes
-   back a sign-in the CLI rotated during the listing (`publish_rotated_sign_in`).
+2. **Refresh on use.** Submit rotates due Codex and Grok sign-ins, and job,
+   plugin, conversation, model listing and usage launches refresh before use.
+   A queued job retains submit's declared run duration in its configuration;
+   older jobs without it use the provider's ordinary lead. Launches wait for
+   the credential refresh lock, but do not refresh a sign-in held by another
+   running native-auth job until that job ends. A creator's own claim does not
+   prevent its launch refresh. An expired access token for a refreshable
+   sign-in reports `expiring_soon`; a failed refresh of an expired token
+   refuses the launch. A provider outage on a token still valid but short for
+   the run keeps the existing warning and launch behavior. A provider refusal
+   on an unknown expiry is logged and allows submit and ordinary job launch;
+   plugin runs refuse a sign-in still due after refresh, and Task QA calls its
+   refresher directly. No clock refreshes
+   an idle sign-in; one unused long enough may require a new login.
 3. **The login is dedicated.** The operator signs the platform in once and
    imports that `auth.json`; the laptop CLI keeps its own session. Two copies
    refreshing one session is the failure this ADR exists to end.
@@ -143,19 +140,14 @@ the token fresh, which is why such a launch failed once and worked on the second
 
 ## Consequences
 
-- Refresh, sweep and preflight share one code path and one health derivation;
+- Refresh and preflight share one code path and one health derivation;
   the settings page, the run path and the CLI keep giving the same answer.
 - The token endpoint and client id are Codex constants recorded from the
   installed binary; a Codex release that changes them turns every refresh
   into a logged refusal, not a silent expiry.
 - Other subscription providers join by adding a `SUBSCRIPTION_REFRESH` row;
-  `REFRESHABLE`, the sweep and the preflight read the rows. Codex and Grok are
+  `REFRESHABLE` and the preflight read the rows. Codex and Grok are
   refreshable today.
-- The sweep is rate-limited by construction: a credential without a recorded
-  expiry is read from its stored token first, the worker sweeps once per
-  reconcile interval, and a provider refusal silences the sweep for six
-  hours. The first version lacked all three and hit the token endpoint every
-  two seconds for one revoked credential.
 - A shared login stays fatal: the platform needs its own Codex login
   (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
   revokes whichever refresh token it did not mint. Grok is the same: sign the

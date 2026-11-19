@@ -78,6 +78,7 @@ from ge_api.services.continuation import (
     plan_continuation,
 )
 from ge_api.services.credentials import (
+    CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
     CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
@@ -3973,6 +3974,10 @@ async def submit_task_job(
         if normalized_targets
         else agents
     )
+    credential_run_seconds = _declared_run_seconds(
+        task_continuation,
+        _lead_waves(n_attempts, normalized_targets, effective_agents, models),
+    )
     if not effective_agents:
         raise JobSubmissionRefused("a job needs at least one agent to run")
     if normalized_targets and (
@@ -4095,12 +4100,7 @@ async def submit_task_job(
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(
                 list(bindings.values()),
-                run_seconds=_declared_run_seconds(
-                    task_continuation,
-                    _lead_waves(
-                        n_attempts, normalized_targets, effective_agents, models
-                    ),
-                ),
+                run_seconds=credential_run_seconds,
             )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
@@ -4372,6 +4372,7 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
+    config[CREDENTIAL_RUN_SECONDS_CONFIG_KEY] = credential_run_seconds
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:

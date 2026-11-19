@@ -3805,6 +3805,182 @@ async def test_agent_env_is_composed_from_the_users_credential(
     assert token not in child_env.values()
 
 
+@pytest.mark.parametrize(
+    (
+        "provider",
+        "hours_left",
+        "run_seconds",
+        "unavailable",
+        "expected_calls",
+        "launches",
+    ),
+    [
+        (CredentialProvider.OPENAI, -1, None, False, 1, True),
+        (CredentialProvider.XAI, -1, None, False, 1, True),
+        (CredentialProvider.OPENAI, 3, 8 * 3600, False, 1, True),
+        (CredentialProvider.OPENAI, 3, 8 * 3600, True, 1, True),
+        (CredentialProvider.OPENAI, 3, None, False, 0, True),
+        (CredentialProvider.OPENAI, -1, None, True, 1, False),
+    ],
+)
+async def test_a_queued_job_refreshes_an_expired_sign_in_before_launch(
+    session,
+    users,
+    runner,
+    worker_settings,
+    tmp_path,
+    monkeypatch,
+    provider,
+    hours_left,
+    run_seconds,
+    unavailable,
+    expected_calls,
+    launches,
+) -> None:
+    """Launch uses the stored run length and never sends an expired token."""
+    import base64
+
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.credentials import oauth_refresh
+
+    def jwt(expiry: datetime) -> str:
+        """Make the provider's synthetic access-token shape."""
+        claims = {"exp": int(expiry.timestamp()), "client_id": "test-client"}
+        payload = (
+            base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        )
+        return f"eyJhbGciOiJub25lIn0.{payload}.sig"
+
+    expired = datetime.now(UTC) + timedelta(hours=hours_left)
+    fresh = datetime.now(UTC) + timedelta(days=10)
+    if provider is CredentialProvider.OPENAI:
+        secret = json.dumps(
+            {
+                "auth_mode": "chatgpt",
+                "tokens": {
+                    "id_token": "id-old",
+                    "access_token": jwt(expired),
+                    "refresh_token": "rt-old",
+                    "account_id": "acct-1",
+                },
+            }
+        )
+    else:
+        secret = json.dumps(
+            {
+                "https://auth.x.ai::client": {
+                    "key": jwt(expired),
+                    "auth_mode": "oidc",
+                    "user_id": "user-1",
+                    "team_id": "team-1",
+                    "refresh_token": "rt-old",
+                    "expires_at": expired.isoformat(),
+                    "oidc_issuer": "https://auth.x.ai",
+                    "oidc_client_id": "test-client",
+                }
+            }
+        )
+
+    calls: list[str] = []
+
+    async def exchange(url, **kwargs):
+        """Answer the refresh grant with a new provider access token."""
+        calls.append(url)
+        if unavailable:
+            raise oauth_refresh.OAuthRefreshUnavailable("test provider unavailable")
+        return {
+            "access_token": jwt(fresh),
+            "refresh_token": "rt-new",
+            "id_token": "id-new",
+            "expires_in": 21600,
+        }
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=provider,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=secret,
+        salt="test-salt",
+        label="queued subscription",
+        expires_at=expired,
+    )
+    before = credential.secret_ref
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    config = {"jobs": [{"name": "acme/widget"}]}
+    if run_seconds is not None:
+        config["credential_run_seconds"] = run_seconds
+    job = await service.submit(session, config, submitted_by="dev-contributor")
+    await _bind(session, job, credential)
+
+    await launch_next(service, session)
+
+    assert len(calls) == expected_calls
+    assert (credential.secret_ref != before) is (expected_calls > 0 and not unavailable)
+    if not launches:
+        assert runner.submissions == []
+        await session.refresh(job)
+        assert "expired" in (job.last_error or "")
+        return
+    assert len(runner.submissions) == 1
+    material = runner.submissions[0].credential
+    assert material is not None
+    assert jwt(fresh if expected_calls and not unavailable else expired) in json.dumps(
+        material.env
+    )
+
+
+async def test_a_refused_refresh_with_unknown_expiry_allows_job_launch(
+    session, users, runner, worker_settings, tmp_path, monkeypatch, caplog
+) -> None:
+    """Launch asks once and keeps an unknown-expiry sign-in after a refusal."""
+    from test_cli_model_listing import _codex_auth
+
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.credentials import oauth_refresh
+
+    calls: list[str] = []
+
+    async def exchange(url, **kwargs):
+        """Record the provider's refusal of the refresh."""
+        calls.append(url)
+        raise oauth_refresh.OAuthRefreshRefused("test provider refused")
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth(),
+        salt="test-salt",
+        label="unknown-expiry sign-in",
+    )
+    credential.expires_at = None
+    await session.flush()
+    before = credential.secret_ref
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await _bind(session, job, credential)
+
+    await launch_next(service, session)
+
+    assert len(calls) == 1
+    assert credential.secret_ref == before
+    assert len(runner.submissions) == 1
+    assert runner.submissions[0].credential is not None
+    assert "re-login required" in caplog.text
+
+
 async def test_an_unusable_credential_nacks_the_job_with_the_reason(
     session, users, runner, worker_settings, tmp_path
 ) -> None:

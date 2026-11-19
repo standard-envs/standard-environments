@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -391,65 +391,6 @@ def _answer_refreshes(monkeypatch, handler) -> None:  # noqa: ANN001
             super().__init__(transport=transport, **kwargs)
 
     monkeypatch.setattr(httpx, "AsyncClient", Client)
-
-
-async def test_a_launch_and_the_sweep_refreshing_its_two_sign_ins_both_finish(
-    sessions, store, tmp_path, role_plugin, monkeypatch
-) -> None:
-    """The sweep takes the sign-in the launch refreshes second while the launch is in
-    its first one's provider call: Postgres aborts neither, and both finish."""
-    analysis_id, reader_id, writer_id = await _seed_two_signin_roles(sessions, store)
-    await _due(sessions, store, reader_id, "acct-reader")
-    await _due(sessions, store, writer_id, "acct-writer")
-    tokens = {reader_id: "rt-acct-reader", writer_id: "rt-acct-writer"}
-    first: list[UUID] = []
-    in_first, sweep_in_other, wants_other = (asyncio.Event() for _ in range(3))
-    stage = credentials._stage_credential_refresh
-
-    async def staging(session, store_, **kwargs):  # noqa: ANN001, ANN003, ANN202
-        """The real staging, marking when the launch asks for its second sign-in's lock;
-        the launch never skips a lock, and the sweep always does."""
-        if not kwargs.get("skip_locked"):
-            if not first:
-                first.append(kwargs["credential_id"])
-            elif kwargs["credential_id"] != first[0]:
-                wants_other.set()
-        return await stage(session, store_, **kwargs)
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        """Hold the launch's first call until the sweep is in the other sign-in's call,
-        and hold that call until the launch asks for the other sign-in's lock."""
-        token = json.loads(request.content)["refresh_token"]
-        if token == tokens[first[0]]:
-            in_first.set()
-            await sweep_in_other.wait()
-        else:
-            sweep_in_other.set()
-            await wants_other.wait()
-        return _tokens(f"{token}-new")
-
-    monkeypatch.setattr(credentials, "_stage_credential_refresh", staging)
-    _answer_refreshes(monkeypatch, handler)
-    activities = PluginRunActivities(
-        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
-    )
-
-    async def sweep() -> object:
-        """The worker sweep in its own transaction, once the launch is in its call."""
-        await in_first.wait()
-        async with sessions() as session, session.begin():
-            return await credentials.refresh_expiring_subscription_credentials(
-                session, store, within=timedelta(hours=1)
-            )
-
-    results = await asyncio.wait_for(
-        asyncio.gather(
-            activities.launch(str(analysis_id), SKILL), sweep(), return_exceptions=True
-        ),
-        30,
-    )
-
-    assert [repr(r) for r in results if isinstance(r, BaseException)] == []
 
 
 async def test_a_later_roles_failed_refresh_keeps_the_earlier_roles_rotation(

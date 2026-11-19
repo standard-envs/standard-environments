@@ -127,7 +127,6 @@ class WorkerSettings(BaseSettings):
     #: CLI model listings run at once on the main VM, one per consumer lane (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
     #: Rotate a stored subscription token this long before it expires (166).
-    credential_refresh_lead_seconds: int = Field(default=6 * 3600, ge=0)
     #: The Cloud Run job in-app plugins run in (`infra/control-plane`); with no project
     #: set, launched plugin runs fail at once saying so.
     plugin_run_project: str | None = None

@@ -328,9 +328,6 @@ class SubscriptionRefresh:
     #: Submit refreshes a sign-in expiring this soon, so a run starts with at least
     #: this much token left; a trial never refreshes it itself.
     preflight_lead: timedelta
-    #: The worker sweep's lead for this row when shorter than its own setting; a
-    #: token that lives less than that setting would otherwise be due every pass.
-    sweep_lead: timedelta | None = None
     #: A launch refreshes until the token outlives the declared agent time + the lead.
     #: Off for a token that cannot outlive a long run (grok's lives 6 h).
     covers_run: bool = False
@@ -356,7 +353,6 @@ SUBSCRIPTION_REFRESH: Mapping[
                 refresh=refresh_grok_session,
                 expiry=grok_session_expiry,
                 preflight_lead=timedelta(hours=5),
-                sweep_lead=timedelta(hours=5),
             )
         ),
     }

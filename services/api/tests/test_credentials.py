@@ -4962,41 +4962,6 @@ async def test_concurrent_refreshes_of_one_credential_do_not_race_the_token(
             await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
-async def test_the_sweep_refreshes_only_what_is_due_and_counts_refusals(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    from ge_api.services.credentials import (
-        refresh_expiring_subscription_credentials,
-    )
-
-    now = int(datetime.now(UTC).timestamp())
-    due = await _codex_credential(
-        session, secret_store, user_id=users["contributor"], exp=now + 3600
-    )
-    fresh = await _codex_credential(
-        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
-    )
-    fresh_ref = fresh.secret_ref
-
-    async with _token_endpoint(exp=now + 10 * 86_400) as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http
-        )
-    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 1, 0)
-    assert due.secret_ref != fresh_ref
-    assert fresh.secret_ref == fresh_ref
-
-    dead = await _codex_credential(
-        session, secret_store, user_id=users["contributor"], exp=now - 60
-    )
-    async with _token_endpoint(exp=0, status=401) as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http
-        )
-    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 0, 1)
-    assert dead.expires_at is not None and dead.expires_at < datetime.now(UTC)
-
-
 async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
@@ -5016,6 +4981,37 @@ async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
         )
     assert refreshed == [judge.credential_id]
     assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)
+
+
+async def test_preflight_refreshes_a_sign_in_with_no_recorded_expiry(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """An older sign-in without a recorded expiry is refreshed when submitted."""
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 900
+    )
+    credential.expires_at = None
+    await session.flush()
+    before = credential.secret_ref
+    async with _token_endpoint(exp=now + 10 * 86400) as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[credential.credential_id],
+            http=http,
+        )
+    assert refreshed == [credential.credential_id]
+    assert credential.secret_ref != before
+    assert (
+        json.loads(await secret_store.get(credential.secret_ref))["tokens"][
+            "refresh_token"
+        ]
+        == "rt-new"
+    )
 
 
 async def test_preflight_refreshes_until_the_token_outlives_an_8h_run(
@@ -5188,46 +5184,6 @@ async def test_preflight_probe_passes_live_tokens_and_skips_unprobed_kinds(
     assert live.revoked_at is None and other.revoked_at is None
 
 
-async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    """A credential registered without `expires_at` is not refreshed blindly on
-    every pass: the sweep reads the token's own expiry and records it."""
-    from ge_api.services.credentials import (
-        refresh_expiring_subscription_credentials,
-    )
-
-    far = int(datetime.now(UTC).timestamp()) + 9 * 86_400
-    credential = await register_credential(
-        session,
-        secret_store,
-        user_id=users["contributor"],
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        secret=_codex_auth_json(exp=far),
-        salt="codex-no-expiry",
-        label="main_sub",
-    )
-    # A row saved before registration read the expiry (2026-10-23) has none.
-    credential.expires_at = None
-    await session.flush()
-    calls = 0
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        return httpx.Response(401)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http
-        )
-
-    assert calls == 0
-    assert sweep.considered == 0
-    assert credential.expires_at == datetime.fromtimestamp(far, UTC)
-
-
 async def test_a_refresh_leaves_the_superseded_secret_until_collection(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
@@ -5252,41 +5208,6 @@ async def test_a_refresh_leaves_the_superseded_secret_until_collection(
     # Still readable: a rollback of this request must find live material.
     assert await secret_store.get(previous_ref)
     assert await secret_store.get(credential.secret_ref)
-
-
-async def test_the_sweep_skips_credentials_a_caller_is_backing_off(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    """Review: one refused credential must not stand the whole sweep down; the
-    worker backs off per credential and the sweep honours the exclusion."""
-    from ge_api.services.credentials import (
-        refresh_expiring_subscription_credentials,
-    )
-
-    now = int(datetime.now(UTC).timestamp())
-    dying = await _codex_credential(
-        session, secret_store, user_id=users["contributor"], exp=now + 600
-    )
-    calls = 0
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        return httpx.Response(401, json={"error": "invalid_grant"})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        first = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http
-        )
-        assert first.refused == 1 and first.refused_ids == (dying.credential_id,)
-        second = await refresh_expiring_subscription_credentials(
-            session,
-            secret_store,
-            within=timedelta(hours=6),
-            http=http,
-            exclude=first.refused_ids,
-        )
-    assert second.considered == 0 and calls == 1
 
 
 # ── Codex review of PR 224 (2026-09-04) ───────────────────────────────────────
@@ -5314,79 +5235,56 @@ async def test_preflight_refresh_refuses_the_run_when_the_provider_refuses_the_t
             )
 
 
-async def test_the_sweep_rotates_a_token_whose_expiry_cannot_be_decoded(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+async def test_a_refused_refresh_logs_that_sign_in_is_required(
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An opaque access token has no `exp` to read; treating it as due rotates
-    it instead of skipping the same row on every pass until it dies."""
-    from ge_api.services.credentials import (
-        refresh_expiring_subscription_credentials,
-    )
-
-    opaque = json.dumps(
-        {
-            "auth_mode": "chatgpt",
-            "OPENAI_API_KEY": None,
-            "tokens": {
-                "id_token": _codex_id_token(),
-                "access_token": "opaque-" + "o" * 48,
-                "refresh_token": "rt-old",
-                "account_id": "acct-1",
-            },
-            "last_refresh": "2026-08-26T16:25:00Z",
-        }
-    )
-    credential = await register_credential(
-        session,
-        secret_store,
-        user_id=users["contributor"],
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        secret=opaque,
-        salt="codex-opaque",
-        label="opaque_sub",
-    )
-    assert credential.expires_at is None
-    far = int(datetime.now(UTC).timestamp()) + 10 * 86_400
-
-    async with _token_endpoint(exp=far) as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http
-        )
-
-    assert (sweep.considered, sweep.refreshed) == (1, 1)
-    assert credential.expires_at == datetime.fromtimestamp(far, UTC)
-
-
-async def test_the_sweep_locks_only_a_bounded_batch_of_due_credentials(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    """One pass takes `limit` due rows and leaves the rest for the next; a
-    credential that is not due is never selected, so never locked."""
-    from ge_api.services.credentials import (
-        refresh_expiring_subscription_credentials,
-    )
+    """A provider's rejected refresh asks for a new sign-in in the worker log."""
+    from ge_api.services.credentials import preflight_refresh
 
     now = int(datetime.now(UTC).timestamp())
-    for offset in (600, 1200, 1800):
-        await _codex_credential(
-            session, secret_store, user_id=users["contributor"], exp=now + offset
-        )
-    fresh = await _codex_credential(
-        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 1800
     )
-    fresh_ref = fresh.secret_ref
+    async with _token_endpoint(exp=0, status=401) as http:
+        with pytest.raises(CredentialUnusable, match="could not be refreshed"):
+            await preflight_refresh(
+                session,
+                secret_store,
+                user_id=users["contributor"],
+                credential_ids=[credential.credential_id],
+                http=http,
+            )
+    assert "re-login required" in caplog.text
 
-    async with _token_endpoint(exp=now + 10 * 86_400) as http:
-        first = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http, limit=2
+
+async def test_a_refused_refresh_with_unknown_expiry_allows_submission(
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unknown access expiry stays eligible if the provider refuses refresh."""
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 1800
+    )
+    credential.expires_at = None
+    await session.flush()
+    async with _token_endpoint(exp=0, status=401) as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[credential.credential_id],
+            http=http,
         )
-        second = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http, limit=2
-        )
-    assert (first.considered, first.refreshed) == (2, 2)
-    assert (second.considered, second.refreshed) == (1, 1)
-    assert fresh.secret_ref == fresh_ref
+    assert refreshed == []
+    assert "re-login required" in caplog.text
 
 
 async def test_a_probe_rejection_outlives_the_request_rollback(
@@ -5757,13 +5655,12 @@ async def test_rotation_preserves_log_context_but_revocation_prevents_refresh(
         await load_job_log_redaction_materials(session, secret_store, job.job_id)
 
 
-@pytest.mark.parametrize("batch_kind", ["preflight", "preflight-refused", "sweep"])
+@pytest.mark.parametrize("batch_kind", ["preflight", "preflight-refused"])
 async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
     isolated_engine, tmp_path, batch_kind
 ) -> None:
     from ge_api.services.credentials import (
         preflight_refresh,
-        refresh_expiring_subscription_credentials,
         revoke_credential,
     )
 
@@ -5881,11 +5778,6 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
                 )
             assert cached.secret_ref != credentials[0].secret_ref
             await writer.rollback()
-        else:
-            result = await refresh_expiring_subscription_credentials(
-                writer, store, within=timedelta(hours=6), http=http
-            )
-            assert result.refreshed == 1 and result.unavailable == 1
         await writer.commit()
     assert calls == 2
     async with factory() as reader:
@@ -6954,6 +6846,59 @@ async def _grok_credential(
     )
 
 
+async def test_submit_refreshes_expired_grok_before_its_job_resolves(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A named expired Grok login rotates at submit and materializes for its job."""
+    from ge_api.routers import jobs as jobs_router
+    from ge_api.services.credentials import CredentialPreflight, resolve_job_credentials
+
+    credential = await _grok_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        expires_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    task = await _stored_task(session, users)
+    before = credential.secret_ref
+    async with _grok_token_endpoint() as http:
+
+        class WithTokenEndpoint(CredentialPreflight):
+            """Use the provider's synthetic token endpoint for this submission."""
+
+            def __init__(self, *args, **kwargs) -> None:
+                """Supply the test transport to the normal preflight."""
+                super().__init__(*args, **(kwargs | {"http": http}))
+
+        monkeypatch.setattr(jobs_router, "CredentialPreflight", WithTokenEndpoint)
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["grok-build"],
+                "credential_id": str(credential.credential_id),
+            },
+            headers=as_user(users["contributor"]),
+        )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) == credential.credential_id
+    assert credential.secret_ref != before
+    materials = await resolve_job_credentials(
+        session,
+        secret_store,
+        bindings={CredentialRole.AGENT: credential.credential_id},
+        user_id=users["contributor"],
+    )
+    assert "GROK_AUTH_JSON" in materials[CredentialRole.AGENT].env
+
+
 async def test_preflight_keeps_five_hours_of_grok_token_and_one_of_codex(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
@@ -6990,28 +6935,6 @@ async def test_preflight_keeps_five_hours_of_grok_token_and_one_of_codex(
     assert entry["refresh_token"] == "rt-new"
 
 
-async def test_the_sweep_rotates_an_expiring_grok_session(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    """The worker sweep rotates a Grok session inside its lead."""
-    from ge_api.services.credentials import refresh_expiring_subscription_credentials
-
-    now = datetime.now(UTC)
-    grok = await _grok_credential(
-        session,
-        secret_store,
-        user_id=users["contributor"],
-        expires_at=now + timedelta(minutes=30),
-    )
-    before = grok.secret_ref
-    async with _grok_token_endpoint() as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=1), http=http
-        )
-    assert (sweep.considered, sweep.refreshed, sweep.refused) == (1, 1, 0)
-    assert grok.secret_ref != before
-
-
 async def test_a_grok_session_without_a_refresh_token_is_refused_at_upload(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
@@ -7029,67 +6952,6 @@ async def test_a_grok_session_without_a_refresh_token_is_refused_at_upload(
         _reject_inadmissible_secret(
             CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION, json.dumps(spent)
         )
-
-
-async def test_the_sweep_leaves_a_grok_session_with_over_five_hours_alone(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    """A grok token lives six hours, so the worker's six-hour lead would rotate it
-    on every five-minute pass; its row's five-hour lead applies instead."""
-    from ge_api.services.credentials import refresh_expiring_subscription_credentials
-
-    now = datetime.now(UTC)
-    grok = await _grok_credential(
-        session,
-        secret_store,
-        user_id=users["contributor"],
-        expires_at=now + timedelta(hours=5, minutes=50),
-    )
-    before = grok.secret_ref
-    async with _grok_token_endpoint() as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http
-        )
-    assert (sweep.considered, sweep.refreshed) == (0, 0)
-    assert grok.secret_ref == before
-
-
-async def test_grok_rows_outside_their_lead_never_crowd_a_due_credential_out(
-    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
-) -> None:
-    """The batch is filled only with rows due under their own row's lead, so a Grok
-    session with 5.5 hours left cannot take the slot of a Codex token expiring now."""
-    from ge_api.services.credentials import refresh_expiring_subscription_credentials
-
-    now = datetime.now(UTC)
-    codex = await _codex_credential(
-        session,
-        secret_store,
-        user_id=users["contributor"],
-        exp=int((now + timedelta(minutes=10)).timestamp()),
-    )
-    # Ordered by id, the batch of one must start with a Grok row for this to bite.
-    for attempt in range(64):
-        grok = await _grok_credential(
-            session,
-            secret_store,
-            user_id=users["contributor"],
-            expires_at=now + timedelta(hours=5, minutes=30),
-            refresh_token=f"rt-{attempt}",
-        )
-        if grok.credential_id < codex.credential_id:
-            break
-        grok.revoked_at = now  # out of the sweep and the per-user count
-        await session.flush()
-    else:
-        pytest.fail("no Grok credential ordered before the Codex one")
-    before = codex.secret_ref
-    async with _token_endpoint(exp=int((now + timedelta(days=10)).timestamp())) as http:
-        sweep = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http, limit=1
-        )
-    assert sweep.refreshed == 1
-    assert codex.secret_ref != before
 
 
 async def test_preflight_never_takes_the_refresh_slot_for_a_codex_token_not_yet_due(
@@ -7197,6 +7059,49 @@ async def test_the_compute_token_is_still_refused_for_agent_and_judge_roles(
             credential_id=row.credential_id,
             user_id=users["contributor"],
         )
+
+
+async def test_submit_saves_the_duration_it_preflights(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The queued row retains the task's eight-hour budget for a later launch."""
+    from ge_api.services.credentials import CredentialPreflight
+    from ge_api.services.jobs import submit_task_job
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+    from ge_core.gcp_batch.shape import DeclaredTask
+    from ge_core.harbor.continuation import TaskContinuation
+
+    class RecordingPreflight(CredentialPreflight):
+        """Record the duration submit asks the real preflight to cover."""
+
+        def __init__(self) -> None:
+            """Start with no recorded run duration."""
+            self.seconds = 0.0
+
+        async def __call__(self, credential_ids, *, run_seconds=0.0) -> None:
+            """Remember the duration passed at the job boundary."""
+            self.seconds = run_seconds
+
+    preflight = RecordingPreflight()
+    task = await _stored_task(session, users)
+    continuation = TaskContinuation(
+        default=False,
+        agent_timeout_sec=28800,
+        clocks=DeclaredTask(agent_sec=28800, verifier_sec=600),
+    )
+    job = await submit_task_job(
+        session,
+        task,
+        meter=NoopCostMeter(MeterSettings()),
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by=users["contributor"],
+        task_continuation=continuation,
+        credential_preflight=preflight,
+    )
+    assert job.harbor_job_config["credential_run_seconds"] > 28800 + 600
+    assert job.harbor_job_config["credential_run_seconds"] == preflight.seconds
 
 
 def test_a_launch_declares_agent_verifier_and_staging_time_for_the_judge_lead() -> None:

@@ -74,7 +74,6 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
     # A refused release is the cleanup workflow's wait to answer, not a failed drive.
     with contextlib.suppress(GatewayCleanupRefused):
         touched += await service.run_gateway_cleanup()
-    touched += await service.refresh_credentials()
     touched += await service.recover_image_build_progress()
     owners = await bind_all(service)
     for job_id in await _each(service, owners, Phase.CANCEL):

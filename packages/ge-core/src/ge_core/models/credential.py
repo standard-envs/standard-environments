@@ -335,6 +335,10 @@ def health_of(
         return CredentialHealth.REVOKED
     if expires_at is not None:
         if expires_at <= moment:
+            from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
+
+            if (provider, kind) in SUBSCRIPTION_REFRESH:
+                return CredentialHealth.EXPIRING_SOON
             return CredentialHealth.EXPIRED
         if kind not in usable_kinds_for(provider):
             return CredentialHealth.UNSUPPORTED

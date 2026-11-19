@@ -4206,6 +4206,10 @@ null and later observations do not overwrite it. Worker cleanup records the same
 counts for discarded results. `deleted_analysis_trees` owns the shared root-persistence
 helper used by API deletion, result filing and worker cleanup.
 
+Ordinary task submission stores the declared credential run duration in the job config.
+At launch the worker uses that duration when refreshing bound sign-ins; older rows
+without it use the provider lead. An expired sign-in that cannot be refreshed is not launched.
+
 Before launch, workers refresh only the provider/kind pairs registered in
 `credentials.REFRESHABLE`, each with its provider's `preflight_lead` (Codex one hour, Grok
 five hours, as a trial launch); Claude's raw subscription token is not refreshable and

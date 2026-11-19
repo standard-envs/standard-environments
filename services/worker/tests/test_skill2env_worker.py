@@ -15,7 +15,6 @@ from test_durability import FakeRunner, make_service
 
 from ge_api.db.tables import JobCredential, JobSubmission, UserCredential
 from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvSource
-from ge_api.services.credentials import RefreshSweep
 from ge_api.services.skill2env import Skill2EnvRefused
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.harbor.evidence import EvidenceCleanupResult
@@ -347,22 +346,51 @@ async def test_failed_conversion_retries_incomplete_cleanup(session, users):
     assert runner.discarded == [job.job_id, job.job_id]
 
 
-async def test_credential_sweep_excludes_active_conversion_binding(
-    session, users, monkeypatch
-):
-    """A native creator owns refresh rotation until its job becomes terminal."""
-    credential = UserCredential(
+@pytest.mark.parametrize(
+    ("creator_status", "hours_left", "expected_calls", "launches"),
+    [
+        (RunStatus.RUNNING, 0.5, 0, True),
+        (RunStatus.RUNNING, -1, 0, False),
+        (RunStatus.SUCCEEDED, 0.5, 1, True),
+        (RunStatus.PENDING, 0.5, 1, True),
+    ],
+)
+async def test_launch_respects_a_running_native_creators_sign_in(
+    session,
+    users,
+    tmp_path,
+    monkeypatch,
+    creator_status,
+    hours_left,
+    expected_calls,
+    launches,
+) -> None:
+    """A running native creator owns refresh rotation until it finishes."""
+    from datetime import timedelta
+
+    from test_cli_model_listing import _codex_auth, _jwt
+    from test_durability import _bind
+
+    from ge_api.services.credentials import register_credential
+    from ge_core.credentials import oauth_refresh
+    from ge_worker.testing import launch_next
+
+    expires_at = datetime.now(UTC) + timedelta(hours=hours_left)
+    secret = json.loads(_codex_auth())
+    secret["tokens"]["access_token"] = _jwt(int(expires_at.timestamp()))
+    vault = LocalFileSecretStore(tmp_path / "vault")
+    credential = await register_credential(
+        session,
+        vault,
         user_id="dev-contributor",
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="Codex",
-        secret_ref="saved",
-        fingerprint=uuid4().hex,
-        hint="auth.json",
+        secret=json.dumps(secret),
+        salt="test-salt",
+        label="shared sign-in",
+        expires_at=expires_at,
     )
-    session.add(credential)
-    await session.flush()
-    job, _ = await conversion(
+    creator, _ = await conversion(
         session,
         credentials=[
             JobCredential(
@@ -370,17 +398,105 @@ async def test_credential_sweep_excludes_active_conversion_binding(
             )
         ],
     )
-    refresh = AsyncMock(return_value=RefreshSweep(0, 0, 0, 0, (), ()))
-    monkeypatch.setattr(
-        "ge_worker.service.refresh_expiring_subscription_credentials", refresh
-    )
-    service = service_for(session, ConversionRunner(job.job_id))
-    await service._refresh_expiring_credentials(session)
-    assert credential.credential_id in refresh.await_args.kwargs["exclude"]
-    job.status = RunStatus.SUCCEEDED
+    creator.status = creator_status
     await session.flush()
-    await service._refresh_expiring_credentials(session)
-    assert credential.credential_id not in refresh.await_args.kwargs["exclude"]
+    calls: list[str] = []
+
+    async def exchange(url, **kwargs):
+        """Count the provider calls and return a new access token."""
+        calls.append(url)
+        return {
+            "access_token": _jwt(
+                int((datetime.now(UTC) + timedelta(days=10)).timestamp())
+            ),
+            "refresh_token": "rt-new",
+            "id_token": "id-new",
+        }
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    before = credential.secret_ref
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, WorkerSettings(max_attempts=2), secrets=vault
+    )
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await _bind(session, job, credential)
+    await launch_next(service, session, job_ids=[job.job_id])
+
+    assert len(calls) == expected_calls
+    assert (credential.secret_ref != before) is bool(expected_calls)
+    assert len(runner.submissions) == int(launches)
+    if not launches:
+        await session.refresh(job)
+        assert "expired" in (job.last_error or "")
+
+
+async def test_native_creator_refreshes_its_own_due_sign_in_at_launch(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """The creator's own claimed row must not prevent its first refresh."""
+    from datetime import timedelta
+
+    from test_cli_model_listing import _codex_auth, _jwt
+
+    from ge_api.services.credentials import register_credential
+    from ge_core.credentials import oauth_refresh
+    from ge_worker.testing import _mark_prepared
+
+    expires_at = datetime.now(UTC) + timedelta(minutes=30)
+    secret = json.loads(_codex_auth())
+    secret["tokens"]["access_token"] = _jwt(int(expires_at.timestamp()))
+    vault = LocalFileSecretStore(tmp_path / "vault")
+    credential = await register_credential(
+        session,
+        vault,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=json.dumps(secret),
+        salt="test-salt",
+        label="creator sign-in",
+        expires_at=expires_at,
+    )
+    creator, _ = await conversion(
+        session,
+        credentials=[
+            JobCredential(
+                role=CredentialRole.AGENT, credential_id=credential.credential_id
+            )
+        ],
+    )
+    creator.status = RunStatus.PENDING
+    await session.flush()
+    await _mark_prepared(session, creator.job_id)
+    creator.status = RunStatus.RUNNING
+    await session.flush()
+    calls: list[str] = []
+
+    async def exchange(url, **kwargs):
+        """Return the refreshed provider token."""
+        calls.append(url)
+        return {
+            "access_token": _jwt(
+                int((datetime.now(UTC) + timedelta(days=10)).timestamp())
+            ),
+            "refresh_token": "rt-new",
+            "id_token": "id-new",
+        }
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    monkeypatch.setattr(
+        "ge_worker.service.lifecycle_for",
+        lambda kind: SimpleNamespace(prepare=AsyncMock()),
+    )
+    runner = ConversionRunner(creator.job_id)
+    service = service_for(session, runner, secrets=vault)
+    await service.claim_and_launch(session, claimed_job=creator)
+
+    assert len(calls) == 1
+    assert len(runner.submissions) == 1, creator.last_error
 
 
 async def test_remote_sweep_filters_conversion_kind_but_preserves_other_deployments(
