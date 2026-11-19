@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import suppress
@@ -29,7 +30,7 @@ from fastapi.responses import Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
-from watchfiles import awatch
+from watchfiles import Change, awatch
 from watchfiles.main import FileChange
 
 from ge_api.db.session import get_sessionmaker
@@ -173,6 +174,7 @@ from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
     TrajectoryAvailability,
+    live_directory,
     read_meta,
     read_steps,
 )
@@ -543,7 +545,7 @@ async def stream_trial(
         nonlocal cursor
         degraded_announced = False
         stop_watch = asyncio.Event()
-        watcher = awatch(trial_dir, debounce=50, step=10, stop_event=stop_watch)
+        watcher = _trial_folder_watch(trial_dir, resolved.run_folder, stop_watch)
         next_change = asyncio.create_task(anext(watcher))
 
         try:
@@ -684,6 +686,37 @@ async def stream_trial(
     )
 
 
+def _trial_folder_watch(
+    trial_dir: Path, run_folder: Path | None, stop: asyncio.Event
+) -> AsyncGenerator[set[FileChange], None]:
+    """2304: the trial's live files, and the run folder's removal after the ship,
+    which a watch of the trial folder never reports on macOS."""
+    # Review finding shown invalid (.ge-live may not exist yet): `resolve_trial_stream`
+    # opens a local stream only after reading `.ge-live/meta.json`, and only the run
+    # folder's removal deletes it; `_close_watch` absorbs one that beats the watch.
+    live_dir = live_directory(trial_dir)
+    live = os.path.realpath(live_dir)
+    shipped = None if run_folder is None else os.path.realpath(run_folder)
+
+    # Review finding shown invalid (also keep the trial folder's removal when run_folder
+    # is None): nothing removes such a folder; the worker's and `--remove-shipped`'s
+    # removals both take only `local_run_folder(job)` and skip a shape it rejects.
+    def kept(_change: Change, path: str) -> bool:
+        """A file in the trial's live folder, or the run folder itself."""
+        real = os.path.realpath(path)
+        return os.path.dirname(real) == live or real == shipped
+
+    folders = (live_dir,) if run_folder is None else (live_dir, run_folder.parent)
+    return awatch(
+        *folders,
+        watch_filter=kept,
+        recursive=False,
+        debounce=50,
+        step=10,
+        stop_event=stop,
+    )
+
+
 # Review (PR 1834): kept as one helper over three arguments, not a wrapper type. The
 # stop event, the watch built on it and the task reading the watch are made together
 # and closed together here, so a type would only repackage them.
@@ -705,7 +738,9 @@ async def _close_watch(
         except asyncio.CancelledError as cancelled:
             held = cancelled
     try:
-        with suppress(asyncio.CancelledError, StopAsyncIteration):
+        # 2304: a run folder shipped before the watch started fails it with
+        # FileNotFoundError, and the stream has then closed from the database.
+        with suppress(asyncio.CancelledError, StopAsyncIteration, FileNotFoundError):
             next_change.result()
     finally:
         # Review (PR 1834): the generator is not running once its task is done, and

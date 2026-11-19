@@ -1,0 +1,28 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/2304-trial-stream-close-wake"
+  at: "2026-11-19T11:43:19Z"
+  kind: reread
+  status: pass
+  method: "Read the 'API: one stream per tab' passage on the local-lane stream against routers/trials.py (unleased_events, _trial_folder_watch, _close_watch), trial_stream.resolve_trial_stream's local return (run_folder=local_run_folder(job)) and the worker's _ship_local_output and _remove_shipped_local_output order; test_trial_stream_close.py red then green. Other passages not re-read."
+  details: "The local-lane stream's watch is one flat watch over the trial folder's own files and the run folder's parent, kept to the run folder, because on macOS a watch of the trial folder never reports the run folder's removal after the ship (issue 2304); subfolder writes no longer wake it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2304-trial-stream-close-wake"
+  at: "2026-11-19T11:43:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed; searched this note for trial stream, local lane, watch, folder and stream, and found only its resource link to live-events.md and unrelated upload streaming. The note was not re-read."
+  details: "live-events.md changed one sentence on the local-lane stream's folder watch; no sentence here describes that watch."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2304-trial-stream-close-wake"
+  at: "2026-11-19T11:48:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'API: one stream per tab' passage on the local-lane stream against routers/trials.py (unleased_events, _trial_folder_watch with live_directory, _close_watch), trial_stream.resolve_trial_stream's local return (run_folder=local_run_folder(job)), ge_core.live_trajectory (LIVE_DIR, _read_control) and the worker's _ship_local_output and _remove_shipped_local_output order; both tests in test_trial_stream_close.py red then green. Other passages not re-read."
+  details: "The local-lane stream's watch is one flat watch over the trial's .ge-live folder (meta.json, steps.jsonl) and the run folder's parent, kept to the run folder, because on macOS a watch of the trial folder never reports the run folder's removal after the ship (issue 2304); writes elsewhere in the trial folder no longer wake it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2304-trial-stream-close-wake"
+  at: "2026-11-19T12:04:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'API: one stream per tab' local-lane passage against routers/trials.py (unleased_events: watch task started before the first read_meta; _trial_folder_watch; _close_watch's suppress set), trial_stream.resolve_trial_stream's local return (opens only after read_meta finds .ge-live/meta.json), and the only removals of .ge-live (worker service.py job_dir rmtree, docker_output_backfill rmtree); watchfiles raising FileNotFoundError for a missing path checked with a scratch script; test_trial_stream_close.py's ship-before-watch test red then green. Other passages not re-read."
+  details: "Adds that a run folder removed between the stream's resolve and its watch start fails the watch with FileNotFoundError, which _close_watch now absorbs so the stream's database close stands (issue 2304, PR 2328 review)."
