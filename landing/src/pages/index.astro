@@ -85,7 +85,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
           <div class="deckHead">
             <span class="deckK">2 · Run</span>
             <h3>Compare the model and harness configurations you actually deploy</h3>
-            <p>Run repeated rounds across the harnesses, models, and reasoning levels you want to compare, local models included, with an isolated agent sandbox and a separate grader VM. Pin exact releases on Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and Cursor, or push your own harness. Every run uses your own subscriptions, API keys or hardware.</p>
+            <p>Run repeated rounds across the harnesses, models, and reasoning levels you want to compare, local models included, in isolated task sandboxes with separate-VM or in-place Harbor grading as each task declares. Pin exact releases on Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and Cursor, or push your own harness. Every run uses your own subscriptions, API keys or hardware.</p>
           </div>
           <FeatureFrames kind="run" />
         </article>
@@ -149,7 +149,7 @@ const devCounts: Record<string, string> = import.meta.env.DEV
               catalog and credential_usage reads; revoke sweeps: sweep_stale_login_models, purge_revoked_job_log_contexts. */}
           <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and we never show the full key again. A run on an API key usually goes through our gateway and gets a short-lived key for that job; a harness that can only use its provider's own key is given yours. A saved sign-in goes to the runs and plugin runners you start with it, and to its own provider when we refresh it, list its models or check its usage. Credential-shaped text is masked in logs and transcripts. Revoking a credential deletes our saved copy at once, and background sweeps then remove the gateway's copy and older copies kept to mask past run logs.</p>
           <h3>Isolated runs.</h3>
-          <p>Each run gets its own machine. The grader runs in a separate isolated sandbox and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
+          <p>Each run gets its own machine. Single-step tasks with a separate verifier grade on a second machine from the recorded output, while multi-step and shared-verifier tasks grade in place. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
           <p>A <code>se.toml</code> file says where your evals live and how to rebuild them. Each prompt change you commit becomes a new version of your benchmark, so the tests keep up with the code.</p>
         </div>

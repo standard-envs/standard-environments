@@ -111,12 +111,19 @@ test(
     const html = readBuilt(site.out, "about/index.html");
     assert.doesNotMatch(html, /Composing a benchmark straight from the library is next/, "shipped Benchmark builder still reads as next");
     assert.doesNotMatch(html, /evaluation suites?/i, "private repo plugin evals should not be promised as visitor-runnable suites on /about/");
-    assert.doesNotMatch(html, /no network|network-isolated/i, "rubric-judge graders use host allowlists rather than running with no network on /about/");
+    assert.doesNotMatch(
+      html,
+      /no network|network-isolated|separate (?:isolated )?grader\b/i,
+      "unqualified separate/no-network grader claims misstate in-place multi-step and shared-verifier grading on /about/",
+    );
     assert.doesNotMatch(html, /billing off during early access/, "untraced early-access billing switch claim remains on /about/");
     assert.doesNotMatch(html, /metered at 2×/, "unannounced internal markup rate should not appear as current pricing on /about/");
     assert.match(html, /Benchmark builder to assemble a custom benchmark from the library/);
     assert.match(html, /Built-in agent plugins run on the model, harness and credential you choose/);
-    assert.match(html, /a separate isolated grader sees only the artifacts the task declares/);
+    assert.match(
+      html,
+      /single-step tasks with a separate verifier grade on a second machine from the declared artifacts, while multi-step and shared-verifier tasks grade in place/,
+    );
     assert.match(html, /Campaigns let contributors split a run across their own credentials/);
     assert.match(html, /hosted runs are billed at cost plus a margin once early access ends\./);
   },
@@ -140,10 +147,10 @@ test(
     assert.doesNotMatch(index, /2 · Cost frontier/, "explore-2.webp shows Outcome and quality, not Cost frontier");
     assert.doesNotMatch(
       index,
-      /Offline verifier VM|network-isolated (?:verifier|grader)/i,
-      "rubric-judge verifiers and graders use host allowlists rather than running network-isolated",
+      /Offline verifier VM|Isolated verifier VM|ISOLATED SANDBOX PAIR|separate grader VM|The grader runs in a separate|network-isolated (?:verifier|grader)/i,
+      "unqualified separate-VM or network-isolated grader claims misstate in-place multi-step/shared-verifier grading and host allowlists",
     );
-    assert.match(index, /a separate grader VM/);
+    assert.match(index, /separate-VM or in-place Harbor grading as each task declares/);
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
@@ -198,8 +205,11 @@ test(
       index,
       /Run <b>Benchmark builder<\/b>, <b>SE Analyze<\/b>, <b>Task QA<\/b>, and <b>Skill refinement<\/b> on the CLI, model, and saved subscription or API key you pick in <b>Settings → Plugins<\/b>\./,
     );
-    assert.match(index, /The grader runs in a separate isolated sandbox and sees only the output it is meant to score\./);
-    assert.match(index, /Isolated verifier VM/);
+    assert.match(
+      index,
+      /Single-step tasks with a separate verifier grade on a second machine from the recorded output, while multi-step and shared-verifier tasks grade in place\./,
+    );
+    assert.match(index, /Harbor verifier/);
     assert.match(index, /2 · Outcome &amp; intervals|2 · Outcome & intervals/);
     assert.match(index, /Outcome and quality section ranking nine model groups/);
     assert.match(index, /Campaigns/);

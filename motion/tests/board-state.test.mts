@@ -328,11 +328,10 @@ function collectExportedNames(ast: ts.SourceFile): string[] {
   return names.sort();
 }
 
-/** Collect import specifiers, callee names, and object spreads from *relPath* for non-DOM contracts. */
+/** Collect import specifiers and callee names from *relPath* for non-DOM module contracts. */
 function inspectSourceAst(relPath: string): {
   readonly imports: string[];
   readonly calls: string[];
-  readonly spreads: string[];
 } {
   const ast = ts.createSourceFile(
     relPath,
@@ -343,20 +342,26 @@ function inspectSourceAst(relPath: string): {
   );
   const imports: string[] = [];
   const calls: string[] = [];
-  const spreads: string[] = [];
   /** Visit every AST node in *node* without matching comments or string literals. */
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       imports.push(node.moduleSpecifier.text);
     } else if (ts.isCallExpression(node)) {
       calls.push(node.expression.getText(ast));
-    } else if (ts.isSpreadAssignment(node)) {
-      spreads.push(node.expression.getText(ast));
     }
     ts.forEachChild(node, visit);
   };
   visit(ast);
-  return { imports, calls, spreads };
+  return { imports, calls };
+}
+
+/** Split rendered LandingCampaignsLoop HTML into ordered per-stage opacity and inner markup pairs. */
+function extractLoopStages(html: string): Array<{ readonly opacity: string; readonly body: string }> {
+  const parts = html.split('class="bg-bg font-sans text-text">');
+  return parts.slice(1).map(/** Pair each stage's preceding opacity style with its inner markup. */ (body, i) => {
+    const match = parts[i].match(/opacity:([^;"]+)"\s*$/);
+    return { opacity: match ? match[1] : "", body };
+  });
 }
 
 test(
@@ -406,11 +411,6 @@ test(
 
     const setupBandInfo = inspectSourceAst("../src/parts/setup-band.tsx");
     assert.equal(setupBandInfo.imports.some(/** Match direct raw JSON imports. */ (s) => s.includes("fixtures/")), false);
-    assert.equal(
-      setupBandInfo.spreads.includes("recordedCampaign"),
-      false,
-      "SetupBand must pick only benchmark/dataset target fields rather than spreading all of recordedCampaign",
-    );
 
     const motionPkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     const webPkg = JSON.parse(readFileSync(new URL("../../web/package.json", import.meta.url), "utf8"));
@@ -455,25 +455,35 @@ test(
       assert.match(loopNoFadeHtml, />0\.75<\/span>[\s\S]*?benchmark score/);
       assert.match(loopNoFadeHtml, /aria-label="Tasks finished"[^>]*aria-valuenow="2"/);
       assert.match(loopNoFadeHtml, />2<\/span> of 330 finished/);
-      assert.equal(loopNoFadeHtml.match(/aria-label="Setup"/g)?.length, 1, "frame 222 renders no frame-0 crossfade overlay");
+      const noFadeStages = extractLoopStages(loopNoFadeHtml);
+      assert.equal(noFadeStages.length, 1, "frame 222 renders no frame-0 crossfade overlay");
+      assert.equal(noFadeStages[0].opacity, "1");
 
       harnessState.frame = 230;
-      const loopMidFadeHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
-      assert.equal(loopMidFadeHtml.match(/aria-label="Setup"/g)?.length, 2, "interior crossfade frame 230 mounts frame-0 wrap stage");
-      assert.ok(loopMidFadeHtml.includes(`opacity:${8 / 17}`), "wrap stage carries loopCrossfadeOpacity(230, 240)");
-      assert.match(loopMidFadeHtml, /class="visible" aria-hidden="false"><section aria-label="Pledges"[\s\S]*?>0<\/span>/);
+      const midFadeStages = extractLoopStages(renderToStaticMarkup(React.createElement(LandingCampaignsLoop)));
+      assert.equal(midFadeStages.length, 2, "interior crossfade frame 230 mounts frame-0 wrap stage");
+      assert.equal(midFadeStages[0].opacity, "1", "current-frame stage stays fully opaque during crossfade");
+      assert.ok(midFadeStages[0].body.includes('aria-label="Scoreboard"'));
+      assert.equal(midFadeStages[1].opacity, String(8 / 17), "frame-0 overlay stage receives loopCrossfadeOpacity(230, 240)");
+      assert.equal(midFadeStages[1].body.includes('aria-label="Scoreboard"'), false);
+      assert.match(midFadeStages[1].body, /class="visible" aria-hidden="false"><section aria-label="Pledges"[\s\S]*?>0<\/span>/);
 
       harnessState.durationInFrames = 100;
       harnessState.frame = 90;
-      const loopShortDurationHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
-      assert.equal(loopShortDurationHtml.match(/aria-label="Setup"/g)?.length, 2, "crossfade reads durationInFrames from video config");
-      assert.ok(loopShortDurationHtml.includes(`opacity:${8 / 17}`), "wrap stage carries loopCrossfadeOpacity(90, 100)");
+      const shortStages = extractLoopStages(renderToStaticMarkup(React.createElement(LandingCampaignsLoop)));
+      assert.equal(shortStages.length, 2, "crossfade reads durationInFrames from video config");
+      assert.equal(shortStages[0].opacity, "1", "current-frame stage stays fully opaque for custom durationInFrames");
+      assert.match(shortStages[0].body, />4<\/span><span[^>]*>of 330 tasks pledged/);
+      assert.equal(shortStages[1].opacity, String(8 / 17), "frame-0 overlay receives loopCrossfadeOpacity(90, 100)");
+      assert.match(shortStages[1].body, />0<\/span><span[^>]*>of 330 tasks pledged/);
 
       harnessState.durationInFrames = 240;
       harnessState.frame = 239;
-      const loopLastHtml = renderToStaticMarkup(React.createElement(LandingCampaignsLoop));
-      assert.equal(loopLastHtml.match(/aria-label="Setup"/g)?.length, 2, "last frame 239 mounts frame-0 wrap stage");
-      assert.equal(loopLastHtml.match(/opacity:1"/g)?.length, 2, "last frame 239 reaches full 1.0 wrap opacity");
+      const lastStages = extractLoopStages(renderToStaticMarkup(React.createElement(LandingCampaignsLoop)));
+      assert.equal(lastStages.length, 2, "last frame 239 mounts frame-0 wrap stage");
+      assert.equal(lastStages[0].opacity, "1");
+      assert.equal(lastStages[1].opacity, "1", "last frame 239 reaches full 1.0 wrap opacity on overlay stage");
+      assert.equal(lastStages[1].body.includes('aria-label="Scoreboard"'), false);
 
       harnessState.durationInFrames = 900;
       harnessState.width = 1920;

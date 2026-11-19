@@ -19,7 +19,7 @@ import "../styles/blog.css";
       <p>Every task is a standard Harbor task. Harbor owns execution and grading; we own the library, authoring, credentials, hosting, plugins, analysis and the loop around them.</p>
 
       <h2>How it runs</h2>
-      <p>Model calls use your own subscription through the vendor's CLI, an API key from a model or inference provider, or a model served from your own hardware through a relay. Each trial runs on its own machine, and a separate isolated grader sees only the artifacts the task declares. Nothing you run is used for anything but your results.</p>
+      <p>Model calls use your own subscription through the vendor's CLI, an API key from a model or inference provider, or a model served from your own hardware through a relay. Each trial runs on its own machine: single-step tasks with a separate verifier grade on a second machine from the declared artifacts, while multi-step and shared-verifier tasks grade in place. Nothing you run is used for anything but your results.</p>
       <p>Access is invite-only while compute grows. The CLI, the task format and the validity gate are free to use on your own Docker; hosted runs are billed at cost plus a margin once early access ends.</p>
 
       <h2>Get in touch</h2>
