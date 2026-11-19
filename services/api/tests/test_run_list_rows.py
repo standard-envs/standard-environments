@@ -700,10 +700,20 @@ async def test_a_reader_who_cannot_open_a_private_trial_gets_no_values_derived_f
 async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
     session, users
 ) -> None:
-    """An all-private-trial run leaks no job-level retained metrics on an empty open
-    subset, and a multi-key reader aggregates over all trials their keys unlock."""
+    """Empty open subsets leak no job metrics, and multi-key or revoked shares match."""
     benchmark, tasks = await _benchmark(session, 1)
     task = tasks[0]
+    task.visibility = TaskVisibility.PRIVATE
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
     group = await _group(session, benchmark, tasks, submitted_by=OWNER)
     all_private_job, private_trial = await _graded_trial(
         session, group, task, model="model-a", reward=0.9, cost=0.4
@@ -723,17 +733,17 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
         session,
         group,
         task,
-        submitted_by=STRANGER,
+        submitted_by=OWNER,
         model="model-a",
         reward=0.9,
         cost=0.3,
     )
-    shared_job_row.submitted_by = OWNER
+    shared_job_row.submitted_by = STRANGER
     other, owner_only_trial = await _graded_trial(
         session,
         group,
         task,
-        submitted_by=OWNER,
+        submitted_by=STRANGER,
         model="model-b",
         reward=0.2,
         cost=0.7,
@@ -761,14 +771,23 @@ async def test_empty_open_subset_and_cross_submitter_shares_match_live_reads(
             session, VIEWERS[name], shared_job_row.job_id
         )
         assert stored_read == live, name
-    owner_live, owner_stored = await _both_reads(
-        session, VIEWERS["benchmark owner"], shared_job_row.job_id
+    grantee_live, grantee_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
     )
-    assert owner_stored["best_reward"] == owner_live["best_reward"] == 0.9
-    assert {c["model_name"] for c in owner_stored["evaluation_configurations"]} == {
+    assert grantee_stored["best_reward"] == grantee_live["best_reward"] == 0.9
+    assert {c["model_name"] for c in grantee_stored["evaluation_configurations"]} == {
         "model-a",
         "model-b",
     }
+    await _grant_state(session, benchmark, task, "withdrawn")
+    revoked_live, revoked_stored = await _both_reads(
+        session, VIEWERS["benchmark grantee"], shared_job_row.job_id
+    )
+    assert revoked_stored == revoked_live
+    assert revoked_stored["best_reward"] == 0.2
+    assert [c["model_name"] for c in revoked_stored["evaluation_configurations"]] == [
+        "model-b"
+    ]
 
 
 async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(

@@ -670,11 +670,20 @@ def assemble_run(row: Mapping[str, Any], bodies: Iterable[Mapping[str, Any]]) ->
     each part's trial rewards added, every other field replaced."""
     read = dict(row)
     rewards = dict(read["trial_rewards"])
+    shared = False
     for body in bodies:
         rewards.update(body.get("trial_rewards", {}))
         read.update(
-            {name: value for name, value in body.items() if name != "trial_rewards"}
+            {
+                name: value
+                for name, value in body.items()
+                if name not in ("trial_rewards", "_shared")
+            }
         )
+        if shared and isinstance(extra := body.get("_shared"), Mapping):
+            read.update(extra)
+        if "redacted" not in body:
+            shared = True
     return {**read, "trial_rewards": rewards}
 
 
@@ -820,26 +829,43 @@ async def calculate_runs(
                 tuple(open_ids): base_derived,
             }
             for key in sorted(restricted_keys):
-                shared = key.startswith("user:") and (
-                    bool(share_set) or key != f"user:{job.submitted_by}"
-                )
                 key_ids = tuple(
-                    t
-                    for t in all_ids
-                    if t in open_set
-                    or key in (held := readers.get(t) or set())
-                    or (shared and EVIDENCE_KEY in held)
+                    t for t in all_ids if t in open_set or key in (readers.get(t) or ())
                 )
                 if key_ids not in by_subset:
                     by_subset[key_ids] = subset_run_read(
                         row, key_ids, rewards, trial_rows
                     )
                 values = by_subset[key_ids]
-                diff = {
+                diff: dict[str, Any] = {
                     name: values[name]
                     for name in DERIVED_RUN_FIELDS
                     if values[name] != base_derived[name]
                 }
+                if key.startswith("user:"):
+                    plus_ids = tuple(
+                        t
+                        for t in all_ids
+                        if t in open_set
+                        or key in (held := readers.get(t) or set())
+                        or EVIDENCE_KEY in held
+                    )
+                    if plus_ids != key_ids:
+                        if plus_ids not in by_subset:
+                            by_subset[plus_ids] = subset_run_read(
+                                row, plus_ids, rewards, trial_rows
+                            )
+                        plus = by_subset[plus_ids]
+                        current = {**base_derived, **diff}
+                        extra = {
+                            name: plus[name]
+                            for name in DERIVED_RUN_FIELDS
+                            if plus[name] != current[name]
+                        }
+                        if extra:
+                            diff["_shared"] = extra
+                            for k in (*share_set, EVIDENCE_KEY):
+                                parts.setdefault(k, {})
                 if diff:
                     parts.setdefault(key, {}).update(diff)
         stored_parts = sorted(
