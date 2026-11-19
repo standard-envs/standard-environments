@@ -1,0 +1,87 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:41Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'The agent phase folder' subsection and the new 'Where run files live' paragraph against trial_artifacts (regraded_source, agent_phase_source, locate_trial_artifacts, build_logs, IMAGE_BUILD_LOG), the run folder and build-logs routes in routers/trials.py, trial_projection.load_trial_detail, run_groups._trial_by_job and the root_error assembly, trial_records.RECORDED_PATHS, ge_core.harbor.source_environment, and the web run-folder, trial-review, run-groups-table and run-group-build-logs components. test_agent_phase_run_folder.py and the two root_error_trial_id tests fail on 553bf796a and pass after. The rest of each note was not re-read."
+  details: "Added the agent phase folder (phase=agent on the four run folder routes, the build-logs route, TrialDetail.agent_phase_folder, RunGroupRead.root_error_trial_id and the Runs page Build log button) and where a split-phase job's build log lives."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:41Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'The agent phase folder' subsection and the new 'Where run files live' paragraph against trial_artifacts (regraded_source, agent_phase_source, locate_trial_artifacts, build_logs, IMAGE_BUILD_LOG), the run folder and build-logs routes in routers/trials.py, trial_projection.load_trial_detail, run_groups._trial_by_job and the root_error assembly, trial_records.RECORDED_PATHS, ge_core.harbor.source_environment, and the web run-folder, trial-review, run-groups-table and run-group-build-logs components. test_agent_phase_run_folder.py and the two root_error_trial_id tests fail on 553bf796a and pass after. The rest of each note was not re-read."
+  details: "Added the agent phase folder (phase=agent on the four run folder routes, the build-logs route, TrialDetail.agent_phase_folder, RunGroupRead.root_error_trial_id and the Runs page Build log button) and where a split-phase job's build log lives."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:42Z"
+  kind: reread
+  status: pass
+  method: "Read the on-demand image paragraph against the build-logs route, the run folder's phase=agent and run-group-build-logs.tsx; searched the body for run-folder, image-build and /files, and the lane-storage run-folder line is unchanged by this diff. The rest was not re-read."
+  details: "One sentence: where the app serves image-build logs, including the agent phase folder."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. No hits; this diff adds a phase choice to the run folder routes, a build-logs route, two optional read fields and two guide paragraphs, none of which these notes describe. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. The only hits are image-build worker and recovery names (runner-image builder, image-build progress recovery), which this diff does not touch. Not re-read otherwise."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. One hit: the console opens Harbor's Analyze where can_analyze allows; this diff leaves can_analyze unchanged and adds agent_phase_folder beside it. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. Hits are classify_agent_phase, RunGroupRead.leaderboard_unrecorded and the analyses /files routes; this diff changes none of them (RunGroupRead only gains root_error_trial_id). Not re-read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/2281-build-log-view"
+  at: "2026-11-19T03:06:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run folder, /files, build log, image-build, root_error, agent_phase, can_analyze, run-folder, RunGroupRead, trial-stream, fetchTrialFile, TrialDetail, phase=agent and source_trial. Hits are the upload /files routes and review copies, which this diff does not touch; trial-stream.ts only gains a phase argument and the build-logs fetcher. Not re-read otherwise."

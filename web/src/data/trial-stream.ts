@@ -964,12 +964,22 @@ function toTrialFile(wire: z.infer<typeof trialFileSchema>): TrialFile {
   };
 }
 
+/** #2281: which tree a run-folder request reads; `agent` reads the agent tree's folder
+ *  for the trial the grader regraded, where a failed image build leaves its log. */
+export type RunFolderPhase = "agent";
+
+/** The query a run-folder request sends, with the tree choice only when one is made. */
+function runFolderQuery(params: Record<string, string>, phase?: RunFolderPhase) {
+  return new URLSearchParams(phase ? { ...params, phase } : params);
+}
+
 function trialFilePath(
   trialId: string,
   action: "content" | "download",
   path: string,
+  phase?: RunFolderPhase,
 ): string {
-  const query = new URLSearchParams({ path });
+  const query = runFolderQuery({ path }, phase);
   return `/trials/${encodeURIComponent(trialId)}/files/${action}?${query}`;
 }
 
@@ -993,8 +1003,9 @@ const EMPTY_LISTING: TrialFileListing = { files: [], truncated: false, directori
 export async function fetchTrialFiles(
   trialId: string,
   directory: string,
+  phase?: RunFolderPhase,
 ): Promise<TrialFileListing> {
-  const query = new URLSearchParams({ directory });
+  const query = runFolderQuery({ directory }, phase);
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/files?${query}`,
   );
@@ -1011,8 +1022,9 @@ export async function fetchTrialFiles(
 export async function fetchTrialFile(
   trialId: string,
   path: string,
+  phase?: RunFolderPhase,
 ): Promise<TrialFileContent | null> {
-  const payload = await traceJson(trialFilePath(trialId, "content", path));
+  const payload = await traceJson(trialFilePath(trialId, "content", path, phase));
   if (payload === null) return null;
   const wire = trialFileContentSchema.parse(payload);
   return { ...toTrialFile(wire), truncated: wire.truncated, text: wire.text };
@@ -1030,9 +1042,10 @@ async function attachment(path: string, filename: string) {
 export function fetchTrialFileDownload(
   trialId: string,
   path: string,
+  phase?: RunFolderPhase,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
   return attachment(
-    trialFilePath(trialId, "download", path),
+    trialFilePath(trialId, "download", path, phase),
     traceDownloadName(trialId, path),
   );
 }
@@ -1040,11 +1053,36 @@ export function fetchTrialFileDownload(
 /** The whole run folder as one scrubbed tar.gz. */
 export function fetchRunFolderDownload(
   trialId: string,
+  phase?: RunFolderPhase,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const query = phase ? `?${runFolderQuery({}, phase)}` : "";
   return attachment(
-    `/trials/${encodeURIComponent(trialId)}/files/archive`,
-    `${trialId}-run-folder.tar.gz`,
+    `/trials/${encodeURIComponent(trialId)}/files/archive${query}`,
+    `${trialId}-${phase ? `${phase}-phase` : "run"}-folder.tar.gz`,
   );
+}
+
+/** #2281: an image build log a trial left, in its own folder or the agent tree's. */
+export interface TrialBuildLog {
+  readonly phase: RunFolderPhase | null;
+  readonly path: string;
+  readonly sizeBytes: number;
+}
+
+const trialBuildLogSchema = z.object({
+  phase: z.literal("agent").nullable(),
+  path: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+});
+
+/** The image build logs of a trial's run folder; empty when it left none or is not yours. */
+export async function fetchTrialBuildLogs(trialId: string): Promise<readonly TrialBuildLog[]> {
+  const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/files/build-logs`);
+  if (payload === null) return [];
+  return z
+    .array(trialBuildLogSchema)
+    .parse(payload)
+    .map((wire) => ({ phase: wire.phase, path: wire.path, sizeBytes: wire.size_bytes }));
 }
 
 /** What the sealed trajectory read produced: the whole document. */

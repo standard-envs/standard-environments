@@ -79,6 +79,14 @@ export function shouldOfferRunFolder(
   return apiTrial && transcript !== undefined && transcript.canAnalyze !== false;
 }
 
+/** #2281: the agent-tree folder a regraded trial came from, where its build log sits. */
+export function shouldOfferAgentPhaseFolder(
+  apiTrial: boolean,
+  transcript: Transcript | undefined,
+): boolean {
+  return shouldOfferRunFolder(apiTrial, transcript) && transcript?.agentPhaseFolder === true;
+}
+
 export function shouldOfferTrialAnalysis(
   apiTrial: boolean,
   transcript: Transcript | undefined,
@@ -301,6 +309,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
               {/* The folder is the submitter's and an admin's only (PR 445 C5). */}
               {shouldOfferRunFolder(apiTrial, transcript) ? (
                 <RunFolder trialId={trialId} devUserId={identity.userId} />
+              ) : null}
+              {shouldOfferAgentPhaseFolder(apiTrial, transcript) ? (
+                <RunFolder trialId={trialId} devUserId={identity.userId} phase="agent" />
               ) : null}
             </>
           ) : null}

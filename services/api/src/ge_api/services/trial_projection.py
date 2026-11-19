@@ -77,6 +77,7 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.trial_artifacts import agent_phase_source
 from ge_api.services.trial_policy import (
     agent_worked,
     authoritative_trial,
@@ -260,6 +261,11 @@ async def load_trial_detail(
         and source_job is not None
         and source_job.output_dir is not None
         and source_job.purged_at is None
+    )
+    detail.agent_phase_folder = (
+        detail.can_analyze
+        and viewer_owns(trial, principal)
+        and await agent_phase_source(session, trial, source_job) is not None
     )
     if grading_actions and trial.submitted_by == principal.user_id:
         # A replacement trial regrades the attempt at its lineage root, so

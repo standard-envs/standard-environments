@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
@@ -469,6 +469,40 @@ it("renders a retained originating failure for the group and failed child", asyn
   expect(screen.getByRole("alert", { name: "Child run failure" })).toHaveTextContent(
     rootError,
   );
+  // No trial was indexed for the failure, so there is no build log to open.
+  expect(screen.queryByRole("button", { name: "Build log" })).toBeNull();
+});
+
+it("offers the failed trial's build log under the group failure to its owner (#2281)", async () => {
+  const rootError = "environment: docker buildx failed (exit 1); see image-build-environment.jsonl";
+  const wire = (submittedBy: string) =>
+    groupWire({
+      submitted_by: submittedBy,
+      root_error: rootError,
+      root_error_trial_id: "589eafc6-6cfd-4a09-9be4-0d2a4e0c2f11",
+      children: [
+        {
+          task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          status: "failed",
+          error: rootError,
+        },
+      ],
+    });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(wire("dev-contributor"))));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByRole("button", { name: "Build log" })).toBeVisible();
+  cleanup();
+
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(wire("dev-someone-else"))));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  expect(screen.getByRole("alert", { name: "Run group failure" })).toHaveTextContent(rootError);
+  expect(screen.queryByRole("button", { name: "Build log" })).toBeNull();
 });
 
 it("names the metric, in-use/limit, and waiting VMs, linked to the console quota page (428)", async () => {

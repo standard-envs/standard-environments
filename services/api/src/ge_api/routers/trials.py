@@ -115,6 +115,7 @@ from ge_api.services.trial_analysis import (
     trial_analysis_readiness,
 )
 from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
     ArtifactDownload,
     ProjectedTranscriptRead,
     ResolvedTrialArtifacts,
@@ -122,9 +123,11 @@ from ge_api.services.trial_artifacts import (
     RunFolderTooLarge,
     TrialArtifactContent,
     TrialArtifactRead,
+    TrialBuildLogRead,
     TrialFileContent,
     TrialFileListing,
     TrialOutputMemberContent,
+    build_logs,
     list_artifacts,
     list_grading_reports,
     list_run_files,
@@ -1753,8 +1756,10 @@ async def _run_folder_of(
     lane_outputs: LaneOutputStorage | None,
     trial_id: UUID,
     secrets: SecretStore | None,
+    phase: str | None = None,
 ) -> ResolvedTrialArtifacts:
-    """The trial's run folder, for its submitter or an admin; 404 otherwise."""
+    """The trial's run folder, or with *phase* `agent` its regraded agent-tree folder,
+    for its submitter or an admin; 404 otherwise."""
     missing = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
     )
@@ -1767,6 +1772,7 @@ async def _run_folder_of(
         trial_id,
         lane_outputs=lane_outputs,
         secrets=secrets,
+        phase=phase,
     )
     if resolved is None:
         raise missing
@@ -1834,6 +1840,7 @@ async def list_trial_files(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     directory: str | None = None,
+    phase: str | None = None,
 ) -> TrialFileListing:
     """Harbor's job folder for this trial, for its submitter or an admin; with
     *directory*, one directory's files and children (452), from the manifest."""
@@ -1845,6 +1852,7 @@ async def list_trial_files(
         lane_outputs,
         trial_id,
         secrets=services.secrets,
+        phase=phase,
     )
     return await _read_resolved_artifact(resolved, list_run_files, directory)
 
@@ -1863,6 +1871,7 @@ async def get_trial_file(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     path: str,
+    phase: str | None = None,
 ) -> TrialFileContent:
     """One run-folder file's content, for preview."""
     resolved = await _run_folder_of(
@@ -1873,6 +1882,7 @@ async def get_trial_file(
         lane_outputs,
         trial_id,
         secrets=services.secrets,
+        phase=phase,
     )
     content = await _read_resolved_artifact(resolved, read_run_file, path)
     if content is None:
@@ -1897,6 +1907,7 @@ async def download_trial_file(
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     path: str,
+    phase: str | None = None,
 ) -> StreamingResponse:
     """One run-folder file, as an attachment."""
     resolved = await _run_folder_of(
@@ -1907,6 +1918,7 @@ async def download_trial_file(
         lane_outputs,
         trial_id,
         secrets=services.secrets,
+        phase=phase,
     )
     download = await _open_resolved_download(resolved, open_run_file_download, path)
     if download is None:
@@ -1916,6 +1928,40 @@ async def download_trial_file(
         )
     await session.close()
     return _attachment(download, resolved)
+
+
+@router.get(
+    "/{trial_id}/files/build-logs",
+    response_model=list[TrialBuildLogRead],
+    summary="The image build logs a trial left, in its folder or the agent tree's",
+)
+async def list_trial_build_logs(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    trial_id: UUID,
+) -> list[TrialBuildLogRead]:
+    """#2281: each build log of the trial's run folder and its regraded agent-tree
+    folder, with the `phase` that serves it, for its submitter or an admin."""
+    await _owned_run_folder_trial(principal, session, trial_id)
+    logs: list[TrialBuildLogRead] = []
+    for phase in (None, AGENT_PHASE):
+        resolved = await _resolve_trial_artifacts(
+            session,
+            principal,
+            artifact_storage,
+            original_artifact_storage,
+            trial_id,
+            lane_outputs=lane_outputs,
+            secrets=services.secrets,
+            phase=phase,
+        )
+        if resolved is not None:
+            logs += await _read_resolved_artifact(resolved, build_logs, phase)
+    return logs
 
 
 @router.get(
@@ -1931,6 +1977,7 @@ async def download_trial_run_folder(
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
     trial_id: UUID,
+    phase: str | None = None,
 ) -> StreamingResponse:
     """The whole run folder as one scrubbed tar.gz."""
     resolved = await _run_folder_of(
@@ -1941,6 +1988,7 @@ async def download_trial_run_folder(
         lane_outputs,
         trial_id,
         secrets=services.secrets,
+        phase=phase,
     )
     # Packing reads files only: release the pooled connection first.
     await session.close()
@@ -2006,6 +2054,7 @@ async def _resolve_trial_artifacts(
     *,
     lane_outputs: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
+    phase: str | None = None,
 ) -> ResolvedTrialArtifacts | None:
     """The trial's artifacts, masked by the run's credentials when *secrets* is given;
     a lane bucket outage or credentials that cannot be masked is a 503."""
@@ -2018,6 +2067,7 @@ async def _resolve_trial_artifacts(
             trial_id,
             lane_outputs=lane_outputs,
             secrets=secrets,
+            phase=phase,
         )
     except (LaneOutputUnavailable, RunCredentialsUnmaskable) as exc:
         raise HTTPException(
@@ -2034,6 +2084,7 @@ async def _resolve_trial_artifacts_or_raise(
     *,
     lane_outputs: LaneOutputStorage | None = None,
     secrets: SecretStore | None = None,
+    phase: str | None = None,
 ) -> ResolvedTrialArtifacts | None:
     """The trial's artifacts, raising `LaneOutputUnavailable` on an outage."""
     return await resolve_trial_artifacts(
@@ -2044,6 +2095,7 @@ async def _resolve_trial_artifacts_or_raise(
         original_storage=original_artifact_storage,
         lane_output_storage=lane_outputs,
         secrets=secrets,
+        phase=phase,
     )
 
 

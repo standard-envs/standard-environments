@@ -224,3 +224,27 @@ it("never calls a cut root listing an empty folder", async () => {
   // A cut listing is no proof the folder is empty, so the archive stays on offer.
   expect(screen.getByRole("button", { name: "download folder" })).toBeInTheDocument();
 });
+
+it("reads the agent phase folder through the phase=agent routes (#2281)", async () => {
+  const user = userEvent.setup();
+  const fetchSpy = vi.fn(folder);
+  vi.stubGlobal("fetch", fetchSpy);
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RunFolder trialId={TRIAL} devUserId="dev-admin" phase="agent" />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByRole("heading", { name: "agent phase folder" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "show agent phase folder" }));
+  await user.click(await screen.findByRole("button", { name: "result.json" }));
+  expect(await screen.findByText(/"grading_run_status": "completed"/)).toBeInTheDocument();
+
+  const urls = fetchSpy.mock.calls.map(([url]) => new URL(String(url), "http://test"));
+  expect(urls.map((url) => [url.pathname.split("/").at(-1), url.searchParams.get("phase")])).toEqual([
+    ["files", "agent"],
+    ["content", "agent"],
+  ]);
+});

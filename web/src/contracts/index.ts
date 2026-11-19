@@ -1170,6 +1170,8 @@ export interface Transcript {
   readonly status: TrialStatus;
   /** False for a redacted public benchmark trial that this viewer does not own. */
   readonly canAnalyze?: boolean;
+  /** #2281: the viewer can open the agent-tree folder this regraded trial came from. */
+  readonly agentPhaseFolder?: boolean;
   readonly startedAt: string;
   readonly durationMs: number;
   readonly retainedMetrics?: RetainedMetrics | null;

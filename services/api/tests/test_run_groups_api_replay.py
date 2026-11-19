@@ -1392,6 +1392,56 @@ async def test_run_group_retains_originating_failure_on_child_and_group(
     assert detail["root_error"] == failed.last_error
     assert detail["children"][0]["error"] == failed.last_error
     assert detail["children"][1]["error"] is None
+    # No trial was indexed for the failed job, so there is no build log to open.
+    assert detail["root_error_trial_id"] is None
+
+
+async def test_run_group_names_the_trial_its_root_error_came_from(
+    client, session, users
+) -> None:
+    """#2281: the error box opens the failed job's trial, whose build log it names."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="root-error-trial"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    child_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    failed = await session.get(JobSubmission, child_ids[0])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.terminal_status = RunStatus.FAILED
+    failed.last_error = (
+        "environment: docker buildx failed (exit 1); see image-build-environment.jsonl"
+    )
+    session.add(Job(job_id=failed.job_id, n_total_trials=1, harbor_payload={}))
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=failed.job_id,
+        trial_name="sha256-1ba43482fd460a649cb67fb94__k8htxN3",
+        task_id=tasks[0].task_id,
+        task_name=tasks[0].name,
+        task_digest=tasks[0].digest,
+        agent_name="codex",
+        model_name="gpt-6.2-sol",
+        model_provider="openai",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="RegradeError",
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{created.json()['group_id']}", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["root_error"] == failed.last_error
+    assert response.json()["root_error_trial_id"] == str(trial.trial_id)
 
 
 async def test_run_group_serializes_quota_paced_from_its_placement_decision(

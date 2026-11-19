@@ -8,6 +8,7 @@ import {
   fetchTrialFile,
   fetchTrialFileDownload,
   fetchTrialFiles,
+  type RunFolderPhase,
   type TrialFile,
   type TrialFileListing,
 } from "@/data/trial-stream";
@@ -18,8 +19,9 @@ export function runFolderQueryKey(
   trialId: string,
   devUserId: string,
   directory: string,
+  phase?: RunFolderPhase,
 ) {
-  return ["trial", trialId, "files", directory, devUserId] as const;
+  return ["trial", trialId, "files", phase ?? "run", directory, devUserId] as const;
 }
 
 /** The last segment of a run-folder path. */
@@ -141,18 +143,21 @@ function Download({
   );
 }
 
-function FilePreview({
+/** One run-folder file's scrubbed text, fetched when shown; JSON reads indented. */
+export function FilePreview({
   trialId,
   devUserId,
-  file,
+  path,
+  phase,
 }: {
   trialId: string;
   devUserId: string;
-  file: TrialFile;
+  path: string;
+  phase?: RunFolderPhase;
 }) {
   const content = useQuery({
-    queryKey: ["trial", trialId, "file", file.path, devUserId],
-    queryFn: () => fetchTrialFile(trialId, file.path),
+    queryKey: ["trial", trialId, "file", phase ?? "run", path, devUserId],
+    queryFn: () => fetchTrialFile(trialId, path, phase),
   });
   return (
     <div className="mx-3 mb-2.5 max-h-[60vh] overflow-auto border-l border-border bg-panel px-3 py-2.5">
@@ -160,7 +165,7 @@ function FilePreview({
         <p className="font-mono text-[11px] text-faint">loading…</p>
       ) : content.error ? (
         <p role="alert" className="font-mono text-[11px] text-err">
-          Failed to read {file.path}: {(content.error as Error).message}
+          Failed to read {path}: {(content.error as Error).message}
         </p>
       ) : content.data ? (
         <>
@@ -186,11 +191,13 @@ function FileRow({
   devUserId,
   file,
   indent,
+  phase,
 }: {
   trialId: string;
   devUserId: string;
   file: TrialFile;
   indent: number;
+  phase?: RunFolderPhase;
 }) {
   const [open, setOpen] = useState(false);
   const name = leafName(file.path);
@@ -220,7 +227,7 @@ function FileRow({
         {file.downloadable ? (
           <Download
             label="download"
-            fetchFile={() => fetchTrialFileDownload(trialId, file.path)}
+            fetchFile={() => fetchTrialFileDownload(trialId, file.path, phase)}
           />
         ) : (
           <span
@@ -232,7 +239,7 @@ function FileRow({
         )}
       </div>
       {open ? (
-        <FilePreview trialId={trialId} devUserId={devUserId} file={file} />
+        <FilePreview trialId={trialId} devUserId={devUserId} path={file.path} phase={phase} />
       ) : null}
     </div>
   );
@@ -244,11 +251,13 @@ function Entries({
   devUserId,
   listing,
   depth,
+  phase,
 }: {
   trialId: string;
   devUserId: string;
   listing: TrialFileListing;
   depth: number;
+  phase?: RunFolderPhase;
 }) {
   const [expanded, setExpanded] = useState<readonly string[]>([]);
   return (
@@ -279,6 +288,7 @@ function Entries({
                 devUserId={devUserId}
                 directory={directory}
                 depth={depth + 1}
+                phase={phase}
               />
             ) : null}
           </div>
@@ -291,6 +301,7 @@ function Entries({
           devUserId={devUserId}
           file={file}
           indent={depth}
+          phase={phase}
         />
       ))}
     </>
@@ -302,15 +313,17 @@ function Directory({
   devUserId,
   directory,
   depth,
+  phase,
 }: {
   trialId: string;
   devUserId: string;
   directory: string;
   depth: number;
+  phase?: RunFolderPhase;
 }) {
   const listing = useQuery({
-    queryKey: runFolderQueryKey(trialId, devUserId, directory),
-    queryFn: () => fetchTrialFiles(trialId, directory),
+    queryKey: runFolderQueryKey(trialId, devUserId, directory, phase),
+    queryFn: () => fetchTrialFiles(trialId, directory, phase),
   });
   const indent = { paddingLeft: `${12 + depth * 14}px` };
   if (listing.isPending) {
@@ -339,41 +352,46 @@ function Directory({
         devUserId={devUserId}
         listing={listing.data}
         depth={depth}
+        phase={phase}
       />
     </>
   );
 }
 
-/** 451/452: the run folder, opened one directory at a time. */
+/** 451/452: the run folder, opened one directory at a time; #2281: with *phase*
+ *  `agent`, the agent-tree folder a regraded trial came from. */
 export function RunFolder({
   trialId,
   devUserId,
   defaultShown = false,
+  phase,
 }: {
   trialId: string;
   devUserId: string;
   /** True where the folder already sits behind a tab the reader chose. */
   defaultShown?: boolean;
+  phase?: RunFolderPhase;
 }) {
   // Fetched only once opened, and only the root directory (452).
   const [shown, setShown] = useState(defaultShown);
   const listing = useQuery({
-    queryKey: runFolderQueryKey(trialId, devUserId, ""),
-    queryFn: () => fetchTrialFiles(trialId, ""),
+    queryKey: runFolderQueryKey(trialId, devUserId, "", phase),
+    queryFn: () => fetchTrialFiles(trialId, "", phase),
     enabled: shown,
   });
+  const title = phase ? `${phase} phase folder` : "run folder";
   const root = listing.data;
   const populated = Boolean(root && (root.files.length || root.directories.length));
 
   const header = (
     <div className="flex items-center gap-2 px-3 py-2.5">
-      <h3 className="section-label">run folder</h3>
+      <h3 className="section-label">{title}</h3>
       <div className="flex-1" />
       {/* Offered before the folder is opened; hidden only once it is known empty. */}
       {populated || !root || root.truncated ? (
         <Download
           label="download folder"
-          fetchFile={() => fetchRunFolderDownload(trialId)}
+          fetchFile={() => fetchRunFolderDownload(trialId, phase)}
         />
       ) : null}
       <button
@@ -382,7 +400,7 @@ export function RunFolder({
         onClick={() => setShown((value) => !value)}
         className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
       >
-        {shown ? "hide" : "show"} run folder
+        {shown ? "hide" : "show"} {title}
       </button>
     </div>
   );
@@ -391,10 +409,10 @@ export function RunFolder({
     <section className="border-b border-border">
       {header}
       {listing.isPending ? (
-        <p className="p-3 font-mono text-[11.5px] text-faint">loading run folder…</p>
+        <p className="p-3 font-mono text-[11.5px] text-faint">loading {title}…</p>
       ) : listing.isError ? (
         <p role="alert" className="p-3 font-mono text-[11.5px] text-err">
-          Failed to load the run folder: {(listing.error as Error).message}
+          Failed to load the {title}: {(listing.error as Error).message}
         </p>
       ) : !populated && !root?.truncated ? (
         <p className="p-3 text-[12px] text-faint">This run left no retained files.</p>
@@ -405,7 +423,13 @@ export function RunFolder({
         </p>
       ) : null}
       {root ? (
-        <Entries trialId={trialId} devUserId={devUserId} listing={root} depth={0} />
+        <Entries
+          trialId={trialId}
+          devUserId={devUserId}
+          listing={root}
+          depth={0}
+          phase={phase}
+        />
       ) : null}
     </section>
   );

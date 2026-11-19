@@ -75,6 +75,7 @@ import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
+import { RunGroupBuildLogs } from "./run-group-build-logs";
 
 /** The labelled columns after the select checkbox, which GroupRow's panel row spans with it. */
 const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner", "Environment", "Submitted"] as const;
@@ -657,6 +658,9 @@ function GroupRow({
                   {group.rootError}
                 </p>
               )}
+              {group.rootError != null && group.rootErrorTrialId != null && mayControl ? (
+                <RunGroupBuildLogs trialId={group.rootErrorTrialId} devUserId={devUserId} />
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 {group.elapsedSeconds === null ? null : (
                   <span>{formatSeconds(group.elapsedSeconds)} elapsed</span>

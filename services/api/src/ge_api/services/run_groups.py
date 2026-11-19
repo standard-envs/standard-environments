@@ -315,10 +315,27 @@ class RetainedJobProjection:
     source_agent_job_id: UUID | None = None
 
 
+async def _trial_by_job(session: AsyncSession, job_ids: list[UUID]) -> dict[UUID, UUID]:
+    """One indexed trial per job in *job_ids*, a failed one first, in one query."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(Trial.job_id, Trial.trial_id)
+        .where(Trial.job_id.in_(job_ids))
+        .order_by(Trial.job_id, Trial.exception_type.is_(None), Trial.trial_id)
+        .distinct(Trial.job_id)
+    )
+    return {
+        job_id: trial_id for job_id, trial_id in rows.tuples() if job_id is not None
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class ChildStateProjection:
     read: RunGroupChildRead
     durably_terminal: bool
+    #: #2281: the execution whose `last_error` is `read.error`.
+    error_job_id: UUID | None = None
 
     @property
     def is_durably_terminal(self) -> bool:
@@ -2399,6 +2416,14 @@ async def _run_group_reads(
             if child_status in (RunStatus.RUNNING, RunStatus.PENDING)
             else None
         )
+        error_job_id = next(
+            (
+                job
+                for (_, _, error), job in zip(statuses, current, strict=True)
+                if error is not None
+            ),
+            None,
+        )
         by_group[group_id].append(
             ChildStateProjection(
                 read=RunGroupChildRead(
@@ -2425,6 +2450,7 @@ async def _run_group_reads(
                     status in _TERMINAL or terminal_status in _TERMINAL
                     for status, terminal_status, _ in statuses
                 ),
+                error_job_id=error_job_id if child_status in _TERMINAL else None,
             )
         )
     overlay_by_group: dict[UUID, RunSkillOverlayRead | None] = {}
@@ -2521,12 +2547,33 @@ async def _run_group_reads(
                     }
                 ),
                 durably_terminal=item.durably_terminal,
+                error_job_id=item.error_job_id,
             )
             for item in projections
         ]
     agent_jobs_by_group = {
         group_id: _agent_metric_jobs(jobs) for group_id, jobs in jobs_by_group.items()
     }
+    root_failures = {
+        group.group_id: next(
+            (
+                child
+                for child in by_group[group.group_id]
+                if child.read.status is RunStatus.FAILED
+                and child.read.error is not None
+            ),
+            None,
+        )
+        for group in groups
+    }
+    error_trials = await _trial_by_job(
+        session,
+        [
+            child.error_job_id
+            for child in root_failures.values()
+            if child is not None and child.error_job_id is not None
+        ],
+    )
     return [
         RunGroupRead(
             group_id=group.group_id,
@@ -2559,14 +2606,15 @@ async def _run_group_reads(
             paused_at=group.paused_at,
             environment=group.environment,
             max_concurrency=group.max_concurrency,
-            root_error=next(
-                (
-                    child.read.error
-                    for child in by_group[group.group_id]
-                    if child.read.status is RunStatus.FAILED
-                    and child.read.error is not None
-                ),
-                None,
+            root_error=(
+                failure.read.error
+                if (failure := root_failures[group.group_id]) is not None
+                else None
+            ),
+            root_error_trial_id=(
+                error_trials.get(failure.error_job_id)
+                if failure is not None and failure.error_job_id is not None
+                else None
             ),
             targets=targets_by_group[group.group_id],
             skill_overlay=overlay_by_group.get(group.group_id),

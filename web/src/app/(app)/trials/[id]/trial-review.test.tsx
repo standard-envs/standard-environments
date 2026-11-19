@@ -13,6 +13,7 @@ import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects }
 import type { ModuleCapabilities } from "@/modules/types";
 
 import {
+  shouldOfferAgentPhaseFolder,
   shouldOfferRunFolder,
   shouldOfferTrialAnalysis,
   Traces,
@@ -74,6 +75,14 @@ it("offers the run folder only to a viewer the trial is not redacted for", () =>
   expect(shouldOfferRunFolder(true, { ...BASE_TRANSCRIPT, canAnalyze: false })).toBe(false);
   expect(shouldOfferRunFolder(true, undefined)).toBe(false);
   expect(shouldOfferRunFolder(false, BASE_TRANSCRIPT)).toBe(false);
+});
+
+it("offers the agent phase folder only for a regraded trial the viewer can open (#2281)", () => {
+  const regraded = { ...BASE_TRANSCRIPT, canAnalyze: true, agentPhaseFolder: true };
+  expect(shouldOfferAgentPhaseFolder(true, regraded)).toBe(true);
+  expect(shouldOfferAgentPhaseFolder(true, { ...regraded, agentPhaseFolder: false })).toBe(false);
+  expect(shouldOfferAgentPhaseFolder(true, { ...regraded, canAnalyze: false })).toBe(false);
+  expect(shouldOfferAgentPhaseFolder(false, regraded)).toBe(false);
 });
 
 it("offers Analyze only for an owned completed API trial", () => {

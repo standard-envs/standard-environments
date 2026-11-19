@@ -1908,6 +1908,8 @@ class RunGroupRead(BaseModel):
     paused_at: datetime | None = None
     environment: str
     root_error: str | None = None
+    #: #2281: the trial of the failed child whose error is *root_error*, if indexed.
+    root_error_trial_id: UUID | None = None
     targets: list[RunGroupTargetRead]
     #: The skill overlay every child injects; None runs the image's own skills.
     skill_overlay: RunSkillOverlayRead | None = None
@@ -3080,6 +3082,9 @@ class TrialRead(ORMModel):
     #: The trial the latest regrade produced, once that regrade succeeded.
     grading_retry_trial_id: UUID | None = None
     can_analyze: bool = False
+    #: #2281: whether the viewer can open the agent-tree folder this regraded trial
+    #: came from, where a failed image build leaves its log (`?phase=agent`).
+    agent_phase_folder: bool = False
     #: The trial's summary score, embedded in the list projection (ticket
     #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores
     #: are rows in `trial_rewards`, so a client listing trials previously had

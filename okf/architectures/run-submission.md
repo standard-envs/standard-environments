@@ -2835,6 +2835,14 @@ copies left unfinished and redoes ones a regrade or a version moved past;
 `ge-ingest trial-records-backfill --saved-group <group_id>` copies history. Purge and owned-run
 deletion remove the rows; the files stay the source.
 
+A source image build writes `image-build-<role>.jsonl` into the folder of the trial whose
+environment ran it (`ge_core.harbor.source_environment`). On a split-phase gcpbatch job that is
+the agent phase's trial, so the log sits in the agent tree's trial folder, which the grader
+regrades under another name. The run folder routes read it with `phase=agent` (2026-11-18,
+#2281; see "The agent phase folder" in [dataset loading](dataset-loading-pipeline.md)).
+`trial_records` copies only the trial's own tree, so the agent tree's log is served from the
+bucket alone.
+
 A Harbor checks run (2026-11-11) writes `harbor-checks.json` beside the job-level `result.json`, so
 it is part of the job's tree on every lane: shipped in the phase tree on gcpbatch, kept in the job's
 output folder on the docker lane. The worker reads it once into `harbor_check_runs.report`, scrubbed with the job's own scrubber (its credentials' exact values, then token shapes).

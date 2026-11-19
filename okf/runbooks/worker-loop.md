@@ -802,6 +802,9 @@ Opted-in bundles (`[metadata.ge] image_policy = "on_demand"`) use
 environment builds on its execution VM before starting services. A recipe failure
 belongs to that trial and leaves sibling trials runnable. Inspect the trial's
 `image-build-environment.jsonl` or `image-build-tests.jsonl` for scrubbed build output.
+Since 2026-11-18 (#2281) the trial's submitter and admins open these from a failed run group's
+**Build log** button or the trial page's folders. When the grader regraded the trial, the agent
+phase's build log is in the **agent phase folder** (`?phase=agent`).
 The phase runner retries cleanup from private journals after Harbor exits.
 Successful builder, network, and image removals are journaled before proceeding to later
 resources. Recovery accepts an already-removed builder only after a successful

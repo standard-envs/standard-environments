@@ -38,6 +38,7 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
+    IMAGE_BUILD_LOG,
     ResolvedTrialArtifacts,
     TrialFileRead,
     locate_trial_artifacts,
@@ -61,7 +62,7 @@ ATIF = "agent/trajectory.json"
 #: kind of file is a row here; the shapes come from 800 production trials on 2026-11-01.
 RECORDED_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("trajectory", re.compile(re.escape(ATIF))),
-    ("log", re.compile(r"[^/]+\.log|exception\.txt|image-build-[^/]+")),
+    ("log", re.compile(rf"[^/]+\.log|exception\.txt|{IMAGE_BUILD_LOG.pattern}")),
     ("grading", re.compile(r"result\.json|verifier/.+")),
 )
 #: What else an agent folder with no ATIF records, at any depth: the logs, streams and
