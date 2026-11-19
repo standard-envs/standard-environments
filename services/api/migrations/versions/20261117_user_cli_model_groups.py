@@ -154,11 +154,16 @@ def downgrade() -> None:
         for version, groups in versions.items():
             for key, entry in groups.items():
                 if key not in KINDS:
-                    legacy.setdefault(version, {})[key] = entry
+                    sign_in, kept = key, entry
                 elif entry.get("listed_with"):
-                    legacy.setdefault(version, {})[entry["listed_with"]] = _fields(
-                        entry
-                    )
+                    sign_in, kept = entry["listed_with"], _fields(entry)
+                else:
+                    continue
+                at = legacy.setdefault(version, {})
+                # An outgoing worker that listed a sign-in during the deploy left both
+                # shapes for it; the later list is the one put back.
+                if sign_in not in at or at[sign_in]["listed_at"] < kept["listed_at"]:
+                    at[sign_in] = kept
         _write(user_id, harness, legacy)
     # Main reads only per-sign-in requests, so every pending request is dropped.
     op.get_bind().execute(sa.text("UPDATE user_cli_models SET requested = '[]'::jsonb"))

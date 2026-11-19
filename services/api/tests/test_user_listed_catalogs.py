@@ -540,6 +540,90 @@ async def test_a_key_its_groups_refusal_never_named_reads_listing(
     assert await _asks(session, users["contributor"], "codex") == []
 
 
+async def test_a_pending_legacy_refresh_marks_only_its_owning_group_as_listing(
+    session, secret_store, users
+) -> None:
+    """PR 2208 follow-up (4624897487): a pre-upgrade request keyed by `credential_id`
+    keeps its group in `listing` before the first claim, leaving other groups alone."""
+    import copy
+    import json
+    from uuid import uuid4
+
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.jobs import JobSubmissionRefused, _listed_for_admission
+
+    await _release(session, "codex", "0.159.3", age=1)
+    refused = await _codex_key(session, secret_store, users)
+    sibling = await _codex_key(session, secret_store, users, index=1)
+    other_group = UserCredential(
+        credential_id=uuid4(),
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex_sub",
+        secret_ref="file:codex_sub",
+        fingerprint="codex_sub",
+        hint="rt-…",
+        is_default=False,
+        created_at=datetime.now(UTC),
+    )
+    session.add(other_group)
+    await session.flush()
+    await seed_cli_listing(
+        session,
+        refused,
+        harness="codex",
+        version="0.159.3",
+        slugs=[],
+        reason="credential_unusable",
+    )
+    row = await read_listing(session, user_id=users["contributor"], harness="codex")
+    assert row is not None
+    unrelated = [
+        {
+            "credential_id": str(other_group.credential_id),
+            "version": "0.159.3",
+            "requested_at": "2026-11-18T12:00:00+00:00",
+            "claimed_until": None,
+            "attempts": 0,
+        }
+    ]
+    row.requested = unrelated
+    await session.flush()
+
+    control = await user_listed_catalog(session, CODEX, refused, version="0.159.3")
+    with pytest.raises(JobSubmissionRefused, match=r"\(credential_unusable\)"):
+        await _listed_for_admission(session, CODEX, refused, version="0.159.3")
+    assert control.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+    # A pending legacy refresh for the owning group (here through a sibling key) marks
+    # the refused sign-in's read and admission `listing` without mutating `requested`.
+    for asked_id in (refused.credential_id, sibling.credential_id):
+        pending = [
+            *unrelated,
+            {
+                "credential_id": str(asked_id),
+                "version": "0.159.3",
+                "requested_at": "2026-11-18T12:01:00+00:00",
+                "claimed_until": None,
+                "attempts": 0,
+            },
+        ]
+        row.requested = copy.deepcopy(pending)
+        await session.flush()
+
+        catalog = await user_listed_catalog(session, CODEX, refused, version="0.159.3")
+        with pytest.raises(
+            JobSubmissionRefused, match="are being listed on the main VM"
+        ):
+            await _listed_for_admission(session, CODEX, refused, version="0.159.3")
+        reloaded = await read_listing(
+            session, user_id=users["contributor"], harness="codex"
+        )
+        assert catalog.reason is CatalogUnavailableReason.LISTING
+        assert json.loads(json.dumps(reloaded.requested)) == pending
+
+
 async def test_with_no_release_cataloged_the_list_is_unsupported(
     session, secret_store, users
 ) -> None:

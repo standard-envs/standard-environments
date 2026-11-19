@@ -88,7 +88,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    refusal for a kind whose other releases hold a failure that is not a refusal,
    since a read falls back to the group's newest entry, which would give that
    refusal to sign-ins never refused (2026-11-18). Its downgrade
-   puts each good list back under its `listed_with` and drops failures. The upgrade
+   puts each good list back under its `listed_with` and drops failures; where an outgoing
+   worker left both shapes at one release during the deploy, it keeps the later
+   `listed_at` (2026-11-19). The upgrade
    keeps the queued requests, which the claim folds into their groups (2026-11-18);
    the downgrade drops them, since main reads only per-sign-in requests.
 2. **Only the main VM lists.** The worker's CLI listing consumer, enabled by
@@ -134,7 +136,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    read its list. If the group has only a refusal, a sign-in outside `unusable`
    reads `listing`. A failed or timed-out listing keeps the group's good list at the
    version it failed at, else the group's newest good list at another release, so
-   one asked under a new release hides nothing. It stamps that list with
+   one asked under a new release hides nothing. A failure with no CLI release of its
+   own (such as a failed OAuth refresh) is stored at the release another try of the
+   group reported, else the claim's (2026-11-19). It stamps that list with
    `checked_at`, `checked_version` and the refusals in force, so an older release's
    list brings back no refusal a newer listing cleared. With no good list, the sweep stores the group's first failure that
    is not a refusal, which its other sign-ins read. A failed listing is stored only
@@ -149,7 +153,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    API also finds no list under a sign-in, so its cards read `listing` and its
    launches are told to retry until its own worker lists each sign-in again, under the
    sign-in's id, which no group read uses. The migration keeps `requested`, so a
-   request queued before it is claimed the same way. Only this release writes a
+   request queued before it is claimed the same way; catalog reads count a pending
+   pre-upgrade request keyed by `credential_id` as `listing` for its group without
+   mutating `requested`, and the claim joins an expired or unleased pre-upgrade
+   request into its group's waiting request (2026-11-19). Only this release writes a
    group's request, so the outgoing release reads one only while both releases run
    during the deploy; its read or claim then fails and rolls back, and nothing is
    lost (2026-11-18). The sweep leases requests (`FOR UPDATE

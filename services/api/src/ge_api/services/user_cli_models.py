@@ -33,6 +33,7 @@ __all__ = [
     "LISTING_TIMED_OUT",
     "UNVERSIONED",
     "ListingClaim",
+    "ListingGroup",
     "ListingVersionRefused",
     "bound_catalog_fields",
     "claim_listings",
@@ -63,12 +64,18 @@ class ListingVersionRefused(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class ListingClaim:
-    """One leased group listing the sweep must run and then record."""
+class ListingGroup:
+    """One user's list of one CLI for one credential kind, shared by its sign-ins."""
 
     user_id: str
     harness: str
     kind: CredentialKind
+
+
+@dataclass(frozen=True, slots=True)
+class ListingClaim(ListingGroup):
+    """One leased group listing the sweep must run and then record."""
+
     version: str
     attempts: int
     #: When its request was queued; with `attempts`, it names the lease this claim took.
@@ -270,9 +277,10 @@ def _grouped(
     requested: Sequence[dict[str, Any]],
     user_id: str,
     kinds: Mapping[tuple[str, str], str],
+    now: datetime,
 ) -> list[dict[str, Any]]:
     """`requested` with each older release's per-sign-in request moved to that sign-in's
-    kind, joining the group's waiting request; one with no sign-in row is dropped."""
+    kind, joining its waiting request unless still leased; missing rows are dropped."""
     grouped = [request for request in requested if "kind" in request]
     for request in requested:
         if "kind" in request:
@@ -289,7 +297,10 @@ def _grouped(
             ),
             None,
         )
-        if waiting is not None and request["claimed_until"] is None:
+        leased = request["claimed_until"]
+        if waiting is not None and (
+            leased is None or datetime.fromisoformat(leased) <= now
+        ):
             held = grouped[waiting]
             if sign_in not in held["asked"]:
                 grouped[waiting] = {**held, "asked": [*held["asked"], sign_in]}
@@ -501,9 +512,7 @@ async def request_unlisted_groups(
 async def record_listing(
     session: AsyncSession,
     *,
-    user_id: str,
-    harness: str,
-    kind: CredentialKind,
+    group: ListingGroup,
     version: str,
     models: Sequence[dict[str, Any]],
     reason: str | None,
@@ -511,18 +520,20 @@ async def record_listing(
     cause: ListingCause | None = None,
     listed_with: UUID | None = None,
     refused: Iterable[UUID] = (),
-    claim: ListingClaim | None = None,
 ) -> None:
-    """Store the group's list at `version` (a failure keeps a good one) and drop the
-    request `claim` holds; `refused` joins `unusable` and `listed_with` leaves it."""
-    row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
+    """Store `group`'s list at `version` (a failure keeps a good one) and drop a
+    claim's request; `refused` joins `unusable` and `listed_with` leaves it."""
+    row = await _locked_row(
+        session, user_id=group.user_id, harness=group.harness, create=True
+    )
     assert row is not None
+    claim = group if isinstance(group, ListingClaim) else None
     if claim is not None and not any(_holds(r, claim) for r in row.requested):
         # A run past its lease stores nothing once its request was claimed again or
         # dropped, so it cannot change what a newer claim stored.
         return
     now = await database_now(session)
-    group = kind.value
+    kind = group.kind.value
     lister = None if listed_with is None else str(listed_with)
     # Review (2026-11-18), shown invalid: a refused sign-in leaves `unusable` only by
     # listing, replacement or revocation (2026-11-17 ruling); a later failure for
@@ -530,14 +541,14 @@ async def record_listing(
     # with a key its provider last refused.
     unusable = {
         sign_in
-        for sign_in in unusable_sign_ins(row.versions, group)
+        for sign_in in unusable_sign_ins(row.versions, kind)
         if sign_in != lister
     } | {str(sign_in) for sign_in in refused}
-    kept = _kept_list(row.versions, version, group)
+    kept = _kept_list(row.versions, version, kind)
     tried = bound_catalog_fields(harness)
     if reason is not None and kept is not None:
         entry = _checked(kept[1], now, version, unusable, tried)
-        row.versions = _with_entry(row.versions, kept[0], group, entry)
+        row.versions = _with_entry(row.versions, kept[0], kind, entry)
     else:
         entry = _entry(
             models=models,
@@ -549,7 +560,7 @@ async def record_listing(
             unusable=unusable,
             tried_catalog_fields=tried,
         )
-        row.versions = _with_entry(row.versions, version, group, entry)
+        row.versions = _with_entry(row.versions, version, kind, entry)
     if claim is not None:
         row.requested = [r for r in row.requested if not _holds(r, claim)]
     row.updated_at = now
@@ -668,7 +679,7 @@ async def claim_listings(
         kept: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         claimed_row = False
-        for request in _grouped(row.requested, row.user_id, kinds):
+        for request in _grouped(row.requested, row.user_id, kinds, now):
             leased = request["claimed_until"]
             if (
                 claimed_row

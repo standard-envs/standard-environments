@@ -188,6 +188,21 @@ async def test_a_version_probe_that_exits_non_zero_names_no_release(tmp_path) ->
     assert baked is None
 
 
+async def test_a_version_probe_that_times_out_names_no_release(
+    tmp_path, monkeypatch
+) -> None:
+    """PR 2208 follow-up (4623841817): a `--version` timeout returns None cleanly."""
+    monkeypatch.setattr(cli_listing, "TIMEOUT_SECONDS", 0.3)
+    binary = tmp_path / "bin" / "slow-agy"
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    binary.write_text("#!/bin/sh\nsleep 5\n")
+    binary.chmod(0o755)
+
+    baked = await baked_version(AGY, binary=binary, home_root=tmp_path / "probe")
+
+    assert baked is None
+
+
 async def test_a_sign_in_refusal_on_stderr_is_credential_unusable(tmp_path) -> None:
     """A sign-in refusal on stderr is credential unusable."""
     stderr = FIXTURES / "agy-1.2.14-models-signed-out.stderr"

@@ -1324,6 +1324,42 @@ describe("useVault", () => {
     expect(loads).toHaveBeenCalledTimes(1);
   });
 
+  it("re-reads credentials when refreshModels queues nothing so a credential revoked elsewhere updates", async () => {
+    const live = {
+      id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      provider: "openai" as const,
+      kind: "api_key" as const,
+      health: "valid" as const,
+      label: "codex_key",
+      fingerprint: "fp",
+      hint: "sk-…safe",
+      credentialSource: "byo_api_key" as const,
+      usable: true,
+      listsModels: true,
+      isDefault: false,
+      createdAt: "2026-11-18T00:00:00Z",
+    };
+    const loads = vi
+      .spyOn(api, "fetchCredentials")
+      .mockResolvedValueOnce([live])
+      .mockResolvedValueOnce([{ ...live, revokedAt: "2026-11-19T12:00:00Z", usable: false, health: "revoked" }]);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await mounted.result.current.actions["credentials.refreshModels"]?.(live.id);
+    });
+
+    expect(loads).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(mounted.result.current.resources.credentials?.[0]?.revokedAt).toBe(
+        "2026-11-19T12:00:00Z",
+      ),
+    );
+  });
+
   it("reports a failed stored-usage read apart from the credential list", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(api, "fetchStoredCredentialUsage").mockRejectedValue(new Error("503"));

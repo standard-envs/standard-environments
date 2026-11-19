@@ -12,6 +12,7 @@ from test_cli_model_listing import FakeCli, _agy, _agy_token, _codex_auth, _seed
 
 from ge_api.db.tables import UserCliModels
 from ge_api.services.credentials import revoke_credential
+from ge_core import cli_listing
 from ge_core.models.credential import CredentialProvider
 from ge_worker.cli_model_listing import request_stale_listings
 
@@ -132,3 +133,79 @@ async def test_a_cli_whose_version_probe_fails_fails_the_start_pass_after_the_re
         row.harness: [(r["kind"], r["version"]) for r in row.requested] for row in rows
     } == {"antigravity-cli": [("oauth_subscription", "1.2.14")]}
     assert list((tmp_path / "homes").iterdir()) == []
+
+
+async def test_an_absent_versioned_cli_is_skipped_while_available_clis_queue(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """PR 2208 follow-up (4624897481): `binary_for(...) is None` skips an absent
+    versioned CLI so the start pass succeeds and queues only available CLIs."""
+    await _agy(sessions, store, request=False)
+    await _seed(
+        sessions,
+        store,
+        harness="codex",
+        version="0.159.3",
+        provider=CredentialProvider.OPENAI,
+        secret=_codex_auth(),
+        request=False,
+    )
+    agy = FakeCli(tmp_path, "exit 99", "1.2.14")
+
+    def install(row) -> Path | None:
+        """Return agy's fake binary and None for codex."""
+        return agy.path if row.harness == "antigravity-cli" else None
+
+    queued = await request_stale_listings(
+        sessions, home_root=tmp_path / "homes", binary_for=install
+    )
+
+    async with sessions() as session:
+        rows = list(await session.scalars(sa.select(UserCliModels)))
+    assert queued == 1
+    assert {
+        row.harness: [(r["kind"], r["version"]) for r in row.requested] for row in rows
+    } == {"antigravity-cli": [("oauth_subscription", "1.2.14")]}
+
+
+async def test_a_cli_whose_version_probe_times_out_fails_the_start_pass_after_the_rest(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+) -> None:
+    """PR 2208 follow-up (4623841817): a `--version` timeout still queues other CLIs
+    before raising `RuntimeError` for retry."""
+    await _agy(sessions, store, request=False)
+    await _seed(
+        sessions,
+        store,
+        harness="codex",
+        version="0.159.3",
+        provider=CredentialProvider.OPENAI,
+        secret=_codex_auth(),
+        request=False,
+    )
+    agy = FakeCli(tmp_path, "exit 99", "1.2.14")
+    codex = tmp_path / "bin" / "slow-codex"
+    real_run = cli_listing._run
+
+    async def probe_timeout(argv, **kwargs):
+        """Time out only codex's version probe while running other CLIs normally."""
+        if Path(argv[0]) == codex:
+            raise TimeoutError
+        return await real_run(argv, **kwargs)
+
+    monkeypatch.setattr(cli_listing, "_run", probe_timeout)
+
+    def install(row) -> Path | None:
+        """agy as baked, a codex whose probe times out, and no other CLI."""
+        return {"antigravity-cli": agy.path, "codex": codex}.get(row.harness)
+
+    with pytest.raises(RuntimeError, match="codex"):
+        await request_stale_listings(
+            sessions, home_root=tmp_path / "homes", binary_for=install
+        )
+
+    async with sessions() as session:
+        rows = list(await session.scalars(sa.select(UserCliModels)))
+    assert {
+        row.harness: [(r["kind"], r["version"]) for r in row.requested] for row in rows
+    } == {"antigravity-cli": [("oauth_subscription", "1.2.14")]}

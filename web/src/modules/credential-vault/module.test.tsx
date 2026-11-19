@@ -186,6 +186,86 @@ function renderVault(
   return { ...result, add, revoke, setDefault, update, checkUsage, refreshModels, refreshCatalog, openGuide };
 }
 
+describe("refresh models", () => {
+  const listed = credential({ id: "lists", label: "codex key", provider: "openai", listsModels: true });
+
+  it("hides the empty-list notice once refreshing a stale row reveals it was revoked", async () => {
+    const user = userEvent.setup();
+    const revoked = {
+      ...listed,
+      revokedAt: "2026-11-19T12:00:00Z",
+      usable: false,
+      health: "revoked" as const,
+    };
+    const stubActions = {
+      "credentials.add": vi.fn(async () => {}),
+      "credentials.revoke": vi.fn(async () => {}),
+      "credentials.setDefault": vi.fn(async () => {}),
+      "credentials.update": vi.fn(async () => {}),
+      "credentials.checkUsage": vi.fn(async () => []),
+      "credentials.refreshModels": vi.fn(async () => []),
+      "credentials.refreshCatalog": vi.fn(async () => []),
+      "ui.openGuide": vi.fn(),
+    };
+    const view = render(
+      <VaultHarness
+        credentials={[listed]}
+        credentialOptions={OPTIONS}
+        usage={[]}
+        vaultConfig={config({ allowModelsRefresh: true })}
+        capabilities={CAPS}
+        actions={{
+          ...stubActions,
+          "credentials.refreshModels": vi.fn(async () => {
+            view.rerender(
+              <VaultHarness
+                credentials={[revoked]}
+                credentialOptions={OPTIONS}
+                usage={[]}
+                vaultConfig={config({ allowModelsRefresh: true })}
+                capabilities={CAPS}
+                actions={stubActions}
+              />,
+            );
+            return [];
+          }),
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for codex key" }));
+
+    expect(screen.queryByText("No stored list to refresh.")).toBeNull();
+  });
+
+  it("styles every vault action as a visible button instead of ghost text", async () => {
+    const user = userEvent.setup();
+    const gone = credential({
+      id: "gone",
+      label: "old codex key",
+      provider: "openai",
+      listsModels: true,
+      revokedAt: "2026-11-01T00:00:00Z",
+      usable: false,
+      health: "revoked",
+    });
+    renderVault([listed, gone], {
+      allowUsageCheck: true,
+      allowEdit: true,
+      allowModelsRefresh: true,
+      allowCatalogRefresh: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: /\+ Add credential/ }));
+
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.className).not.toContain("bg-transparent");
+      expect(button.className).not.toContain("border-transparent");
+    }
+  });
+});
+
 describe("what the vault shows", () => {
   it("hides check usage until the layout asks, and then checks once", async () => {
     const interval = vi.spyOn(global, "setInterval");
@@ -2003,7 +2083,8 @@ describe("refresh models and catalog", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     const empty = screen.getByText("No stored list to refresh.");
-    expect(empty.className).toContain("text-ok");
+    expect(empty.className).toContain("text-warn");
+    expect(empty.className).not.toContain("text-ok");
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
     expect(refreshCatalog).toHaveBeenCalledWith();
@@ -2037,7 +2118,8 @@ describe("refresh models and catalog", () => {
     await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("the main VM refused");
-    expect(alert.className).toContain("text-warn");
+    expect(alert.className).toContain("text-err");
+    expect(alert.className).not.toContain("text-warn");
     expect(screen.queryByRole("status")).toBeNull();
   });
 

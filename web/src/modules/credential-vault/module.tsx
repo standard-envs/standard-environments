@@ -100,7 +100,7 @@ export default function CredentialVault({
   // Review (2026-11-19), shown invalid: refresh state stays here. A row component and
   // a catalog-header split would not change what a click does.
   const [modelsPending, setModelsPending] = useState<ReadonlySet<string>>(() => new Set());
-  const [modelsNotes, setModelsNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [modelsNotes, setModelsNotes] = useState<ReadonlyMap<string, ModelsNote>>(() => new Map());
   const [modelsErrors, setModelsErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [catalogPending, setCatalogPending] = useState(false);
   const [catalogNote, setCatalogNote] = useState<string | null>(null);
@@ -202,7 +202,6 @@ export default function CredentialVault({
         <div className="flex-1" />
         {revoked.length > 0 ? (
           <Button
-            variant="ghost"
             size="sm"
             aria-pressed={showRevoked}
             onClick={() => setShowRevoked((v) => !v)}
@@ -212,7 +211,6 @@ export default function CredentialVault({
         ) : null}
         {config.allowUsageCheck && live.length > 0 ? (
           <Button
-            variant="ghost"
             size="sm"
             disabled={checking}
             onClick={() => void checkUsage()}
@@ -222,7 +220,6 @@ export default function CredentialVault({
         ) : null}
         {config.allowCatalogRefresh && capabilities.isAdmin ? (
           <Button
-            variant="ghost"
             size="sm"
             disabled={catalogPending}
             onClick={() => void refreshCatalog()}
@@ -232,7 +229,7 @@ export default function CredentialVault({
         ) : null}
         {config.allowAdd ? (
           <Button
-            variant={adding ? "ghost" : "primary"}
+            variant={adding ? "default" : "primary"}
             size="sm"
             onClick={() => setAdding((v) => !v)}
           >
@@ -396,10 +393,18 @@ function allowanceLeft(percent: number): string {
   return `${rounded}% left`;
 }
 
+interface ModelsNote {
+  text: string;
+  empty: boolean;
+}
+
 /** Status for a models refresh: an empty queue is a stored-list gap, not an error. */
-function modelsRefreshNote(queued: readonly CliListing[]): string {
-  if (queued.length === 0) return "No stored list to refresh.";
-  return `Queued ${queued.map((pair) => `${pair.harness} ${pair.version}`).join(", ")}.`;
+function modelsRefreshNote(queued: readonly CliListing[]): ModelsNote {
+  if (queued.length === 0) return { text: "No stored list to refresh.", empty: true };
+  return {
+    text: `Queued ${queued.map((pair) => `${pair.harness} ${pair.version}`).join(", ")}.`,
+    empty: false,
+  };
 }
 
 /** Status for a catalog clear: names every id the server dropped. */
@@ -467,7 +472,7 @@ function CredentialRow({
   /** Settings layout only: queue a fresh listing for this sign-in. */
   allowModelsRefresh: boolean;
   refreshingModels: boolean;
-  modelsNote: string | null;
+  modelsNote: ModelsNote | null;
   modelsError: string | null;
   onRefreshModels: () => void;
   usage: CredentialUsage | undefined;
@@ -563,18 +568,21 @@ function CredentialRow({
             </p>
           ) : null}
           {usage ? <UsageLine usage={usage} /> : null}
-          {modelsNote ? (
+          {modelsNote && !revoked ? (
             <p
-              // Review (2026-11-19), shown invalid: empty status stays text-ok. text-faint is the usage
-              // line and would blend into the row; status keeps its own color.
-              className="mt-1 font-mono text-[10.5px] text-ok"
+              // Review 2026-11-19: empty queue takes warning color rather than success
+              // green or usage's text-faint; a queued list stays in ok green.
+              className={cn(
+                "mt-1 font-mono text-[10.5px]",
+                modelsNote.empty ? "text-warn" : "text-ok",
+              )}
               role="status"
             >
-              {modelsNote}
+              {modelsNote.text}
             </p>
           ) : null}
-          {modelsError ? (
-            <p className="mt-1 font-mono text-[10.5px] text-warn" role="alert">
+          {modelsError && !revoked ? (
+            <p className="mt-1 font-mono text-[10.5px] text-err" role="alert">
               {modelsError}
             </p>
           ) : null}
@@ -604,7 +612,6 @@ function CredentialRow({
             gives every live sign-in the button, and an empty queue is status. */}
         {allowModelsRefresh && !revoked ? (
           <Button
-            variant="ghost"
             size="sm"
             disabled={refreshingModels}
             onClick={onRefreshModels}
@@ -618,7 +625,7 @@ function CredentialRow({
           </Button>
         ) : null}
         {credential.usable && !credential.isDefault && !revoked ? (
-          <Button variant="ghost" size="sm" onClick={onSetDefault}>
+          <Button size="sm" onClick={onSetDefault}>
             Make default
           </Button>
         ) : null}
@@ -626,7 +633,6 @@ function CredentialRow({
             relabelling one is API-only, since this form replaces live keys. */}
         {allowEdit && !revoked ? (
           <Button
-            variant="ghost"
             size="sm"
             aria-expanded={editing}
             onClick={() => setEditing((v) => !v)}
@@ -915,7 +921,7 @@ function EditCredentialForm({
         >
           {busy ? "Saving…" : "Save"}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+        <Button size="sm" onClick={onClose} disabled={busy}>
           Cancel
         </Button>
       </div>
@@ -982,7 +988,7 @@ function AddCredentialForm({
           Provider options come from the server registry. If this is unexpected,
           check that <code className="font-mono">GET /settings/credential-options</code> is reachable.
         </p>
-        <Button className="mt-2.5" variant="ghost" size="sm" onClick={onCancel}>
+        <Button className="mt-2.5" size="sm" onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -1225,7 +1231,7 @@ function AddCredentialForm({
         <Button variant="primary" size="sm" onClick={() => void submit()} disabled={busy}>
           {busy ? "Storing…" : "Store credential"}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
+        <Button size="sm" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
       </div>
