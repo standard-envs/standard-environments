@@ -391,10 +391,11 @@ the shared initiate-login URL with one developer's localhost address.
    path checks the configured key prefix first, and only delegates to JWT
    verification when the bearer does not carry that prefix at all; a bearer
    that does carry the prefix but fails to verify is refused, never passed
-   through. A hot key's `last_used_at` health signal is updated through one
-   conditional database write per five-minute window (`stamp_last_used` in
-   `services/api/src/ge_api/services/last_used.py`, which the credential vault's stamp shares), so concurrent
-   requests never race each other into more than one write. Use it directly against the API:
+   through. Key validation and the locked principal read use one transaction and one
+   checkout. A cold key's optional `last_used_at` update uses a savepoint on that connection.
+   It skips a locked key row and checks again for revocation and expiry before writing.
+   The conditional `stamp_last_used` write limits updates to one per five-minute window.
+   Use the key directly against the API:
    ```
    curl -H "Authorization: Bearer ge-sk-<prefix>.<secret>" http://localhost:8001/identity/current
    ```

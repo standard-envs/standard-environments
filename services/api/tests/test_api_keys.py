@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api.db.tables.identity import ApiKey, User
 from ge_api.services import api_keys as api_keys_module
-from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository, revoke_own_key
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
 from ge_core.ports.identity import Principal, Role
@@ -26,8 +26,7 @@ async def _seed_user(sessions, user_id: str) -> None:
 async def test_issued_key_authenticates_and_plaintext_is_never_stored(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    principals = DatabasePrincipalRepository(sessions)
-    repo = ApiKeyRepository(sessions, principals)
+    repo = ApiKeyRepository(sessions)
 
     key = await repo.issue("alice", label="laptop")
     assert key.startswith("ge-sk-")
@@ -51,7 +50,7 @@ async def test_issued_key_authenticates_and_plaintext_is_never_stored(isolated_e
 async def test_authenticate_can_be_used_more_than_once(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
 
     first = await repo.authenticate(key)
@@ -66,14 +65,15 @@ async def test_two_back_to_back_authentications_produce_one_last_used_write(
 ):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
 
     rowcounts: list[int] = []
     original = repo._touch_last_used
 
-    async def spy(prefix, now):
-        count = await original(prefix, now)
+    async def spy(session, prefix, now):
+        """Record whether authentication attempted a usage write."""
+        count = await original(session, prefix, now)
         rowcounts.append(count)
         return count
 
@@ -95,7 +95,7 @@ async def test_concurrent_authentications_produce_exactly_one_last_used_write(
     so several concurrent callers who all see a stale key still write once."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
     prefix = key[len("ge-sk-") :].split(".", 1)[0]
     stale = datetime.now(UTC) - timedelta(minutes=10)
@@ -106,8 +106,9 @@ async def test_concurrent_authentications_produce_exactly_one_last_used_write(
     rowcounts: list[int] = []
     original = repo._touch_last_used
 
-    async def spy(prefix_arg, now):
-        count = await original(prefix_arg, now)
+    async def spy(session, prefix_arg, now):
+        """Count actual writes from concurrent authentication requests."""
+        count = await original(session, prefix_arg, now)
         rowcounts.append(count)
         return count
 
@@ -126,16 +127,17 @@ async def test_a_warm_key_skips_the_last_used_update_entirely(
     transaction per request -- the in-memory precheck should short-circuit."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
     await repo.authenticate(key)
 
     calls: list[str] = []
     original = repo._touch_last_used
 
-    async def spy(prefix, now):
+    async def spy(session, prefix, now):
+        """Record whether authentication attempted a usage write."""
         calls.append(prefix)
-        return await original(prefix, now)
+        return await original(session, prefix, now)
 
     monkeypatch.setattr(repo, "_touch_last_used", spy)
 
@@ -148,7 +150,7 @@ async def test_a_warm_key_skips_the_last_used_update_entirely(
 async def test_last_used_at_is_rewritten_after_the_throttle_window(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
     prefix = key[len("ge-sk-") :].split(".", 1)[0]
 
@@ -165,29 +167,88 @@ async def test_last_used_at_is_rewritten_after_the_throttle_window(isolated_engi
         assert row.last_used_at > stale
 
 
-async def test_a_failed_last_used_write_does_not_fail_authentication(
-    isolated_engine, monkeypatch
-):
+async def test_a_failed_last_used_write_does_not_fail_authentication(isolated_engine):
+    """A database error in the usage write leaves a verified request usable."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
 
-    async def boom(prefix, now):
-        raise RuntimeError("database is on fire")
-
-    monkeypatch.setattr(repo, "_touch_last_used", boom)
+    async with sessions.begin() as session:
+        await session.execute(
+            sa.text("ALTER TABLE api_keys ADD CHECK (last_used_at IS NULL)")
+        )
 
     principal = await repo.authenticate(key)
 
     assert principal is not None
     assert principal.user_id == "alice"
+    async with sessions() as session:
+        assert await session.scalar(sa.select(ApiKey.last_used_at)) is None
+
+
+async def test_cold_authentication_finishes_while_revoke_holds_the_key(isolated_engine):
+    """A cold request can skip a stamp while a concurrent revoke holds its row."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions)
+    key = await repo.issue("alice")
+    prefix = key.removeprefix("ge-sk-").split(".", 1)[0]
+
+    async with sessions.begin() as revoker:
+        assert await revoke_own_key(revoker, "alice", prefix)
+        async with asyncio.timeout(5):
+            principal = await repo.authenticate(key)
+        assert principal is not None and principal.user_id == "alice"
+
+    assert await repo.authenticate(key) is None
+    async with sessions() as session:
+        row = await session.get(ApiKey, prefix)
+        assert (
+            row is not None and row.revoked_at is not None and row.last_used_at is None
+        )
+
+
+@pytest.mark.parametrize("invalidated", ["revoked_at", "expires_at"])
+async def test_cold_key_is_not_stamped_if_invalidated_after_validation(
+    isolated_engine, monkeypatch, invalidated
+):
+    """The optional write checks key liveness again after a committed change."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions)
+    key = await repo.issue("alice")
+    prefix = key.removeprefix("ge-sk-").split(".", 1)[0]
+    locked_principal = DatabasePrincipalRepository.locked_principal
+
+    async def invalidate_before_read(session, user_id):
+        """Commit the key change after credential validation."""
+        if invalidated == "revoked_at":
+            assert await repo.revoke(prefix)
+        else:
+            async with sessions.begin() as writer:
+                row = await writer.get(ApiKey, prefix)
+                assert row is not None
+                row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        return await locked_principal(session, user_id)
+
+    monkeypatch.setattr(
+        DatabasePrincipalRepository,
+        "locked_principal",
+        staticmethod(invalidate_before_read),
+    )
+    principal = await repo.authenticate(key)
+    assert principal is not None and principal.user_id == "alice"
+    assert await repo.authenticate(key) is None
+    async with sessions() as session:
+        row = await session.get(ApiKey, prefix)
+        assert row is not None and row.last_used_at is None
 
 
 async def test_revoked_key_no_longer_authenticates(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice")
     prefix = key[len("ge-sk-") :].split(".", 1)[0]
 
@@ -201,7 +262,7 @@ async def test_revoked_key_no_longer_authenticates(isolated_engine):
 async def test_expired_key_no_longer_authenticates(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     key = await repo.issue("alice", expires_in_days=1)
     prefix = key[len("ge-sk-") :].split(".", 1)[0]
 
@@ -218,7 +279,7 @@ async def test_old_prefix_plus_user_id_derivation_no_longer_authenticates(
     """The guessable `dev_identity.py` scheme this ticket replaces (SPEC 402)."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "dev-contributor")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     await repo.issue("dev-contributor")
 
     guessed = "ge-sk-dev-contributor"
@@ -227,7 +288,7 @@ async def test_old_prefix_plus_user_id_derivation_no_longer_authenticates(
 
 async def test_malformed_and_unknown_keys_fail_closed(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
 
     assert await repo.authenticate("not-a-key") is None
     assert await repo.authenticate("ge-sk-") is None
@@ -238,7 +299,7 @@ async def test_malformed_and_unknown_keys_fail_closed(isolated_engine):
 async def test_issue_retries_past_a_colliding_prefix(isolated_engine, monkeypatch):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     taken = await repo.issue("alice")
     taken_prefix = taken[len("ge-sk-") :].split(".", 1)[0]
 
@@ -252,7 +313,7 @@ async def test_issue_retries_past_a_colliding_prefix(isolated_engine, monkeypatc
 
 async def test_issue_does_not_swallow_an_unknown_user_error(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
 
     with pytest.raises(ApiKeyRefused):
         await repo.issue("no-such-user")
@@ -267,7 +328,7 @@ async def test_issue_completes_on_a_single_connection_pool(isolated_engine) -> N
     try:
         sessions = async_sessionmaker(single, expire_on_commit=False)
         await _seed_user(sessions, "alice")
-        repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+        repo = ApiKeyRepository(sessions)
 
         key = await asyncio.wait_for(repo.issue("alice"), timeout=8)
 
@@ -361,7 +422,7 @@ async def test_operator_issue_and_revoke_are_audited(isolated_engine):
 
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     prefix = (await repo.issue("alice"))[len("ge-sk-") :].split(".", 1)[0]
     assert await repo.revoke(prefix) is True
     async with sessions() as session:
@@ -403,7 +464,7 @@ async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
 
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     prefix = (await repo.issue("alice"))[len("ge-sk-") :].split(".", 1)[0]
     async with sessions() as holder, holder.begin():
         row = await holder.scalar(

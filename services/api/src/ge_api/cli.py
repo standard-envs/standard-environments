@@ -5373,7 +5373,6 @@ def _api_key_repository() -> ApiKeyRepository:
     sessions = get_sessionmaker()
     return ApiKeyRepository(
         sessions,
-        DatabasePrincipalRepository(sessions),
         key_prefix=get_settings().identity.api_key_prefix,
     )
 
