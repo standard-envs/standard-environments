@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "lane9/2033-score-zero-test"
+  at: "2026-11-19T17:41:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change adds one landing test (public-analysis-more.test.mjs) under landing/**, which main-vm.md names as a source; searched the note for Score per $100 and public-analysis-more and found no claim it alters. The note was not re-read."
+  details: "A zero-mean group keeps its Score per $100 bar and table row; no landing deploy or Worker behavior changes."
