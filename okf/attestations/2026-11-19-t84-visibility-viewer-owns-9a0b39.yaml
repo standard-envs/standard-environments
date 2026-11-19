@@ -1,42 +1,42 @@
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "lane7/t84-visibility-viewer-owns"
-  at: "2026-11-19T19:12:38Z"
+  at: "2026-11-19T19:50:11Z"
   kind: reread
   status: pass
-  method: "Read changed imports and viewer_owns against services/visibility.py, trial_artifacts.py, trial_projection.py, and trial_stream.py; verified AST import test and viewer_owns unit tests red then green plus test_plugin_inputs agent-phase tests."
-  details: "Moved trial viewer_owns predicate from services/trial_projection.py into services/visibility.py (no re-export) so trial_artifacts and trial_stream import it from visibility without creating a reverse cycle. No behavior change."
+  method: "Read lines 925-942 against services/visibility.py (viewer_owns) and services/trial_artifacts.py (owned_run_folder_trial); rest of note not re-read."
+  details: "Clarified visibility.viewer_owns on line 933 for trial_artifacts.owned_run_folder_trial after moving trial viewer_owns from services/trial_projection.py to services/visibility.py (no behavior change)."
 - note: "okf/architectures/live-events.md"
   by: "lane7/t84-visibility-viewer-owns"
-  at: "2026-11-19T19:12:39Z"
+  at: "2026-11-19T19:50:14Z"
   kind: reread
   status: pass
-  method: "Read changed imports and viewer_owns against services/visibility.py, trial_artifacts.py, trial_projection.py, and trial_stream.py; verified AST import test and viewer_owns unit tests red then green plus test_plugin_inputs agent-phase tests."
-  details: "Moved trial viewer_owns predicate from services/trial_projection.py into services/visibility.py (no re-export) so trial_artifacts and trial_stream import it from visibility without creating a reverse cycle. No behavior change."
+  method: "Read lines 502-514 against services/trial_stream.py and services/visibility.py (viewer_owns); rest of note not re-read."
+  details: "No note text change: services/trial_stream.py only changed its import of viewer_owns from trial_projection to visibility."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "lane7/t84-visibility-viewer-owns"
-  at: "2026-11-19T19:12:41Z"
+  at: "2026-11-19T19:50:16Z"
   kind: reread
   status: pass
-  method: "Read changed imports and viewer_owns against services/visibility.py, trial_artifacts.py, trial_projection.py, and trial_stream.py; verified AST import test and viewer_owns unit tests red then green plus test_plugin_inputs agent-phase tests."
-  details: "Moved trial viewer_owns predicate from services/trial_projection.py into services/visibility.py (no re-export) so trial_artifacts and trial_stream import it from visibility without creating a reverse cycle. No behavior change."
+  method: "Read lines 410-417 and 999-1006 against services/trial_projection.py, services/trial_stream.py, services/trial_artifacts.py and services/visibility.py; rest of note not re-read."
+  details: "No note text change: trial_read, trial_stream._attempt_failure and trial_artifacts behavior are unchanged after moving trial viewer_owns to services/visibility.py."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "lane7/t84-visibility-viewer-owns"
-  at: "2026-11-19T19:12:42Z"
+  at: "2026-11-19T19:50:18Z"
   kind: reread
   status: pass
-  method: "Read changed imports and viewer_owns against services/visibility.py, trial_artifacts.py, trial_projection.py, and trial_stream.py; verified AST import test and viewer_owns unit tests red then green plus test_plugin_inputs agent-phase tests."
-  details: "Moved trial viewer_owns predicate from services/trial_projection.py into services/visibility.py (no re-export) so trial_artifacts and trial_stream import it from visibility without creating a reverse cycle. No behavior change."
+  method: "Read lines 340-356 against services/visibility.py (viewer_owns) and services/trial_artifacts.py (owned_run_folder_trial); rest of note not re-read."
+  details: "No note text change: visibility.viewer_owns keeps the exact owner_only exclusion for private skill evidence."
 - note: "okf/architectures/task-qa.md"
   by: "lane7/t84-visibility-viewer-owns"
-  at: "2026-11-19T19:12:44Z"
+  at: "2026-11-19T19:50:19Z"
   kind: reread
   status: pass
-  method: "Read changed imports and viewer_owns against services/visibility.py, trial_artifacts.py, trial_projection.py, and trial_stream.py; verified AST import test and viewer_owns unit tests red then green plus test_plugin_inputs agent-phase tests."
-  details: "Moved trial viewer_owns predicate from services/trial_projection.py into services/visibility.py (no re-export) so trial_artifacts and trial_stream import it from visibility without creating a reverse cycle. No behavior change."
+  method: "Read lines 650-660 against services/trial_projection.py and services/visibility.py; rest of note not re-read."
+  details: "No note text change: services/trial_projection.py still handles authorized trial detail and redaction using viewer_owns imported from services/visibility.py."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "lane7/t84-visibility-viewer-owns"
-  at: "2026-11-19T19:12:45Z"
-  kind: reread
-  status: pass
-  method: "Searched okf/architectures/temporal-orchestration.md for viewer_owns and trial_projection (0 hits); no other section re-read."
-  details: "Dependency-only: dataset-loading-pipeline.md clarified visibility.viewer_owns for trial_artifacts.owned_run_folder_trial; temporal-orchestration.md makes no claims about viewer_owns or trial_projection."
+  at: "2026-11-19T19:50:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/temporal-orchestration.md for viewer_owns and trial_projection (0 hits); note was not re-read."
+  details: "Named only because dataset-loading-pipeline.md clarified visibility.viewer_owns on line 933."
