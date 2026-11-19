@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { retainedCostLabel, retainedMetricsSchema, retainedRunTokenCounts, retainedTokenLabel, retainedRunCostsLabel } from "./retained-metrics";
+import { leaderboardRetainedCostLabel, retainedCostLabel, retainedMetricsSchema, retainedRunTokenCounts, retainedTokenLabel, retainedRunCostsLabel } from "./retained-metrics";
 
 const partial = retainedMetricsSchema.parse({ total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 0.498696, estimated_trajectories: 6, known_prompt_tokens: 4747516, prompt_tokens_covered_trajectories: 6 });
 
 describe("retained usage labels", () => {
-  it("shows estimated cost and missing trajectory coverage, and omits estimated when a leaderboard asks", /** Non-leaderboard callers keep 'estimated'; leaderboards pass includeEstimated=false. */ () => {
+  it("shows estimated cost and missing trajectory coverage, and omits estimated on leaderboards", /** Non-leaderboard callers keep 'estimated'; leaderboards call leaderboardRetainedCostLabel. */ () => {
     expect(retainedCostLabel(null, partial)).toBe("$0.4987 estimated · partial");
     expect(retainedCostLabel(null, partial, "Not recorded", false)).toBe("$0.4987 estimated");
-    expect(retainedCostLabel(null, partial, "—", true, false)).toBe("$0.4987 · partial");
-    expect(retainedCostLabel(null, { ...partial, estimated_trajectories: 8 }, "—", true, false)).toBe("$0.4987");
+    expect(leaderboardRetainedCostLabel(null, partial)).toBe("$0.4987 · partial");
+    expect(leaderboardRetainedCostLabel(null, { ...partial, estimated_trajectories: 8 })).toBe("$0.4987");
     expect(retainedTokenLabel(null, partial, "prompt")).toBe("4,747,516 · partial");
   });
 

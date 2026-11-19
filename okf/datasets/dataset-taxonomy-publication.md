@@ -605,8 +605,9 @@ public row payloads, and restarts when a concurrent completion or regrade change
 them. No row identifier is exposed; the stateless table uses a position-scoped
 render key. Its Contributors column and the incomplete-round section credit people
 by `contributor_label` (display name, else "Contributor"), never by email or id; its Cost cell prints
-recorded and estimated round costs without an `estimated` label (`benchmarks-index.tsx`, 2026-11-18),
-keeping `cost_covered_tasks/task_count` beside the amount and `pricing_basis` in the hover title.
+recorded and estimated round costs without an `estimated` label (`leaderboardRetainedCostLabel` in
+`benchmarks-index.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
+`pricing_basis` in the hover title, while completed-runs and Run scores tables keep `estimated`.
 The "Closest incomplete round" section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor

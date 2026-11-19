@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: searched all three notes for leaderboardCostLabel, retainedCostLabel, cost_is_estimated, cost_estimated and estimated; none appears in any of them. Their bodies were not otherwise re-read."
   details: "Downstream notes of custom-benchmarks.md and run-outcome-classification.md; none states leaderboard cost-label wording."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:32:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited community leaderboard sentences against leaderboardRetainedCostLabel and retainedCostLabel in web/src/lib/retained-metrics.ts (:29-62), CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:365-367), custom-benchmark-rounds.tsx (:204) and completed-runs-table.tsx (:447-448). The rest of each note was not re-read."
+  details: "Review fix: CompleteSnapshotLeaderboard calls leaderboardRetainedCostLabel instead of two positional booleans, and the notes state that completed-runs and Run scores tables keep 'estimated'."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:32:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited community leaderboard sentences against leaderboardRetainedCostLabel and retainedCostLabel in web/src/lib/retained-metrics.ts (:29-62), CompleteSnapshotLeaderboard in web/src/app/(app)/benchmarks/benchmarks-index.tsx (:365-367), custom-benchmark-rounds.tsx (:204) and completed-runs-table.tsx (:447-448). The rest of each note was not re-read."
+  details: "Review fix: CompleteSnapshotLeaderboard calls leaderboardRetainedCostLabel instead of two positional booleans, and the notes state that completed-runs and Run scores tables keep 'estimated'."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "agy/2115-leaderboard-cost-label"
+  at: "2026-11-19T03:32:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/research/reward-scoring-survey-2026-11-11.md for leaderboardRetainedCostLabel, retainedCostLabel and estimated; none appears. The body was not otherwise re-read."
+  details: "Downstream note of run-outcome-classification.md; states no leaderboard cost-label rule."
