@@ -63,7 +63,7 @@ async def _benchmark(session, storage, count: int = 2) -> tuple[UUID, list[Task]
     """An owner's benchmark over `count` accepted private tasks with stored bundles."""
     benchmark = CustomBenchmark(
         owner_id=OWNER,
-        name=f"drafts-{uuid4().hex[:6]}",
+        name=f"drafts-{uuid4().hex}",
         domain_keys=["software_computing"],
         capability_keys=["coding_software_maintenance"],
         taxonomy_version="v1",
@@ -77,7 +77,7 @@ async def _benchmark(session, storage, count: int = 2) -> tuple[UUID, list[Task]
         )
         task = Task(
             org=OWNER,
-            name=f"t-{uuid4().hex[:6]}",
+            name=f"t-{uuid4().hex}",
             version=1,
             digest=_digest(f"task-{uuid4()}"),
             archive_digest=manifest.digest,
