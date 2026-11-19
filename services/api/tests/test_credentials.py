@@ -21,10 +21,16 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+)
 
 from ge_api.db.tables import (
     CostAttribution,
+    GatewaySyncAsk,
     JobGatewayRoute,
     JobSubmission,
     PluginRunGatewayRoute,
@@ -68,6 +74,22 @@ def test_live_secrets_is_part_of_the_explicit_service_api() -> None:
 
 
 SALT = "test-fingerprint-salt"
+
+
+async def _delete_user_and_saved_key_asks(
+    connection: AsyncConnection, user_id: str, credential_ids: list[UUID]
+) -> None:
+    """Remove the committed test user and the gateway asks its key edits created."""
+    await connection.execute(
+        sa.delete(GatewaySyncAsk).where(
+            GatewaySyncAsk.kind == "saved_key",
+            GatewaySyncAsk.subject.in_(
+                [str(credential_id) for credential_id in credential_ids]
+            ),
+        )
+    )
+    await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
 
 FAKE_ANTHROPIC_OAUTH = "sk-ant-oat01-" + "A9x_Kd3" * 8
 FAKE_ANTHROPIC_KEY = "sk-ant-api03-" + "Zq7Wm2p" * 8
@@ -1389,8 +1411,8 @@ async def test_two_renames_to_one_name_answer_a_conflict_not_a_500(
     async with factory() as setup:
         setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
         await setup.commit()
+    ids = []
     try:
-        ids = []
         for secret in (FAKE_ANTHROPIC_KEY, FAKE_OPENROUTER_KEY):
             async with factory() as session:
                 credential = await register_credential(
@@ -1443,7 +1465,7 @@ async def test_two_renames_to_one_name_answer_a_conflict_not_a_500(
             await renaming
     finally:
         async with engine.begin() as connection:
-            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+            await _delete_user_and_saved_key_asks(connection, user_id, ids)
 
 
 async def test_the_list_is_scoped_to_the_caller(
@@ -1795,7 +1817,7 @@ async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) 
             await connection.execute(
                 sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
             )
-            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+            await _delete_user_and_saved_key_asks(connection, user_id, [credential_id])
 
 
 async def test_replace_waits_for_a_submission_holding_admission(
@@ -1853,7 +1875,7 @@ async def test_replace_waits_for_a_submission_holding_admission(
             assert edited is not None and edited.secret_ref != admitted_ref
     finally:
         async with engine.begin() as connection:
-            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+            await _delete_user_and_saved_key_asks(connection, user_id, [credential_id])
 
 
 async def test_a_launch_reading_across_an_edit_resolves_the_new_secret(
@@ -1914,7 +1936,7 @@ async def test_a_launch_reading_across_an_edit_resolves_the_new_secret(
         assert replacement in material.env.values()
     finally:
         async with engine.begin() as connection:
-            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+            await _delete_user_and_saved_key_asks(connection, user_id, [credential_id])
 
 
 async def test_a_launch_follows_back_to_back_edits_to_the_live_secret(
@@ -1994,7 +2016,7 @@ async def test_a_launch_follows_back_to_back_edits_to_the_live_secret(
         assert second in material.env.values()
     finally:
         async with engine.begin() as connection:
-            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+            await _delete_user_and_saved_key_asks(connection, user_id, [credential_id])
 
 
 async def test_a_launch_following_an_edit_still_refuses_an_expired_bundle(
@@ -2102,7 +2124,7 @@ async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
             assert replay.revoked_at == won_at
     finally:
         async with engine.begin() as connection:
-            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+            await _delete_user_and_saved_key_asks(connection, user_id, [credential_id])
 
 
 @pytest.mark.parametrize(
