@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import leaderboard_groups_support as seed_support
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import seed_board_evidence
@@ -408,20 +409,31 @@ async def test_the_seeding_helper_writes_what_the_app_writes(session, users) -> 
 
 
 async def test_the_seeding_helper_analyses_the_tables_the_projection_reads(
-    session, users
+    session, users, monkeypatch
 ) -> None:
-    """After a seed, pg_stats has rows for the five tables the projection reads whole.
-    A test database clears statistics (#2275), so the helper analyzes them."""
-    await seed_board_evidence(session, 2, 3)
+    """At the drain, pg_stats holds the five tables the projection reads whole.
+    Postgres 18+ test databases clear statistics (#2275); the helper analyzes first."""
+    # Spelled out, not EVIDENCE_TABLES: the helper's own list would pass whatever it
+    # analyzes (review finding shown invalid, 2026-11-19).
     names = ["job_submissions", "jobs", "tasks", "trial_rewards", "trials"]
-    analysed = await session.scalars(
-        sa.text(
-            "SELECT DISTINCT tablename::text FROM pg_stats "
-            "WHERE schemaname = current_schema() AND tablename::text = ANY(:names)"
-        ),
-        {"names": names},
-    )
-    assert sorted(analysed) == names
+    at_drain: list[list[str]] = []
+    drain = seed_support.drain_score_queue
+
+    async def spy(sess: AsyncSession, **kwargs: Any) -> None:
+        """Record which of the five tables have statistics, then run the real drain."""
+        analysed = await sess.scalars(
+            sa.text(
+                "SELECT DISTINCT tablename::text FROM pg_stats "
+                "WHERE schemaname = current_schema() AND tablename::text = ANY(:names)"
+            ),
+            {"names": names},
+        )
+        at_drain.append(sorted(analysed))
+        await drain(sess, **kwargs)
+
+    monkeypatch.setattr(seed_support, "drain_score_queue", spy)
+    await seed_board_evidence(session, 2, 3)
+    assert at_drain == [names]
 
 
 async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
