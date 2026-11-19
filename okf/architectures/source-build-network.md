@@ -70,7 +70,9 @@ reaches on its first build (job 37f0ec2b). No row adds `storage.googleapis.com`,
 sends Playwright's Chrome for Testing download there with a 307 (job d25e6d04). That
 hostname serves every Cloud Storage bucket, and a host allowlist cannot narrow a CONNECT to
 one bucket path, so a task that needs it lists it in `allowed_hosts`, where the task's
-approval shows it. `registry.gitlab.com`'s row predates this rule and still carries it.
+approval shows it. `registry.gitlab.com`'s row (#1483) still carries it, because GitLab serves
+image layers to GCP callers from there, so a task listing that registry also gives its RUN
+steps every bucket.
 `github.com` sends an archive, tarball or zipball to `codeload.github.com`, a release download to
 `release-assets.githubusercontent.com` and a `/raw/` link to `raw.githubusercontent.com`; every
 harness lists all three already, so no agent's setup hosts change. `huggingface.co` sends a

@@ -60,6 +60,9 @@ def test_cloud_storage_redirects_are_left_to_the_task(parent):
     """These hosts redirect to storage.googleapis.com, which serves every bucket, so
     only a task's own allowed_hosts may grant it (jobs d25e6d04, 37f0ec2b)."""
     assert "storage.googleapis.com" not in with_platform_hosts([parent])
+    listed = [parent, "storage.googleapis.com"]
+    assert "storage.googleapis.com" in with_platform_hosts(listed)
+    assert without_companions(listed) == listed
 
 
 def test_nodesource_carries_the_node_header_host():
