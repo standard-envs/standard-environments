@@ -5196,6 +5196,15 @@ class JobService:
     ) -> None:
         """Before any runner can launch: refuse a revoked injected credential and mark
         the run scrubbed on read (patterns plus vault material); no key copy is kept."""
+        if (
+            not task_secret_ids
+            and not spec.task_secrets
+            and spec.credential is None
+            and spec.judge_credential is None
+        ):
+            job.log_redaction_by_pattern = True
+            await session.flush()
+            return
         await lock_secret_registry(session)
         # Only revocation refuses here, for every role: a token replaced in place after
         # it was read launches the value read, old or new, as an agent key does.

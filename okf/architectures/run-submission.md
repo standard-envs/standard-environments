@@ -3041,10 +3041,11 @@ windowed scrub of the tail alone was tried and refused: the keyed-JSON pass pair
 the whole text, and a registered composite secret can straddle any newline. Excess companion-file counts
 fall back to the root log when present, or a capped companion set otherwise,
 with the preview marked truncated.
-Since 2026-09-29 a launch keeps no per-run key copy. Under the registry lock the
-worker refuses a revoked injected credential and sets
-`job_submissions.log_redaction_by_pattern` (revision `184c1d2e3f40`), committed
-before runner submission. A reader of such a run scrubs with the vault's current
+Since 2026-09-29 a launch keeps no per-run key copy. A capture without an agent,
+judge or task-secret credential marks the job without taking the registry lock.
+For a credentialed capture the worker still holds that lock while refusing revoked
+credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
+`184c1d2e3f40`), committed before runner submission. A reader of such a run scrubs with the vault's current
 material, the submitter's live secrets and token patterns: a released gateway key
 or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
 A run whose bound credential has since been revoked is withheld: revoking deletes
