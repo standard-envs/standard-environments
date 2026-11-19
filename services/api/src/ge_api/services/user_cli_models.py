@@ -86,6 +86,8 @@ def listing_groups(
 ) -> tuple[ModelProvider, ...]:
     """The rows with a stored listing that a sign-in of `provider` and `kind` belongs
     to; each keeps one list per user and kind, shared by every such sign-in."""
+    # Direct API-key rows join LISTING_ROWS while keeping LIVE_ENUMERATED so the
+    # worker populates their stored `*` lists before surface readers switch over.
     return tuple(
         row
         for row in MODEL_PROVIDERS.values()

@@ -694,7 +694,7 @@ def test_settings_offers_refresh_models_only_on_a_key_a_cli_lists_with(
     provider: CredentialProvider, kind: CredentialKind, lists: bool
 ) -> None:
     """Settings shows Refresh models from this flag; a key no row lists models with,
-    like an admin key or an OpenRouter key (ticket 37), has no per-key list."""
+    like an admin key or an OpenRouter key, has no per-key list."""
     from uuid import uuid4
 
     from ge_api.db.tables import UserCredential
@@ -1071,7 +1071,7 @@ async def test_refresh_of_another_users_sign_in_is_refused(client, users) -> Non
 async def test_adding_an_api_key_queues_its_unversioned_group_and_stores_its_list(
     session, secret_store, users
 ) -> None:
-    """PR 2a: an API key joins its direct API row's `*` group alongside any CLI group,
+    """An API key joins its direct API row's `*` group alongside any CLI group,
     and a list recorded for that group is stored at version `*`."""
     from ge_api.services.user_cli_models import listing_groups
 
@@ -1099,7 +1099,7 @@ async def test_adding_an_api_key_queues_its_unversioned_group_and_stores_its_lis
 async def test_registering_or_replacing_a_gateway_key_stores_its_validated_list_once(
     client, api_app, session, users, monkeypatch
 ) -> None:
-    """PR 2a: a gateway-only key's registration check stores its group's list at `*` and
+    """A gateway-only key's registration check stores its group's list at `*` and
     queues no request, so the sweep never lists the key a second time."""
     import dataclasses
     from decimal import Decimal

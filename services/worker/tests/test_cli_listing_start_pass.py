@@ -214,7 +214,7 @@ async def test_a_cli_whose_version_probe_times_out_fails_the_start_pass_after_th
 async def test_the_start_pass_queues_api_key_groups_at_star_and_the_sweep_stores_prices(
     isolated_engine, sessions, store, tmp_path
 ) -> None:
-    """PR 2a: the start pass queues an existing API key's unversioned group (`*`), skips
+    """The start pass queues an existing API key's unversioned group (`*`), skips
     openrouter, and the sweep stores its priced models."""
     from decimal import Decimal
 
