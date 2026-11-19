@@ -3066,9 +3066,8 @@ async def test_closing_service_cancels_a_parked_preview_wait(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-# Invoking the collected shutdown test directly (rather than a shared helper) is
-# deliberate: a helper test would pass even if the collected test leaked before
-# entering try/finally, as when _drain_live_previews timed out after poll.
+# #2283 review: call the collected shutdown test directly; a shared helper would pass
+# even if the test leaked before try/finally, as when _drain_live_previews timed out.
 @pytest.mark.parametrize("failure", ["drain", "park"])
 async def test_preview_wait_is_cancelled_when_test_setup_wait_fails(
     session, users, runner, worker_settings, monkeypatch, failure: str
