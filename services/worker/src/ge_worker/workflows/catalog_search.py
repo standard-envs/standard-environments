@@ -42,6 +42,9 @@ class CatalogSearchIndexWorkflow:
     @workflow.run
     async def run(self, request: CatalogSearchIndexInput) -> None:
         """Wait out the gap and build, until a build saw no ask."""
+        # Review (headless, replay of 100-pass continue-as-new) stands: ContinueAsNew is
+        # terminal and closes its run, so no open workflow history holds one; passes
+        # 0..99 emit identical sleep/activity commands, and pass 101 runs live.
         for passes in count():
             if workflow.info().is_continue_as_new_suggested() and workflow.patched(
                 f"{SUGGESTED_HAND_OVER}/{passes}"

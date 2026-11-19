@@ -83,6 +83,9 @@ class AnalyzeBoardRebuildWorkflow:
         gapped = workflow.patched(GAPPED_PASSES)
         retried = workflow.patched(FAILED_PASS_WAIT)
         failed = request.failed_passes
+        # Review (headless, replay of 100-pass continue-as-new) stands: ContinueAsNew is
+        # terminal and closes its run, so no open workflow history holds one; passes
+        # 0..99 emit identical activity/timer commands, and pass 101 runs live.
         for passes in count():
             # The next execution opens with a pass, which answers any ask pending here.
             # A suggestion on a fresh run's first task cannot loop with no pass:

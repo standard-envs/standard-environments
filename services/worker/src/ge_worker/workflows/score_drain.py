@@ -56,6 +56,9 @@ class ScoreDrainWorkflow:
             return adopted
 
         failed = request.failed_passes
+        # Review (headless, replay of 100-pass continue-as-new) stands: ContinueAsNew is
+        # terminal and closes its run, so no open workflow history holds one; passes
+        # 0..99 emit identical activity/timer commands, and pass 101 runs live.
         for passes in count():
             # Asks grow the history without spending passes, so the server's suggestion
             # hands over; the next execution opens with a pass that answers them.
