@@ -132,14 +132,14 @@ class TimedAsyncAdaptedQueuePool(AsyncAdaptedQueuePool):
 
 @event.listens_for(Session, "after_transaction_create")
 def _start_connection(session: Session, transaction: Any) -> None:
-    """Measure initial transaction connection acquisition, including pool checkout."""
+    """Start the fallback session timer for pools without checkout instrumentation."""
     if transaction.parent is None and _timings.get() is not None:
         session.info["_ge_connect_started"] = perf_counter()
 
 
 @event.listens_for(Session, "after_begin")
 def _finish_connection(session: Session, transaction: Any, connection: Any) -> None:
-    """Record acquisition and transaction setup separately from SQL execution."""
+    """Record acquisition and transaction setup for an uninstrumented pool."""
     started = session.info.pop("_ge_connect_started", None)
     if isinstance(connection.engine.pool, TimedAsyncAdaptedQueuePool):
         return
