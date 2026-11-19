@@ -274,7 +274,8 @@ the release it was listed at, and the catalog carries it as `listed_release`
 again, the catalog is unavailable with reason `listing`, and since 2026-11-17 no read
 asks for a listing; a listing whose attempts all expired reads `listing_timed_out`. A
 sign-in whose own listing was refused reads `credential_unusable`, or `listing` while
-its group is queued, and the group's other sign-ins read its list. A sign-in whose secret
+its group is queued. The group's other sign-ins read its list or `listing` if the
+group only has a refusal for other sign-ins. A sign-in whose secret
 the user replaced keeps reading its group's list until the listing the replacement queued
 is stored. Before 2026-11-17 the replacement dropped the sign-in's lists, and the sign-in
 read `listing`.

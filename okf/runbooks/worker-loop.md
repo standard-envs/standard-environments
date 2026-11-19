@@ -431,9 +431,10 @@ existing writer, so one user's long group holds only its own lane (2026-11-18).
 Beside its drains it runs one
 start pass (`request_stale_listings`, 2026-11-17). The pass reads the version each baked
 CLI reports and queues every model-list group with a live sign-in and no try at that
-version (an entry there, or a kept list whose `checked_version` names it, 2026-11-18),
-including a group never listed, so each group is tried once with a newly baked CLI. A
-start pass that fails retries from one second, doubling with no ceiling,
+version (an entry there, or a kept list whose `checked_version` names it).
+A group refusal counts as a try only if it covers every live sign-in, so startup
+queues a group whose migrated refusal left a live sign-in untried.
+A failed start pass retries from one second, doubling with no ceiling,
 and no drain waits on it; a baked CLI that reports no version fails the pass once the
 other CLIs' groups are queued (2026-11-18). Committed inserts, deletions
 and `requested` changes wake it, including credential registration and replacement,

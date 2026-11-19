@@ -701,6 +701,47 @@ async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_releas
     assert row.versions["0.159.3"]["api_key"]["models"] == MODELS
 
 
+# These startup cases share request_unlisted_groups, _user and _record.
+# PR #2319 moved a lock case to its established lock-test module.
+@pytest.mark.parametrize(
+    "sign_ins, expected",
+    [((A, B), 1), ((A,), 0)],
+    ids=["untried-sign-in", "all-refused"],
+)
+async def test_start_pass_queues_a_migrated_refusal_only_with_a_live_untried_sign_in(
+    session, sign_ins, expected
+) -> None:
+    """At startup a refusal counts as a try when it names every live sign-in."""
+    user_id = await _user(session)
+    session.add_all(
+        UserCredential(
+            credential_id=sign_in,
+            user_id=user_id,
+            provider=CredentialProvider.OPENAI,
+            kind=SUB,
+            label=str(sign_in),
+            secret_ref=f"file:{sign_in}",
+            fingerprint=str(sign_in),
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+        for sign_in in sign_ins
+    )
+    await session.flush()
+    await _record(
+        session, user_id=user_id, sign_in=A, models=[], reason="credential_unusable"
+    )
+
+    queued = await request_unlisted_groups(session, baked={"codex": "0.159.3"})
+    queued_again = await request_unlisted_groups(session, baked={"codex": "0.159.3"})
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert queued == expected
+    assert queued_again == 0
+    assert [request["version"] for request in row.requested] == ["0.159.3"] * expected
+
+
 async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(
     session,
 ) -> None:

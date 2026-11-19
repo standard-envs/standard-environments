@@ -516,6 +516,30 @@ async def test_a_refused_key_reads_its_refusal_while_its_group_list_serves_the_o
         assert [m.provider_model_id for m in catalog.models] == ["gpt-6.1-sol"]
 
 
+async def test_a_key_its_groups_refusal_never_named_reads_listing(
+    session, secret_store, users
+) -> None:
+    """A migrated refusal applies only to the sign-in it names."""
+    await _release(session, "codex", "0.159.3", age=1)
+    refused = await _codex_key(session, secret_store, users)
+    untried = await _codex_key(session, secret_store, users, index=1)
+    await seed_cli_listing(
+        session,
+        refused,
+        harness="codex",
+        version="0.159.3",
+        slugs=[],
+        reason="credential_unusable",
+    )
+
+    own = await user_listed_catalog(session, CODEX, refused, version="0.159.3")
+    other = await user_listed_catalog(session, CODEX, untried, version="0.159.3")
+
+    assert own.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert other.reason is CatalogUnavailableReason.LISTING
+    assert await _asks(session, users["contributor"], "codex") == []
+
+
 async def test_with_no_release_cataloged_the_list_is_unsupported(
     session, secret_store, users
 ) -> None:

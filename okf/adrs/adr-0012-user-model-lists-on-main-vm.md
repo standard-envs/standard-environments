@@ -120,14 +120,16 @@ keeps no state on its host and Harbor already installs the picked release per tr
    after the other CLIs' groups are queued (2026-11-18). It queues every group in
    one transaction, so an API write to a row it holds waits for that commit: 3,000
    users with a live key took 3.6 to 5.6 s on local Postgres (2026-11-18). A failed
-   entry counts as an entry, as does a kept list whose `checked_version` is that
-   baked release (2026-11-18), so a failed group is listed again only on one of the
-   four events. The sweep
+   entry counts as a try, as does a kept list whose `checked_version` names that
+   baked release. A group refusal counts only if its `unusable` set covers every
+   live sign-in, so the same start pass can list a group with an untried sign-in
+   after migration. The sweep
    tries the asked sign-ins first, then `listed_with`, then the group's other live
    sign-ins, newest first, and those in `unusable` last, and stops at the first good
    list. A refused sign-in joins `unusable` and reads `credential_unusable` on its
    own card, or `listing` while its group is queued, and the group's other sign-ins
-   read its list. A failed or timed-out listing keeps the group's good list at the
+   read its list. If the group has only a refusal, a sign-in outside `unusable`
+   reads `listing`. A failed or timed-out listing keeps the group's good list at the
    version it failed at, else the group's newest good list at another release, so
    one asked under a new release hides nothing. It stamps that list with
    `checked_at`, `checked_version` and the refusals in force, so an older release's

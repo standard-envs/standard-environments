@@ -125,7 +125,8 @@ async def user_listed_catalog(
         pending.get("kind") == group for pending in row.requested
     )
     if str(credential.credential_id) in unusable_sign_ins(versions, group):
-        # Its own listing was refused; its group's other sign-ins keep the list.
+        # This sign-in was refused. Other sign-ins can use the group's good list.
+        # With only a refusal recorded, an untried sign-in reads `listing`.
         return unavailable(
             CatalogUnavailableReason.LISTING
             if queued
@@ -146,7 +147,7 @@ async def user_listed_catalog(
     if entry["reason"] is not None:
         return unavailable(
             CatalogUnavailableReason.LISTING
-            if queued
+            if queued or entry["reason"] == CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             else CatalogUnavailableReason(entry["reason"])
         )
     listed_at = datetime.fromisoformat(entry["listed_at"])
