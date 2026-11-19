@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    AnalyzeJudgeStats,
     CustomBenchmark,
     RunGroup,
     RunGroupTask,
@@ -30,7 +32,9 @@ from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     CustomBenchmarkRoundRead,
     CustomBenchmarkUnattributedFailuresRead,
+    LeaderboardComparisonGroup,
 )
+from ge_api.services.analyze_parts import marks_of
 from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
@@ -38,6 +42,7 @@ from ge_api.services.dataset_leaderboard import (
     round_score_columns,
 )
 from ge_api.services.effective_effort import logged_levels, observed_efforts
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import pinned_version_of
@@ -57,7 +62,7 @@ class CustomBenchmarkRounds:
     rows: list[CustomBenchmarkRoundRead]
     total: int
     unattributed: list[CustomBenchmarkUnattributedFailuresRead]
-    #: A round task's family is still queued for projection, or its last one failed.
+    #: Queued or failed projection, or a mark on a board this read passes.
     updating: bool = False
     stale: bool = False
 
@@ -539,9 +544,87 @@ async def stored_rounds_page(
         if group_id in (None, item.group_id)
         and (item.group_id in shown or (offset == 0 and item.group_id not in ranked))
     ]
-    updating, stale = await scores_state(session, list(header.task_ids))
+    updating, stale = await _stored_rounds_flags(session, header, group_id)
     rows = [CustomBenchmarkRoundRead.model_validate(row.payload) for row in page_rows]
     return CustomBenchmarkRounds(rows, total, failures, updating, stale)
+
+
+def _comparison_covers(group: LeaderboardComparisonGroup, run_id: UUID) -> bool:
+    """Whether this saved comparison's definition covers one run."""
+    runs = group.run_group_ids
+    if group.legacy or runs is None:
+        return True
+    return run_id in runs
+
+
+async def _stored_flag_scope(
+    session: AsyncSession,
+    header: StoredBenchmarkRounds,
+    group_id: UUID | None,
+) -> tuple[list[UUID], list[UUID]]:
+    """Tasks and boards this read's flags cover: every group board and the judge, or,
+    for one run, the comparison groups whose definition covers that run."""
+    if group_id is None:
+        boards = list(
+            await session.scalars(
+                sa.select(AnalyzeGroupStats.board_id).where(
+                    AnalyzeGroupStats.benchmark_id == header.benchmark_id
+                )
+            )
+        )
+        judge = await session.scalar(
+            sa.select(AnalyzeJudgeStats.board_id).where(
+                AnalyzeJudgeStats.benchmark_id == header.benchmark_id
+            )
+        )
+        if judge is not None:
+            boards.append(judge)
+        return list(header.task_ids), boards
+    benchmark = await session.get(CustomBenchmark, header.benchmark_id)
+    if benchmark is None:
+        return [], []
+    tasks = list(
+        await session.scalars(
+            sa.select(RunGroupTask.task_id)
+            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+            .where(
+                RunGroup.custom_benchmark_id == header.benchmark_id,
+                RunGroup.group_id == group_id,
+            )
+        )
+    )
+    # `leaderboard_groups` imports this module, so the import stays inside the call.
+    from ge_api.services.leaderboard_groups import saved_groups
+
+    covering = [
+        group.group_id
+        for group in saved_groups(await benchmark_owner(benchmark).definitions(session))
+        if _comparison_covers(group, group_id)
+    ]
+    if not covering:
+        return tasks, []
+    return tasks, list(
+        await session.scalars(
+            sa.select(AnalyzeGroupStats.board_id).where(
+                AnalyzeGroupStats.benchmark_id == header.benchmark_id,
+                AnalyzeGroupStats.group_id.in_(covering),
+            )
+        )
+    )
+
+
+async def _stored_rounds_flags(
+    session: AsyncSession,
+    header: StoredBenchmarkRounds,
+    group_id: UUID | None,
+) -> tuple[bool, bool]:
+    """Updating while a covered task is queued or a board this read passes is marked;
+    stale stays a failed projection, and a definition mark still serves stored rows."""
+    task_ids, board_ids = await _stored_flag_scope(session, header, group_id)
+    updating, stale = await scores_state(session, task_ids)
+    if board_ids:
+        updating = updating or bool(await marks_of(session, board_ids))
+    return updating, stale
 
 
 def _count(value: Any) -> int | None:

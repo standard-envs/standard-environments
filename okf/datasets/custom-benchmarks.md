@@ -969,8 +969,13 @@ scores the owner's run groups per target configuration. A round is one run group
 evaluation-config digest and one attempt number. After a pass, a covered reader
 (`viewer_may_read_stored_page`) is served the rows stored at the end of
 `rebuild_benchmark`; with no header, or when that coverage excludes the reader, the
-read is still the live build. The read writes no `completed_rounds` or `round_analyses`
-rows. A dataset's rounds are not this route. It reuses the public leaderboard's
+read is still the live build. A stored read keeps `scores_updating` on while a mark is
+held on the boards this read passes (every group board and the judge board, or, for a
+named run, the comparison groups whose definition covers that run) or the score queue
+holds one of the tasks this read covers; `scores_stale` stays a failed projection, and
+a definition mark still serves the stored rows. The read writes no `completed_rounds`
+or `round_analyses` rows. A dataset's rounds are not this route. It reuses the public
+leaderboard's
 `eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root

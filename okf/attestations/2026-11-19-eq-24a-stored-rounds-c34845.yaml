@@ -10,3 +10,15 @@
   kind: reread
   status: pass
   method: "Re-read only the stored-rounds paragraph after the 409 sentence and the pass-timing phase paragraph (rounds_ms in the field list; six phases; the rounds store only rebuild_benchmark laps, at its end) against analyze_stats.rebuild_benchmark, which laps rounds only around _store_benchmark_rounds, BOARD_OWNERS mapping benchmark solely to rebuild_benchmark and dataset to rebuild_dataset, rebuild_dataset having no rounds lap, and pass_timing.Phase plus the total summed over REBUILD_PHASES so an unlapped phase logs rounds_ms=0. Re-read only the Run scores sentences against list_benchmark_rounds: a header plus viewer_may_read_stored_page serves stored rows, otherwise the live build, and that GET writes no completed_rounds or round_analyses. Spec tests on ge_test_eq_24a were 7 passed in 12.71s. Stop 2 measurement was not run. The rest of both notes was not re-read. Lines 218-219 and the incidental Phase mention were not changed. temporal-orchestration.md was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-19T23:32:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the Run scores paragraph's new scores_updating sentence against custom_benchmark_run_scores._stored_rounds_flags and _stored_flag_scope. An unfiltered stored read ORs a mark on every group board and the judge board with the queue state of header.task_ids. A named run uses that run's tasks and the boards of saved comparison groups whose definition covers the run (legacy, all runs, or the run id listed). scores_stale stays the queue's failed projection. A definition mark still serves stored rows: the mark only sets updating, and _serve_stored still returns covered. Pass-after on ge_test_eq_24a was 5 passed in 8.51s: held mark, filtered scope, live flags with status_read_first, no private_round_scores, and the group filter. The rest of the note was not re-read. analyze-board.md lines 218-219 were not changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-19T23:32:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md, a source of this note, gained the stored-rounds scores_updating sentence. Searched this note for a rounds scores_updating sentence, _stored_rounds_flags and a definition mark on a rounds read. The rounds paragraph at lines 128-133 still says a covered reader is served stored rows and a dataset pass logs rounds_ms=0; it does not describe the mark or queue flag scope. Lines 218-219 were not changed. Not read otherwise."

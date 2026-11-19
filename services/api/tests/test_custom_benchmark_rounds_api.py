@@ -16,18 +16,21 @@ import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import count
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
     Analysis,
+    AnalyzeGroupStats,
     CompletedRound,
     CustomBenchmark,
     CustomBenchmarkTask,
     DraftRevision,
     Job,
     JobSubmission,
+    LeaderboardGroup,
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -47,6 +50,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.services import analyze_parts
 from ge_api.services.analyze_stats import rebuild_benchmark
 from ge_api.services.completed_rounds import round_members
 from ge_api.services.custom_benchmark_run_scores import (
@@ -54,6 +58,7 @@ from ge_api.services.custom_benchmark_run_scores import (
     private_group_scope,
 )
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.testing import (
     as_user,
     drain_score_queue,
@@ -975,7 +980,8 @@ async def test_rounds_say_when_scores_are_updating_or_stale(
     group = await _group(session, benchmark, tasks)
     for task in tasks:
         await _trial(session, group, task, reward=1.0)
-    await drain_score_queue(session)
+    # Project only: a rebuild stores rounds, and this read is the live one.
+    await drain_score_queue(session, rebuild=False)
     with statement_log(session) as statements:
         page = (await _rounds(client, benchmark)).json()
     assert (page["scores_updating"], page["scores_stale"]) == (False, False)
@@ -1398,3 +1404,154 @@ async def test_group_filter_matches_stored_rows_to_the_live_build(
     assert live.status_code == 200, live.text
     assert _uses_private_round_scores(statements)
     assert _round_rows(live.json()) == _round_rows(stored.json())
+
+
+async def _legacy_board(session, benchmark) -> UUID:
+    """The untouched benchmark's Group 1 board, after the pass refreshed it."""
+    board_id = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id == UUID(int=0),
+            AnalyzeGroupStats.partition_id == "",
+        )
+    )
+    assert board_id is not None
+    return board_id
+
+
+def _covers(comparison_id: UUID, name: str, run_id: UUID) -> dict:
+    """A saved comparison whose definition covers one run and no other."""
+    return {
+        "group_id": str(comparison_id),
+        "name": name,
+        "legacy": False,
+        "run_group_ids": [str(run_id)],
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+    }
+
+
+async def _save_comparisons(session, benchmark, definitions: list[dict]) -> None:
+    """Replace the benchmark's saved groups, as an editor's save does."""
+    owner = benchmark_owner(benchmark)
+    await session.execute(sa.delete(LeaderboardGroup).where(owner.holds()))
+    session.add_all(
+        owner.row(UUID(item["group_id"]), index, item)
+        for index, item in enumerate(definitions)
+    )
+    await session.flush()
+
+
+def _placeholder(benchmark, comparison_id: UUID) -> AnalyzeGroupStats:
+    """A held board with empty runs, the row a mark lands on before refresh."""
+    return AnalyzeGroupStats(
+        benchmark_id=benchmark.benchmark_id,
+        group_id=comparison_id,
+        partition_id="",
+        trial_ids=[],
+        run_group_ids=[],
+    )
+
+
+async def test_a_held_mark_keeps_stored_rounds_updating(client, session, users) -> None:
+    """An empty queue plus a held mark keeps stored rounds updating, and the rows
+    stay the stored page."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _store(session, benchmark)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    await analyze_parts.mark_boards(session, [await _legacy_board(session, benchmark)])
+    await session.flush()
+    with statement_log(session) as statements:
+        response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert (page["scores_updating"], page["scores_stale"]) == (True, False)
+    assert page["total"] == 1
+    assert not _uses_private_round_scores(statements)
+
+
+async def test_a_filtered_stored_read_ignores_another_groups_score_state(
+    client, session, users
+) -> None:
+    """A stored read of one group does not inherit another group's queue row or mark."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    first = await _group(session, benchmark, tasks[:1])
+    second = await _group(session, benchmark, tasks[1:])
+    await _trial(session, first, tasks[0], reward=1.0)
+    await _trial(session, second, tasks[1], reward=0.5)
+    await drain_score_queue(session, rebuild=False)
+    loud_id, quiet_id = uuid4(), uuid4()
+    await _save_comparisons(
+        session,
+        benchmark,
+        [
+            _covers(loud_id, "Loud", first.group_id),
+            _covers(quiet_id, "Quiet", second.group_id),
+        ],
+    )
+    session.add_all(
+        [_placeholder(benchmark, loud_id), _placeholder(benchmark, quiet_id)]
+    )
+    await session.flush()
+    benchmark_id = benchmark.benchmark_id
+    first_id, second_id = first.group_id, second.group_id
+    queued_org, queued_name = tasks[0].org, tasks[0].name
+    page = SimpleNamespace(benchmark_id=benchmark_id)
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.expire_all()
+    found = (
+        await session.execute(
+            sa.select(
+                AnalyzeGroupStats.board_id, AnalyzeGroupStats.run_group_ids
+            ).where(
+                AnalyzeGroupStats.benchmark_id == benchmark_id,
+                AnalyzeGroupStats.group_id == loud_id,
+                AnalyzeGroupStats.partition_id == "",
+            )
+        )
+    ).one()
+    assert list(found.run_group_ids) == []
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    session.add(ScoreRefreshQueue(task_org=queued_org, task_name=queued_name))
+    await session.flush()
+    quiet = await _rounds(client, page, group_id=str(second_id))
+    assert quiet.status_code == 200, quiet.text
+    assert (quiet.json()["scores_updating"], quiet.json()["scores_stale"]) == (
+        False,
+        False,
+    )
+    loud = await _rounds(client, page, group_id=str(first_id))
+    assert (loud.json()["scores_updating"], loud.json()["scores_stale"]) == (
+        True,
+        False,
+    )
+
+    await session.execute(
+        sa.delete(ScoreRefreshQueue).where(
+            ScoreRefreshQueue.task_org == queued_org,
+            ScoreRefreshQueue.task_name == queued_name,
+        )
+    )
+    await analyze_parts.mark_boards(session, [found.board_id])
+    await session.flush()
+    quiet = await _rounds(client, page, group_id=str(second_id))
+    assert (quiet.json()["scores_updating"], quiet.json()["scores_stale"]) == (
+        False,
+        False,
+    )
+    covered = await _rounds(client, page, group_id=str(first_id))
+    assert (covered.json()["scores_updating"], covered.json()["scores_stale"]) == (
+        True,
+        False,
+    )
+    with statement_log(session) as statements:
+        whole = await _rounds(client, page)
+    assert whole.json()["scores_updating"] is True
+    assert whole.json()["scores_stale"] is False
+    assert not _uses_private_round_scores(statements)
