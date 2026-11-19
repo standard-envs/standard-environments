@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/drop-gcs-companions"
+  at: "2026-11-19T05:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph against host_companions.COMPANIONS after the change; re-checked with curl -sI on 2026-11-19 that cdn.playwright.dev 307s Chrome for Testing (Playwright 1.64.1 and 1.65.1 builds) and proxy.golang.org 302s zips to storage.googleapis.com; test_cloud_storage_redirects_are_left_to_the_task passes. The rest of the note was not re-read."
+  details: "Companion paragraph now says no row adds storage.googleapis.com for go.dev, proxy.golang.org or cdn.playwright.dev and that a task lists it in allowed_hosts; go.dev keeps proxy.golang.org and sum.golang.org."

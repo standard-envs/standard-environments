@@ -64,15 +64,13 @@ cargo it installs reads `index.crates.io` and `static.crates.io`; a task that li
 `deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
 module with no prebuilt;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`.
-`cdn.playwright.dev` sends Playwright 1.65's Chrome for Testing download to
-`storage.googleapis.com` with a 307 (job d25e6d04). `go.dev`'s row holds the hosts the `go`
-it installs reaches on its first build: `proxy.golang.org`, `sum.golang.org` and
-`storage.googleapis.com`, where `proxy.golang.org` sends module and toolchain zips with a 302
-(job 37f0ec2b). `proxy.golang.org` has its own row for that host, and `go.dev` repeats it
-because a listed host brings only its own row's companions. One hostname serves every Cloud
-Storage bucket, so these rows open all of it to a build that lists their parents, as
-`registry.gitlab.com`'s row already does. A host allowlist cannot narrow a CONNECT to one
-bucket path.
+`go.dev`'s row holds `proxy.golang.org` and `sum.golang.org`, which the `go` it installs
+reaches on its first build (job 37f0ec2b). No row adds `storage.googleapis.com`, although
+`proxy.golang.org` sends module and toolchain zips there with a 302 and `cdn.playwright.dev`
+sends Playwright's Chrome for Testing download there with a 307 (job d25e6d04). That
+hostname serves every Cloud Storage bucket, and a host allowlist cannot narrow a CONNECT to
+one bucket path, so a task that needs it lists it in `allowed_hosts`, where the task's
+approval shows it. `registry.gitlab.com`'s row predates this rule and still carries it.
 `github.com` sends an archive, tarball or zipball to `codeload.github.com`, a release download to
 `release-assets.githubusercontent.com` and a `/raw/` link to `raw.githubusercontent.com`; every
 harness lists all three already, so no agent's setup hosts change. `huggingface.co` sends a
