@@ -1682,7 +1682,9 @@ read from `GET .../round-gap` only when the list opens, so a panel at rest makes
 `GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion?model_group_id=&round_number=`
 (`kind` names a dataset audience). Each one recomputes the view live
 (`services/round_completion.py`, `private_round_gap` and `model_group_round_gap`) and finds
-the row and its round. It then plans the way the public completion does: it replays the
+the row and its round. A Codex or Grok sign-in remains selectable after its access token
+expires; submission refreshes it and refuses an expired token that cannot be renewed.
+It then plans the way the public completion does: it replays the
 newest replayable run among the row's stored config digests on the caller's own credentials,
 preferring one graded by a judge the round shows when the caller keeps its judge, and run on
 the credential route the round shows (the digest leaves both out; the preference stays inside

@@ -3391,7 +3391,13 @@ def _fanout_config(
     normalized = {
         key: value
         for key, value in config.items()
-        if key not in ("gateway_channel", "gateway_compaction", "n_concurrent_trials")
+        if key
+        not in (
+            "gateway_channel",
+            "gateway_compaction",
+            "n_concurrent_trials",
+            CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
+        )
     }
     if gateway_model is None or upstream_model is None:
         return normalized

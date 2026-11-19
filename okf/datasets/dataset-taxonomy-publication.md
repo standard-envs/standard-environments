@@ -643,6 +643,8 @@ newest first). It pins `harness_versions` to the round's observed CLI version (a
 stored version is not a bare version is refused with a reason that quotes it and names the
 repair, not a 500, for every harness and lane, regrade-only plans included), and
 binds the caller's own usable judge credential with the source's provider and kind. A
+refreshable Codex or Grok sign-in remains selectable after its access token expires;
+submission refreshes it and refuses an expired token that cannot be renewed. A
 round can hold several agent routes, so the source is the newest job whose agent route the
 caller holds a credential for (a job credential, or the key on an own-key gateway route; since
 2026-11-11 any kind that job's own CLI takes counts, read from its trials' `harness`, as a pooled

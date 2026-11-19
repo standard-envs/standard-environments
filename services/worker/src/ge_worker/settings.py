@@ -126,7 +126,6 @@ class WorkerSettings(BaseSettings):
     cost_jump_multiple: Decimal = Field(default=Decimal(3), gt=0)
     #: CLI model listings run at once on the main VM, one per consumer lane (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)
-    #: Rotate a stored subscription token this long before it expires (166).
     #: The Cloud Run job in-app plugins run in (`infra/control-plane`); with no project
     #: set, launched plugin runs fail at once saying so.
     plugin_run_project: str | None = None

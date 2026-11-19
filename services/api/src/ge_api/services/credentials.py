@@ -680,6 +680,18 @@ def preflight_lead(credential: UserCredential, run_seconds: float = 0.0) -> time
     return run_lead(row, run_seconds)
 
 
+def credential_live_for_selection(moment: datetime) -> sa.ColumnElement[bool]:
+    """Expiry filter matching refreshable sign-in health for credential selection."""
+    return sa.or_(
+        UserCredential.expires_at.is_(None),
+        UserCredential.expires_at > moment,
+        *(
+            sa.and_(UserCredential.provider == provider, UserCredential.kind == kind)
+            for provider, kind in SUBSCRIPTION_REFRESH
+        ),
+    )
+
+
 def _due_by_row(
     moment: datetime, lead: Callable[[SubscriptionRefresh], timedelta]
 ) -> sa.ColumnElement[bool]:

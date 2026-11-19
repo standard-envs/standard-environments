@@ -2053,6 +2053,8 @@ class JobService:
                     if (row.provider, row.kind) in REFRESHABLE
                 }
                 if owners:
+                    # Review (2026-11-19), shown invalid: main also refused expired
+                    # sign-ins held by a creator; waiting needs a new finish event.
                     active_native = await session.scalars(
                         sa.select(JobCredential.credential_id)
                         .join(

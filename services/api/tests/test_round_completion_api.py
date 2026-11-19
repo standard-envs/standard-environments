@@ -522,6 +522,22 @@ async def test_completion_runs_on_a_sign_in_when_the_round_ran_on_an_api_key(
     assert preview.json()["requests"][0]["run"]["credential_id"] == sign_in
 
 
+async def test_completion_plans_with_an_idle_expired_codex_sign_in(
+    client, session, users, fake_catalogs
+) -> None:
+    """An expired refreshable access token does not hide the caller's sign-in."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    sign_in = await _own_sign_in(session, OTHER, label="idle_sign_in")
+    credential = await session.get(UserCredential, UUID(sign_in))
+    credential.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["requests"][0]["run"]["credential_id"] == sign_in
+
+
 async def test_a_picked_agent_credential_is_planned_among_the_offered_ones(
     client, session, users, fake_catalogs
 ) -> None:

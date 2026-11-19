@@ -117,3 +117,24 @@
   status: unknown
   method: "Dependency-only: Searched for credential refresh, subscription refresh, sweep and housekeeping; did not read the full note."
   details: "Temporal orchestration is a dependency; no matching capacity-model passage changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:49:56Z"
+  kind: reread
+  status: pass
+  method: "Read both round completion passages against round_completion._usable and credential_live_for_selection; the expired Codex plan regression failed before and passed after. Other sections were not re-read."
+  details: "Round completion can select expired refreshable Codex and Grok sign-ins; submit refreshes or refuses an expired unrenewed token."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:49:56Z"
+  kind: reread
+  status: pass
+  method: "Read both round completion passages against round_completion._usable and credential_live_for_selection; the expired Codex plan regression failed before and passed after. Other sections were not re-read."
+  details: "Round completion can select expired refreshable Codex and Grok sign-ins; submit refreshes or refuses an expired unrenewed token."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:49:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_jobs_api, credential, replay and run seconds; its other sections were not re-read."
+  details: "The added replay test covers a derived field and does not change local WorkOS setup."

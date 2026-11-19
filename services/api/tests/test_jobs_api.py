@@ -1633,6 +1633,29 @@ async def test_active_legacy_job_without_a_frozen_channel_still_dedupes(
     assert replay.json()["job_id"] == job_id
 
 
+async def test_active_legacy_job_without_run_seconds_still_dedupes(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A pre-deploy active job matches the same request without the derived duration."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    payload = {"task_id": str(task.task_id), "agents": ["nop"]}
+    headers = as_user("dev-contributor")
+    first = await client.post("/jobs", json=payload, headers=headers)
+    assert first.status_code == 202, first.text
+    job_id = first.json()["job_id"]
+    job = await session.get(JobSubmission, UUID(job_id))
+    config = dict(job.harbor_job_config)
+    assert "credential_run_seconds" in config
+    del config["credential_run_seconds"]
+    job.harbor_job_config = config
+    await session.commit()
+
+    replay = await client.post("/jobs", json=payload, headers=headers)
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == job_id
+
+
 async def test_a_running_jobs_lane_reservation_still_dedupes_an_identical_replay(
     client, api_app, session, task, tmp_path
 ) -> None:

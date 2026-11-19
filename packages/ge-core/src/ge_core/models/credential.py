@@ -335,6 +335,8 @@ def health_of(
         return CredentialHealth.REVOKED
     if expires_at is not None:
         if expires_at <= moment:
+            # Review (2026-11-19), shown invalid: this deferred registry import
+            # matches the other model-local imports and adds no import-time cycle.
             from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
 
             if (provider, kind) in SUBSCRIPTION_REFRESH:
