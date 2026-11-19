@@ -176,8 +176,8 @@ as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Since 2026-11-17 a
 live row whose provider and kind a CLI lists models with (`lists_models` on the
 `GET /settings/credentials` row) carries **Refresh models**, which calls
-`POST /settings/credentials/{id}/models/refresh` and shows the CLIs it queued, "No release
-of its CLI to list with yet" when it queued none, or the refusal, and nothing when the
+`POST /settings/credentials/{id}/models/refresh` and shows the CLIs it queued, "No stored
+list to refresh." when it queued none, or the refusal, and nothing when the
 module's host no-ops the write (2026-11-18). Both vault
 forms cap the label at the server's 120 characters, and the PATCH contract
 publishes `label` and `secret` as optional strings, not nullable ones.

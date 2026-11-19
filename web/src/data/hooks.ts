@@ -2449,10 +2449,8 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
-      // The agents invalidation refetches picked cards. A good
-      // stored list drops its stall. A still-listing stalled card for that sign-in
-      // restarts its wait when the queue is non-empty, so `listings:` can update it.
-      // The click does not wait.
+      // The agents invalidation refetches picked cards; a still-listing stalled card for this
+      // sign-in restarts its wait when the queue is non-empty. The click does not wait.
       "credentials.refreshModels": async (credentialId: string) => {
         const queued = await api.refreshCredentialModels(credentialId);
         if (queued && queued.length > 0) {
@@ -2461,9 +2459,8 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
         return queued;
       },
-      // `clear_cache` drops the server cache and returns the cleared
-      // ids; it does not notify `platform_models`. The next catalog read re-fetches.
-      // Agent and judge lists keep their client copy until their own refetch or event.
+      // `clear_cache` drops the server cache and returns the cleared ids without notifying
+      // `platform_models`; agent and judge lists keep their copy until their own refetch.
       "credentials.refreshCatalog": async () => api.refreshCredentialCatalog(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.

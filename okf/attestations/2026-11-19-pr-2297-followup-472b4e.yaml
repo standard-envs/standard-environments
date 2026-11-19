@@ -1,0 +1,35 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent9/pr-2297-followup"
+  at: "2026-11-19T19:59:13Z"
+  kind: reread
+  status: pass
+  method: "Read lines 175-184 of okf/architectures/oidc-byok-vaulting.md against web/src/modules/credential-vault/module.tsx (lines 139-175, 399-403, 603-619), module.test.tsx (lines 1949, 2005), web/src/modules/types.ts (CliListing), and services/api/src/ge_api/docs_seed/settings-credentials.json (line 22). Updated the empty-queue status text in oidc-byok-vaulting.md and settings-credentials.json to \"No stored list to refresh.\" matching modelsRefreshNote in module.tsx:401. The rest of oidc-byok-vaulting.md was not re-read."
+  details: "Reconciled empty-queue Refresh models status copy in oidc-byok-vaulting.md and settings-credentials.json with module.tsx:401 (\"No stored list to refresh.\"), kept CliListing refactor and declined review notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/pr-2297-followup"
+  at: "2026-11-19T19:59:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these three notes for usePickerRoster, refetchOnMount, CliListing, modelsRefreshNote, and refreshModels (0 hits). Named because web/src/data/hooks.ts changed; none of these notes' own claims were affected or re-read."
+  details: "Named because web/src/data/hooks.ts changed; run-outcome, skill2env-authoring, and taxonomy claims are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent9/pr-2297-followup"
+  at: "2026-11-19T19:59:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these three notes for usePickerRoster, refetchOnMount, CliListing, modelsRefreshNote, and refreshModels (0 hits). Named because web/src/data/hooks.ts changed; none of these notes' own claims were affected or re-read."
+  details: "Named because web/src/data/hooks.ts changed; run-outcome, skill2env-authoring, and taxonomy claims are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/pr-2297-followup"
+  at: "2026-11-19T19:59:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these three notes for usePickerRoster, refetchOnMount, CliListing, modelsRefreshNote, and refreshModels (0 hits). Named because web/src/data/hooks.ts changed; none of these notes' own claims were affected or re-read."
+  details: "Named because web/src/data/hooks.ts changed; run-outcome, skill2env-authoring, and taxonomy claims are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/pr-2297-followup"
+  at: "2026-11-19T20:01:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/docs-authoring.md for No release, No stored list, settings-credentials, Refresh models, and docs_seed (hits at lines 17-22, 51, 62, 86, 98, 115 describe seeding and test harnesses only, quoting no guide text). Named because settings-credentials.json block settings-credentials-model-lists-p was updated to match module.tsx:401; the rest of the note was not re-read."
+  details: "Named because settings-credentials.json changed; docs authoring and seeding claims are unchanged."
