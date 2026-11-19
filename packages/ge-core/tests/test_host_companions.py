@@ -55,6 +55,26 @@ def test_go_download_carries_the_module_proxy_hosts():
     assert "proxy.golang.org" not in with_companions(["github.com"])
 
 
+# test_only_attached_companions_are_removed covers without_companions for these rows.
+def test_playwright_azureedge_carries_microsoft_download_host():
+    """Job 552a20aa: `playwright install` got 403 on the host azureedge 307s to."""
+    assert with_companions(["playwright.azureedge.net"]) == (
+        "playwright.azureedge.net",
+        "playwright.download.prss.microsoft.com",
+    )
+    assert "playwright.download.prss.microsoft.com" not in with_companions(
+        ["github.com"]
+    )
+
+
+def test_playwright_dev_cdn_carries_microsoft_download_host():
+    """Job 552a20aa: FFmpeg from cdn.playwright.dev 307s to Microsoft's host."""
+    assert with_companions(["cdn.playwright.dev"]) == (
+        "cdn.playwright.dev",
+        "playwright.download.prss.microsoft.com",
+    )
+
+
 @pytest.mark.parametrize("parent", ["cdn.playwright.dev", "go.dev", "proxy.golang.org"])
 def test_cloud_storage_redirects_are_left_to_the_task(parent):
     """These hosts redirect to storage.googleapis.com, which serves every bucket, so

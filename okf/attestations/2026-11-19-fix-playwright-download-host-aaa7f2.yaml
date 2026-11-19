@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/playwright-download-host"
+  at: "2026-11-19T21:17:24Z"
+  kind: reread
+  status: pass
+  method: "Read the companion paragraph against COMPANIONS in host_companions.py after adding the playwright.azureedge.net and cdn.playwright.dev rows; curl -sSI on 2026-11-19 showed both 307 to playwright.download.prss.microsoft.com (200) and the Microsoft host answering 400 for Chrome for Testing; the new row tests pass and test_cloud_storage_redirects_are_left_to_the_task still passes. The rest of the note was not re-read."
+  details: "Companion paragraph names the two Playwright rows, job 552a20aa, and that the Microsoft host does not serve Chrome for Testing."
