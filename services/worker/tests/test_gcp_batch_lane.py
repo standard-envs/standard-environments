@@ -411,7 +411,10 @@ async def test_a_lane_reconcile_calls_its_provider_with_no_transaction_open(
     open_during_reconcile: list[bool] = []
 
     class SweepingRunner(FakeRunner):
+        """A gcpbatch runner whose sweep records whether a transaction is open."""
+
         async def reconcile(self, active, known):
+            """Record whether the session holds a transaction as the sweep begins."""
             open_during_reconcile.append(session.in_transaction())
             return SimpleNamespace(deleted_jobs=[], deleted_secrets=[])
 
