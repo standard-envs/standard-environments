@@ -4951,6 +4951,89 @@ const listingRow = () => ({
     });
     expect(streamSubjects()).not.toContain("listings:dev-contributor");
   });
+
+  it("re-reads an invalidated row when returning past the restarted 120s deadline, without re-reading a just-read row", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+      vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+      vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+        verdicts: [verdict("codex")],
+        unreadable: [],
+      });
+      const listing = {
+        ...row("codex"),
+        satisfyingCredentialId: "cred-1",
+        modelCatalog: {
+          state: "credential_derived" as const,
+          choices: [],
+          freshness: "unavailable" as const,
+          reason: "listing" as const,
+          userListed: true,
+        },
+      };
+      let codexStored = false;
+      const models = vi.spyOn(api, "fetchAgentModels").mockImplementation(async () => {
+        if (codexStored) {
+          return { ...row("codex", ["gpt"]), satisfyingCredentialId: "cred-1" } as never;
+        }
+        return listing as never;
+      });
+      vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
+        { harness: "codex", version: "0.159.3" },
+      ]);
+      const { Wrapper } = wrapper({ gcTime: 5 * 60_000 });
+      const vault = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+      const firstMount = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "cred-1" }]),
+        { wrapper: Wrapper },
+      );
+
+      await vi.waitFor(() =>
+        expect(firstMount.result.current.rows.get("codex")?.listingWait?.stalled).toBe(false),
+      );
+      expect(models).toHaveBeenCalledTimes(1);
+
+      // A row the pick has just read is not re-read on mount before invalidation.
+      firstMount.unmount();
+      const freshRemount = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "cred-1" }]),
+        { wrapper: Wrapper },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(models).toHaveBeenCalledTimes(1);
+
+      // Let the initial 120s deadline stall, then unmount and refresh while away.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(freshRemount.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+      freshRemount.unmount();
+
+      codexStored = true;
+      await act(async () => {
+        await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
+      });
+
+      // Returning after the restarted 120s deadline (before 5-min GC) must refetch once.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(121_000);
+      });
+      const returned = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex", credentialId: "cred-1" }]),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(returned.result.current.rows.get("codex")?.modelCatalog.choices).toEqual(["gpt"]),
+      );
+      expect(models).toHaveBeenCalledTimes(2);
+      expect(returned.result.current.rows.get("codex")).not.toHaveProperty("listingWait");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 it("preserves recorded partial usage when terminal playback replaces the transcript", async () => {
