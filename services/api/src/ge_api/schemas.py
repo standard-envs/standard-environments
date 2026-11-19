@@ -4636,6 +4636,14 @@ class BenchmarkLeaderboardRow(BaseModel):
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def evidence_digest(self) -> str:
+        """Give live and stored rows the same evidence content token."""
+        from ge_api.services.analyze_parts import Part
+
+        return Part("", [item.model_dump(mode="json") for item in self.evidence]).digest
+
 
 class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     """Ranked configurations with revision selection and unranked coverage."""

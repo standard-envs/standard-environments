@@ -577,6 +577,7 @@ async def _stored_model_page(
         sort=sort,
         offset=offset,
         limit=limit,
+        table=table,
     )
 
 

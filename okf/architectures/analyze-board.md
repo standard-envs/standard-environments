@@ -718,7 +718,9 @@ Leaderboard evidence lives beside those document parts as `["pageEvidence", <pag
 <row identity>]`. The refresh replaces only this namespace and a document refresh leaves
 it alone; document assembly and the board's all-parts subscription exclude it. A detail
 subscription is allowed only for the board of the exact coverage-versioned page the
-viewer can read, and a changed page id cannot reuse its former grant.
+viewer can read, and a changed page id cannot reuse its former grant. Each page row
+carries the existing part digest: REST reads the page and parts in one database
+statement and rejects a mismatched digest; a pre-digest page keeps the old count check.
 
 Assembly puts a split section's rows in part-name order, and every reader joins them by
 key. A run group's key is the shortest prefix of its configuration digest that is unique

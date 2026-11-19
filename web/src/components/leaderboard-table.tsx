@@ -82,7 +82,7 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
   const argsKey = args ? JSON.stringify(args) : "";
   const sortKey = sort.join(",");
   const key = argsKey ? JSON.stringify([argsKey, benchmarkId, ownerKind, audience, offset, sortKey,
-    row.configuration_id, row.model_group_id, row.evidence_count]) : "";
+    row.configuration_id, row.model_group_id, row.evidence_count, row.evidence_digest]) : "";
   const [answer, setAnswer] = useState<{key: string; zero: typeof zero; evidence: BenchmarkLeaderboardRow["evidence"] | null}>();
   const [offline, setOffline] = useState<{key: string; zero: typeof zero}>();
   const fallback = !!open && !!zero && offline?.key === key && offline.zero === zero;
@@ -93,11 +93,11 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
     const unsubscribe = view.addListener((rows, resultType) => {
       if (!active) return;
       const parsed = evidenceSchema.safeParse(rows[0]?.content);
-      if (parsed.success && parsed.data.length === row.evidence_count) setAnswer({key, zero, evidence: parsed.data});
+      if (parsed.success && (row.evidence_digest == null || rows[0]?.digest === row.evidence_digest) && parsed.data.length === row.evidence_count) setAnswer({key, zero, evidence: parsed.data});
       else if (resultType === "complete") setAnswer({key, zero, evidence: null});
     });
     return () => {active = false; unsubscribe(); view.destroy();};
-  }, [open, zero, key, argsKey, fallback, row.evidence_count]);
+  }, [open, zero, key, argsKey, fallback, row.evidence_count, row.evidence_digest]);
   useEffect(() => {
     if (!fallback || !zero) return;
     const state = zero.connection.state;
@@ -122,12 +122,12 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
           groupId: selection.groupId, partitionId: selection.partitionId, sort: order});
       const match = [...page.items, ...page.incomplete].find(item => row.model_group_id
         ? "model_group_id" in item && item.model_group_id === row.model_group_id : item.configuration_id === row.configuration_id);
-      return match && match.evidence.length === row.evidence_count ? match.evidence : null;
+      return match && (row.evidence_digest == null || match.evidence_digest === row.evidence_digest) && match.evidence.length === row.evidence_count ? match.evidence : null;
     };
     void read().then(evidence => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence});},
       () => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence: null});});
     return () => {active = false; controller.abort();};
-  }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, row.model_group_id, row.configuration_id, row.evidence_count]);
+  }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, row.model_group_id, row.configuration_id, row.evidence_count, row.evidence_digest]);
   let evidence: BenchmarkLeaderboardRow["evidence"] | null | undefined = row.evidence;
   if (key && !zero) evidence = null;
   else if (key) evidence = answer?.key === key && answer.zero === zero && open ? answer.evidence : undefined;

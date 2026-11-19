@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +31,7 @@ def split_evidence(page: dict[str, Any], page_id: UUID) -> list[Part]:
             raise ValueError("a leaderboard row has conflicting evidence")
         parts[name] = part
         row["evidence_count"], row["evidence_part"] = len(evidence), name
+        row["evidence_digest"] = part.digest
         if row["completed_rounds"] and row["next_round_covered_tasks"]:
             number = row["completed_rounds"] + 1
             scores = [
@@ -63,7 +64,12 @@ async def store_evidence(
 
 
 async def restore_evidence(
-    session: AsyncSession, board_id: UUID, page: dict[str, Any], page_id: UUID | None
+    session: AsyncSession,
+    board_id: UUID,
+    page: dict[str, Any],
+    page_id: UUID | None,
+    *,
+    parts: Mapping[str, Any] | None = None,
 ) -> bool:
     """Restore authorized evidence; return False when the stored page is incomplete."""
     # Review: the stored-page writer serializes typed page models, whose items and
@@ -83,26 +89,37 @@ async def restore_evidence(
     ):
         return False
     keys = {row["evidence_part"] for row in named}
-    found = dict(
-        (
-            await session.execute(
-                sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.content).where(
-                    AnalyzeBoardPart.board_id == board_id,
-                    AnalyzeBoardPart.part.in_(keys),
+    found = (
+        {key: parts[key] for key in keys if key in parts}
+        if parts is not None
+        else {
+            part: {"digest": digest, "content": content}
+            for part, digest, content in (
+                await session.execute(
+                    sa.select(
+                        AnalyzeBoardPart.part,
+                        AnalyzeBoardPart.digest,
+                        AnalyzeBoardPart.content,
+                    ).where(
+                        AnalyzeBoardPart.board_id == board_id,
+                        AnalyzeBoardPart.part.in_(keys),
+                    )
                 )
-            )
-        )
-        .tuples()
-        .all()
+            ).tuples()
+        }
     )
     if keys != found.keys():
         return False
     if any(
-        not isinstance(found[row["evidence_part"]], list)
-        or len(found[row["evidence_part"]]) != row.get("evidence_count")
+        (
+            row.get("evidence_digest") is not None
+            and found[row["evidence_part"]]["digest"] != row["evidence_digest"]
+        )
+        or not isinstance(found[row["evidence_part"]]["content"], list)
+        or len(found[row["evidence_part"]]["content"]) != row.get("evidence_count")
         for row in named
     ):
         return False
     for row in named:
-        row["evidence"] = found[row["evidence_part"]]
+        row["evidence"] = found[row["evidence_part"]]["content"]
     return True

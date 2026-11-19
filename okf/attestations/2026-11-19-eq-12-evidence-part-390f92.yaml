@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: Searched for includeBoard, BenchmarkPageSelection, DatasetPageSelection, ModelPageSelection and sync/authorize; no matches. The notes were not read in full."
   details: "The generated OpenAPI diff adds the optional includeBoard field to the three page selections only."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T10:31:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard evidence part and stored-page sections against split_evidence, restore_evidence, answer_from_store, Evidence and the Zero page schema; did not re-read other sections."
+  details: "The page carries the part digest, a stored REST read selects its page and parts in one snapshot, and Details rejects a different digest while preserving older pages without one."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-12-evidence-part"
+  at: "2026-11-19T10:31:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard evidence part and stored-page sections against split_evidence, restore_evidence, answer_from_store, Evidence and the Zero page schema; did not re-read other sections."
+  details: "The page carries the part digest, a stored REST read selects its page and parts in one snapshot, and Details rejects a different digest while preserving older pages without one."

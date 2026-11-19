@@ -27,6 +27,7 @@ export const rowSchema = z.object({
   evidence: evidenceSchema,
   evidence_count: z.number().int().nonnegative().optional(),
   evidence_part: z.string().min(1).optional(),
+  evidence_digest: z.string().nullable().optional(),
   evidence_ref: z.object({page: pageSelection, pageId: z.string().uuid(), boardId: z.string().uuid()}).optional(),
 });
 
@@ -52,7 +53,7 @@ function hasEvidenceSource(row: {evidence?: unknown[]; evidence_count?: number; 
   return row.evidence !== undefined || (row.evidence_count !== undefined && row.evidence_part !== undefined);
 }
 /** A replicated row may name evidence parts instead of carrying their contents. */
-export const storedEvidenceSchema = rowSchema.pick({evidence_count: true, evidence_part: true})
+export const storedEvidenceSchema = rowSchema.pick({evidence_count: true, evidence_part: true, evidence_digest: true})
   .extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
   .transform(row => ({...row, evidence: row.evidence ?? []}));
 const storedRowSchema = rowSchema.omit({evidence: true}).and(storedEvidenceSchema);

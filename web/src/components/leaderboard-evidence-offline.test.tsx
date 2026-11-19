@@ -6,6 +6,8 @@ import { modelGroupPageSchema } from "@/data/leaderboard-model-groups";
 import { Evidence } from "./leaderboard-table";
 
 const fakes = vi.hoisted(() => ({zero: undefined as unknown, read: vi.fn()}));
+const digest = "saved-evidence";
+const fullPage = {...fixture, items: fixture.items.map(item => ({...item, evidence_digest: digest}))};
 vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => fakes.zero,
   zeroReadQueries: {leaderboards: {evidence: (args: unknown) => args}},
@@ -19,7 +21,7 @@ function disconnected() {
   const pageId = "00000000-0000-4000-8000-0000000000aa";
   const page = {benchmarkId: boardId, groupId: null, partitionId: null};
   const part = JSON.stringify(["pageEvidence", pageId, "row"]);
-  const row = rowSchema.parse({...fixture.items[0], evidence: [], evidence_count: fixture.items[0].evidence.length, evidence_part: part, evidence_ref: {page, pageId, boardId}});
+  const row = rowSchema.parse({...fixture.items[0], evidence: [], evidence_count: fixture.items[0].evidence.length, evidence_part: part, evidence_digest: digest, evidence_ref: {page, pageId, boardId}});
   let connectionListener: (state: {name: string}) => void = () => undefined;
   let partListener: (rows: unknown[], state: string) => void = () => undefined;
   const state = {current: {name: "disconnected"}, subscribe(listener: typeof connectionListener) {connectionListener = listener; return () => undefined;}};
@@ -31,13 +33,50 @@ function disconnected() {
 
 it("reads the authorized page once when Details opens while the replica is disconnected", async () => {
   const {row, boardId} = disconnected();
-  fakes.read.mockResolvedValue(fixture);
+  fakes.read.mockResolvedValue(fullPage);
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
   expect(fakes.read).not.toHaveBeenCalled();
   const details = container.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
   expect(await screen.findAllByText("0.2750")).toHaveLength(2);
+  expect(fakes.read).toHaveBeenCalledTimes(1);
+});
+
+it("reads a pre-digest page while disconnected", async () => {
+  const {row, boardId} = disconnected();
+  fakes.read.mockResolvedValue(fixture);
+  const {container} = render(<Evidence row={{...row, evidence_digest: undefined}} benchmarkId={boardId} />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(await screen.findAllByText("0.2750")).toHaveLength(2);
+  expect(fakes.read).toHaveBeenCalledTimes(1);
+});
+
+it("shows unavailable after one failed offline read", async () => {
+  const {row, boardId} = disconnected();
+  fakes.read.mockRejectedValue(new Error("offline"));
+  const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(await screen.findByText("Task grades are unavailable.")).toBeInTheDocument();
+  expect(screen.queryByText("Loading task grades…")).toBeNull();
+  expect(fakes.read).toHaveBeenCalledTimes(1);
+});
+
+it.each(["changed", "unchanged"])("does not attach newer REST grades to a disconnected page with %s mean", async (mean) => {
+  const {row, boardId} = disconnected();
+  const changed = {...fixture.items[0], mean_score: mean === "changed" ? 0.9 : row.mean_score, evidence_digest: "new-evidence",
+    evidence: fixture.items[0].evidence.map(item => ({...item, score: 0.9}))};
+  fakes.read.mockResolvedValue({...fixture, items: [changed]});
+  const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(await screen.findByText("Task grades are unavailable.")).toBeInTheDocument();
+  expect(screen.queryByText("0.9000")).toBeNull();
   expect(fakes.read).toHaveBeenCalledTimes(1);
 });
 
@@ -53,7 +92,7 @@ it("abandons an in-flight fallback on reconnect and takes the live part", async 
   act(reconnect);
   await act(async () => resolve(fixture));
   expect(screen.queryAllByText("0.2750")).toHaveLength(0);
-  act(() => publish([{content: fixture.items[0].evidence}]));
+  act(() => publish([{digest, content: fixture.items[0].evidence}]));
   expect(screen.getAllByText("0.2750")).toHaveLength(2);
 });
 
@@ -93,7 +132,7 @@ it("uses the dataset model audience, offset and sort on its one-shot read", asyn
   const {boardId} = disconnected();
   const group = "00000000-0000-4000-8000-0000000000dd";
   const pageId = "00000000-0000-4000-8000-0000000000aa";
-  const raw = {...fixture.items[0], model_group_id: group, model_group_name: "Model A"};
+  const raw = {...fixture.items[0], evidence_digest: digest, model_group_id: group, model_group_name: "Model A"};
   const response = {...fixture, items: [raw], incomplete: []};
   fakes.read.mockResolvedValue(response);
   const model = modelGroupPageSchema.parse(response).items[0];
