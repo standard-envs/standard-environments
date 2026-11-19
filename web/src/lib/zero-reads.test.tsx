@@ -359,6 +359,37 @@ it("opens the runs list by its args, answers an empty window, and holds the last
   expect(screen.getByTestId("runs")).toHaveTextContent("empty");
 });
 
+// Review finding (#1932), shown invalid: `object` is the type the test below already passes to these hooks on main, and `tsc --noEmit`
+// over the web project is clean with it.
+it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set", (args: object) => useZeroActiveRuns(args, true)]])(
+  "holds the %s's rows through a change that keeps its submitter and shows none while another submitter's first answer loads", async (_name, read) => {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+    /** Show what the hook returns for one set of args. */
+    function Probe({ args }: { args: object }) {
+      return <span data-testid="runs">{shownRuns(read(args))}</span>;
+    }
+    const view = render(<ZeroReadProvider><Probe args={{ scope: {} }} /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0]([runRow("a1"), runRow("a2")], "complete"));
+    expect(screen.getByTestId("runs")).toHaveTextContent("a1,a2");
+    // Only mine checked: another submitter, so the rows held from everyone's runs are dropped.
+    view.rerender(<ZeroReadProvider><Probe args={{ scope: {}, submittedBy: "u1" }} /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    expect(screen.getByTestId("runs")).toHaveTextContent("pending");
+    act(() => sync.listeners[1]([runRow("m1")], "complete"));
+    expect(screen.getByTestId("runs")).toHaveTextContent("m1");
+    // The same submitter under another scope keeps the rows until its first answer.
+    view.rerender(<ZeroReadProvider><Probe args={{ scope: { taskId: "t1" }, submittedBy: "u1" }} /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(3));
+    expect(screen.getByTestId("runs")).toHaveTextContent("m1");
+    act(() => sync.listeners[2]([runRow("m2")], "complete"));
+    // Only mine cleared again.
+    view.rerender(<ZeroReadProvider><Probe args={{ scope: { taskId: "t1" } }} /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(4));
+    expect(screen.getByTestId("runs")).toHaveTextContent("pending");
+  });
+
 it("answers an empty first window as no runs, where a read of one granted row would wait", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));

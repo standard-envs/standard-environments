@@ -256,7 +256,7 @@ export function useRuns(
       (await fetchRuns(query, signal)) ?? null,
     // Keeps `1–50` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => heldForSubmitter(previous, previousQuery, query),
     enabled: viaRest,
   });
   const rest = viaRest ? runs.data : undefined;
@@ -310,6 +310,17 @@ export function useTaskRunBatch(
   return batch;
 }
 
+/** The page held while the next loads, unless it was read for another submitter: Only mine moves between the viewer's runs and everyone's. */
+function heldForSubmitter(
+  previous: RunPage | null | undefined,
+  previousQuery: { queryKey: readonly unknown[] } | undefined,
+  query: RunQuery,
+) {
+  // Review finding (#1932), shown invalid: `runKeys.list` and `runKeys.active` both end with the query, and the REST test
+  // in runs-surface.test.tsx fails if a key change makes this read the wrong element, as the held page would then stay.
+  return (previousQuery?.queryKey.at(-1) as RunQuery | undefined)?.submittedBy === query.submittedBy ? previous : undefined;
+}
+
 /** The viewer's queued and running runs: the replica's set, else REST where no replica is mounted or the query is one it cannot list,
  *  re-read as runs start or end and on each listed run still moving. */
 export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
@@ -331,7 +342,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     queryKey,
     queryFn: async ({ signal }) =>
       (await fetchActiveRuns(query, signal)) ?? null,
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => heldForSubmitter(previous, previousQuery, query),
     enabled: viaRest,
   });
   const live = useReplicatedStatus(viaRest ? active.data : undefined);

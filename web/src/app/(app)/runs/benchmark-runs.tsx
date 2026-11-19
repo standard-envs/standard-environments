@@ -8,6 +8,7 @@ import { useIdentity } from "@/lib/identity";
 import { RunGroupsTable } from "./run-groups-table";
 import { RunsLists } from "./runs-lists";
 
+/** A benchmark's Runs tab: its run groups and the individual runs of its scope. */
 export function BenchmarkRuns({
   source,
   initialGroupId,

@@ -98,6 +98,7 @@ it("lists every individual run of a custom benchmark, group children included", 
   );
 });
 
+/** A benchmark's Runs tab starts on the viewer's own runs, and widening them keeps the benchmark's scope. */
 it("opens a benchmark's runs and in-progress strip on the viewer's own runs, keeping its scope", async () => {
   const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
   const scope = { customBenchmark: BENCHMARK_ID };
