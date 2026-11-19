@@ -268,6 +268,34 @@ resource "google_monitoring_alert_policy" "billing_failures" {
   depends_on = [google_project_service.required]
 }
 
+# ERROR and above from the Cloud Run gateway and jobs, which no other policy reads.
+resource "google_monitoring_alert_policy" "cloud_run_errors" {
+  for_each              = local.main_vm
+  display_name          = "GE Cloud Run error log line"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "ERROR and above from a Cloud Run service or job"
+    condition_matched_log {
+      filter = join(" OR ", [
+        "resource.type=\"cloud_run_revision\" AND severity>=ERROR",
+        "resource.type=\"cloud_run_job\" AND severity>=ERROR",
+      ])
+    }
+  }
+  alert_strategy {
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "A Cloud Run service or job logged ERROR or above: a gateway request failed or a job pass errored. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_monitoring_uptime_check_config" "public" {
   for_each     = var.main_vm_enabled ? local.uptime_paths : {}
   display_name = "GE ${each.value.name}: https://${var.public_web_host}${each.value.path}"
