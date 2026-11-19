@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Hashable
+from functools import partial
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,13 @@ def run_beside(start: Callable[[], Awaitable[object]], what: str) -> None:
     _beside(_run(start, what))
 
 
+def _forget_retry(key: Hashable, task: asyncio.Task[object]) -> None:
+    """Drop a finished retry task so a cancelled retry frees its captured closure."""
+    if _retries.get(key) is task:
+        _retries.pop(key, None)
+        _asked_again.discard(key)
+
+
 def retry_beside(
     attempt: Callable[[], Awaitable[object]], what: str, key: Hashable
 ) -> None:
@@ -36,6 +44,7 @@ def retry_beside(
     task = _beside(_retry(attempt, what, key))
     if task is not None:
         _retries[key] = task
+        task.add_done_callback(partial(_forget_retry, key))
 
 
 def _beside(work: Coroutine[Any, Any, object]) -> asyncio.Task[object] | None:

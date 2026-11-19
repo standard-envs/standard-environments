@@ -16,8 +16,8 @@ _import_depth = 0
 
 def _note_and_clear_traceback(exc: BaseException) -> None:
     """Record *exc*'s innermost import site as a note, then clear `__traceback__`."""
-    # Review (hook-mem): `frame.f_back` is read-only in CPython, so any kept `tb_frame`
-    # pins the caller's stack; a string note keeps the failing import line frame-free.
+    # `frame.f_back` is read-only in CPython, so any kept `tb_frame` pins the
+    # caller's stack; a string note keeps the failing import line frame-free.
     tb = exc.__traceback__
     if tb is None:
         return
@@ -69,8 +69,7 @@ def _drop_stored_import_tracebacks(
 @contextmanager
 def serialized_harbor_imports() -> Iterator[None]:
     """Keep Harbor imports exclusive and strip tracebacks from stored import errors."""
-    # Review (hook-mem): scanning all 241 pinned packages found only module-scoped
-    # `fabric._FABRIC_IMPORT_ERROR`; `plugin_exec` runs one CLI in a short subprocess.
+    # Only module-scoped exceptions outlive an import, so the scan walks module dicts.
     global _import_depth
     with _HARBOR_IMPORT_LOCK:
         outermost = _import_depth == 0

@@ -11,6 +11,7 @@ import threading
 import weakref
 from importlib import metadata
 from pathlib import Path
+from uuid import uuid4
 
 import anyio.to_thread
 import httpx
@@ -25,6 +26,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from ge_api import testing
 from ge_api.adapters.harbor_roster import load_native_agent_definitions
 from ge_api.db import background
+from ge_api.db import session as db_session
 from ge_api.services import analyze_rebuild, score_drain
 from ge_core.harbor import import_environment
 from ge_core.harbor.import_environment import serialized_harbor_imports
@@ -310,3 +312,114 @@ async def test_start_pass_sessions_are_cleared_in_teardown_so_no_engine_stays_al
         assert freed() is None
     finally:
         gc.enable()
+
+
+async def test_process_engine_sessionmakers_survive_teardown_while_test_ones_clear(
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sessionmakers bound to `db.session._engine` stay wired across test teardown."""
+    process_eng = create_async_engine(migrated_database, poolclass=sa.pool.NullPool)
+    test_eng = create_async_engine(migrated_database, poolclass=sa.pool.NullPool)
+    try:
+        process_sessions = async_sessionmaker(process_eng, expire_on_commit=False)
+        test_sessions = async_sessionmaker(test_eng, expire_on_commit=False)
+        monkeypatch.setattr(db_session, "_engine", process_eng)
+        monkeypatch.setattr(analyze_rebuild, "_sessions", process_sessions)
+        monkeypatch.setattr(score_drain, "_sessions", test_sessions)
+
+        _tear_down()
+
+        assert analyze_rebuild._sessions is process_sessions
+        assert score_drain._sessions is None
+    finally:
+        await test_eng.dispose()
+        await process_eng.dispose()
+
+
+def _arm_failed_start_retries(
+    database_url: str,
+) -> weakref.ref[sa.ext.asyncio.AsyncEngine]:
+    """Fail both start passes on a per-test loop so `background._retries` holds them."""
+
+    async def fail_rebuild(_kind: str, _owner_id: object, _done: bool) -> None:
+        """Simulate Temporal down when starting an Analyze rebuild."""
+        raise ConnectionError("temporal down")
+
+    async def fail_drain() -> None:
+        """Simulate Temporal down when starting a score drain."""
+        raise ConnectionError("temporal down")
+
+    async def body() -> weakref.ref[sa.ext.asyncio.AsyncEngine]:
+        """Schedule both retry tasks on the test loop and dispose the test engine."""
+        eng = create_async_engine(database_url, poolclass=sa.pool.NullPool)
+        sessions = async_sessionmaker(eng, expire_on_commit=False)
+        analyze_rebuild._starter = fail_rebuild
+        analyze_rebuild._sessions = sessions
+        score_drain._starter = fail_drain
+        score_drain._sessions = sessions
+        analyze_rebuild.start_rebuilds([("benchmark", uuid4())])
+        score_drain.start_score_drain()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert analyze_rebuild.START_PASS in background._retries
+        assert score_drain.START_PASS in background._retries
+        await eng.dispose()
+        return weakref.ref(eng)
+
+    with asyncio.Runner() as runner:
+        return runner.run(body())
+
+
+def test_a_failed_start_pass_releases_its_retry_and_engine_in_teardown(
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failed start-pass retries do not retain a finished test's engine in teardown."""
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 3600.0)
+    monkeypatch.setattr(analyze_rebuild, "_starter", None)
+    monkeypatch.setattr(analyze_rebuild, "_sessions", None)
+    monkeypatch.setattr(score_drain, "_starter", None)
+    monkeypatch.setattr(score_drain, "_sessions", None)
+    gc.disable()
+    try:
+        _tear_down()
+        freed = _arm_failed_start_retries(migrated_database)
+
+        _tear_down()
+
+        assert freed() is None
+        assert background._retries == {}
+        assert background._running == set()
+    finally:
+        gc.enable()
+
+
+@pytest.mark.parametrize("fixture_fn", [testing.engine, testing.isolated_engine])
+async def test_engine_fixtures_stop_background_retries_in_teardown(
+    fixture_fn: object, migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`engine` and `isolated_engine` cancel pending retries on teardown."""
+
+    async def fail_drain() -> None:
+        """Simulate Temporal down so `retry_beside` waits on this loop."""
+        raise ConnectionError("temporal down")
+
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 3600.0)
+    monkeypatch.setattr(score_drain, "_starter", fail_drain)
+    gen = fixture_fn.__wrapped__(migrated_database)  # type: ignore[attr-defined]
+    eng = await anext(gen)
+    monkeypatch.setattr(
+        score_drain, "_sessions", async_sessionmaker(eng, expire_on_commit=False)
+    )
+    score_drain.start_score_drain()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    retry = background._retries[score_drain.START_PASS]
+
+    with pytest.raises(StopAsyncIteration):
+        await anext(gen)
+
+    try:
+        assert retry.done()
+        assert score_drain.START_PASS not in background._retries
+    finally:
+        await background.stop_beside()
