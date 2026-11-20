@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/2450-regrade-refusal-mapping"
+  at: "2026-11-20T21:21:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for source_agent_failure_refusal, source_agent_refusal and source-agent refusal; none name the moved helper. Did not reread the notes; the mapping and refusal text are unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/2450-regrade-refusal-mapping"
+  at: "2026-11-20T21:21:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for source_agent_failure_refusal, source_agent_refusal and source-agent refusal; none name the moved helper. Did not reread the notes; the mapping and refusal text are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/2450-regrade-refusal-mapping"
+  at: "2026-11-20T21:21:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for source_agent_failure_refusal, source_agent_refusal and source-agent refusal; none name the moved helper. Did not reread the notes; the mapping and refusal text are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/2450-regrade-refusal-mapping"
+  at: "2026-11-20T21:21:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for source_agent_failure_refusal, source_agent_refusal and source-agent refusal; none name the moved helper. Did not reread the notes; the mapping and refusal text are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2450-regrade-refusal-mapping"
+  at: "2026-11-20T21:21:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for source_agent_failure_refusal, source_agent_refusal and source-agent refusal; none name the moved helper. Did not reread the notes; the mapping and refusal text are unchanged."

@@ -1050,6 +1050,7 @@ since in production they were mostly quotas that reset hours later.
   without an unambiguous retained source trial is withheld from operator and automatic
   regrades, except the pre-start automatic retry above; an ingested grade without source
   evidence is errored with its reason.
+  Payload and resolved-source refusals use the same mapping in `regrade_policy.py`.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
   The run-group count checks a retained CAS replacement trial under the same rule as

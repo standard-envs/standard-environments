@@ -21,11 +21,11 @@ from ge_core.bundle import read_bundle_files
 from ge_core.harbor.attempt_outcome import AttemptFailure, recorded_agent_failure
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
-    SOURCE_AGENT_OUTCOME_UNAVAILABLE,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
     agent_outputs_recorded,
     harbor_regrade_refusal,
     recorded_regrade_refusal,
+    source_agent_failure_refusal,
     source_agent_refusal,
 )
 from ge_core.ports.identity import Principal
@@ -56,15 +56,6 @@ async def source_agent_trial_payloads(
 def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
     """Refuse an unknown, ambiguous or failed source agent before regrading."""
     return source_agent_failure_refusal(source_agent_trial_failure(payloads))
-
-
-def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
-    """Name the refusal for a resolved source-agent failure."""
-    if failure is None:
-        return None
-    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
-        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
-    return "source agent failed; rerun the agent"
 
 
 def source_agent_trial_failure(
@@ -179,6 +170,8 @@ async def resolve_regrade_roots(
                 failure = source_agent_trial_failure(
                     payloads.get(root.source_agent_job_id, []), agent_record=record
                 )
+                # This runs only after the source passes, so it can add a failure
+                # from the retained trial but cannot clear a source failure.
                 if failure is None:
                     failure = source_agent_trial_failure(
                         [root.trial.harbor_payload], require_output=False

@@ -118,7 +118,6 @@ from ge_api.services.regrade import (
     latest_regrade_choice,
     regrade_task_choices,
     resolve_regrade_roots,
-    source_agent_failure_refusal,
 )
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
@@ -168,6 +167,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
+    source_agent_failure_refusal,
     source_agent_refusal,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
