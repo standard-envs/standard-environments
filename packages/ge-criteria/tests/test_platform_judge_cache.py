@@ -56,9 +56,9 @@ def _named(blocks: list[dict[str, Any]]) -> list[str]:
 
 
 def _reply(kwargs: dict[str, Any], names: list[str]) -> SimpleNamespace:
-    """Yes for part1's criteria and no for part2's, in the request's schema shape."""
+    """Yes for r001, r002 and r003, no for r004, in the request's schema shape."""
     props = kwargs["response_format"]["json_schema"]["schema"]["properties"]
-    verdict = {n: "yes" if n in _PARTS["part1"] else "no" for n in names}
+    verdict = {n: "yes" if n in (*_PARTS["part1"], "r003") else "no" for n in names}
     if "scores" in props:
         reply: Any = {
             "scores": [
@@ -108,7 +108,7 @@ def test_the_platform_verifier_sends_each_batched_part_its_own_request(
     scores, requests, _ = _grade(*_two_parts(tmp_path, "batched"), tmp_path)
 
     assert sorted(_named(r) for r in requests) == [["r001", "r002"], ["r003", "r004"]]
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}
 
 
 def test_the_platform_verifier_sends_a_parts_individual_criteria_one_cached_prefix(
@@ -135,4 +135,4 @@ def test_the_platform_verifier_sends_a_parts_individual_criteria_one_cached_pref
         assert "ANSWER-5d1c" in prefixes.pop()
         lead_end = events.index(("end", lead))
         assert all(lead_end < events.index(("start", n)) for n in rest)
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}

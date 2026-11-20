@@ -50,8 +50,8 @@ def _blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _yes(name: str) -> str:
-    """The fake judge's verdict: yes for part1's criteria, no for part2's."""
-    return "yes" if name in {"r001", "r002"} else "no"
+    """The fake judge's verdict: yes for r001, r002 and r003, no for r004."""
+    return "yes" if name in {"r001", "r002", "r003"} else "no"
 
 
 def _reply(kwargs: dict[str, Any]) -> SimpleNamespace:
@@ -105,7 +105,7 @@ def test_the_pin_grades_parts_that_share_a_judge_in_one_request(
     assert len(requests) == 1
     rubric = re.findall(r"^- '([^']+)':", requests[0][0]["text"], re.MULTILINE)
     assert sorted(rubric) == ["r001", "r002", "r003", "r004"]
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}
 
 
 @pytest.mark.parametrize(
@@ -133,7 +133,7 @@ def test_the_pin_groups_guarded_parts_only_when_their_guards_read_the_same_files
         for r in requests
     }
     assert seen == rubrics
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}
 
 
 def test_the_pin_sends_individual_criteria_one_cached_prefix(
@@ -159,4 +159,4 @@ def test_the_pin_sends_individual_criteria_one_cached_prefix(
     closings = [r[-1]["text"] for r in requests]
     named = [re.findall(r"Score only criterion '([^']+)'", c) for c in closings]
     assert sorted(n for (n,) in named) == ["r001", "r002", "r003", "r004"]
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}
