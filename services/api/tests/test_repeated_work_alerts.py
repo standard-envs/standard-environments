@@ -44,8 +44,8 @@ def _sessions():
     return scope
 
 
-async def _pass_lines(caplog, states, find_error) -> list[str]:
-    """Run one `trial records` pass over a trial per state, an exception being a save
+async def _pass_lines(caplog, label, states, find_error) -> list[str]:
+    """Run one pass named *label* over a trial per state, an exception being a save
     that raises, and return its log lines as production formats them."""
     results = iter(states)
 
@@ -60,7 +60,7 @@ async def _pass_lines(caplog, states, find_error) -> list[str]:
     with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
         await refresh_stale(
             _sessions(),
-            label="trial records",
+            label=label,
             find=find,
             saver=saver,
             storage=None,
@@ -71,6 +71,7 @@ async def _pass_lines(caplog, states, find_error) -> list[str]:
     return [formatter.format(record) for record in caplog.records]
 
 
+@pytest.mark.parametrize("label", ["trial records", "trace metrics"])
 @pytest.mark.parametrize(
     ("states", "find_error", "counted"),
     [
@@ -84,18 +85,18 @@ async def _pass_lines(caplog, states, find_error) -> list[str]:
     ids=["unsaved", "unsaved-among-saved", "failed", "unlisted", "drained", "empty"],
 )
 async def test_the_alert_counts_a_pass_that_left_work_undone_once(
-    caplog, states, find_error, counted
+    caplog, label, states, find_error, counted
 ) -> None:
     """An undrained pass is counted once under its own name, a drained one never."""
     metric = _block('resource "google_logging_metric" "undrained_passes"')
     counts = re.compile(_pattern(metric, MESSAGE_FILTER))
     names = re.compile(_pattern(metric, MESSAGE_EXTRACT))
 
-    lines = await _pass_lines(caplog, states, find_error)
+    lines = await _pass_lines(caplog, label, states, find_error)
 
     matched = [line for line in lines if counts.search(line)]
     assert len(matched) == counted
-    assert [names.search(line)[1] for line in matched] == ["trial records"] * counted
+    assert [names.search(line)[1] for line in matched] == [label] * counted
 
 
 @pytest.mark.filterwarnings("ignore:Possible nested set:FutureWarning")
