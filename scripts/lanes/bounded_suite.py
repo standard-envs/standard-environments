@@ -608,7 +608,7 @@ def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
 
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
-# HeldSlots, and a missing map only skips the pid rewrite.
+# HeldSlots; a missing map skips the pid rewrite and the slot database.
 def run(
     planned: list[list[str]],
     budget: Budget,

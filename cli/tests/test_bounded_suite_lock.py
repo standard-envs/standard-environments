@@ -1198,11 +1198,17 @@ PROBE = (
 )
 
 
+@pytest.mark.parametrize("taken", [0, 1])
 @pytest.mark.parametrize(("caller", "slot"), CALLERS)
 def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str | None, slot: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caller: str | None,
+    slot: str,
+    taken: int,
 ) -> None:
-    """The gate's real lane process sees the slot database and its own worker id."""
+    """The gate's real lane process sees the slot database and the id of the slot it
+    holds, after another run already holds the first `taken` slots."""
     probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
     probe.write_text(PROBE)
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
@@ -1219,8 +1225,13 @@ def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
     else:
         monkeypatch.setenv("GE_API_TEST_DATABASE_URL", caller)
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
-    assert bounded_suite.main() == 0
-    assert log.read_text().split("\n") == [slot, "gw0"]
+    others = [suite_lock.acquire_slots(1) for _ in range(taken)]
+    try:
+        assert bounded_suite.main() == 0
+    finally:
+        for slots in others:
+            slots.close()
+    assert log.read_text().split("\n") == [slot, f"gw{taken}"]
 
 
 @pytest.mark.parametrize(("caller", "slot"), CALLERS[::2])
