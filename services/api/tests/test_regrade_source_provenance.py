@@ -1,0 +1,289 @@
+"""Retained source-agent outcomes across CAS-only grading replacements."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from run_groups_api_support import (
+    USER,
+    _bare_sandboxes,
+    _benchmark,
+    _request,
+    _stub_lane_reasons,
+)
+from test_run_groups_api_regrade import (
+    _fail,
+    _keep_trial,
+    _regrade,
+    _state,
+)
+
+from ge_api.db.tables import JobSubmission, RunnerHandle
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.ports.identity import Principal, Role
+
+
+@pytest.fixture
+async def source_bundle(session, users, bundle_storage, tmp_path) -> str:
+    """A real stored task bundle for the retained source."""
+    result = await ingest_bundle(
+        session,
+        bundle_storage,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        write_bundle(tmp_path / "bundle"),
+    )
+    assert result.task.archive_digest is not None
+    return result.task.archive_digest
+
+
+@pytest.fixture
+async def batch_source_case(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+):
+    """An agent-only Batch phase with no source Trial."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    tasks[0].archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key="proven-source")
+    request["run"]["n_attempts"] = 1
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source.environment == "gcpbatch"
+
+    recovery = Path("services/worker/tests/data/harbor_criterion_judged_v1/recovery")
+    phase_dir = tmp_path / "agent-phase"
+    job_dir = phase_dir / "jobs" / str(source.job_id)
+    shutil.copytree(recovery, job_dir)
+    trial_dir = next(path.parent for path in job_dir.glob("*/result.json"))
+    trial_id = uuid4()
+    result = json.loads((trial_dir / "result.json").read_text())
+    result["id"] = str(trial_id)
+    (trial_dir / "result.json").write_text(json.dumps(result))
+    lock = json.loads((trial_dir / "lock.json").read_text())
+    lock["task"]["digest"] = tasks[0].digest
+    (trial_dir / "lock.json").write_text(json.dumps(lock))
+    state = phase_dir / "evidence" / (".harbor-state-" + "a" * 32)
+    state.mkdir(parents=True)
+    (state / "hmac.key").write_bytes(b"k")
+    (state / "child-exit.json").write_text("{}")
+    digest = (await bundle_storage.put_dir_layered(phase_dir)).digest
+    handle = GcpBatchHandle(
+        job_id=source.job_id,
+        project="p",
+        region="r",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(
+            state="SUCCEEDED", harbor_status="succeeded", output_digest=digest
+        ),
+        grader=PhaseRecord(state="FAILED"),
+    )
+    session.add(
+        RunnerHandle(
+            job_id=source.job_id, provider="gcpbatch", handle=handle.model_dump_json()
+        )
+    )
+    source.retained_output_ref = f"cas:{digest}:{source.job_id}"
+    _fail(source, stage="grader", reason="capacity_unavailable")
+    await session.flush()
+
+    return group_id, source, tasks[0], trial_id, phase_dir, handle
+
+
+async def test_attested_cas_source_without_trial_survives_grader_failure(
+    client, session, tmp_path, bundle_storage, batch_source_case
+) -> None:
+    """A verified source remains regradable after a CAS-only grader fails."""
+    group_id, source, task, trial_id, _, _ = batch_source_case
+    first = await _regrade(client, group_id, "proven-source-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1, first.text
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    assert replacement.source_agent_provenance == {
+        "outcome": "succeeded",
+        "trial_id": str(trial_id),
+    }
+    _fail(replacement, stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {"n_input_tokens": 10},
+        "_ge_attempt_failure": {"phase": "agent", "code": "agent_environment_error"},
+    }
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
+    direct = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert direct.status_code == 202, direct.text
+    next_job = await session.get(JobSubmission, UUID(direct.json()["job_id"]))
+    assert next_job.source_agent_provenance == replacement.source_agent_provenance
+    _fail(next_job, stage="grader", reason="grader_transport")
+    await session.flush()
+    again = await _regrade(client, group_id, "proven-source-again")
+    assert again.status_code == 202 and again.json()["created_count"] == 1, again.text
+    successor = await session.get(
+        JobSubmission, UUID(again.json()["replacement_job_ids"][0])
+    )
+    assert successor.source_agent_provenance == replacement.source_agent_provenance
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing_handle",
+        "wrong_owner",
+        "wrong_digest",
+        "failed_phase",
+        "wrong_task",
+        "missing_shim",
+        "ambiguous",
+        "no_output",
+        "purged",
+        "failed",
+    ],
+)
+async def test_batch_source_requires_bound_attested_agent_evidence(
+    client, session, bundle_storage, batch_source_case, damage
+) -> None:
+    """Missing, mismatched, ambiguous, or failed sources never prove success."""
+    from ge_api.services.regrade import source_agent_provenance
+
+    group_id, source, _, _, phase_dir, handle = batch_source_case
+    handle_row = await session.get(RunnerHandle, source.job_id)
+    trial_dir = next(
+        (phase_dir / "jobs" / str(source.job_id)).glob("*/result.json")
+    ).parent
+    if damage == "missing_handle":
+        await session.delete(handle_row)
+    elif damage == "wrong_owner":
+        source.retained_output_ref = (
+            source.retained_output_ref.rsplit(":", 1)[0] + ":" + str(uuid4())
+        )
+    elif damage == "failed_phase":
+        handle.agent.state = "FAILED"
+        handle_row.handle = handle.model_dump_json()
+    elif damage in {"wrong_digest", "purged"}:
+        handle.agent.output_digest = "sha256:" + "0" * 64
+        if damage == "purged":
+            source.retained_output_ref = (
+                f"cas:{handle.agent.output_digest}:{source.job_id}"
+            )
+        handle_row.handle = handle.model_dump_json()
+    else:
+        if damage == "wrong_task":
+            lock_file = trial_dir / "lock.json"
+            lock = json.loads(lock_file.read_text())
+            lock["task"]["digest"] = "sha256:" + "0" * 64
+            lock_file.write_text(json.dumps(lock))
+        elif damage == "missing_shim":
+            shutil.rmtree(phase_dir / "evidence")
+        elif damage == "ambiguous":
+            shutil.copytree(trial_dir, trial_dir.parent / "duplicate")
+        else:
+            result_file = trial_dir / "result.json"
+            result = json.loads(result_file.read_text())
+            if damage == "no_output":
+                result["agent_result"] = None
+            else:
+                result["exception_info"] = {
+                    "exception_type": "AgentAuthenticationError"
+                }
+            result_file.write_text(json.dumps(result))
+        digest = (await bundle_storage.put_dir_layered(phase_dir)).digest
+        source.retained_output_ref = f"cas:{digest}:{source.job_id}"
+        handle.agent.output_digest = digest
+        handle_row.handle = handle.model_dump_json()
+    await session.flush()
+    evidence = await source_agent_provenance(session, source, bundle_storage)
+    assert evidence["outcome"] == ("failed" if damage == "failed" else "unknown")
+    if damage == "failed":
+        response = await _regrade(client, group_id, "failed-source")
+        assert response.status_code == 202 and response.json()["created_count"] == 0
+    else:
+        response = await _regrade(client, group_id, f"unknown-source-{damage}")
+        assert response.status_code == 202 and response.json()["created_count"] == 1
+        replacement = await session.get(
+            JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+        )
+        _fail(replacement, stage="grader", reason="grader_transport")
+        await session.flush()
+        assert (await _state(client, group_id))["regradable_count"] == 0
+
+
+@pytest.mark.parametrize("lane", ["docker", "gke"])
+async def test_attested_trial_source_is_inherited_on_local_lanes(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle, lane
+) -> None:
+    """An attested local-lane source is recorded on its grading replacement."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    tasks[0].archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key=f"source-trial-{lane}")
+    request["run"]["n_attempts"] = 1
+    selected_lane = "docker" if lane == "gke" else lane
+    request["run"]["sandbox"] = {"provider": selected_lane}
+    _stub_lane_reasons(monkeypatch, selected_lane, [])
+
+    async def lane_sandboxes(_selection, *, tasks, **_kwargs):
+        """Resolve the selected lane without publishing images."""
+        return [(selected_lane, {}) for _ in tasks]
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", lane_sandboxes
+    )
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    group_id = response.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    if lane == "gke":
+        source.environment = "gke"
+    assert source.environment == lane
+    _fail(source, stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, source, tasks[0], tmp_path, bundle_storage)
+    from ge_api.services.regrade import source_agent_provenance
+
+    await session.flush()
+    assert (await source_agent_provenance(session, source, bundle_storage))[
+        "outcome"
+    ] == "unknown"
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_evidence_authority": "host_attested",
+    }
+    await session.flush()
+    if lane == "gke":
+        assert await source_agent_provenance(session, source, bundle_storage) == {
+            "outcome": "succeeded",
+            "trial_id": str(trial.trial_id),
+        }
+        return
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert replacement.source_agent_provenance == {
+        "outcome": "succeeded",
+        "trial_id": str(trial.trial_id),
+    }
+    _fail(replacement, stage="grader", reason="grader_transport")
+    await session.flush()
+    assert (await _state(client, group_id))["regradable_count"] == 1

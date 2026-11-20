@@ -83,9 +83,12 @@ from ge_api.services.owner_key_spend import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
+    has_provenance_decision,
+    provenance_failure,
     recorded_version_refusal,
     regrade_refusals,
     resolve_regrade_roots,
+    source_agent_provenance,
     source_agent_trial_payloads,
     source_agent_trial_refusal,
     stored_task_toml,
@@ -112,7 +115,12 @@ from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
-from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
+from ge_core.harbor.regrade_policy import (
+    SOURCE_AGENT_OUTCOME_UNAVAILABLE,
+    agent_outputs_recorded,
+    source_agent_failure_refusal,
+    source_agent_refusal,
+)
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
@@ -603,6 +611,7 @@ async def _refused_regrades(
             JobSubmission.sandbox_graded_in_place,
             JobSubmission.retry_of_trial_id,
             JobSubmission.source_agent_job_id,
+            JobSubmission.source_agent_provenance,
         )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
@@ -621,12 +630,12 @@ async def _refused_regrades(
     )
     found = list(rows.tuples())
     source_only_ids: set[UUID] = set()
-    for trial, _, _, root, source_id in found:
+    for trial, _, _, root, source_id, _ in found:
         if root is None and source_id is not None and trial is None:
             source_only_ids.add(source_id)
     source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
     # The press regrades the record of the lineage root, the trial a regrade job graded.
-    root_ids = {root for _, _, _, root, _ in found if root is not None}
+    root_ids = {root for _, _, _, root, _, _ in found if root is not None}
     root_trials = (
         {
             trial.trial_id: trial
@@ -641,7 +650,7 @@ async def _refused_regrades(
     candidates.update(
         {
             trial.trial_id: trial
-            for trial, _, _, root, source_id in found
+            for trial, _, _, root, source_id, _ in found
             if root is None and source_id is not None and trial is not None
         }
     )
@@ -649,11 +658,11 @@ async def _refused_regrades(
     root_trials = {trial_id: resolved_roots[trial_id].trial for trial_id in root_trials}
     source_ids = {
         source_id or root_trials[root].job_id
-        for _, _, _, root, source_id in found
+        for _, _, _, root, source_id, _ in found
         if root is not None and root in root_trials
     } | {
         source_id or trial.job_id
-        for trial, _, _, root, source_id in found
+        for trial, _, _, root, source_id, _ in found
         if root is None and trial is not None
     }
     source_ids.discard(None)
@@ -671,13 +680,17 @@ async def _refused_regrades(
     )
     roots = {
         root_trials[root].trial_id if root in root_trials else trial.trial_id
-        for trial, _, _, root, _ in found
+        for trial, _, _, root, _, _ in found
         if trial is not None
     }
     refusals = await regrade_refusals(session, roots)
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
-    for trial, task, graded_in_place, root, source_id in found:
+    for trial, task, graded_in_place, root, source_id, provenance in found:
+        proven = (
+            has_provenance_decision(provenance)
+            and provenance_failure(provenance) is None
+        )
         resolution_id = root or (
             trial.trial_id if trial is not None and source_id is not None else None
         )
@@ -689,7 +702,11 @@ async def _refused_regrades(
             root is None
             and source_id is not None
             and trial is None
-            and source_agent_trial_refusal(source_only_trials.get(source_id, []))
+            and (
+                provenance_failure(provenance)
+                if has_provenance_decision(provenance)
+                else source_agent_trial_refusal(source_only_trials.get(source_id, []))
+            )
         ):
             refused += 1
             continue
@@ -702,7 +719,10 @@ async def _refused_regrades(
                 or source is None
                 or source.purged_at is not None
                 or not agent_outputs_recorded(source_trial.harbor_payload)
-                or source_agent_refusal(source_trial.harbor_payload) is not None
+                or (
+                    not proven
+                    and source_agent_refusal(source_trial.harbor_payload) is not None
+                )
                 or grading_evidence_refusal(source, source_trial) is not None
             ):
                 refused += 1
@@ -1799,6 +1819,7 @@ def _build_frozen_grading_replacement(
     credentials: Sequence[tuple[CredentialRole, UUID]],
     sandbox_images: Sequence[JobSandboxImage] | None = None,
     publish_hold: Mapping[str, Any] | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> JobSubmission:
     """Regrade the source's retained agent output; the agent never runs.
     Only correct for a single-slot source -- `_is_grader_regrade` enforces
@@ -1828,6 +1849,7 @@ def _build_frozen_grading_replacement(
         deployment=source.deployment,
         status=RunStatus.PENDING,
         source_agent_job_id=source.source_agent_job_id or source.job_id,
+        source_agent_provenance=provenance,
         environment=source.environment,
         sandbox_project_id=source.sandbox_project_id,
         sandbox_region=source.sandbox_region,
@@ -1916,6 +1938,12 @@ async def _source_only_regrade_refusal(
         session, {source.source_agent_job_id, source.job_id}
     )
     own = rows.get(source.job_id, [])
+    if has_provenance_decision(source.source_agent_provenance):
+        if failure := provenance_failure(source.source_agent_provenance):
+            return source_agent_failure_refusal(failure)
+        if own and (len(own) != 1 or not agent_outputs_recorded(own[0])):
+            return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+        return None
     if own and (refusal := source_agent_trial_refusal(own)):
         return refusal
     retained = rows.get(source.source_agent_job_id, [])
@@ -2050,6 +2078,7 @@ async def create_run_group_attempt_replacement(
     jitter: timedelta = timedelta(0),
     provider_retry_after: timedelta | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    storage: ObjectStorage | None = None,
 ) -> AttemptReplacementResult:
     return await _create_run_group_attempt_replacement(
         session,
@@ -2061,6 +2090,7 @@ async def create_run_group_attempt_replacement(
         jitter=jitter,
         provider_retry_after=provider_retry_after,
         gateway_route_lifecycle=gateway_route_lifecycle,
+        storage=storage,
         operator_request_id=None,
     )
 
@@ -2080,6 +2110,7 @@ async def _create_run_group_attempt_replacement(
     acquire_idempotency_lock: bool = True,
     regrade: GradingRegrade | None = None,
     replaces_trial_id: UUID | None = None,
+    storage: ObjectStorage | None = None,
 ) -> AttemptReplacementResult:
     """Create the replacement job for a failed attempt slot under the retry policy, or
     for *replaces_trial_id*, a void or failed trial of a succeeded job."""
@@ -2344,9 +2375,25 @@ async def _create_run_group_attempt_replacement(
         except CredentialUnusable as exc:
             raise RunGroupCredentialRefused(str(exc)) from exc
         images, hold = await replacement_images(session, source)
+        provenance = (
+            await source_agent_provenance(
+                session, source, regrade.storage if regrade is not None else storage
+            )
+            if grader_regrade
+            else None
+        )
+        if provenance is not None and provenance.get("outcome") == "failed":
+            refusal = source_agent_failure_refusal(provenance_failure(provenance))
+            assert refusal is not None
+            raise RunGroupRefused(refusal)
         replacement = (
             _build_frozen_grading_replacement(
-                source, slot, credentials, images, publish_hold=hold
+                source,
+                slot,
+                credentials,
+                images,
+                publish_hold=hold,
+                provenance=provenance,
             )
             if grader_regrade
             else _build_frozen_replacement(
@@ -2967,6 +3014,7 @@ async def schedule_automatic_run_group_retries(
     source_job_ids: Sequence[UUID] | None = None,
     exclude_source_job_ids: Sequence[UUID] = (),
     deployment: str | None = None,
+    storage: ObjectStorage | None = None,
 ) -> AutomaticRetryBatchResult:
     """Evaluate a bounded batch of failed sources atomically, in one `deployment`.
     Named `source_job_ids` wait for locks that a batch over all due sources skips."""
@@ -3245,6 +3293,7 @@ async def schedule_automatic_run_group_retries(
                             slot.slot_id, current.attempt_number, source.job_id
                         ),
                         gateway_route_lifecycle=gateway_route_lifecycle,
+                        storage=storage,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

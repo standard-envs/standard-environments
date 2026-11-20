@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against regrade.py, batch_evidence.py, results.py and the retry paths; provenance and existing regrade tests exercise the behavior. The rest of each note was not reverified."
+  details: "Describe server-owned source outcomes and retained Batch evidence for grading replacements."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against regrade.py, batch_evidence.py, results.py and the retry paths; provenance and existing regrade tests exercise the behavior. The rest of each note was not reverified."
+  details: "Describe server-owned source outcomes and retained Batch evidence for grading replacements."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against regrade.py, batch_evidence.py, results.py and the retry paths; provenance and existing regrade tests exercise the behavior. The rest of each note was not reverified."
+  details: "Describe server-owned source outcomes and retained Batch evidence for grading replacements."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/lane4"
+  at: "2026-11-20T23:06:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
+  details: "Source outcome storage and the retry guide changed; these dependent notes did not."

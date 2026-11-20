@@ -12,13 +12,23 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.harbor import Trial
-from ge_api.db.tables.jobs import JobSubmission
+from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.bundle import read_bundle_files
-from ge_core.harbor.attempt_outcome import AttemptFailure, recorded_agent_failure
+from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor.attempt_outcome import (
+    AGENT_ENVIRONMENT_ERROR,
+    AttemptFailure,
+    classify_agent_record,
+    classify_step_failures,
+    recorded_agent_failure,
+)
+from ge_core.harbor.batch_evidence import attested_agent_trial, load_phase_tree
+from ge_core.harbor.evidence import strip_reserved_fields
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNKNOWN,
@@ -31,10 +41,131 @@ from ge_core.harbor.regrade_policy import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import REGRADE_ERROR
+from ge_core.task_tree import NotFetched, StoredTreeCorrupt
 
 
 class RegradeEligibilityUnavailable(RuntimeError):
     """Stored task eligibility could not be determined right now."""
+
+
+def provenance_failure(provenance: Mapping[str, Any] | None) -> AttemptFailure | None:
+    """Resolve a recorded source outcome, refusing invalid and unknown records."""
+    if not isinstance(provenance, Mapping) or set(provenance) != {
+        "outcome",
+        "trial_id",
+    }:
+        return unknown_source_agent_failure()
+    outcome = provenance.get("outcome")
+    trial_id = provenance.get("trial_id")
+    try:
+        UUID(str(trial_id))
+    except (TypeError, ValueError):
+        return unknown_source_agent_failure()
+    if outcome == "succeeded":
+        return None
+    if outcome == "failed":
+        return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, None, False)
+    return unknown_source_agent_failure()
+
+
+def has_provenance_decision(provenance: Mapping[str, Any] | None) -> bool:
+    """Use existing source evidence for a well-formed unknown or absent record."""
+    if provenance is None:
+        return False
+    if (
+        isinstance(provenance, Mapping)
+        and set(provenance) == {"outcome", "trial_id"}
+        and provenance.get("outcome") == "unknown"
+    ):
+        trial_id = provenance.get("trial_id")
+        if trial_id is None:
+            return False
+        try:
+            UUID(str(trial_id))
+            return False
+        except (ValueError, TypeError):
+            pass
+    return True
+
+
+async def source_agent_provenance(
+    session: AsyncSession, source: JobSubmission, storage: ObjectStorage | None
+) -> dict[str, Any] | None:
+    """Classify an original source once; copy a replacement's existing record."""
+    if source.source_agent_job_id is not None or source.retry_of_trial_id is not None:
+        return source.source_agent_provenance
+    trials = list(
+        await session.scalars(sa.select(Trial).where(Trial.job_id == source.job_id))
+    )
+    if len(trials) == 1:
+        trial = trials[0]
+        payload = trial.harbor_payload
+        if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
+            failure = source_agent_trial_failure([payload])
+            outcome = (
+                "succeeded"
+                if failure is None
+                else (
+                    "unknown"
+                    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
+                    else "failed"
+                )
+            )
+            return {"outcome": outcome, "trial_id": str(trial.trial_id)}
+        return {"outcome": "unknown", "trial_id": str(trial.trial_id)}
+    if trials or storage is None or source.environment != "gcpbatch":
+        return {"outcome": "unknown", "trial_id": None}
+    handle_row = await session.get(RunnerHandle, source.job_id)
+    task = (
+        await session.get(Task, source.task_id) if source.task_id is not None else None
+    )
+    if handle_row is None or handle_row.provider != "gcpbatch" or task is None:
+        return {"outcome": "unknown", "trial_id": None}
+    try:
+        handle = GcpBatchHandle.model_validate_json(handle_row.handle)
+        ref = source.retained_output_ref or ""
+        digest, _, owner = ref.removeprefix("cas:").rpartition(":")
+        if (
+            not ref.startswith("cas:")
+            or owner != str(source.job_id)
+            or handle.agent.output_digest != digest
+        ):
+            return {"outcome": "unknown", "trial_id": None}
+        tree = await load_phase_tree(
+            source.job_id, [(BatchPhase.AGENT, storage, digest)], handle_row.handle
+        )
+        result = await asyncio.to_thread(
+            attested_agent_trial,
+            tree.root / str(source.job_id),
+            source.job_id,
+            task.digest,
+        )
+        if result is None:
+            return {"outcome": "unknown", "trial_id": None}
+        trial_id, raw = result
+        sanitized = strip_reserved_fields(raw)
+        if not isinstance(sanitized, Mapping):
+            return {"outcome": "unknown", "trial_id": str(trial_id)}
+        failure = classify_agent_record(sanitized) or classify_step_failures(sanitized)
+        if failure is None:
+            failure = source_agent_trial_failure([sanitized])
+        outcome = (
+            "succeeded"
+            if failure is None
+            else (
+                "unknown" if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN else "failed"
+            )
+        )
+        return {"outcome": outcome, "trial_id": str(trial_id)}
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        RecursionError,
+        NotFetched,
+        StoredTreeCorrupt,
+    ):
+        return {"outcome": "unknown", "trial_id": None}
 
 
 async def source_agent_trial_payloads(
@@ -162,8 +293,42 @@ async def resolve_regrade_roots(
             if root.source_agent_job_id is not None and not root.cyclic
         }
         payloads = await source_agent_trial_payloads(session, source_ids)
+        root_job_ids = {
+            root.trial.job_id
+            for root in resolved.values()
+            if root.source_agent_job_id is not None
+            and not root.cyclic
+            and root.trial.job_id is not None
+        }
+        root_jobs = (
+            {
+                job.job_id: job
+                for job in await session.scalars(
+                    sa.select(JobSubmission).where(
+                        JobSubmission.job_id.in_(root_job_ids)
+                    )
+                )
+            }
+            if root_job_ids
+            else {}
+        )
         for start_id, root in resolved.items():
             if root.source_agent_job_id is not None and not root.cyclic:
+                root_job = (
+                    root_jobs.get(root.trial.job_id)
+                    if root.trial.job_id is not None
+                    else None
+                )
+                provenance = (
+                    root_job.source_agent_provenance if root_job is not None else None
+                )
+                if has_provenance_decision(provenance):
+                    resolved[start_id] = RegradeRoot(
+                        root.trial,
+                        root.source_agent_job_id,
+                        provenance_failure(provenance),
+                    )
+                    continue
                 record = (
                     agent_records.get(start_id) if agent_records is not None else None
                 )

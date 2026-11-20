@@ -102,6 +102,8 @@ from ge_api.services.evaluation_config_lineage import (
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
+    has_provenance_decision,
+    provenance_failure,
     resolve_regrade_roots,
     source_agent_trial_failure,
     source_agent_trial_payloads,
@@ -1622,12 +1624,38 @@ async def _regrade_source_failure(
     *,
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
+    provenance: Mapping[str, Any] | None,
     source_payload: Mapping[str, Any] | None,
     agent_record: Mapping[str, Any] | None,
     trial_result: Mapping[str, Any],
     reward_errors: Mapping[str, Any] | None,
+    scored_error: bool,
 ) -> AttemptFailure | None:
     """Resolve the retained source failure before classifying a new grade."""
+    if has_provenance_decision(provenance):
+        if failure := provenance_failure(provenance):
+            return failure
+        if retry_of_trial_id is not None:
+            source_trial = await session.get(Trial, retry_of_trial_id)
+            if source_trial is None:
+                return unknown_source_agent_failure()
+            root = (await resolve_regrade_roots(session, [source_trial]))[
+                source_trial.trial_id
+            ]
+            if root.cyclic:
+                return unknown_source_agent_failure()
+            if root.source_failure:
+                return root.source_failure
+        if agent_record is None:
+            return None
+        if not scored_error and (failure := classify_agent_record(agent_record)):
+            return failure
+        failure = classify_step_failures(
+            {**trial_result, "step_results": []},
+            agent_record=agent_record,
+            reward_errors=reward_errors,
+        )
+        return failure if failure is not None and failure.phase == "agent" else None
     failure = recorded_agent_failure(source_payload or {})
     if (
         failure is None
@@ -1821,6 +1849,7 @@ async def ingest_trial_result(
                 sa.select(
                     JobSubmission.retry_of_trial_id,
                     JobSubmission.source_agent_job_id,
+                    JobSubmission.source_agent_provenance,
                     Trial.harbor_payload.label("source_payload"),
                 )
                 .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
@@ -1854,10 +1883,12 @@ async def ingest_trial_result(
             session,
             retry_of_trial_id=lineage.retry_of_trial_id,
             source_agent_job_id=lineage.source_agent_job_id,
+            provenance=lineage.source_agent_provenance,
             source_payload=lineage.source_payload,
             agent_record=evidence.agent_record,
             trial_result=scrubbed_trial,
             reward_errors=reward_errors,
+            scored_error=scored_error,
         )
         if grading_only and lineage is not None
         else None

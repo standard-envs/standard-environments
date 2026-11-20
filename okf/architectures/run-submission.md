@@ -1040,7 +1040,8 @@ since in production they were mostly quotas that reset hours later.
   reruns the agent, and an operator's Regrade grades it again (2026-10-07, below).
   On Docker, GKE and GCP Batch, a later automatic regrade without an original trial
   requires the original's matching CAS output and a registered pre-start grader
-  failure; other no-trial sources, including `batch_job_failed`, are withheld.
+  failure or a verified source-agent outcome; other no-trial sources, including
+  unverified `batch_job_failed`, are withheld.
 - **A retained trial whose agent did not fail is regradable** (`POST /trials/{trial_id}/retry-grading`,
   principal 2026-09-15). Its gates are evidence and concurrency: every agent
   run must have recorded a result (each step's for a multi-step trial,
@@ -1050,18 +1051,22 @@ since in production they were mostly quotas that reset hours later.
   ordered steps; since 2026-10-18 a missing container state record is no refusal,
   as below), and no replacement may be queued or running
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
-  On Docker, GKE and GCP Batch, a root with a recorded agent failure is refused on
+  On Docker direct, legacy GKE and GCP Batch, a root with a recorded agent failure is refused on
   trial and group actions and rerun by round completion. A source-only CAS replacement
-  without an unambiguous retained source trial is withheld from operator and automatic
-  regrades, except the pre-start automatic retry above; an ingested grade without source
-  evidence is errored with its reason.
+  without a verified source-agent outcome or an unambiguous retained source trial is
+  withheld from operator and automatic regrades, except the pre-start automatic retry
+  above; an ingested grade without source evidence is errored with its reason.
   Payload and resolved-source refusals use the same mapping in `regrade_policy.py`.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
   The run-group count checks a retained CAS replacement trial under the same rule as
   its direct retry, so a refused trial is not offered in the count.
   A completed agent timeout or refusal whose reward Harbor counts stays regradable.
-  Source-outcome provenance for new CAS replacements is tracked in #2436.
+  A new grading replacement stores the source-agent outcome and source trial id once,
+  and later replacements copy that record. Docker and GKE use an attested source trial;
+  GCP Batch can also use a uniquely bound, attested agent-phase CAS result when no
+  source trial was ingested. Legacy, missing or unverified evidence stays withheld;
+  there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one

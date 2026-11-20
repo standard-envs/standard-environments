@@ -95,6 +95,7 @@ from ge_api.services.leaderboard_model_groups import (
 )
 from ge_api.services.regrade import (
     latest_task_versions,
+    provenance_failure,
     regrade_refusals,
     resolve_regrade_roots,
     stored_task_toml,
@@ -597,7 +598,13 @@ async def _regradable(
         for trial, job, stored in rows.tuples()
         if trial.task_id is not None
         and agent_outputs_recorded(trial.harbor_payload)
-        and source_agent_refusal(trial.harbor_payload) is None
+        and (
+            (
+                job.source_agent_provenance is not None
+                and provenance_failure(job.source_agent_provenance) is None
+            )
+            or source_agent_refusal(trial.harbor_payload) is None
+        )
     ]
     roots = await resolve_regrade_roots(session, [trial for trial, _, _ in found])
     found = [

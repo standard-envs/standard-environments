@@ -1,5 +1,7 @@
 """Source-agent evidence for grading replacements."""
 
+from uuid import uuid4
+
 import pytest
 import sqlalchemy as sa
 from test_job_submission import FakeRunner, _harbor_job_with_trials, make_service
@@ -7,6 +9,66 @@ from test_job_submission import ingested_task as ingested_task
 
 from ge_api.db.tables import Trial
 from ge_core.ports.runner import RunHandle, RunStatus
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ("succeeded", "scored"),
+        ("failed", "errored"),
+        ("unknown", "errored"),
+        ("forged", "errored"),
+        ("contradictory", "errored"),
+    ],
+)
+async def test_cas_regrade_ingest_uses_recorded_source_outcome(
+    session, users, ingested_task, bundle_storage, tmp_path, outcome, expected
+) -> None:
+    """Only a proven successful source can contribute its replacement grade."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "provenance", storage=bundle_storage
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [])
+    source.status = RunStatus.FAILED
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    job.source_agent_job_id = source.job_id
+    job.source_agent_provenance = {
+        "outcome": "succeeded" if outcome in {"forged", "contradictory"} else outcome,
+        "trial_id": "forged" if outcome == "forged" else str(uuid4()),
+    }
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(trial.trial_id),
+            "trial_name": trial.trial_name,
+            "task_name": trial.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=job.job_id,
+        submitted_by="dev-contributor",
+        _evidence=_TrialEvidence(
+            agent_record=(
+                {"exception_info": {"exception_type": "AgentAuthenticationError"}}
+                if outcome == "contradictory"
+                else None
+            )
+        ),
+    )
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None and reward.status == expected
+    if expected == "errored":
+        assert reward.kind == "agent_failed"
 
 
 @pytest.mark.parametrize("source_case", ["failed", "missing", "verified"])

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.evidence import (
     LOCAL_EVIDENCE_SUBDIR,
@@ -301,19 +301,10 @@ def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
     return {k: result.get(k) for k in _AGENT_WINDOW_FIELDS if k in result}
 
 
-def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
-    """Why a Batch job is unattested, or None; an agent-only handle has only its agent
-    phase, and a regrade only its grader."""
-    if handle.phase is not handle.grading_phase() or (
-        handle.agent_only and handle.grader is not None
-    ):
-        return "batch_phase_not_succeeded"
-    regrade = handle.regrade_source_job_id is not None
-    phases = [] if regrade else [(BatchPhase.AGENT, handle.agent)]
-    if not handle.agent_only:
-        if handle.grader is None:
-            return "batch_phase_not_succeeded"
-        phases.append((BatchPhase.GRADER, handle.grader))
+def _phases_reason(
+    phases: list[tuple[BatchPhase, PhaseRecord]], job_dir: TaskPath
+) -> _Reason | None:
+    """Why these recorded phases cannot attest their shipped trees."""
     for _, record in phases:
         if (
             record.state != "SUCCEEDED"
@@ -329,7 +320,56 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     for phase, _ in phases:
         if _shim_state_dir(job_dir / phase.value) is None:
             return "batch_shim_state_missing"
+    return None
+
+
+def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
+    """Why a Batch job's recorded phases are not attested."""
+    if handle.phase is not handle.grading_phase() or (
+        handle.agent_only and handle.grader is not None
+    ):
+        return "batch_phase_not_succeeded"
+    regrade = handle.regrade_source_job_id is not None
+    phases = [] if regrade else [(BatchPhase.AGENT, handle.agent)]
+    if not handle.agent_only:
+        if handle.grader is None:
+            return "batch_phase_not_succeeded"
+        phases.append((BatchPhase.GRADER, handle.grader))
+    if reason := _phases_reason(phases, job_dir):
+        return reason
     return "batch_regrade_agent_elsewhere" if regrade else None
+
+
+def attested_agent_trial(
+    job_dir: TaskPath, job_id: UUID, task_digest: str
+) -> tuple[UUID, dict[str, Any]] | None:
+    """Read the unique source trial when its Batch agent phase is attested."""
+    handle = read_batch_handle(job_dir)
+    if (
+        handle is None
+        or handle.job_id != job_id
+        or handle.regrade_source_job_id is not None
+        or _phases_reason([(BatchPhase.AGENT, handle.agent)], job_dir)
+    ):
+        return None
+    output = job_dir / BatchPhase.AGENT.value / LOCAL_JOBS_SUBDIR / str(job_id)
+    paths = iter(output.glob("*/result.json"))
+    path = next(paths, None)
+    if path is None or next(paths, None) is not None:
+        return None
+    payload = _read_json(path)
+    lock = _read_json(path.parent / "lock.json")
+    task = lock.get("task") if lock is not None else None
+    if (
+        payload is None
+        or not isinstance(task, dict)
+        or task.get("digest") != task_digest
+    ):
+        return None
+    try:
+        return UUID(str(payload.get("id"))), payload
+    except ValueError:
+        return None
 
 
 def _finished_grade(result: dict[str, Any] | None) -> bool:

@@ -472,6 +472,13 @@ not just a locally materialized directory a different worker instance
 cannot reach, and not a job id that silently drifts across a chain of
 regrades.
 
+When the source has no ingested trial, a new grading replacement records its agent
+outcome only after the source handle, successful agent phase, shipped tree, shim state,
+task digest and unique trial result agree. Later replacements copy that outcome and
+trial id; missing, ambiguous or unverified source evidence remains withheld, and old
+replacements are not backfilled. This is source evidence, not a `batch_attested` stamp
+for the replacement's grader.
+
 Nothing of a finished phase is materialised on the worker since SN-U11
 (2026-10-01): `_materialise`, its per-job `.materialise.lock` and the race it
 guarded (a second poller seeing a half-written `agent/`, 2026-09-14) went with
