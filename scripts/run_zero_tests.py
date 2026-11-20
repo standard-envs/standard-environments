@@ -42,6 +42,8 @@ def run_tests() -> None:
 
     if not Path(testing.__file__).resolve().is_relative_to(ROOT / "services/api/src"):
         raise RuntimeError("ge_api.testing is outside the pushed tree")
+    # Inside a slot this names the slot's database;
+    # only its uuid-named sibling is dropped.
     dsn = testing.worker_database_url(dsn, worker)
     previous = os.environ.get("GE_API_CLOUD_SQL_INSTANCE")
     os.environ["GE_API_CLOUD_SQL_INSTANCE"] = ""

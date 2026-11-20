@@ -35,6 +35,7 @@ from scripts.suite_lock import (
     make_gate_temp_dir,
     note_holder,
     serial_options,
+    slot_environment,
 )
 
 
@@ -607,7 +608,7 @@ def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
 
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
-# HeldSlots, and a missing map only skips the pid rewrite.
+# HeldSlots; a missing map skips the pid rewrite and the slot database.
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -634,6 +635,7 @@ def run(
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
     # A slot index is the worker id. Callers that hold no slot keep gw0, gw1, ...
+    # and their own database, since only a slot's holder may use the slot's.
     free = list(range(budget.lanes) if workers is None else workers)
     codes: set[int] = set()
     fatal = started = 0
@@ -671,6 +673,15 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
+                    # `environment` names the server only; a held slot takes the
+                    # slot's database name.
+                    identity = (
+                        slot_environment(
+                            lane, environment.get("GE_API_TEST_DATABASE_URL")
+                        )
+                        if holders and lane in holders
+                        else {"PYTEST_XDIST_WORKER": f"gw{lane}"}
+                    )
                     with stops.starting_lane():
                         process = subprocess.Popen(
                             [
@@ -682,7 +693,8 @@ def run(
                             stdout=log.open("wb"),
                             stderr=subprocess.STDOUT,
                             env=environment
-                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path}
+                            | identity
+                            | {"PYTHONPATH": path}
                             | {SKIP_FILE: str(log.with_suffix(".skips"))},
                             start_new_session=True,
                             pass_fds=slot_fds,
@@ -802,6 +814,8 @@ def main() -> int:
                 pytest_args,
                 workers=slots.indexes,
                 slot_fds=slots.inherited,
+                # `inherited` is the slot fds then the legacy fd,
+                # so zip stops at the slots.
                 holders=dict(zip(slots.indexes, slots.inherited, strict=False)),
             )
         finally:

@@ -66,7 +66,13 @@ def execute(paths, *, python_roots=None, **kwargs):
         _fixture_subprocess.run([_fixture_sys.executable, advance], check=True)
     tests = existing([path for path in paths if test_kind(path)])
     tests += python_roots or []
-    if tests:
+    if tests and _fixture_os.environ.get("MERGE_CHECK_REAL_RUNNER") == "1":
+        _fixture_subprocess.run(
+            [_fixture_sys.executable, "-c", _FIXTURE_REAL_RUNNER,
+             "gate", "--suite-lock", *tests],
+            env=dict(_fixture_os.environ, GE_BOUNDED_SUITE="gate"), check=True
+        )
+    elif tests:
         _fixture_subprocess.run(
             [_fixture_sys.executable, "-m", "pytest", "-c", "pyproject.toml",
              "-q", "-p", "no:cacheprovider", *tests], check=True
@@ -81,10 +87,23 @@ for _file in (
     "scripts/suite_lock.py",
     "scripts/lanes/bounded_suite.py",
     "scripts/lanes/lane_plugin/lane_share.py",
+    "scripts/lanes/lane_plugin/rss_budget.py",
+    "scripts/lanes/lane_plugin/skip_report.py",
 ):
     BASE[_file] = (SCRIPT_ROOT / _file).read_text()
 BASE["scripts/__init__.py"] = ""
+# The merged tree's own gate runner on private locks, as `execute` starts it for a push.
+REAL_RUNNER = (
+    "import os, sys\n"
+    "from scripts import suite_lock\n"
+    "from scripts.lanes import bounded_suite\n"
+    "suite_lock.LOCK_DIRECTORY = os.environ['MERGE_CHECK_LOCKS']\n"
+    "bounded_suite.make_gate_temp_dir = lambda: os.environ['TMPDIR']\n"
+    "sys.argv = ['bounded_suite.py', *sys.argv[1:]]\n"
+    "raise SystemExit(bounded_suite.main())\n"
+)
 BASE["scripts/run_touched_tests.py"] += GATE_ADAPTER
+BASE["scripts/run_touched_tests.py"] += f"_FIXTURE_REAL_RUNNER = {REAL_RUNNER!r}\n"
 RENAMED = {
     "services/demo/a.py": "Y = 1\n",
     "services/demo/tests/test_a.py": _test_file("a import Y", "test_y", "Y == 1"),
@@ -853,3 +872,28 @@ def test_an_invalid_remote_advertisement_fails_closed(
     monkeypatch.setattr(merge_check, "_git", lambda *args: advertisement)
     with pytest.raises(subprocess.CalledProcessError):
         merge_check._tip("origin", "main")
+
+
+def test_the_merged_gate_runs_a_prs_tests_on_the_slot_database(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The merged tree's real gate runner gives a PR's tests the slot database, not the
+    one the caller of the check names."""
+    base = _git(clone, "rev-parse", "HEAD")
+    probe = (
+        "import os\n\n\ndef test_probe():\n"
+        '    """Write the database URL this test saw."""\n'
+        "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
+        "        log.write(os.environ.get('GE_API_TEST_DATABASE_URL', 'unset'))\n"
+    )
+    _open_pr(clone, 41, base, {"services/demo/tests/test_probe.py": probe})
+    log = tmp_path / "probe.log"
+    monkeypatch.setenv("MERGE_CHECK_REAL_RUNNER", "1")
+    monkeypatch.setenv("MERGE_CHECK_LOCKS", str(tmp_path / "locks"))
+    monkeypatch.setenv("PROBE_LOG", str(log))
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
+    )
+    assert merge_check.check(41, "origin") == 0
+    owned = f"ge_test_slot_u{os.geteuid()}"
+    assert log.read_text() == f"postgresql+asyncpg://ge:ge@localhost:5432/{owned}"
