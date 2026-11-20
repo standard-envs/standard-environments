@@ -776,6 +776,7 @@ async def test_a_pause_refreshes_the_listings_held_parts_and_a_resume_holds_them
     going = await _job(session, run, tasks[1], RunStatus.PENDING)
     await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
     assert await _held_parts(session, listing) == before
+    await session.commit()
     started = _starts(monkeypatch)
     await _pause(session, run)
     [(asked, _)] = started
