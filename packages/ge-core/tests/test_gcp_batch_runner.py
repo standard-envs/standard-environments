@@ -694,6 +694,8 @@ async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     assert _typed(third).agent.job_name == _typed(first).agent.job_name
 
 
+# Git rule 3 sets a PR size guideline. These cases share this module's
+# Batch harness, observer and worker restart helper.
 class GroupCancelObserver(RecordingObserver):
     """Expose group intent independently of a per-job force cancel."""
 

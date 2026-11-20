@@ -1753,6 +1753,8 @@ def _has_started(job: JobSubmission) -> bool:
 async def cancel_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
+    """Cancel queued work and let started campaign trials finish grading.
+    Outside campaigns, also stop a Batch grader that hasn't started."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
@@ -1833,6 +1835,8 @@ async def request_group_cancel(
 ) -> None:
     """Record group cancellation; operators may also stop current running children.
     The caller holds the group lock, authorizes the request and commits."""
+    # The owner route selects grader cancellation by campaign membership. Only the
+    # operator route sets include_running, and campaign end and deletion use defaults.
     # Review (this asks for jobs the cancel did not touch) does not hold: the commit's
     # ask re-reads the run under its lock, so a cancel and a last job committing
     # together see it end, and a run still going asks for nothing.
