@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
 
 # LiteLLM internals like the credential accessor below; the image, infra/litellm and the
-# test venv all pin 1.100.4, and test_ge_callbacks.py imports these names at load.
+# test venv all pin 1.100.4, and test_ge_callbacks_end_marker.py imports these names.
 from litellm.integrations.anthropic_cache_control_hook import (
     CACHE_BREAKPOINT_KEYS,
     MAX_CACHE_CONTROL_BLOCKS,
