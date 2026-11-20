@@ -94,6 +94,17 @@ the hook trusts the `mise.toml` of its own checkout, so a worktree needs no
 installed. mise forwards SIGTERM and SIGHUP to the hook, and a terminal's Ctrl-C reaches
 it directly; a SIGINT sent to mise's process alone depends on mise's own Ctrl-C handler.
 
+The gate runs every project `uv` command on the selected tree's own environment. For each
+pushed revision it binds `UV_PROJECT_ENVIRONMENT` to that tree's absolute `.venv` (the
+pushing checkout when it is clean at that SHA, else the detached worktree), whatever the
+caller exported, and restores the caller's value afterwards. It refuses a `.venv` that is a
+symlink, one pointing inside the tree too, before the tree's first `make` or `uv` command,
+because `uv` follows the link and syncs the tree's editable installs into the venv it names.
+The refusal names the link and its target and says to remove the link, then run `uv sync` in
+the tree with `UV_PROJECT_ENVIRONMENT` unset; an absent `.venv` passes and `uv` creates it.
+The hook's own `uv run --no-sync` and `--no-project` calls never sync the project and are
+unchanged. A direct `uv run pytest` relies on its checkout's own setup.
+
 Codex's native stream does not report the served model or reviewed commit scope;
 the receipt records those values from the actual invocation. The checker validates
 the command and scope, the transcript hash, one native thread and a completed turn
@@ -423,7 +434,10 @@ It builds the squash result with `git merge-tree` and checks it out detached in
 the gate's temp folder; `run_touched_tests._pushed_tree` also sets `TMPDIR` there
 for tier 1. The gate subprocess inherits the caller's environment, including
 `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
-scratch before importing or executing the merged gate. Its lanes run on the slot
+scratch before importing or executing the merged gate. The one value it does not inherit is
+`UV_PROJECT_ENVIRONMENT`: the check binds it to the merge tree's own `.venv` for tier 1 and
+for the gate subprocess, whatever the caller exported, and a `.venv` symlink in the merge
+tree exits 1. Its lanes run on the slot
 database like any gate's (`ge_test_slot_u<euid>_gw<n>` on the caller's server), not on the
 caller's database name, so a run outside the slot does not drop a lane's database
 mid-check, as happened in #2370's check on 2026-11-20. A conflict (`git merge-tree` exit 1) exits 1 before

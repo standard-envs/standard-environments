@@ -176,8 +176,8 @@ def _tier_one() -> int:
 def check(pr: int, remote: str) -> int:
     """Build PR *pr*'s squash result on the *remote* branch it merges into and run both
     tiers on it."""
-    # The subprocess inherits the caller's environment at launch; its runner then
-    # sets TMPDIR to the gate scratch before importing or executing merged code.
+    # The subprocess gets the caller's environment bound to the merge tree's `.venv`;
+    # its runner then sets TMPDIR to the gate scratch before running merged code.
     caller_env = os.environ.copy()
     launcher_scripts = Path(__file__).resolve().parent
     branch = _base_branch(pr)
@@ -213,7 +213,11 @@ def check(pr: int, remote: str) -> int:
     # Review finding shown invalid: these helpers are private, but the scripts ship
     # together; test_merge_check exercises the merged gate's _diff_changes and the
     # launcher worktree helpers for real when run_touched_tests.py changes.
-    with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
+    with (
+        gate._pushed_tree(commit) as worktree,
+        gate._working_directory(worktree),
+        gate.project_environment(worktree) as bound,
+    ):
         if code := _tier_one():
             return code
         done = subprocess.run(
@@ -228,7 +232,7 @@ def check(pr: int, remote: str) -> int:
                 }
             ),
             text=True,
-            env=caller_env,
+            env={**caller_env, **bound},
         )
         if done.returncode == 2:
             return 2

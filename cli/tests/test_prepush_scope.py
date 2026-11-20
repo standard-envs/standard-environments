@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -2197,3 +2198,84 @@ def test_a_package_manifest_alone_selects_no_harbor_reader(
         "packages/ge-core/pyproject.toml",
     ):
         assert not set(gate._shared_guard_readers(manifest)) & set(gate.HARBOR_READERS)
+
+
+def _venv_canary(monkeypatch: pytest.MonkeyPatch, log: Path) -> None:
+    """Replace the gate's checks with a real child that logs the project environment it
+    inherits and the folder it runs in."""
+
+    def start(paths: list[str], **kwargs: object) -> None:
+        """Start one child, as a project command would, and let it log."""
+        shell = 'echo "$UV_PROJECT_ENVIRONMENT $(pwd -P)" >> "$0"'
+        subprocess.run(["sh", "-c", shell, str(log)], check=True)
+
+    monkeypatch.setattr(gate, "execute_gate", start)
+
+
+@pytest.mark.parametrize("target_inside", [False, True], ids=["outside", "inside"])
+def test_a_pushed_tree_with_a_linked_venv_is_refused_before_any_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_inside: bool
+) -> None:
+    """A linked `.venv`, inside or outside the tree, starts no project command and
+    is told the fix in one line."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    sha = _commit(repo, {".gitignore": ".venv\n.venv-real/\n", "note.md": "x\n"})
+    target = repo / ".venv-real" if target_inside else tmp_path / "sibling" / ".venv"
+    target.mkdir(parents=True)
+    (repo / ".venv").symlink_to(target)
+    log = tmp_path / "canary.log"
+    _venv_canary(monkeypatch, log)
+    monkeypatch.chdir(repo)
+    with pytest.raises(SystemExit) as refused:
+        gate.execute_groups(
+            ["note.md"], [gate.PushedGroup(sha, ["note.md"])], gate=True
+        )
+    message = str(refused.value)
+    assert f"{repo.resolve()}/.venv" in message and str(target) in message
+    assert "remove the link, then run `uv sync`" in message
+    assert "UV_PROJECT_ENVIRONMENT unset" in message
+    assert "\n" not in message
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("inherited", ["/elsewhere/.venv", None])
+def test_each_group_runs_on_its_own_trees_venv_over_an_inherited_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: str | None
+) -> None:
+    """Project commands for each pushed tree get that tree's own absolute `.venv`,
+    whatever the caller exported, and the caller's value is back after the call."""
+    trees = {"a" * 40: tmp_path / "one", "b" * 40: tmp_path / "two"}
+    for tree in trees.values():
+        tree.mkdir()
+    (tmp_path / "one" / ".venv").mkdir()
+    monkeypatch.setattr(gate, "_pushed_tree", lambda sha: nullcontext(trees[sha]))
+    if inherited is None:
+        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    else:
+        monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", inherited)
+    log = tmp_path / "canary.log"
+    _venv_canary(monkeypatch, log)
+    gate.execute_groups([], [(sha, ["note.md"]) for sha in trees], gate=True)
+    assert [line.split() for line in log.read_text().splitlines()] == [
+        [f"{tree.resolve()}/.venv", str(tree.resolve())] for tree in trees.values()
+    ]
+    assert os.environ.get("UV_PROJECT_ENVIRONMENT") == inherited
+
+
+def test_legacy_paths_run_on_the_current_trees_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legacy list binds its child to the current tree and restores the caller."""
+    tree = tmp_path / "checkout"
+    tree.mkdir()
+    monkeypatch.chdir(tree)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "elsewhere" / ".venv"))
+    log = tmp_path / "canary.log"
+    _venv_canary(monkeypatch, log)
+
+    gate.execute_groups(["note.md"], [], gate=True)
+
+    assert log.read_text().split() == [f"{tree.resolve()}/.venv", str(tree.resolve())]
+    assert os.environ["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / "elsewhere" / ".venv")
