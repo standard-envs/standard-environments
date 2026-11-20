@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/2362-merge-check-followup"
+  at: "2026-11-20T00:41:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Merge-result check section against scripts/merge_check.py and the changed merge-check tests; updated its fetch, merged-gate, environment, path and collection descriptions. Other runbook sections were not reverified."

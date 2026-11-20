@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -27,6 +28,44 @@ IMPORT_SMOKE = re.compile(r'python -c "import ([\w., ]+);')
 AUTHOR = ("-c", "user.name=merge-check", "-c", "user.email=merge-check@localhost")
 #: The hook's refusal of new polling, run from this checkout as the hook runs its own.
 POLLING_POLICY = Path(__file__).with_name("polling_policy.py")
+GATE_RUNNER = """\
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+scripts = (Path.cwd() / "scripts").resolve()
+sys.path.insert(0, str(scripts))
+request = json.load(sys.stdin)
+launcher = Path(request["launcher_scripts"])
+spec = importlib.util.spec_from_file_location(
+    "run_touched_tests", scripts / "run_touched_tests.py"
+)
+if spec is None or spec.loader is None:
+    raise ImportError("merged gate is unavailable")
+gate = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = gate
+spec.loader.exec_module(gate)
+
+def check_sources():
+    for name, module in tuple(sys.modules.items()):
+        source = getattr(module, "__file__", None)
+        if source and Path(source).resolve().is_relative_to(launcher):
+            raise ImportError(f"gate dependency {name} came from the launcher")
+
+try:
+    check_sources()
+    changes = tuple(c for c in gate._diff_changes(request["base"], request["head"])
+                    if c[0].startswith("R"))
+    gate.execute_gate(request["paths"], changes=changes, base=request["base"])
+    check_sources()
+except ValueError as error:
+    print(f"merge-check: {error}", flush=True)
+    raise SystemExit(1)
+except subprocess.CalledProcessError:
+    raise SystemExit(1)
+"""
 
 
 def _git(*args: str) -> str:
@@ -35,11 +74,27 @@ def _git(*args: str) -> str:
     return done.stdout.strip()
 
 
+def _fetch_ref(remote: str, ref: str) -> str:
+    """Resolve and fetch one exact ref without sharing a fetch-result file."""
+    command = ["git", "ls-remote", "--exit-code", remote, ref]
+    lines = _git(*command[1:]).splitlines()
+    fields = lines[0].split("\t") if len(lines) == 1 else []
+    if (
+        len(fields) != 2
+        or fields[1] != ref
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", fields[0])
+    ):
+        raise subprocess.CalledProcessError(
+            1, command, stderr=f"invalid remote ref response for {ref}"
+        )
+    sha = fields[0]
+    _git("fetch", "-q", "--no-tags", "--no-write-fetch-head", remote, sha)
+    return sha
+
+
 def _tip(remote: str, branch: str) -> str:
-    """Fetch *remote*'s *branch* and return its commit from FETCH_HEAD, which a clone
-    whose fetch refspec names only main still writes."""
-    _git("fetch", "-q", remote, branch)
-    return _git("rev-parse", "FETCH_HEAD")
+    """Fetch *remote*'s exact branch and return the advertised commit."""
+    return _fetch_ref(remote, f"refs/heads/{branch}")
 
 
 def _base_branch(pr: int) -> str:
@@ -63,11 +118,11 @@ def _report(stage: str, done: subprocess.CompletedProcess[str]) -> int:
 
 def _tier_one() -> int:
     """Import the image's entry points, then collect each test suite on its own."""
-    # Review finding shown invalid (T35): this runs PR code unsandboxed, but a fork PR
+    # Review finding shown invalid: this runs PR code unsandboxed, but a fork PR
     # is refused (`_base_branch`), so only a branch a collaborator pushed here runs, as
     # when checking it out to run its tests; the merge this guards deploys that code to
     # production, so a PR not trusted to run here is not one to merge.
-    # Review finding shown invalid (T35): this imports from source, not the image's
+    # Review finding shown invalid: this imports from source, not the image's
     # wheels, but each wheel packs its whole `src/<package>` (ge-core adds one catalog
     # file), so the same modules load; packaging is built and checked by Build images.
     found = IMPORT_SMOKE.search(Path(DOCKERFILE).read_text())
@@ -78,14 +133,15 @@ def _tier_one() -> int:
     )
     if done.returncode:
         return _report("import", done)
-    # Review finding (T35): collection needs no database or `GE_` setting; replaying
-    # #2272 with no `GE_` variable and no `.env` in the tree collected every suite.
+    # Review finding: collection needs no database or `GE_` setting; replaying the
+    # original case without `GE_` variables or `.env` collected every suite.
     pytest = tomllib.loads(Path("pyproject.toml").read_text())["tool"]["pytest"]
     # One run per suite: api and worker both hold `test_human_reviews.py`, and one run
     # collecting both fails.
     for suite in pytest["ini_options"]["testpaths"]:
         if not Path(suite).is_dir():
-            continue
+            print(f"merge-check: configured testpath {suite!r} is not a directory")
+            return 1
         done = subprocess.run(
             [*PYTHON, "-m", "pytest", "-c", "pyproject.toml", "--collect-only", "-q"]
             + ["-p", "no:cacheprovider", suite],
@@ -101,9 +157,10 @@ def _tier_one() -> int:
 def check(pr: int, remote: str) -> int:
     """Build PR *pr*'s squash result on the *remote* branch it merges into and run both
     tiers on it."""
+    caller_env = os.environ.copy()
+    launcher_scripts = Path(__file__).resolve().parent
     branch = _base_branch(pr)
-    _git("fetch", "-q", remote, f"refs/pull/{pr}/head")
-    head = _git("rev-parse", "FETCH_HEAD")
+    head = _fetch_ref(remote, f"refs/pull/{pr}/head")
     tip = _tip(remote, branch)
     merge = f"gh pr merge {pr} --squash --match-head-commit {head}"
     # A head holding the tip already is checked too: `--no-verify` pushes skip the gate.
@@ -119,10 +176,12 @@ def check(pr: int, remote: str) -> int:
     commit = _git(*AUTHOR, "commit-tree", tree, "-p", tip, "-m", f"check of {pr}")
     # What the merge changes on the branch, renamed edits and deletions included, read
     # NUL-separated since git quotes a non-ASCII name otherwise.
-    names = _git("diff", "--name-only", "-z", "--no-renames", tip, commit)
-    paths = [path for path in names.split("\0") if path]
-    # Git's rename records, which the hook passes so a moved module is not unmapped.
-    changes = tuple(c for c in gate._diff_changes(tip, commit) if c[0].startswith("R"))
+    names = subprocess.run(
+        ["git", "diff", "--name-only", "-z", "--no-renames", tip, commit],
+        check=True,
+        capture_output=True,
+    ).stdout
+    paths = [os.fsdecode(path) for path in names.split(b"\0") if path]
     done = subprocess.run(
         [*PYTHON, str(POLLING_POLICY), "--check-diff", tip, commit],
         capture_output=True,
@@ -130,20 +189,26 @@ def check(pr: int, remote: str) -> int:
     )
     if done.returncode:
         return _report("polling policy", done)
-    # Review finding shown invalid (T35): these helpers are private, but both scripts
-    # live and ship together, and a change to `run_touched_tests.py` makes the hook run
-    # `test_merge_check.py`, which drives both helpers for real.
+    # Review finding shown invalid: these helpers are private, but the scripts ship
+    # together; test_merge_check exercises the merged gate's _diff_changes and the
+    # launcher worktree helpers for real when run_touched_tests.py changes.
     with gate._pushed_tree(commit) as worktree, gate._working_directory(worktree):
         if code := _tier_one():
             return code
-        # The hook's own gate over those paths: its selection, static checks and
-        # refusal of code no test reaches, so nothing a push refuses passes here.
-        try:
-            gate.execute_gate(paths, changes=changes, base=tip)
-        except ValueError as refused:
-            print(f"merge-check: {refused}", flush=True)
-            return 1
-        except subprocess.CalledProcessError:
+        done = subprocess.run(
+            [*PYTHON, "-c", GATE_RUNNER],
+            input=json.dumps(
+                {
+                    "paths": paths,
+                    "base": tip,
+                    "head": commit,
+                    "launcher_scripts": str(launcher_scripts),
+                }
+            ),
+            text=True,
+            env=caller_env,
+        )
+        if done.returncode:
             print("merge-check: the gate failed on the merge result", flush=True)
             return 1
     # `--match-head-commit` pins the head only, so a retarget meanwhile also exits 3.
