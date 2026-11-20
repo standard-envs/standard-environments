@@ -128,6 +128,9 @@ async def store_platform_catalog(
         "models": models,
         "observed_at": catalog.observed_at,
     }
+    # Review (no byte budget on the stored list) does not hold: a cap needs a recorded
+    # incident (Code rule 12) and none exists; the per-row bounds are ticket 169's, the
+    # endpoint is Harbor's provider table, and the next fetch replaces a bad body.
     await session.execute(
         insert(PlatformCatalog)
         .values(provider_id=provider_id, **values)

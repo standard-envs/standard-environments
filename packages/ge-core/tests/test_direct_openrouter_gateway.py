@@ -368,7 +368,7 @@ async def test_a_roster_read_answers_from_the_row_while_the_transport_raises() -
 
 
 async def test_admission_keeps_its_live_fetch_beside_a_stored_row() -> None:
-    """37 (agent1's 2026-11-18 scoping): `ADMISSION_FRESH` still reads the live list."""
+    """`ADMISSION_FRESH` still fetches the live list beside a stored row."""
     transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
     source, _ = await _stored_source(transport)
 

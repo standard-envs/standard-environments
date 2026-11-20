@@ -1268,6 +1268,7 @@ async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
+    """A retained-gateway harness lists the stored OpenRouter models as its choices."""
     from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
@@ -3686,6 +3687,8 @@ class _RosterGateway:
 async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesses(
     client: httpx.AsyncClient, api_app, session, users: dict[str, str], monkeypatch
 ) -> None:
+    """The stored OpenRouter list reaches only the harnesses Harbor resolves to it,
+    and a roster read makes no gateway call."""
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
     from ge_api.deps import get_harness_registry

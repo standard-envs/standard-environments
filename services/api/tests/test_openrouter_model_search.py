@@ -90,6 +90,7 @@ def _bulk_models(count: int) -> tuple[CatalogModel, ...]:
 async def test_search_finds_a_model_past_the_old_512_cutoff_by_exact_id(
     client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """An exact-id search finds model 550 of a 600-model stored snapshot."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     await _serve(api_app, session, _catalog(credential_id, _bulk_models(600)))
@@ -109,6 +110,7 @@ async def test_search_finds_a_model_past_the_old_512_cutoff_by_exact_id(
 async def test_pagination_covers_the_whole_snapshot_without_duplicates_or_omissions(
     client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """Paging by 100 returns all 600 stored models exactly once."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     await _serve(api_app, session, _catalog(credential_id, _bulk_models(600)))
@@ -155,6 +157,7 @@ async def test_response_serializes_has_more(
 async def test_search_ranks_exact_and_prefix_ahead_of_substring(
     client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """An exact name match ranks above a prefix match, then a substring-only match."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     models = (
@@ -191,6 +194,7 @@ async def test_search_ranks_exact_and_prefix_ahead_of_substring(
 async def test_free_only_filter_keeps_zero_priced_models_and_drops_paid(
     client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """The free-only filter keeps zero-priced models and drops paid ones."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     observed = datetime(2026, 9, 3, tzinfo=UTC)
