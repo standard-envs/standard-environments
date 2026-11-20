@@ -483,12 +483,17 @@ its price passes 24 hours, until the next worker start or admin refresh. Only th
 lane refuses that price (admission in `jobs.py`, launch in the worker's `service.py`); a
 platform-billed route carries no price time, so that lane refuses nothing at submission
 or launch. A provider with no row yet is skipped by the
-roster and answers `provider_unavailable` in the judge picker. An empty gateway listing
-is stored and is a valid answer, because it is the operator's own registrations, while
-an empty public list fails the pass and keeps its row, because a provider that answers
-with no models has failed rather than listed none. A failed `/model/info` read leaves
-that provider's row, names it in `PlatformCatalogUnavailable`, and does not stop the
-other providers' rows from storing.
+roster and answers `provider_unavailable` in the judge picker. A list that comes back
+empty, the public one or a gateway's, fails the pass and keeps its row, because a
+provider that answers with no models has failed rather than listed none; the start
+pass names the provider in its warning and asks again after its failure backoff, and
+Refresh answers 502 with it. A failed `/model/info` read leaves that provider's row,
+names it in `PlatformCatalogUnavailable`, and does not stop the other providers' rows
+from storing. The row keeps no gateway identity (`endpoint` is the literal
+`platform-gateway`), so deployments sharing a database share each provider's row, and
+the last non-empty list stored is the one every deployment serves; a gateway with no
+models for a provider therefore cannot replace the hosted row, but one with a different
+non-empty list does.
 
 A duplicate submission after the edit re-admits the new key and refuses a job
 whose route has not activated as `gateway_key`-incompatible, rather than returning

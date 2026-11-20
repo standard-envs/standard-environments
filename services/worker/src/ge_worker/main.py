@@ -173,12 +173,15 @@ async def _sync_platform_catalogs_at_start(
         try:
             changed = await service.sync_platform_catalogs(pending)
         except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
-            if isinstance(exc, PlatformCatalogUnavailable) and exc.failed:
-                pending = exc.failed
+            failed = exc.failed if isinstance(exc, PlatformCatalogUnavailable) else ()
+            if failed:
+                pending = failed
             delay = _backoff_delay(attempt)
             logger.warning(
-                "platform catalog sync at start failed type=%s; retrying in %ss",
+                "platform catalog sync at start failed type=%s failed=%s; "
+                "retrying in %ss",
                 type(exc).__name__,
+                failed,
                 delay,
             )
             await sleep(delay)

@@ -202,6 +202,13 @@ async def _gateway_catalog(proxy: LiteLlmProxyClient, provider_id: str) -> Model
     )
 
 
+def _refusal(catalog: ModelCatalog) -> str | None:
+    """Why *catalog* may not replace a stored row (not fresh, or no models), or None."""
+    if catalog.freshness is not CatalogFreshness.FRESH or not catalog.models:
+        return f"{catalog.reason or 'no models listed'}"
+    return None
+
+
 async def _store_changed(
     sessions: async_sessionmaker[AsyncSession], provider_id: str, catalog: ModelCatalog
 ) -> bool:
@@ -239,8 +246,8 @@ async def refresh_platform_catalogs(
         live = await catalogs.catalog(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
-        if live.freshness is not CatalogFreshness.FRESH or not live.models:
-            failures[pid] = f"{live.reason or 'no models listed'}"
+        if (why := _refusal(live)) is not None:
+            failures[pid] = why
             continue
         live = replace(live, observed_at=sent_at)
         if await _store_changed(sessions, pid, live):
@@ -252,6 +259,9 @@ async def refresh_platform_catalogs(
             listed = await _gateway_catalog(proxy, pid)
         except LiteLlmProxyError as exc:
             failures[pid] = str(exc)
+            continue
+        if (why := _refusal(listed)) is not None:
+            failures[pid] = why
             continue
         if await _store_changed(sessions, pid, listed):
             changed.append(pid)

@@ -616,6 +616,7 @@ class _GatewayProxy:
     """The LiteLLM listing: each provider's models, or the error its read raises."""
 
     def __init__(self, listed: dict[str, tuple[CatalogModel, ...] | Exception]) -> None:
+        """Hold each provider's answer, and note which providers are asked."""
         self.listed = listed
         self.asked: list[str] = []
 
@@ -697,6 +698,7 @@ class _SlowFirstProxy:
     """A gateway whose first read waits to be released, as a slow fetch does."""
 
     def __init__(self, slow: tuple[CatalogModel, ...], later: tuple[CatalogModel, ...]):
+        """Hold the slow first answer, the later one and the events that order them."""
         self.slow, self.later = slow, later
         self.calls = 0
         self.sent = asyncio.Event()
@@ -773,6 +775,43 @@ async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(
 
     with pytest.raises(
         PlatformCatalogUnavailable, match="deepseek: gateway down"
+    ) as failed:
+        await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
+
+    assert failed.value.failed == ("deepseek",)
+    kept = await platform_catalogs.stored_gateway_models(session, "deepseek")
+    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    assert kept is not None and [m.display_name for m in kept] == ["kept"]
+    assert stored is not None and [m.display_name for m in stored] == ["nano"]
+    assert wakes == ["platform_models", "platform_models"]
+
+
+async def test_a_gateway_that_lists_no_models_keeps_the_stored_row_and_fails(
+    session, wakes
+) -> None:
+    """36 review: a gateway with no models for a provider (a local one on the shared
+    database) fails its read and leaves the hosted row, as an empty public list does."""
+    sessions = worker_sessions(session)
+    await store_platform_catalog(
+        session,
+        "deepseek",
+        replace(
+            _catalog(_T0, "x"),
+            models=_gateway_models("deepseek", "kept"),
+            endpoint="platform-gateway",
+            provider=CredentialProvider("deepseek"),
+        ),
+    )
+    service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
+    proxy = _GatewayProxy(
+        {
+            "cheaperinference": _gateway_models("cheaperinference", "nano"),
+            "deepseek": (),
+        }
+    )
+
+    with pytest.raises(
+        PlatformCatalogUnavailable, match="deepseek: no models listed"
     ) as failed:
         await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
 

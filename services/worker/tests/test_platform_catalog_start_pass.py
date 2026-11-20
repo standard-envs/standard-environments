@@ -142,19 +142,24 @@ async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
 
 
 class _Proxy:
-    """The LiteLLM listing: fails its first *failures* reads, then lists one model."""
+    """The LiteLLM listing: fails its first *failures* reads, lists nothing for the next
+    *empty*, then lists one model."""
 
-    def __init__(self, failures: int = 0) -> None:
-        """Fail the first *failures* reads, and note which provider each one asked."""
+    def __init__(self, failures: int = 0, empty: int = 0) -> None:
+        """Fail *failures* reads, list nothing for *empty* more, and note each ask."""
         self.failures = failures
+        self.empty = empty
         self.asked: list[str] = []
 
     async def platform_models(self, provider):
-        """Raise while failures remain, as a gateway that is down does."""
+        """Raise while failures remain, then answer empty, as a bare gateway does."""
         self.asked.append(provider.id)
         if self.failures:
             self.failures -= 1
             raise LiteLlmProxyError("gateway down")
+        if self.empty:
+            self.empty -= 1
+            return ()
         return (
             CatalogModel(
                 provider_model_id=f"{provider.id}/m",
@@ -234,3 +239,27 @@ async def test_a_start_retry_asks_again_for_only_the_provider_that_failed(
     assert waits == [5]
     assert len(gateway.asked) == 1
     assert sorted(proxy.asked) == ["cheaperinference", "cheaperinference", "deepseek"]
+
+
+async def test_an_empty_gateway_listing_at_start_is_logged_and_asked_again(
+    session, tmp_path, caplog
+) -> None:
+    """36 review: a gateway with no models for one provider stores no row for it, names
+    it in the warning, and the retry asks for only that provider."""
+    proxy = _Proxy(empty=1)
+    services = _services(tmp_path, _Gateway(_live()), proxy)
+    service = JobService(worker_sessions(session), services, WorkerSettings())
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    caplog.set_level(logging.INFO, logger="ge_worker")
+    await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
+
+    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
+    assert waits == [5]
+    assert proxy.asked == ["cheaperinference", "deepseek", "cheaperinference"]
+    assert "failed=('cheaperinference',)" in caplog.text

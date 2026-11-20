@@ -1301,6 +1301,7 @@ async def test_every_platform_listing_call_reads_the_gateway_and_holds_nothing()
     reads: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Note the path read and answer with the one gateway row."""
         reads.append(request.url.path)
         return httpx.Response(200, json={"data": [_platform_row("nano")]})
 

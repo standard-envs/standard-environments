@@ -40,9 +40,12 @@ def _row(name: str, provider: str, observed: str) -> dict[str, object]:
 
 
 def _info(include_openrouter: bool) -> list[dict[str, object]]:
-    """CheaperInference's row, plus an OpenRouter row when the sync has run."""
+    """A CheaperInference and a DeepSeek row, plus an OpenRouter row after the sync."""
     observed = datetime.now(UTC).isoformat()
-    rows = [_row("cheaperinference/gpt-4.1-nano", "cheaperinference", observed)]
+    rows = [
+        _row("cheaperinference/gpt-4.1-nano", "cheaperinference", observed),
+        _row("deepseek/deepseek-chat", "deepseek", observed),
+    ]
     if include_openrouter:
         rows.append(_row("openrouter/qwen/qwen3.7-flash", "openrouter", observed))
     return rows
