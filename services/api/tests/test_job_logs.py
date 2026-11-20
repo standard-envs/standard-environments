@@ -593,6 +593,62 @@ async def test_a_pattern_scrubbed_run_withholds_its_log_once_its_key_is_revoked(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("revoked", "holder", "by_pattern", "vault_error", "refused"),
+    [
+        pytest.param(True, "owner", True, None, True, id="revoked-key"),
+        pytest.param(False, "another", True, None, True, id="binding-gone"),
+        pytest.param(False, "owner", False, "missing", True, id="blob-gone"),
+        pytest.param(False, "owner", True, "outage", False, id="vault-outage"),
+    ],
+)
+async def test_a_scrubber_the_stored_rows_rule_out_is_refused_and_an_outage_is_not(
+    monkeypatch, revoked, holder, by_pattern, vault_error, refused
+):
+    """Only an outage is worth a retry; the record saver marks a refusal instead."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id, credential_id = uuid4(), uuid4()
+    credential = SimpleNamespace(
+        user_id=holder,
+        kind=CredentialKind.API_KEY,
+        secret_ref="bound-ref",
+        revoked_at=datetime(2026, 9, 30, tzinfo=UTC) if revoked else None,
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        source_agent_job_id=None,
+        log_redaction_by_pattern=by_pattern,
+        credential_for=lambda role: credential_id,
+    )
+
+    async def get(model, key, **_options):
+        """The run for its own id, the bound credential for any other."""
+        return job if model is JobSubmission else credential
+
+    async def vault(ref):
+        """Fail as a lost blob or an unreachable vault does."""
+        raise SecretNotFound(ref) if vault_error == "missing" else OSError("down")
+
+    session = SimpleNamespace(get=get)
+    store = SimpleNamespace(get=vault)
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+
+    if refused:
+        with pytest.raises(job_logs.ScrubberRefused):
+            await job_logs.build_run_scrubber(session, store, job_id)
+    else:
+        assert await job_logs.build_run_scrubber(session, store, job_id) is None
+    assert await job_logs.run_scrubber(session, store, job_id) is None
+
+
+@pytest.mark.anyio
 async def test_running_docker_job_streams_its_growing_log(tmp_path):
     """A running docker job's `harbor.log` is read as it grows, marked
     streaming, and scrubbed like any other read (414 layer 3)."""

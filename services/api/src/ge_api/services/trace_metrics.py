@@ -824,8 +824,8 @@ async def stale_trial_ids(
     limit: int | None = None,
     stored_only: bool = False,
 ) -> list[UUID]:
-    """Finished harbor-run trials, newest first, whose *stored* row (narrowed by
-    *current*) is absent, off *versions*, or on a revision the trial left behind."""
+    """Finished harbor-run trials, newest first, none of whose *stored* rows (narrowed
+    by *current*) is on *versions* and on the revision the trial has now."""
     from ge_api.services.run_visibility import HARBOR_RUN_KIND
 
     joined = stored.trial_id == Trial.trial_id
@@ -853,11 +853,17 @@ async def stale_trial_ids(
                 else []
             ),
         )
-        .order_by(Trial.finished_at.desc())
+        .order_by(Trial.finished_at.desc(), Trial.trial_id)
         .execution_options(yield_per=500)
     )
     missing: list[UUID] = []
+    settled: UUID | None = None
     async for row in await session.stream(query):
+        if row.trial_id == settled:
+            continue
+        listed = bool(missing) and missing[-1] == row.trial_id
+        if not listed and limit is not None and len(missing) >= limit:
+            break
         if any(
             getattr(row, name) != version for name, version in versions.items()
         ) or row.source_revision != (
@@ -868,9 +874,13 @@ async def stale_trial_ids(
                 row.harbor_payload,
             )
         ):
-            missing.append(row.trial_id)
-            if limit is not None and len(missing) >= limit:
-                break
+            if not listed:
+                missing.append(row.trial_id)
+            continue
+        # A trial's rows arrive together; one current row settles it past older copies.
+        settled = row.trial_id
+        if listed:
+            missing.pop()
     return missing
 
 

@@ -22,7 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
-from ge_api.services.job_log_redaction import load_job_log_redaction_materials
+from ge_api.services.job_log_redaction import (
+    JobLogRedactionUncertified,
+    load_job_log_redaction_materials,
+)
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
     LOCAL_SHIP_LANES,
@@ -76,6 +79,10 @@ class LogPreviewWithheld(Exception):
     pass
 
 
+class ScrubberRefused(ValueError):
+    """A run's stored rows rule out its exact scrubber, so no retry builds one."""
+
+
 class LogReadBusy(Exception):
     pass
 
@@ -122,18 +129,18 @@ async def credential_scrubber(
     materials = list(captured or [])
     if job.gateway_route is not None:
         if job.gateway_route.job_id != job.job_id:
-            raise ValueError("gateway route does not belong to this job")
+            raise ScrubberRefused("gateway route does not belong to this job")
         materials.extend(
             await _vault_material(store, job.gateway_route.secret_ref, by_pattern)
         )
     if not job.submitted_by:
         if ids:
-            raise ValueError("bound credentials have no owner")
+            raise ScrubberRefused("bound credentials have no owner")
         return Scrubber(materials), digest_bytes(json.dumps(materials).encode())
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
         if credential is None or credential.user_id != job.submitted_by:
-            raise ValueError("bound credential is unavailable")
+            raise ScrubberRefused("bound credential is unavailable")
         # A run keeping no copy is scrubbed by patterns plus the current blob.
         if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION and not by_pattern:
             raise LogPreviewWithheld()
@@ -151,11 +158,32 @@ async def credential_scrubber(
     return scrubber_for_materials(materials)
 
 
+#: What the stored rows decide, as against an outage: a revoked or erased key, a
+#: capture marked revoked, a binding that no longer holds, a blob the vault lost.
+_REFUSALS = (
+    ScrubberRefused,
+    LogPreviewWithheld,
+    JobLogRedactionUncertified,
+    SecretNotFound,
+)
+
+
 async def run_scrubber(
     session: AsyncSession, secrets: SecretStore, job_id: UUID | None
 ) -> Callable[[str], str] | None:
     """The run's exact credential scrubber, joined with its source agent run's for a
     regrade; an empty one for a trial no job ran, None when either cannot be built."""
+    try:
+        return await build_run_scrubber(session, secrets, job_id)
+    except ScrubberRefused:
+        return None
+
+
+async def build_run_scrubber(
+    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
+) -> Callable[[str], str] | None:
+    """`run_scrubber`, telling its two failures apart: `ScrubberRefused` when the stored
+    rows rule the scrubber out, None when an outage did and a retry may build it."""
     if job_id is None:
         return Scrubber()
     # Reloaded whole: the scrubber walks the row's eager relationships.
@@ -174,14 +202,18 @@ async def run_scrubber(
     for row in jobs:
         try:
             if row is None:
-                raise LookupError(job.source_agent_job_id)
+                raise ScrubberRefused("source agent run is gone")
             # Review (PR 1899), shown invalid: a run since 2026-09-29 keeps no key copy,
             # so this skips a released gateway key or a missing blob as its log read
             # does (`run-submission.md`); refusing would withhold every finished run's
             # files. A revoked or deleted credential still refuses.
             scrubber, _fingerprint = await credential_scrubber(session, secrets, row)
-        except Exception:  # noqa: BLE001 -- no exact scrub, nothing served
-            logger.warning("no exact scrubber for run %s", job_id)
+        except Exception as error:  # noqa: BLE001 -- no exact scrub, nothing served
+            logger.warning(
+                "no exact scrubber for run %s: %s", job_id, type(error).__name__
+            )
+            if isinstance(error, _REFUSALS):
+                raise ScrubberRefused(type(error).__name__) from None
             return None
         built.append(scrubber)
     return built[0] if len(built) == 1 else Scrubber.combine(built)
