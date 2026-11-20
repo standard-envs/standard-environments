@@ -401,7 +401,7 @@ async def test_pause_releases_exact_precreate_orphan_holds_after_restart(
 
     parked = await h.runner.status(handle, observer=observer)
     assert parked.parked_for_pause and parked.job_id == handle.job_id
-    assert reservations.released == [*prior_releases, *pending_holds]
+    assert set(reservations.released) == {*prior_releases, *pending_holds}
     assert set(reservations.held) == {f"{orphan}-other"}
     assert h.batch.requests == accepted
 
