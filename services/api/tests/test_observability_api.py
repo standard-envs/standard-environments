@@ -1,6 +1,9 @@
 """Comparison reads authorize every cache hit and avoid retained I/O once warm."""
 
+import logging
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -709,6 +712,68 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     stale = await trials_missing_metrics(session, stored_only=True)
     assert saved.trial_id in stale and never.trial_id not in stale
     assert never.trial_id in await trials_missing_metrics(session)
+
+
+@pytest.mark.parametrize("tree", ["stored", "local"])
+async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
+    session, users, tmp_path, monkeypatch, caplog, tree
+):
+    """A saved trace whose source moved and no longer reads is named with its run and
+    the tree the pass read, so a count that repeats at every start can be traced."""
+    from test_score_projection import _sessions
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trace_metrics import (
+        refresh_stale_metrics,
+        save_trial_metrics,
+    )
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(
+        session, name=f"unread-{tree}", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, trial.trial_id)
+    job = await session.get(JobSubmission, trial.job_id)
+    local_output = Path(job.output_dir)
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    # A Batch run: its files were never on this host, and its row moved off the
+    # revision the trace was saved at.
+    job.environment = "gcpbatch"
+    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    if tree == "stored":
+        # The shipped tree holds the trial, with no trace in it.
+        shutil.rmtree(local_output / trial.trial_name / "agent")
+        shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+        session.add(
+            JobProviderPhase(
+                job_id=job.job_id,
+                phase="grader",
+                provider="gcpbatch",
+                external_job_name="ge-grader",
+                output_digest=shipped.digest,
+            )
+        )
+    await session.flush()
+    shutil.rmtree(local_output.parent.parent)
+
+    async def lane_output_storage(job, phase: str):
+        """The job's lane bucket."""
+        return lane_bucket
+
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
+        outcomes = await refresh_stale_metrics(
+            _sessions(session), storage=None, lane_output_storage=lane_output_storage
+        )
+
+    assert outcomes == {"unavailable": 1}
+    assert (
+        f"trace metrics refresh unsaved trial={trial.trial_id} run={job.job_id} "
+        f"tree={tree}"
+    ) in caplog.text
 
 
 async def test_snapshot_jobs_carry_failure_class_and_regrade_lineage(

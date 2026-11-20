@@ -1613,7 +1613,11 @@ the listing is a data gap and does not change the exit code. The control worker 
 runs one `refresh_stale_metrics` pass per start, re-reading every saved trace that is
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
-uses (8 at a time); each rewrite's commit projects its own lineage. It also runs one
+uses (8 at a time); each rewrite's commit projects its own lineage. A stale trace the
+pass reads no document for is saved nowhere, so every later start lists it again. Since
+2026-11-20 the pass logs `trace metrics refresh unsaved trial=… run=… tree=…` for each one,
+where `tree` is `stored` (the run's shipped tree opened with no trace in it), `local` (no
+shipped tree, so `output_dir` on this host was read) or `none` (nothing to read). It also runs one
 `refresh_stale_records` pass per start, finishing trial record copies left unfinished and
 redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
 a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).

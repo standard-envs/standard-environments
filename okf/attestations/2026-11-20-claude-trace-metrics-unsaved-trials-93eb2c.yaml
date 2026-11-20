@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trace-metrics-unsaved-trials"
+  at: "2026-11-20T16:37:14Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass paragraph (stale traces and trial records refreshed once per worker start) against refresh_stale, refresh_stale_metrics, save_trial_metrics and _project_metrics in ge_api/services/trace_metrics.py and the start passes in ge_worker/main.py; the rest of the runbook was not re-read."
+  details: "The trace metrics start pass now logs one 'trace metrics refresh unsaved trial= run= tree=' line for each stale trace it reads no document for, naming the run and whether the shipped tree, output_dir on this host or nothing was read."

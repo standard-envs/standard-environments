@@ -665,28 +665,41 @@ async def save_trial_metrics(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
 ) -> dict[str, Any] | None:
-    """Extract and save a finished trial's metrics so no viewer waits for them."""
+    """Extract and save a finished trial's metrics so no viewer waits for them; a read
+    that found no trace also returns its `run` and the `tree` it looked in."""
+    looked: dict[str, Any] = {}
 
     async def locate() -> ResolvedTrialArtifacts | None:
         """Locate the trace tree of the trial loaded without a viewer."""
         loaded = await finished_trial(session, trial_id)
         if loaded is None:
             return None
-        return await locate_trial_artifacts(
+        resolved = await locate_trial_artifacts(
             session,
             loaded[0],
             storage=storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
         )
+        # `local` is `output_dir` on this host, read when the run shipped no tree.
+        tree = (
+            "stored" if resolved is not None and resolved.tree is not None else "local"
+        )
+        looked.update(run=loaded[1].job_id, tree=tree if resolved else "none")
+        return resolved
 
     async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
-        return await _project_metrics(
+        result = await _project_metrics(
             session,
             trial_id,
             lambda lock: finished_trial(session, trial_id, lock=lock),
             locate,
         )
+    # A refusal is stored and carries its own reason; only a miss that stored nothing
+    # says where it looked.
+    if result and result["state"] == "unavailable" and "reason" not in result:
+        result.update(looked)
+    return result
 
 
 async def refresh_trials(
@@ -803,11 +816,26 @@ async def refresh_stale_metrics(
         """The saved traces this pass re-reads."""
         return await trials_missing_metrics(session, stored_only=True)
 
+    async def save(
+        session: AsyncSession, trial_id: UUID, **stores: Any
+    ) -> dict[str, Any] | None:
+        """Save one stale trace; one that stays unsaved is listed again at the next
+        start, so it is named here with its run and the tree that held no trace."""
+        result = await save_trial_metrics(session, trial_id, **stores)
+        if result is not None and "tree" in result:
+            logger.info(
+                "trace metrics refresh unsaved trial=%s run=%s tree=%s",
+                trial_id,
+                result["run"],
+                result["tree"],
+            )
+        return result
+
     return await refresh_stale(
         sessions,
         label="trace metrics",
         find=stale,
-        saver=save_trial_metrics,
+        saver=save,
         storage=storage,
         lane_output_storage=lane_output_storage,
         original_storage=original_storage,
