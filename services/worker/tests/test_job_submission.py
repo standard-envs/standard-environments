@@ -7037,6 +7037,7 @@ async def test_a_job_settled_at_its_agent_phase_by_a_failed_build_is_not_retried
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
+        may_spend_owner_keys=False,
     )
 
     for _ in range(3):
