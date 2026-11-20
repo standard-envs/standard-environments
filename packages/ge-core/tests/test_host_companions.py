@@ -252,12 +252,29 @@ async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
     assert with_companions([installer]) == (installer,)
 
 
-def test_the_runner_recipe_takes_the_installer_rule():
-    """The runner image imports `source_network`, so the registry it reads stays plain
-    data: the runner contract refuses a code loader anywhere in that import closure."""
+def test_the_runner_recipe_takes_the_installer_rule(monkeypatch):
+    """The runner image imports `source_network`, so its recipe hashes `reviewed_hosts`.
+    Dropping a host must move the recipe, or a stale runner keeps the old build list."""
+    from pathlib import Path
+
     from ge_core import runner_contract
 
-    assert runner_contract.recipe_ingredient()
+    root = runner_contract.repo_root()
+    assert root is not None
+    rows = root / "packages/ge-core/src/ge_core/harbor/reviewed_hosts.py"
+    text = rows.read_text()
+    edited = text.replace('    "astral.sh",\n', "", 1)
+    assert edited != text
+    before = runner_contract.recipe_ingredient()
+    read_text = Path.read_text
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda path, *args, **kwargs: (
+            edited if path == rows else read_text(path, *args, **kwargs)
+        ),
+    )
+    assert runner_contract.recipe_ingredient() != before
 
 
 @pytest.mark.asyncio
