@@ -1,0 +1,14 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/rules-harbor-pin-age-exemption"
+  at: "2026-11-20T22:04:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 46-92, the Implementation Protocol list that cites CLAUDE.md rules, against CLAUDE.md as it now stands. Item 8 restates Dependencies rule 2 as normally at least 14 days old plus the Aikido exception; that stays true but does not list the Harbor fork commit pin exemption, left as is on purpose because this PR adds one clause to CLAUDE.md only. Not read: lines 1-45 and 93-191."
+  details: "CLAUDE.md Dependencies rule 2 gains the Harbor fork commit pin as outside the 14-day age rule; this note is not changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/rules-harbor-pin-age-exemption"
+  at: "2026-11-20T22:04:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it cites CLAUDE.md (Git rule 6, the Codex workflow, a checkout CLAUDE.md choosing the receipt). Searched the note for Dependencies, 14 days, Aikido, age rule, commit pin and fork: the only hits are lines 230-242 (test selection when uv.lock moves, nothing on the age rule, read), line 368 (forked children) and line 485 (cross-repository fork PRs), unrelated. Not read: the other 640 lines."
+  details: "CLAUDE.md Dependencies rule 2 gains the Harbor fork commit pin as outside the 14-day age rule; this note says nothing about that rule."
