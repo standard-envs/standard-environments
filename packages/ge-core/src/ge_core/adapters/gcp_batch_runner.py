@@ -1678,14 +1678,14 @@ class GcpBatchRunner:
         released: set[str] = set()
 
         def skip_quota_at(position: _Position) -> bool:
-            """Keep the bypass label when acquiring a fresh hold at the retry target."""
+            """Keep the bypass at the selected retry position."""
             return (
                 target is not None
                 and target.release_for_quota
                 and target.skip_quota_check
                 and target.candidate_index == position.candidate_index
                 and target.machine_type == position.machine_type
-                and target.zone == position.zone
+                and (not reserving or target.zone == position.zone)
             )
 
         def clear_released_capacity(value: GcpBatchHandle) -> GcpBatchHandle:
@@ -1945,7 +1945,12 @@ class GcpBatchRunner:
                 break
             if position.zone is None:
                 return await self._create(
-                    typed, position, attempt, hold=None, runner_image=runner_image
+                    typed,
+                    position,
+                    attempt,
+                    hold=None,
+                    skip_quota_check=skip_quota_at(position),
+                    runner_image=runner_image,
                 )
             hold, outcome, reason = await self._probe(clients, name, position)
             if outcome in _WAIT_OUTCOMES:
@@ -3415,6 +3420,7 @@ class GcpBatchRunner:
                 if retargeted is not None:
                     target = retargeted
         if release_for_quota:
+            # Apply after retargeting so a new destination still waits on quota.
             target = target.model_copy(update={"release_for_quota": True})
         typed = typed.model_copy(update={"advance_pending": target})
         await self._write_handle(typed)

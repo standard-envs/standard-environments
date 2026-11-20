@@ -3527,6 +3527,77 @@ async def test_a_reserved_phase_waits_when_regional_quota_still_blocks_placement
     assert h.batch.requests[1].labels["goog-batch-skip-quota-check"] == "true"
 
 
+async def test_a_quota_retry_keeps_its_bypass_if_reserve_first_is_disabled(
+    tmp_path: Path,
+) -> None:
+    """Keep the same-candidate bypass on an unzoned replacement after restart."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    handle = await h.launch(h.spec())
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    regional = ("us-east1", "CPUS")
+    h.capacity.quota[regional] = (32.0, 32.0)
+    h.batch.set_state(
+        first.job_name, SCHEDULED, at=h.now, description="CODE_QUOTA_CHECK_FAILED"
+    )
+    handle = await h.runner.status(handle)
+    h.batch.set_state(first.job_name, CANCELLED, at=h.now)
+    handle = await h.runner.status(handle)
+    assert handle.placement_held
+    assert _typed(handle).live().reservation is None
+
+    h.settings.reserve_first = False
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    h.capacity.quota[regional] = (32.0, 28.0)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    replacement = h.batch.requests[1]
+    assert replacement.zone is None and replacement.reservation is None
+    assert replacement.labels["goog-batch-skip-quota-check"] == "true"
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+
+
+async def test_a_quota_release_waits_at_the_groups_retargeted_destination(
+    tmp_path: Path,
+) -> None:
+    """Keep a retargeted quota wait parked until that region has headroom."""
+    h = _two_regions(tmp_path, ALL_TWO_REGION_ZONES)
+    h.batch.async_cancel = True
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+
+    observer.answer = SettledPlacement(1, "e2-standard-4")
+    h.batch.set_state(
+        first.job_name, SCHEDULED, at=h.now, description="CODE_QUOTA_CHECK_FAILED"
+    )
+    handle = await h.runner.status(handle, observer=observer)
+    target = _typed(handle).advance_pending
+    assert target is not None and target.candidate_index == 1
+    regional = ("us-central1", "CPUS")
+    h.capacity.quota[("us-east1", "CPUS")] = (32.0, 32.0)
+    h.capacity.quota[regional] = (32.0, 32.0)
+    h.batch.set_state(first.job_name, CANCELLED, at=h.now)
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    handle = await h.runner.status(handle, observer=observer)
+    assert handle.status is RunStatus.RUNNING and handle.placement_held
+    parked = _typed(handle)
+    assert parked.advance_pending == target
+    assert parked.live().reservation is None and parked.live().quota_held_at == h.now
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+    assert len(h.batch.requests) == 1
+
+    h.capacity.quota[regional] = (32.0, 28.0)
+    handle = await h.runner.status(handle, observer=observer)
+    resumed = _typed(handle)
+    assert resumed.live().region == "us-central1"
+    assert resumed.live().candidate_index == 1 and resumed.live().attempt == 1
+    assert resumed.live().reservation not in (None, first.reservation)
+    assert "goog-batch-skip-quota-check" not in h.batch.requests[1].labels
+
+
 @pytest.mark.parametrize("recovers", [False, True])
 async def test_a_released_phase_waits_when_regions_hit_different_quotas(
     tmp_path: Path, recovers: bool
