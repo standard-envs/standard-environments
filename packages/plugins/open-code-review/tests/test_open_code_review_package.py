@@ -811,6 +811,7 @@ def test_a_file_is_kept_at_16_escape_readings_and_left_out_at_17(tmp_path):
     key = "ge-sk-a1B2c3D4e5F6"
 
     def encoded(text, times):
+        """`text` JSON-encoded `times` times, each adding one level of escapes, as a trace line."""
         for _ in range(times):
             text = json.dumps(text)
         return text + "\n"
