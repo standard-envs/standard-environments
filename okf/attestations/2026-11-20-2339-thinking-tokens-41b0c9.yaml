@@ -107,3 +107,10 @@
   status: pass
   method: "Read the strip bullet (line 118) against trial_projection._current_reasoning_tokens and trace_metrics.compact_trajectory (covered/eligible over agent turns, early return on unread trajectories), web/src/lib/atif.ts tokenCount and extractFinalThinkingTokens, and hooks.ts transcriptFromAtifView and withRecordedVersion, and ran thinking-tokens-hooks.test.tsx and atif.test.ts. The rest of the note was not read."
   details: "Strip bullet: the whole-total rule now says every source trajectory read and a sealed total or a count on every agent turn; a running trial's live preview shows no thinking total; counts or sums past Number.MAX_SAFE_INTEGER are left out."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T05:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the strip bullet (line 118) against web/src/data/client.ts (the n_reasoning_tokens schema and its tokenCount mapping), web/src/lib/atif.ts tokenCount and the new client.test.ts boundary cases. The rest of the note was not read."
+  details: "The exact-integer rule now names both sources: the API's n_reasoning_tokens and ATIF counts both go through atif.ts tokenCount, so a count past Number.MAX_SAFE_INTEGER is left out on either path."
