@@ -1,0 +1,21 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/guard-separated-characters"
+  at: "2026-11-20T17:03:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the posting paragraph's guard sentence against review_core/ci/guard.py _check and _bare; the rest of the note was not re-read."
+  details: "The poster also compares each text and each credential form with every character but ASCII letters and digits removed, for forms that keep 16 of them."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/guard-separated-characters"
+  at: "2026-11-20T17:21:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the posting paragraph's guard sentence against review_core/ci/guard.py _check and _bare after review round 1; the rest of the note was not re-read."
+  details: "The bare comparison keeps letters and digits in any script and joins the texts in order before comparing."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/guard-separated-characters"
+  at: "2026-11-20T17:36:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the posting paragraph's guard sentence against review_core/ci/guard.py _check and _NOT_LETTERS after review round 2; the rest of the note was not re-read."
+  details: "The bare comparison runs twice: keeping ASCII letters and digits only, and keeping letters and digits of any script."

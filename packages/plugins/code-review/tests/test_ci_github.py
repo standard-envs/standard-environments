@@ -1,6 +1,7 @@
 """CI posts each finding once, with the findings at one place in one inline comment. Runs are
 built as production builds them: first_pass, an upholding validator, finalize, then publish."""
 
+import base64
 import json
 import re
 from pathlib import Path
@@ -318,9 +319,11 @@ def test_words_alike_but_for_what_the_credential_lacks_share_a_count():
     _check(["_" * i + "ab" + "_" * i for i in range(1, 19)], ["ab" * 18 + "_q"])
     _check([r"ab\.#" + "a" * k for k in range(2, 27)], ["ab." * 25 + "q"])
     words = [r"ghp_\Ab12Cd-34\Ef56Gh-78\Ij90Kl12-" + "q" * k for k in range(2, 20)]
-    _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12q"])
-    with pytest.raises(CredentialInOutput):
-        _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12"])
+    # No word holds an `x`, so only the search of every split can rule this one out.
+    _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12xq"])
+    for whole in ("ghp_Ab12Cd34Ef56Gh78Ij90Kl12", "ghp_Ab12Cd34Ef56Gh78Ij90Kl12q"):
+        with pytest.raises(CredentialInOutput):
+            _check(words, [whole])
 
 
 def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
@@ -328,8 +331,9 @@ def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
     by the guard; a recursive search raised RecursionError there and the post failed unexplained."""
     from review_core.ci.guard import _check
 
+    # An `x` between the texts keeps their joined letters from holding the token whole.
     with pytest.raises(CredentialInOutput, match="in pieces"):
-        _check(["ab"] * 1500, ["ab" * 1500])
+        _check(["ab", "x"] * 1500, ["ab" * 1500])
 
 
 def test_an_env_file_value_in_quotes_is_checked_with_and_without_them(tmp_path):
@@ -392,6 +396,55 @@ def test_one_character_words_never_spell_a_credential(same_lines):
     github = _publish_pieces(same_lines, [" ".join("0123456789abcdef")])
 
     assert len(github.reviews) == 1
+
+
+@pytest.mark.parametrize("mark", ["/", "-", "|", ", ", "`.`", "ʼ"])
+def test_a_credential_with_a_mark_between_each_character_is_never_posted(same_lines, mark):
+    """Each character alone is no piece, but with the marks removed the token is whole again
+    (harbor-workspace PR 59, 2026-11-20: `s/e/c/r/e/t` passed every check)."""
+    github = GitHub()
+    with pytest.raises(CredentialInOutput):
+        _publish_pieces(same_lines, [mark.join(SECRET)], github)
+    assert github.calls == []
+
+
+@pytest.mark.parametrize(
+    "form", [SECRET.encode().hex(), base64.b64encode(SECRET.encode()).decode()], ids=["hex", "b64"]
+)
+def test_an_encoded_credential_with_marks_between_its_characters_is_never_posted(same_lines, form):
+    """The forms the guard derives from a credential are compared bare of marks as well."""
+    github = GitHub()
+    with pytest.raises(CredentialInOutput):
+        _publish_pieces(same_lines, ["/".join(form)], github)
+    assert github.calls == []
+
+
+def test_marked_characters_running_on_into_the_next_text_are_joined():
+    """Texts are joined in order before the comparison, so marked characters that run on from one
+    string into the next two still make the token."""
+    from review_core.ci.guard import _check
+
+    for cuts in ([14], [10, 20]):
+        parts = ["/".join(SECRET[a:b]) for a, b in zip([0, *cuts], [*cuts, None], strict=True)]
+        with pytest.raises(CredentialInOutput):
+            _check([f"Note {parts[0]}", *parts[1:]], [SECRET])
+
+
+def test_a_credential_in_any_script_with_marks_between_its_characters_is_refused():
+    """Letters outside ASCII are kept when the marks are removed, so such a value is not emptied."""
+    from review_core.ci.guard import _check
+
+    secret = "Pässwört-Ünïcode-2026"
+    with pytest.raises(CredentialInOutput):
+        _check(["/".join(secret)], [secret])
+
+
+def test_a_short_value_spelled_out_across_marks_is_posted():
+    """Under the 16-character floor, joined words would match by chance once marks are removed,
+    so `a/b/c/d` is posted although the run holds `abcd`."""
+    from review_core.ci.guard import _check
+
+    _check(["Steps a/b/c/d."], ["abcd"])
 
 
 def test_every_name_keep_traces_imports_is_in_the_module_it_names():
