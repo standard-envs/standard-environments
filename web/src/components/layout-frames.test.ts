@@ -29,15 +29,32 @@ function lineAt(text: string, index: number) {
 
 const VERTICAL_CLIPS = ["overflow-hidden", "overflow-clip", "overflow-y-hidden", "overflow-y-clip"];
 
-/** Extract static class tokens from a JSX `className` attribute expression. */
-function classTokens(attr: ts.JsxAttribute): string[] {
+/** Extract static class tokens from `attr`, optionally skipping conditional branches. */
+function classTokens(attr: ts.JsxAttribute, unconditionalOnly = false): string[] {
   const init = attr.initializer;
   if (!init) return [];
   const text: string[] = [];
-  /** Collect string literal segments inside `node`. */
+  /** Collect string literal segments inside `node`, ignoring branches when requested. */
   const walk = (node: ts.Node): void => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text.push(node.text);
-    else ts.forEachChild(node, walk);
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      text.push(node.text);
+      return;
+    }
+    if (unconditionalOnly) {
+      if (ts.isJsxExpression(node) && node.expression) walk(node.expression);
+      else if (ts.isParenthesizedExpression(node)) walk(node.expression);
+      else if (ts.isArrayLiteralExpression(node)) node.elements.forEach(walk);
+      else if (ts.isCallExpression(node)) node.arguments.forEach(walk);
+      else if (ts.isObjectLiteralExpression(node)) {
+        for (const prop of node.properties) {
+          if (ts.isPropertyAssignment(prop) && prop.initializer.kind === ts.SyntaxKind.TrueKeyword) {
+            if (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) text.push(prop.name.text);
+          }
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, walk);
   };
   walk(init);
   return text.join(" ").split(/\s+/).filter(Boolean);
@@ -67,7 +84,8 @@ function overflowIndicatorFaults(ast: ts.SourceFile): number[] {
           found = true;
           return;
         }
-        if (tokens.some(/** Stop before descendants whose box already clips overflow. */ (c) => VERTICAL_CLIPS.includes(c))) {
+        const guaranteed = attr ? classTokens(attr, true) : [];
+        if (guaranteed.some(/** Stop before descendants whose box always clips overflow. */ (c) => VERTICAL_CLIPS.includes(c))) {
           return;
         }
       }
@@ -81,8 +99,9 @@ function overflowIndicatorFaults(ast: ts.SourceFile): number[] {
     if (ts.isJsxElement(node)) {
       const classAttr = classAttrOf(node.openingElement);
       if (classAttr) {
-        const tokens = new Set(classTokens(classAttr));
-        if (tokens.has("overflow-x-auto") && !tokens.has("overflow-y-hidden") && hasOutOfBoxIndicator(node)) {
+        const anyTokens = new Set(classTokens(classAttr));
+        const guaranteed = new Set(classTokens(classAttr, true));
+        if (anyTokens.has("overflow-x-auto") && !guaranteed.has("overflow-y-hidden") && hasOutOfBoxIndicator(node)) {
           faults.push(ast.getLineAndCharacterOfPosition(classAttr.getStart(ast)).line + 1);
         }
       }
@@ -259,10 +278,13 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('// cn("min-w-0 basis-[230px] flex-1")\n<div className="flex" />')).toEqual([]);
   });
 
-  it("requires overflow-x-auto containers with negative-offset indicators to suppress vertical scroll", () => {
+  it("requires overflow-x-auto containers with negative-offset indicators to suppress vertical scroll", /** Verify unguarded overflow-x-auto containers and conditional clipping are flagged. */ () => {
     expect(tsxFrameFaults('<nav className="flex overflow-x-auto"><a className="relative"><span className="absolute -bottom-[11px] h-px" /></a></nav>')).toEqual([1]);
     expect(tsxFrameFaults('<nav className="flex h-full overflow-x-auto overflow-y-hidden"><a className="relative"><span className="absolute -bottom-[11px] h-px" /></a></nav>')).toEqual([]);
     expect(tsxFrameFaults('<nav className="flex overflow-x-auto"><div className="relative overflow-hidden"><span className="absolute -bottom-[11px] h-px" /></div></nav>')).toEqual([]);
+    expect(tsxFrameFaults('<nav className="flex overflow-x-auto"><div className={cond ? "overflow-hidden" : "relative"}><span className="absolute -bottom-[11px] h-px" /></div></nav>')).toEqual([1]);
+    expect(tsxFrameFaults('<nav className={cond ? "overflow-x-auto overflow-y-hidden" : "overflow-x-auto"}><span className="absolute -bottom-[11px] h-px" /></nav>')).toEqual([1]);
+    expect(tsxFrameFaults('<nav className={cn("overflow-x-auto", clipped && "overflow-y-hidden")}><span className="absolute -bottom-[11px] h-px" /></nav>')).toEqual([1]);
   });
 
   it("reads CSS module frames the same way", () => {
