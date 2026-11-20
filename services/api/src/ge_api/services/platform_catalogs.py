@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -101,8 +102,8 @@ def stored_platform_catalogs(
 async def store_platform_catalog(
     session: AsyncSession, provider_id: str, catalog: ModelCatalog
 ) -> bool:
-    """Replace *provider_id*'s row with *catalog* unless the row is newer; whether its
-    models changed."""
+    """Replace *provider_id*'s row with *catalog* unless the row is newer; whether the
+    row was new or its endpoint or models changed."""
     # Review (an assert under -O) does not hold: the OpenRouter gateway, the one stored
     # provider, stamps `observed_at` on every fresh list; this only narrows the type.
     assert catalog.observed_at is not None
@@ -154,12 +155,17 @@ async def refresh_platform_catalogs(
     for pid in catalogs.stored_provider_ids():
         if provider_id not in (None, pid):
             continue
+        # The database clock stamps when the fetch is sent, so every writer orders by
+        # one clock whatever its own process clock says.
+        async with sessions() as session:
+            sent_at = await session.scalar(sa.select(sa.func.clock_timestamp()))
         live = await catalogs.catalog(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
         if live.freshness is not CatalogFreshness.FRESH or not live.models:
             failures.append(f"{pid}: {live.reason or 'no models listed'}")
             continue
+        live = replace(live, observed_at=sent_at)
         async with sessions() as session:
             if await store_platform_catalog(session, pid, live):
                 changed.append(pid)
