@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -233,6 +234,43 @@ async def test_pause_retains_an_unconfirmed_delete_until_resume_can_reacquire(
     await h.runner.status(handle, observer=observer)
     assert first.reservation not in h.reservations.held
     assert len(h.batch.requests) == 2
+
+
+async def test_pause_retries_after_an_idle_reservation_can_be_inspected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the reservation and send no cancel until Compute can confirm it is idle."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    h.batch.async_cancel = True
+    observer = PauseObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    saved = h.handles.rows[handle.job_id]
+
+    observer.paused = True
+    clients = await h.runner.client_channels()
+    with monkeypatch.context() as without_compute:
+        without_compute.setattr(
+            h.runner, "_clients", replace(clients, reservations=None)
+        )
+        with pytest.raises(
+            ConnectionError, match="cannot confirm.*reservation is unused"
+        ):
+            await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [] and h.reservations.released == []
+    assert h.handles.rows[handle.job_id] == saved
+    assert first.reservation in h.reservations.held
+
+    handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [first.job_name] and not handle.parked_for_pause
+    assert first.reservation in h.reservations.held
+    h.batch.set_state(first.job_name, CANCELLED)
+    parked = await h.runner.status(handle, observer=observer)
+    assert parked.parked_for_pause and first.reservation not in h.reservations.held
 
 
 @pytest.mark.parametrize("regional", [False, True], ids=["global", "regional"])
