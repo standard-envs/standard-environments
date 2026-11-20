@@ -584,12 +584,7 @@ dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 `collect_orphaned_secrets` at most 500 deletes a pass, and the harness release sync
 (`harness-release-sync`, every `harness_release_sync_interval_seconds`, an hour by
 default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
-harness-version freeze pins the newest npm release, the public provider list sync
-(`platform-catalog-sync`, every `platform_catalog_sync_interval_seconds`, an hour by
-default; not scheduled and not run at start at 0, otherwise the control worker runs it at start, asking again
-after a failure at 5, 10, 20 and then 30 seconds until it stores, because the first hourly
-firing waits for the hour), which runs `sync_platform_catalogs` to store each
-public provider list in `platform_catalogs` (platform-gateway.md), the trigger renewal
+harness-version freeze pins the newest npm release, the trigger renewal
 (`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
 7 days), and the round registry

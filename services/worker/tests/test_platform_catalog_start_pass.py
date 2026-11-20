@@ -79,7 +79,7 @@ async def test_a_failed_start_fetch_is_asked_again_until_the_row_is_stored(
     session, tmp_path, caplog
 ) -> None:
     """A 429 at deploy leaves no row; the start pass waits one backoff and asks again,
-    so the row is stored with no hourly firing in between."""
+    so the row is stored without a restart."""
     down = replace(
         _live(),
         freshness=CatalogFreshness.UNAVAILABLE,
@@ -101,9 +101,7 @@ async def test_a_failed_start_fetch_is_asked_again_until_the_row_is_stored(
         waits.append(seconds)
 
     caplog.set_level(logging.INFO, logger="ge_worker")
-    await asyncio.wait_for(
-        main._sync_platform_catalogs_at_start(service, WorkerSettings(), wait), 5
-    )
+    await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
     row = await session.get(PlatformCatalog, "openrouter")
     assert row is not None
@@ -114,22 +112,6 @@ async def test_a_failed_start_fetch_is_asked_again_until_the_row_is_stored(
         caplog.text
     )
     assert "synced platform catalogs at start changed=1" in caplog.text
-
-
-async def test_a_zero_interval_turns_the_start_fetch_off_too() -> None:
-    """`platform_catalog_sync_interval_seconds=0` disables the sync: the start pass
-    asks nothing and waits for nothing."""
-    sync = AsyncMock(side_effect=RuntimeError("openrouter down"))
-    service = SimpleNamespace(sync_platform_catalogs=sync)
-
-    await asyncio.wait_for(
-        main._sync_platform_catalogs_at_start(
-            service, WorkerSettings(platform_catalog_sync_interval_seconds=0)
-        ),
-        2,
-    )
-
-    assert sync.await_count == 0
 
 
 async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
@@ -144,9 +126,7 @@ async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
         waiting.set()
         await asyncio.Event().wait()
 
-    task = asyncio.create_task(
-        main._sync_platform_catalogs_at_start(service, WorkerSettings(), wait)
-    )
+    task = asyncio.create_task(main._sync_platform_catalogs_at_start(service, wait))
     await asyncio.wait_for(waiting.wait(), 2)
     task.cancel()
     finished = await asyncio.gather(task, return_exceptions=True)

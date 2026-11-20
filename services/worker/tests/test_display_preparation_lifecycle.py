@@ -605,7 +605,7 @@ async def test_public_lists_are_stored_once_by_the_process_serving_control(
     lifecycle, serves, stores
 ):
     """Only the process serving `control` stores each public provider list as it
-    starts, so a deploy that adds a provider fills its row before the hourly one."""
+    starts, so a deploy that adds a provider fills its row at once."""
     lifecycle.settings.serves = serves
     running = asyncio.create_task(main.run())
     try:

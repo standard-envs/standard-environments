@@ -161,7 +161,7 @@ async def test_a_provider_id_has_no_length_cap_but_may_not_be_empty(session) -> 
 
 
 async def test_a_store_reports_a_change_only_when_the_models_differ(session) -> None:
-    """An hourly write of an identical list moves the row's time and sends no event."""
+    """A write of an identical list later moves the row's time and sends no event."""
     first = _catalog(_T0, "acme/alpha")
 
     assert await store_platform_catalog(session, "openrouter", first) is True
@@ -337,8 +337,8 @@ async def test_a_failed_fetch_leaves_the_row_and_sends_nothing(session, wakes) -
 async def test_the_admins_refresh_now_stores_the_live_list_and_wakes_pickers(
     client, api_app, session, users, wakes
 ) -> None:
-    """Refresh-now fetches the public list into its row at once instead of waiting
-    for the hourly row."""
+    """Refresh-now fetches the public list into its row at once; no schedule row
+    does."""
     from ge_api.deps import get_model_catalogs
     from ge_api.testing import as_user
 

@@ -335,7 +335,7 @@ too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
-| `platform_models` | none | any signed-in viewer: a background refresh replaced a platform gateway listing a roster or judge read had already answered with; sent by `wake_platform_model_pages` (no table trigger: the listing lives in LiteLLM) and by `refresh_platform_catalogs` when a stored public list changed, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` write (an unchanged hourly write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
+| `platform_models` | none | any signed-in viewer: a background refresh replaced a platform gateway listing a roster or judge read had already answered with; sent by `wake_platform_model_pages` (no table trigger: the listing lives in LiteLLM) and by `refresh_platform_catalogs` when a stored public list changed, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 

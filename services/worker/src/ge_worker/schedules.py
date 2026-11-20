@@ -212,16 +212,6 @@ def housekeeping(
                 "The outside registries announce no new release.",
             )
         )
-    if settings.platform_catalog_sync_interval_seconds > 0:
-        rows.append(
-            Sweep(
-                "platform-catalog-sync",
-                timedelta(seconds=settings.platform_catalog_sync_interval_seconds),
-                "sync_platform_catalogs",
-                Kind.OUTSIDE_SYSTEM,
-                "A provider announces no new model.",
-            )
-        )
     return tuple(rows)
 
 

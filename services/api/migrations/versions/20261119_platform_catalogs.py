@@ -12,7 +12,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add the empty table; the worker's start pass and hourly row fill it."""
+    """Add the empty table; the worker's start pass and the admin Refresh fill it."""
     # Review (a live read while the table is empty) does not hold: that keeps the list
     # in process memory (Code rule 13); the start pass fills each row at deploy, and a
     # display read answers unavailable until it has.
