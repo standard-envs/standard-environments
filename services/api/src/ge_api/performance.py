@@ -12,7 +12,8 @@ import threading
 from collections.abc import Callable, Coroutine, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from time import perf_counter, thread_time
 from typing import Any, Literal
 
@@ -21,6 +22,12 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import AsyncAdaptedQueuePool, PoolProxiedConnection
+from sqlalchemy.sql.dml import Delete, Insert, Update
+from sqlalchemy.sql.elements import ColumnClause, TextClause
+from sqlalchemy.sql.functions import Function
+from sqlalchemy.sql.schema import Table
+from sqlalchemy.sql.selectable import CompoundSelect, ForUpdateArg, Select
+from sqlalchemy.sql.visitors import iterate
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("uvicorn.error.ge_api.performance")
@@ -36,6 +43,46 @@ VIEW_SHAPE = re.compile(r"^[a-z0-9-]+$")
 #: logging threshold that limits nothing, well under the stalls it exists to name.
 SLOW_STEP_CPU_SECONDS = 0.2
 
+#: 2026-11-19 POST `/forks/{fork_task_id}/update` status 200 `db_ms` p50 110.08 ms
+#: against status 201 `db_ms` p50 8094.92 ms (n=73, queries p50 142).
+STATEMENT_LEDGER_DB_MS = 1000.0
+
+_LOCK_SQLSTATES = frozenset({"40P01", "55P03"})
+_ADVISORY = frozenset(
+    {
+        "pg_advisory_lock",
+        "pg_advisory_lock_shared",
+        "pg_try_advisory_lock",
+        "pg_try_advisory_lock_shared",
+        "pg_advisory_xact_lock",
+        "pg_advisory_xact_lock_shared",
+        "pg_try_advisory_xact_lock",
+        "pg_try_advisory_xact_lock_shared",
+    }
+)
+_COMPOUND = {
+    "UNION": "union",
+    "UNION ALL": "union_all",
+    "EXCEPT": "except",
+    "EXCEPT ALL": "except_all",
+    "INTERSECT": "intersect",
+    "INTERSECT ALL": "intersect_all",
+}
+_known_tables: frozenset[int] | None = None
+
+
+@dataclass
+class _StatementTally:
+    """One shape's calls and its longest interval, kept only on the request."""
+
+    count: int
+    total_ms: float
+    longest_ms: float
+    started_at: datetime
+    ended_at: datetime
+    backend_pid: int | None
+    sqlstate: str | None
+
 
 @dataclass
 class RequestTimings:
@@ -47,6 +94,7 @@ class RequestTimings:
     auth_ms: float = 0.0
     queue_ms: float = 0.0
     user_id: str | None = None
+    statements: dict[str, _StatementTally] = field(default_factory=dict)
 
 
 _timings: ContextVar[RequestTimings | None] = ContextVar(
@@ -89,6 +137,7 @@ def _start_query(
     """Mark driver execution without retaining statement text or parameters."""
     if _timings.get() is not None:
         context._ge_query_started = perf_counter()
+        context._ge_query_wall = datetime.now(UTC)
 
 
 @event.listens_for(Engine, "after_cursor_execute")
@@ -96,23 +145,209 @@ def _finish_query(
     conn: Any, cursor: Any, statement: Any, parameters: Any, context: Any, many: Any
 ) -> None:
     """Accumulate completed driver execution for this request."""
-    _record_query(context)
+    _record_query(context, connection=conn)
 
 
 @event.listens_for(Engine, "handle_error")
 def _failed_query(context: Any) -> None:
     """Include failed driver calls, including statement timeouts."""
-    _record_query(context.execution_context)
+    _record_query(
+        context.execution_context,
+        connection=context.connection,
+        sqlstate=_lock_sqlstate(context),
+    )
 
 
-def _record_query(context: Any) -> None:
-    """Finish a driver interval exactly once."""
+def _record_query(
+    context: Any, connection: Any = None, sqlstate: str | None = None
+) -> None:
+    """Finish a driver interval exactly once, then count its shape."""
     started = getattr(context, "_ge_query_started", None)
     timings = _timings.get()
-    if started is not None and timings is not None:
-        timings.db_queries += 1
-        timings.db_ms += (perf_counter() - started) * 1000
-        context._ge_query_started = None
+    if started is None or timings is None:
+        return
+    elapsed = (perf_counter() - started) * 1000
+    started_at = getattr(context, "_ge_query_wall", None)
+    timings.db_queries += 1
+    timings.db_ms += elapsed
+    context._ge_query_started = None
+    context._ge_query_wall = None
+    _note_statement(timings, _shape(context), elapsed, started_at, connection, sqlstate)
+
+
+def _lock_sqlstate(context: Any) -> str | None:
+    """Lock SQLSTATE 40P01 or 55P03, or None. Never the message."""
+    for exc in (
+        getattr(context, "original_exception", None),
+        getattr(context, "sqlalchemy_exception", None),
+    ):
+        if exc is None:
+            continue
+        code = getattr(exc, "sqlstate", None)
+        if not isinstance(code, str):
+            orig = getattr(exc, "orig", None)
+            code = getattr(orig, "sqlstate", None) if orig is not None else None
+        if code in _LOCK_SQLSTATES:
+            return code
+    return None
+
+
+def _known_table_ids() -> frozenset[int]:
+    """Identity of schema tables, cached for the process; a failed import retries."""
+    global _known_tables
+    if _known_tables is None:
+        from ge_api.db.tables import Base
+
+        found = frozenset(id(table) for table in Base.metadata.tables.values())
+        _known_tables = found
+    return _known_tables
+
+
+def _shape(context: Any) -> str:
+    """A safe shape for one compiled statement, or unclassified."""
+    try:
+        compiled = getattr(context, "compiled", None)
+        statement = getattr(compiled, "statement", None)
+        if statement is None:
+            return "unclassified"
+        return _project(statement)
+    except Exception:
+        return "unclassified"
+
+
+def _verb(statement: Any) -> str | None:
+    """The root statement's verb, or None when the root is not a known shape."""
+    if isinstance(statement, TextClause):
+        return None
+    if isinstance(statement, CompoundSelect):
+        keyword = getattr(statement.keyword, "value", statement.keyword)
+        if not isinstance(keyword, str):
+            return None
+        return _COMPOUND.get(keyword)
+    if isinstance(statement, Select):
+        return "select"
+    if isinstance(statement, Insert):
+        return "insert"
+    if isinstance(statement, Update):
+        return "update"
+    if isinstance(statement, Delete):
+        return "delete"
+    return None
+
+
+def _lock_features(clause: ForUpdateArg) -> set[str]:
+    """Lock mode and wait flags, never the OF columns."""
+    if clause.read and clause.key_share:
+        mode = "for_key_share"
+    elif clause.read:
+        mode = "for_share"
+    elif clause.key_share:
+        mode = "for_no_key_update"
+    else:
+        mode = "for_update"
+    features = {mode}
+    if clause.nowait:
+        features.add("nowait")
+    if clause.skip_locked:
+        features.add("skip_locked")
+    return features
+
+
+def _project(statement: Any) -> str:
+    """Verb, known tables, and recognized features; unclassified on any raw SQL."""
+    verb = _verb(statement)
+    if verb is None:
+        return "unclassified"
+    tables: set[str] = set()
+    features: set[str] = set()
+    known = _known_table_ids()
+    for element in iterate(statement):
+        if isinstance(element, TextClause):
+            return "unclassified"
+        if isinstance(element, ColumnClause) and element.is_literal:
+            return "unclassified"
+        if isinstance(element, Table):
+            if id(element) not in known:
+                return "unclassified"
+            tables.add(element.fullname)
+        elif isinstance(element, Function):
+            name = element.name
+            if name in _ADVISORY:
+                features.add(name)
+        elif isinstance(element, ForUpdateArg):
+            features.update(_lock_features(element))
+    return " ".join((verb, *sorted(tables), *sorted(features)))
+
+
+def _backend_pid(connection: Any) -> int | None:
+    """The backend pid from get_server_pid, or None when it is unavailable."""
+    try:
+        pid = connection.connection.driver_connection.get_server_pid()
+    except Exception:
+        return None
+    return pid if isinstance(pid, int) else None
+
+
+def _note_statement(
+    timings: RequestTimings,
+    shape: str,
+    elapsed: float,
+    started_at: datetime | None,
+    connection: Any,
+    sqlstate: str | None,
+) -> None:
+    """Add one finished interval; the first lock SQLSTATE on a shape stays."""
+    tally = timings.statements.get(shape)
+    ended = datetime.now(UTC)
+    if tally is None:
+        timings.statements[shape] = _StatementTally(
+            count=1,
+            total_ms=elapsed,
+            longest_ms=elapsed,
+            started_at=started_at or ended,
+            ended_at=ended,
+            backend_pid=_backend_pid(connection) if connection is not None else None,
+            sqlstate=sqlstate,
+        )
+        return
+    tally.count += 1
+    tally.total_ms += elapsed
+    if sqlstate is not None and tally.sqlstate is None:
+        tally.sqlstate = sqlstate
+    if elapsed > tally.longest_ms:
+        tally.longest_ms = elapsed
+        tally.started_at = started_at or tally.started_at
+        tally.ended_at = ended
+        tally.backend_pid = _backend_pid(connection) if connection is not None else None
+
+
+def _utc_stamp(moment: datetime) -> str:
+    """UTC timestamp with a Z suffix and millisecond precision."""
+    return moment.isoformat(timespec="milliseconds").removesuffix("+00:00") + "Z"
+
+
+def _statement_rows(timings: RequestTimings) -> list[dict[str, Any]]:
+    """Shapes ranked by unrounded driver time, rounded only in the log line."""
+    ranked = sorted(
+        timings.statements.items(),
+        key=lambda item: (-item[1].total_ms, item[0]),
+    )
+    rows: list[dict[str, Any]] = []
+    for shape, tally in ranked:
+        row: dict[str, Any] = {
+            "shape": shape,
+            "count": tally.count,
+            "total_ms": round(tally.total_ms, 1),
+            "longest_ms": round(tally.longest_ms, 1),
+            "started_at": _utc_stamp(tally.started_at),
+            "ended_at": _utc_stamp(tally.ended_at),
+        }
+        if tally.backend_pid is not None:
+            row["backend_pid"] = tally.backend_pid
+        if tally.sqlstate is not None:
+            row["sqlstate"] = tally.sqlstate
+        rows.append(row)
+    return rows
 
 
 class TimedAsyncAdaptedQueuePool(AsyncAdaptedQueuePool):
@@ -212,29 +447,25 @@ class RequestTimingMiddleware:
         finally:
             _timings.reset(token)
             route = _route(scope)
-            logger.info(
-                "api_request %s",
-                json.dumps(
-                    {
-                        "route": route,
-                        "method": scope["method"],
-                        "status": status,
-                        "duration_ms": round((perf_counter() - started) * 1000, 2),
-                        "headers_ms": round(headers_ms, 2),
-                        "db_ms": round(timings.db_ms, 2),
-                        "db_queries": timings.db_queries,
-                        "db_connect_ms": round(timings.db_connect_ms, 2),
-                        "auth_ms": round(timings.auth_ms, 2),
-                        "queue_ms": round(timings.queue_ms, 2),
-                        "loop_cpu_ms": round(
-                            (thread_time() - loop_cpu_started) * 1000, 2
-                        ),
-                        "user": timings.user_id,
-                        "page": _label(scope, b"x-ge-page", PAGE_SHAPE),
-                        "view": _label(scope, b"x-ge-view", VIEW_SHAPE),
-                    }
-                ),
-            )
+            payload: dict[str, Any] = {
+                "route": route,
+                "method": scope["method"],
+                "status": status,
+                "duration_ms": round((perf_counter() - started) * 1000, 2),
+                "headers_ms": round(headers_ms, 2),
+                "db_ms": round(timings.db_ms, 2),
+                "db_queries": timings.db_queries,
+                "db_connect_ms": round(timings.db_connect_ms, 2),
+                "auth_ms": round(timings.auth_ms, 2),
+                "queue_ms": round(timings.queue_ms, 2),
+                "loop_cpu_ms": round((thread_time() - loop_cpu_started) * 1000, 2),
+                "user": timings.user_id,
+                "page": _label(scope, b"x-ge-page", PAGE_SHAPE),
+                "view": _label(scope, b"x-ge-view", VIEW_SHAPE),
+            }
+            if timings.db_ms >= STATEMENT_LEDGER_DB_MS:
+                payload["db_statements"] = _statement_rows(timings)
+            logger.info("api_request %s", json.dumps(payload))
 
 
 class TimedFastAPI(FastAPI):

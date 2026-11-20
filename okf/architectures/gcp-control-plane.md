@@ -400,7 +400,13 @@ spent outside a task step: asyncpg decoding rows, Uvicorn parsing HTTP, and the 
 transport all run as protocol callbacks. Nor does it log task steps that each stay under
 the threshold, however much CPU they add up to. A stall in `loop_cpu_ms` with no
 `loop_slow_step` record therefore came from those callbacks (or a GC pass one of them set
-off) or from many task steps that were each under 0.2 s. SQL text, parameters and actual URLs are not included in either record. Streaming
+off) or from many task steps that were each under 0.2 s. SQL text, parameters and actual
+URLs are not included in either record. When driver time reaches 1 s
+(`STATEMENT_LEDGER_DB_MS`; 2026-11-19 status 200 `db_ms` p50 110.08 ms against status 201
+`db_ms` p50 8094.92 ms), the line includes `db_statements` (shape, count, total_ms,
+longest_ms, the longest call's UTC interval and backend pid, and a lock-failure SQLSTATE
+only). Under the threshold the field is omitted. Shapes are safe projections. This
+measures and changes no behaviour. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
 Admission tests use a controlled clock to separate principal and process slot

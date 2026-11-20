@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission
+from ge_api.db.tables import User
 from ge_api.performance import (
     SLOW_STEP_CPU_SECONDS,
     RequestTimingMiddleware,
@@ -736,3 +737,341 @@ async def test_a_second_timer_on_one_loop_leaves_the_first_in_charge(caplog):
     assert len(_slow_steps(caplog)) == 1
     assert loop.get_task_factory() is None
     assert _count_gc not in gc.callbacks
+
+
+def _users_shape(*features: str) -> str:
+    """A typed users read, named from the model rather than from SQL text."""
+    return " ".join(("select", User.__table__.fullname, *features))
+
+
+def _api_lines(caplog) -> list[tuple[logging.LogRecord, dict]]:
+    """Each `api_request` record and the object it logged."""
+    lines = []
+    for record in caplog.records:
+        if record.name != "uvicorn.error.ge_api.performance":
+            continue
+        if record.message.startswith("api_request "):
+            lines.append(
+                (record, json.loads(record.message.removeprefix("api_request ")))
+            )
+    return lines
+
+
+def _assert_ledger_row(row: dict, *, sqlstate: str | None = None) -> None:
+    """One shape carries the ledger fields and a UTC interval, never a wait."""
+    keys = [
+        "shape",
+        "count",
+        "total_ms",
+        "longest_ms",
+        "started_at",
+        "ended_at",
+        "backend_pid",
+    ]
+    if sqlstate is not None:
+        keys.append("sqlstate")
+    assert list(row) == keys
+    assert isinstance(row["count"], int) and row["count"] >= 1
+    assert isinstance(row["total_ms"], int | float)
+    assert isinstance(row["longest_ms"], int | float)
+    assert isinstance(row["backend_pid"], int)
+    assert row["started_at"].endswith("Z") and "+00:00" not in row["started_at"]
+    assert row["ended_at"].endswith("Z") and "+00:00" not in row["ended_at"]
+    assert row["started_at"] <= row["ended_at"]
+    assert row["total_ms"] + 0.05 >= row["longest_ms"]
+    if sqlstate is None:
+        assert "sqlstate" not in row
+    else:
+        assert row["sqlstate"] == sqlstate
+
+
+def _assert_timing_header(messages: list[dict]) -> None:
+    """Server-Timing stays the five durations and carries no statement text."""
+    header = dict(messages[0]["headers"])[b"server-timing"].decode()
+    names = [part.split(";dur=")[0] for part in header.split(", ")]
+    assert names == ["api", "db", "db_connect", "auth", "queue"]
+    assert "db_statements" not in header
+    assert "select" not in header
+
+
+async def _ok(send) -> None:
+    """Close a probe response."""
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b"ok"})
+
+
+async def _one_request(app) -> list[dict]:
+    """Run one middleware request and return its response messages."""
+    messages: list[dict] = []
+
+    async def receive():
+        """Supply an empty request body."""
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        """Retain the emitted response messages."""
+        messages.append(message)
+
+    await RequestTimingMiddleware(app)(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/probe",
+            "query_string": b"",
+            "route": SimpleNamespace(path="/probe"),
+        },
+        receive,
+        send,
+    )
+    return messages
+
+
+async def test_a_slow_request_groups_statement_shapes_and_the_next_keeps_its_own(
+    engine, caplog
+):
+    """A slow request groups shapes; the next slow request keeps its own counts."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    users = _users_shape()
+    locked = _users_shape("for_update", "nowait")
+
+    async def grouped(scope, receive, send):
+        """Three user reads, one lock, and a sleep that crosses one second."""
+        async with AsyncSession(engine) as session:
+            for _ in range(3):
+                await session.execute(
+                    sa.select(User.user_id).where(User.user_id == "missing-ledger-user")
+                )
+            await session.execute(
+                sa.select(User.user_id)
+                .where(User.user_id == "missing-ledger-user")
+                .with_for_update(nowait=True)
+            )
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+        await _ok(send)
+
+    async def alone(scope, receive, send):
+        """One user read and a sleep, with none of the previous request's locks."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "missing-ledger-user")
+            )
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+        await _ok(send)
+
+    first_messages = await _one_request(grouped)
+    second_messages = await _one_request(alone)
+    (first_record, first), (second_record, second) = _api_lines(caplog)
+    assert first["db_queries"] == 5
+    assert second["db_queries"] == 2
+    assert first["db_ms"] >= 1000
+    assert second["db_ms"] >= 1000
+    assert "db_statements" in first
+    assert "db_statements" in second
+    first_rows = first["db_statements"]
+    second_rows = second["db_statements"]
+    assert first_rows[0]["shape"] == "unclassified"
+    assert first_rows[0]["total_ms"] > max(row["total_ms"] for row in first_rows[1:])
+    assert {row["shape"]: row["count"] for row in first_rows} == {
+        "unclassified": 1,
+        users: 3,
+        locked: 1,
+    }
+    assert {row["shape"]: row["count"] for row in second_rows} == {
+        "unclassified": 1,
+        users: 1,
+    }
+    for row in (*first_rows, *second_rows):
+        _assert_ledger_row(row)
+    for line, rows in ((first, first_rows), (second, second_rows)):
+        assert abs(sum(row["total_ms"] for row in rows) - line["db_ms"]) < 1
+    _assert_timing_header(first_messages)
+    _assert_timing_header(second_messages)
+    assert "pg_sleep" not in first_record.message
+    assert "pg_sleep" not in second_record.message
+    assert "SELECT" not in first_record.message
+    assert "SELECT" not in second_record.message
+
+
+async def test_the_statement_ledger_hides_bind_literal_and_error_text(engine, caplog):
+    """A slow request's line has shapes and none of the bind, literal, or error text."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    bind = "ledger-bind-9f3c1a"
+    literal = "ledger-literal-9f3c1a"
+    error = "ledger-error-9f3c1a"
+
+    async def app(scope, receive, send):
+        """Read with a bind and a literal, sleep, then fail a cast of the sentinel."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id, sa.literal(literal)).where(User.user_id == bind)
+            )
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+            try:
+                await session.execute(
+                    sa.text("SELECT CAST('ledger-error-9f3c1a' AS integer)")
+                )
+            except sa.exc.DBAPIError:
+                await session.rollback()
+        await _ok(send)
+
+    await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 3
+    assert line["db_ms"] >= 1000
+    assert "db_statements" in line
+    rows = {row["shape"]: row for row in line["db_statements"]}
+    assert rows[_users_shape()]["count"] == 1
+    assert rows["unclassified"]["count"] == 2
+    for row in line["db_statements"]:
+        _assert_ledger_row(row)
+        assert row.get("sqlstate") != "22P02"
+    for secret in (
+        bind,
+        literal,
+        error,
+        "22P02",
+        "invalid input syntax",
+        "SELECT",
+        "pg_sleep",
+    ):
+        assert secret not in record.message
+
+
+async def test_overlapping_statement_ledgers_stay_separate(engine, caplog):
+    """Two requests open together each keep the user reads they started."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    users = _users_shape()
+
+    async def read(count: int) -> None:
+        """Read users `count` times, then sleep past the threshold."""
+
+        async def app(scope, receive, send):
+            """Run this request's own statements."""
+            async with AsyncSession(engine) as session:
+                for _ in range(count):
+                    await session.execute(
+                        sa.select(User.user_id).where(User.user_id == "overlap-user")
+                    )
+                await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+            await _ok(send)
+
+        await _one_request(app)
+
+    await asyncio.gather(read(2), read(5))
+    lines = _api_lines(caplog)
+    assert len(lines) == 2
+    counts = []
+    for record, line in lines:
+        assert line["db_queries"] in (3, 6)
+        assert "db_statements" in line
+        assert line["db_ms"] >= 1000
+        rows = line["db_statements"]
+        assert {row["shape"]: row["count"] for row in rows}[users] in (2, 5)
+        assert {row["shape"]: row["count"] for row in rows}["unclassified"] == 1
+        for row in rows:
+            _assert_ledger_row(row)
+        counts.append(next(row["count"] for row in rows if row["shape"] == users))
+        assert "SELECT" not in record.message
+        assert "pg_sleep" not in record.message
+        assert line["db_queries"] == counts[-1] + 1
+    assert sorted(counts) == [2, 5]
+
+
+async def test_an_ordinary_request_omits_the_statement_ledger(engine, caplog):
+    """A request under the driver threshold logs no statement ledger."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def app(scope, receive, send):
+        """Read one user and answer."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "ordinary-user")
+            )
+        await _ok(send)
+
+    messages = await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 1
+    assert line["db_ms"] < 1000
+    assert "db_statements" not in line
+    assert "db_statements" not in record.message
+    _assert_timing_header(messages)
+
+
+async def test_a_lock_refusal_records_sqlstate_and_a_successful_wait_records_neither(
+    engine, caplog
+):
+    """A refused lock records 55P03; a finished wait records neither."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    key = 3232323232323
+    advisory = "select pg_advisory_lock"
+
+    async with engine.connect() as holder:
+        await holder.execute(sa.text("SELECT pg_advisory_lock(:k)"), {"k": key})
+        try:
+
+            async def refused(scope, receive, send):
+                """Sleep, then hit the held advisory lock under a short timeout."""
+                async with AsyncSession(engine) as session:
+                    await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+                    await session.execute(sa.text("SET lock_timeout = '200ms'"))
+                    try:
+                        await session.execute(sa.select(sa.func.pg_advisory_lock(key)))
+                    except sa.exc.DBAPIError:
+                        await session.rollback()
+                await _ok(send)
+
+            await _one_request(refused)
+            (refused_record, refused_line) = _api_lines(caplog)[0]
+            assert refused_line["db_queries"] == 3
+            assert refused_line["db_ms"] >= 1000
+            assert "db_statements" in refused_line
+            refused_rows = {row["shape"]: row for row in refused_line["db_statements"]}
+            assert refused_rows["unclassified"]["count"] == 2
+            _assert_ledger_row(refused_rows["unclassified"])
+            _assert_ledger_row(refused_rows[advisory], sqlstate="55P03")
+            assert refused_rows[advisory]["count"] == 1
+            assert "wait_ms" not in refused_record.message
+            assert str(key) not in refused_record.message
+            assert "SELECT" not in refused_record.message
+            assert "pg_sleep" not in refused_record.message
+            assert (
+                "canceling statement due to lock timeout" not in refused_record.message
+            )
+
+            async def waited(scope, receive, send):
+                """Wait out the advisory lock with no timeout, then sleep."""
+                async with AsyncSession(engine) as session:
+                    await session.execute(sa.text("SET lock_timeout = 0"))
+                    await session.execute(sa.select(sa.func.pg_advisory_lock(key)))
+                    await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+                await _ok(send)
+
+            async def release() -> None:
+                """Unlock on the holder after the waiter has blocked."""
+                await asyncio.sleep(0.3)
+                await holder.execute(
+                    sa.text("SELECT pg_advisory_unlock(:k)"), {"k": key}
+                )
+
+            async def waited_request() -> None:
+                """The request that blocks on the advisory lock."""
+                await _one_request(waited)
+
+            await asyncio.gather(waited_request(), release())
+
+        finally:
+            await holder.execute(sa.text("SELECT pg_advisory_unlock_all()"))
+
+    waited_record, waited_line = _api_lines(caplog)[1]
+    assert waited_line["db_queries"] == 3
+    assert waited_line["db_ms"] >= 1000
+    assert "db_statements" in waited_line
+    waited_rows = {row["shape"]: row for row in waited_line["db_statements"]}
+    assert waited_rows["unclassified"]["count"] == 2
+    assert waited_rows[advisory]["count"] == 1
+    _assert_ledger_row(waited_rows["unclassified"])
+    _assert_ledger_row(waited_rows[advisory])
+    assert "sqlstate" not in waited_rows[advisory]
+    assert "wait_ms" not in waited_record.message
+    assert str(key) not in waited_record.message

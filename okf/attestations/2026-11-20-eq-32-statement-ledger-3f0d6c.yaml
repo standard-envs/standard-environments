@@ -1,0 +1,6 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "grok/eq/32-statement-ledger"
+  at: "2026-11-20T02:22:29Z"
+  kind: reread
+  status: pass
+  method: "Read the api_request driver-time paragraph against performance.py STATEMENT_LEDGER_DB_MS, shape counting in _record_query, and the db_statements emit. Indexes, admission, streaming, and the rest of the note were not re-read."
