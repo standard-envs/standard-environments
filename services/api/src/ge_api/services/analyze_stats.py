@@ -2591,6 +2591,45 @@ async def _with_returned_parents(
     return changed | {(org, name) for org, name in parents}
 
 
+async def _run_holds(
+    session: AsyncSession, benchmark_id: UUID, families: set[Family]
+) -> bool:
+    """Whether a run on this benchmark holds one of these families."""
+    if not families:
+        return False
+    found = await session.scalar(
+        sa.select(RunGroup.group_id)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(
+            RunGroup.custom_benchmark_id == benchmark_id,
+            sa.tuple_(Task.org, Task.name).in_(sorted(families)),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+async def _rounds_owner(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    families: set[Family],
+    counted: CountedBy | None,
+) -> bool:
+    """Whether a finished run on this benchmark changes /rounds and its owner may
+    count it, so the pass stores that run even when no comparison board is marked."""
+    if not await _run_holds(session, benchmark_id, families):
+        return False
+    owner = await session.scalar(
+        sa.select(CustomBenchmark.owner_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    if owner is None:
+        return False
+    return counted is None or await counted(session, owner)
+
+
 async def mark_family_boards(
     session: AsyncSession,
     families: Iterable[Family],
@@ -2642,7 +2681,14 @@ async def mark_family_boards(
             )
             if boards:
                 await mark_boards(session, boards, why, changes)
-            if boards or models:
+            rounds = (
+                kind.kind == "benchmark"
+                and not boards
+                and not models
+                and jobs is not None
+                and await _rounds_owner(session, owner_id, held, counted)
+            )
+            if boards or models or rounds:
                 owners.append((kind.kind, owner_id))
     return owners
 

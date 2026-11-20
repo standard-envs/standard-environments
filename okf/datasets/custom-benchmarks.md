@@ -973,7 +973,8 @@ read is still the live build. A stored read keeps `scores_updating` on while a m
 held on the boards this read passes (every group board and the judge board, or, for a
 named run, the comparison groups whose definition covers that run) or the score queue
 holds one of the tasks this read covers; `scores_stale` stays a failed projection, and
-a definition mark still serves the stored rows. The read writes no `completed_rounds`
+a definition mark still serves the stored rows. A named run the viewer cannot see does
+not light `scores_updating` or `scores_stale`. The read writes no `completed_rounds`
 or `round_analyses` rows. A dataset's rounds are not this route. It reuses the public
 leaderboard's
 `eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the

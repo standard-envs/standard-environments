@@ -51,6 +51,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import analyze_parts
+from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.analyze_stats import rebuild_benchmark
 from ge_api.services.completed_rounds import round_members
 from ge_api.services.custom_benchmark_run_scores import (
@@ -1555,3 +1556,94 @@ async def test_a_filtered_stored_read_ignores_another_groups_score_state(
     assert whole.json()["scores_updating"] is True
     assert whole.json()["scores_stale"] is False
     assert not _uses_private_round_scores(statements)
+
+
+async def test_a_finished_run_outside_saved_comparisons_asks_for_rounds(
+    session, users
+) -> None:
+    """A completed run outside every saved comparison still asks for a rebuild,
+    and that pass stores the run."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    kept = await _group(session, benchmark, tasks[:1])
+    await _trial(session, kept, tasks[0], reward=1.0)
+    await drain_score_queue(session, rebuild=False)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await _save_comparisons(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": str(uuid4()),
+                "name": "Kept",
+                "legacy": False,
+                "task_ids": [str(tasks[0].task_id)],
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["1.0.0"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+            }
+        ],
+    )
+    benchmark_id = benchmark.benchmark_id
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    missed = await _group(session, benchmark, tasks[1:])
+    await _trial(session, missed, tasks[1], reward=0.5)
+    missed_id = missed.group_id
+    await drain_score_queue(session, rebuild=False)
+    asked = session.sync_session.info.get(REBUILD_KEY, set())
+    assert ("benchmark", benchmark_id) in asked
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.expire_all()
+    stored = set(
+        await session.scalars(
+            sa.select(StoredBenchmarkRoundRow.group_id).where(
+                StoredBenchmarkRoundRow.benchmark_id == benchmark_id
+            )
+        )
+    )
+    assert missed_id in stored
+
+
+async def test_a_hidden_run_does_not_light_stored_round_flags(
+    client, session, users
+) -> None:
+    """A named run the viewer cannot see does not light scores_updating or
+    scores_stale on a stored rounds read."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    owned = await _group(session, benchmark, tasks[:1])
+    await _trial(session, owned, tasks[0], reward=1.0)
+    hidden = await _group(session, benchmark, tasks[1:], submitted_by=ADMIN)
+    hidden.owner_only = True
+    await session.flush()
+    await _trial(session, hidden, tasks[1], reward=0.0, submitted_by=ADMIN)
+    benchmark_id = benchmark.benchmark_id
+    owned_id, hidden_id = owned.group_id, hidden.group_id
+    hidden_org, hidden_name = tasks[1].org, tasks[1].name
+    owned_org, owned_name = tasks[0].org, tasks[0].name
+    await drain_score_queue(session, rebuild=False)
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    page = SimpleNamespace(benchmark_id=benchmark_id)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    before = await _rounds(client, page, group_id=str(hidden_id))
+    assert before.status_code == 200, before.text
+    assert (before.json()["scores_updating"], before.json()["scores_stale"]) == (
+        False,
+        False,
+    )
+    session.add(ScoreRefreshQueue(task_org=hidden_org, task_name=hidden_name))
+    await session.flush()
+    with statement_log(session) as statements:
+        leaked = await _rounds(client, page, group_id=str(hidden_id))
+    assert leaked.status_code == 200, leaked.text
+    assert (leaked.json()["scores_updating"], leaked.json()["scores_stale"]) == (
+        False,
+        False,
+    )
+    assert not _uses_private_round_scores(statements)
+    session.add(ScoreRefreshQueue(task_org=owned_org, task_name=owned_name))
+    await session.flush()
+    own = await _rounds(client, page, group_id=str(owned_id))
+    assert (own.json()["scores_updating"], own.json()["scores_stale"]) == (True, False)

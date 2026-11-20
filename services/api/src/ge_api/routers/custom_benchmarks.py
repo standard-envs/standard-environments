@@ -650,7 +650,12 @@ async def list_benchmark_rounds(
         )
     if header is not None and _serve_stored(covered):
         rounds = await stored_rounds_page(
-            session, header, limit=limit, offset=offset, group_id=group_id
+            session,
+            header,
+            principal=principal,
+            limit=limit,
+            offset=offset,
+            group_id=group_id,
         )
     else:
         rounds = await custom_benchmark_rounds(

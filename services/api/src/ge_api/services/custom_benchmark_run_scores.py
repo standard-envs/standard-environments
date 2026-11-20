@@ -497,6 +497,7 @@ async def stored_rounds_page(
     session: AsyncSession,
     header: StoredBenchmarkRounds,
     *,
+    principal: Principal,
     limit: int,
     offset: int,
     group_id: UUID | None = None,
@@ -544,7 +545,7 @@ async def stored_rounds_page(
         if group_id in (None, item.group_id)
         and (item.group_id in shown or (offset == 0 and item.group_id not in ranked))
     ]
-    updating, stale = await _stored_rounds_flags(session, header, group_id)
+    updating, stale = await _stored_rounds_flags(session, header, principal, group_id)
     rows = [CustomBenchmarkRoundRead.model_validate(row.payload) for row in page_rows]
     return CustomBenchmarkRounds(rows, total, failures, updating, stale)
 
@@ -560,10 +561,11 @@ def _comparison_covers(group: LeaderboardComparisonGroup, run_id: UUID) -> bool:
 async def _stored_flag_scope(
     session: AsyncSession,
     header: StoredBenchmarkRounds,
+    principal: Principal,
     group_id: UUID | None,
 ) -> tuple[list[UUID], list[UUID]]:
     """Tasks and boards this read's flags cover: every group board and the judge, or,
-    for one run, the comparison groups whose definition covers that run."""
+    for a run the viewer may see, the comparisons whose definition covers that run."""
     if group_id is None:
         boards = list(
             await session.scalars(
@@ -590,6 +592,8 @@ async def _stored_flag_scope(
             .where(
                 RunGroup.custom_benchmark_id == header.benchmark_id,
                 RunGroup.group_id == group_id,
+                benchmark_evaluation_access(principal),
+                run_group_evidence_allowed(principal),
             )
         )
     )
@@ -616,11 +620,12 @@ async def _stored_flag_scope(
 async def _stored_rounds_flags(
     session: AsyncSession,
     header: StoredBenchmarkRounds,
+    principal: Principal,
     group_id: UUID | None,
 ) -> tuple[bool, bool]:
     """Updating while a covered task is queued or a board this read passes is marked;
     stale stays a failed projection, and a definition mark still serves stored rows."""
-    task_ids, board_ids = await _stored_flag_scope(session, header, group_id)
+    task_ids, board_ids = await _stored_flag_scope(session, header, principal, group_id)
     updating, stale = await scores_state(session, task_ids)
     if board_ids:
         updating = updating or bool(await marks_of(session, board_ids))

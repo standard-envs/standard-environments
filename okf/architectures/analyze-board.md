@@ -129,8 +129,9 @@ A custom benchmark's rounds are stored once, in the owner's principal, at the en
 `rebuild_benchmark` (a definition change is that same function). Header presence is the
 stored signal: no header means the read is still live, and a covered reader
 (`viewer_may_read_stored_page`) is served the stored rows while anyone else gets the live
-build. Dataset rounds are not this route. The rounds phase is that store; a dataset pass
-does not lap it and logs `rounds_ms=0`.
+build. A completed run outside every saved comparison still asks for that rebuild, so
+the next pass refreshes the stored rounds. Dataset rounds are not this route. The rounds
+phase is that store; a dataset pass does not lap it and logs `rounds_ms=0`.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
