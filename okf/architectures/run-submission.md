@@ -1263,7 +1263,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   be a regrade button"). `POST /run-groups/{id}/retry` takes `action`, `rerun` by default;
   `regrade` grades a failed run's agent output again and runs no agent. It selects
   (`_operator_regrade_candidates`) the retryable slots whose failure stage is `grader`,
-  whose job ran for one slot only (counted over every execution, so a two-trial job
+  or whose job is a regrade job (`retry_of_trial_id`) at any stage, since it ran no agent
+  (issue 2419: older workers stamped a regrade whose step raised outside Harbor's grader
+  exception types at `agent`, and Regrade offered none of them), whose job ran for one slot only (counted over every execution, so a two-trial job
   with one slot since replaced stays out), and whose job still names agent output: a
   `Trial`, the `retry_of_trial_id` of a regrade job that failed, or a
   `retained_output_ref` on a job with no gateway route (the GCP Batch lane writes that
@@ -3458,8 +3460,10 @@ the source trial; otherwise each reader key of the source trial gets the pointed
 part, written only where it differs from the run's own. `can_retry_agent` is never stored and
 the row keeps `False`. It turns on `runnable_to(viewer)` and on who holds the current draft
 revision, so a draft save would ask for every run its author has on the task. The server checks
-again at `POST /jobs/{job_id}/retry-agent` (`routers/jobs.py:558`, `retry_agent_job` in
-`services/jobs.py`: submitter at line 1488, `runnable_to` at line 1527).
+again at `POST /jobs/{job_id}/retry-agent` (`routers/jobs.py:552`, `retry_agent_job` in
+`services/jobs.py`: submitter at line 1488, `runnable_to` at line 1532). On every lane it
+refuses an ungrouped regrade job (`retry_of_trial_id`), which has no agent run to clone, and
+the runs table hides Retry agent on such a row; its trial page regrades it instead.
 
 Asks follow the run-group design. Each `ASK_TABLES` row names a table, the SQL that finds the
 runs a written row reaches, and the columns the calculator reads there. An insert or a delete

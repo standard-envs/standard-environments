@@ -1,0 +1,57 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade bullet against _operator_regrade_candidates and _regrade_trial_id in run_group_retries.py, the retry-agent paragraph against retry_agent_job in services/jobs.py and runs-table.tsx, 'The job follows its trials' against _demote_failed_attempts and _retry_failure_stage in ge_worker/service.py, and the docs-authoring Runs guide line against docs_seed/runs.json. Corrected stale line citations (routers/jobs.py:552, runnable_to at 1532). Other sections not re-read."
+  details: "Regrade also offers a failed regrade job (retry_of_trial_id) at any stage; a grading-only job is demoted at grader; single-job Retry agent refuses an ungrouped regrade job and the runs table hides its button; the Runs guide says so."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade bullet against _operator_regrade_candidates and _regrade_trial_id in run_group_retries.py, the retry-agent paragraph against retry_agent_job in services/jobs.py and runs-table.tsx, 'The job follows its trials' against _demote_failed_attempts and _retry_failure_stage in ge_worker/service.py, and the docs-authoring Runs guide line against docs_seed/runs.json. Corrected stale line citations (routers/jobs.py:552, runnable_to at 1532). Other sections not re-read."
+  details: "Regrade also offers a failed regrade job (retry_of_trial_id) at any stage; a grading-only job is demoted at grader; single-job Retry agent refuses an ungrouped regrade job and the runs table hides its button; the Runs guide says so."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade bullet against _operator_regrade_candidates and _regrade_trial_id in run_group_retries.py, the retry-agent paragraph against retry_agent_job in services/jobs.py and runs-table.tsx, 'The job follows its trials' against _demote_failed_attempts and _retry_failure_stage in ge_worker/service.py, and the docs-authoring Runs guide line against docs_seed/runs.json. Corrected stale line citations (routers/jobs.py:552, runnable_to at 1532). Other sections not re-read."
+  details: "Regrade also offers a failed regrade job (retry_of_trial_id) at any stage; a grading-only job is demoted at grader; single-job Retry agent refuses an ungrouped regrade job and the runs table hides its button; the Runs guide says so."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md or run-outcome-classification.md changed. Searched each for regradable, _operator_regrade, regrade button, retry agent, retry-agent, demot, retry_of_trial_id and grading-only; only temporal-orchestration names _demote_failed_attempts, in a timeout-scoring attestation that the stage change does not move. Bodies not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md or run-outcome-classification.md changed. Searched each for regradable, _operator_regrade, regrade button, retry agent, retry-agent, demot, retry_of_trial_id and grading-only; only temporal-orchestration names _demote_failed_attempts, in a timeout-scoring attestation that the stage change does not move. Bodies not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md or run-outcome-classification.md changed. Searched each for regradable, _operator_regrade, regrade button, retry agent, retry-agent, demot, retry_of_trial_id and grading-only; only temporal-orchestration names _demote_failed_attempts, in a timeout-scoring attestation that the stage change does not move. Bodies not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md or run-outcome-classification.md changed. Searched each for regradable, _operator_regrade, regrade button, retry agent, retry-agent, demot, retry_of_trial_id and grading-only; only temporal-orchestration names _demote_failed_attempts, in a timeout-scoring attestation that the stage change does not move. Bodies not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md or run-outcome-classification.md changed. Searched each for regradable, _operator_regrade, regrade button, retry agent, retry-agent, demot, retry_of_trial_id and grading-only; only temporal-orchestration names _demote_failed_attempts, in a timeout-scoring attestation that the stage change does not move. Bodies not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-2419-regrade-grading-only-stage"
+  at: "2026-11-20T06:48:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md or run-outcome-classification.md changed. Searched each for regradable, _operator_regrade, regrade button, retry agent, retry-agent, demot, retry_of_trial_id and grading-only; only temporal-orchestration names _demote_failed_attempts, in a timeout-scoring attestation that the stage change does not move. Bodies not re-read."

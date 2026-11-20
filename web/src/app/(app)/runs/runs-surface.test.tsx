@@ -450,6 +450,26 @@ describe("RunsSurface table", () => {
     expect(retry).toHaveBeenCalledWith("3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10");
   });
 
+  /** A regrade job ran no agent; rows an older worker stamped at the agent stage still carry one. */
+  it("offers no agent retry for a failed regrade stamped as an agent failure", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "agent",
+          failureReason: "agent_environment_error",
+          failureRetryable: true,
+          retryOfTrialId: "6f1c2a9e-4b7d-4e2a-9c1f-2d3e4f5a6b7c",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    await screen.findByRole("link", { name: "apex-agents/world131-ib-05" });
+    expect(screen.queryByRole("button", { name: "Retry agent" })).toBeNull();
+  });
+
   it("explains a crashed Batch phase instead of an unrecognized reason (Codex, PR 590)", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

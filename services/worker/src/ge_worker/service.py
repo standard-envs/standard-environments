@@ -466,8 +466,9 @@ def _remove_grading_retry_wrapper(wrapper: Path) -> None:
     shutil.rmtree(wrapper)
 
 
-def _retry_failure_stage(job: JobSubmission) -> str:
-    return "grader" if job.retry_of_trial_id is not None else "agent"
+def _retry_failure_stage(job: JobSubmission, otherwise: str = "agent") -> str:
+    """A grading-only job ran no agent, so every failure of it is a grading one."""
+    return "grader" if job.retry_of_trial_id is not None else otherwise
 
 
 def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) -> None:
@@ -4616,13 +4617,12 @@ class JobService:
             # Ordinary Harbor exceptions use the existing terminal failure classifier.
             return current.model_copy(update={"status": RunStatus.FAILED})
         first = outcomes[0][0]
+        stage = ATTEMPT_PHASE_STAGE.get(str(first.get("phase")), "agent")
         return current.model_copy(
             update={
                 "status": RunStatus.FAILED,
                 "error": first.get("message") or first.get("code"),
-                "failure_stage": ATTEMPT_PHASE_STAGE.get(
-                    str(first.get("phase")), "agent"
-                ),
+                "failure_stage": _retry_failure_stage(job, stage),
                 "failure_reason": str(first.get("code") or "attempt_failed"),
                 "failure_retryable": bool(first.get("retryable", False)),
             }
