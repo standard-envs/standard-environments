@@ -11,6 +11,7 @@ from harbor.models.task.config import TaskConfig
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    AttemptFailure,
     classify_agent_phase,
     exception_detail,
     recorded_agent_failure,
@@ -22,6 +23,15 @@ from ge_core.task_tree import TaskPath
 
 SOURCE_AGENT_OUTCOME_UNKNOWN = "source_agent_outcome_unknown"
 SOURCE_AGENT_OUTCOME_UNAVAILABLE = "retained source agent outcome is unavailable"
+
+
+def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
+    """Name the refusal for a resolved source-agent failure."""
+    if failure is None:
+        return None
+    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
+        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+    return "source agent failed; rerun the agent"
 
 
 def _unclassified_exception(info: Any) -> bool:
@@ -71,9 +81,7 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
             ):
                 return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         return None
-    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
-        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
-    return "source agent failed; rerun the agent"
+    return source_agent_failure_refusal(failure)
 
 
 def agent_outputs_recorded(payload: Mapping[str, Any]) -> bool:

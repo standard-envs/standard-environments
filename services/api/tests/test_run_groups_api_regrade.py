@@ -1288,6 +1288,7 @@ async def test_group_retains_trial_evidence_without_job_summary(
     assert retained["missing_trajectory_inventory"] is missing_receipt
 
 
+# The source cases use the same group and trial fixtures as the regrade tests above.
 async def _keep_multistep_trial(
     session,
     job: JobSubmission,
