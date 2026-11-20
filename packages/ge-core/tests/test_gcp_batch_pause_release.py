@@ -53,30 +53,24 @@ async def test_pause_commit_during_terminal_capacity_pass_parks(
     assert isinstance(reservations, FakeReservations)
     observer = PauseObserver()
     spec = h.spec()
-    reserve = reservations.reserve
+    binding_metric = runner_module.binding_metric
 
     async def no_positions(*args, **kwargs):
-        """Return an empty regional placement pass after the group control commits."""
-        observer.paused = pause
+        """Return an empty regional placement pass."""
         return []
 
-    async def stockout(*args, **kwargs):
-        """Commit group control during the last of the four reservation probes."""
-        result = await reserve(*args, **kwargs)
-        assert result is None
-        if len(reservations.attempts) == 4:
-            observer.paused = pause
-        return result
-
     async def binding(*args, **kwargs):
-        """Keep the regional quota exhausted during the final capacity read."""
-        return BindingMetric("CPUS", 0.0, 32.0, quota_blocked=True)
+        """Commit Pause before returning the awaited final capacity reading."""
+        assert not observer.paused
+        result = await binding_metric(*args, **kwargs)
+        observer.paused = pause
+        if shape == "empty":
+            return BindingMetric("CPUS", 0.0, 32.0, quota_blocked=True)
+        return result
 
     if shape == "empty":
         monkeypatch.setattr(h.runner, "_positions", no_positions)
-        monkeypatch.setattr(runner_module, "binding_metric", binding)
-    else:
-        monkeypatch.setattr(reservations, "reserve", stockout)
+    monkeypatch.setattr(runner_module, "binding_metric", binding)
 
     current = await h.launch(spec, observer=observer)
     assert len(reservations.attempts) == (0 if shape == "empty" else 4)
