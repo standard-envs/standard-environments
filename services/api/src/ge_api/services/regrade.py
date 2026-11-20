@@ -18,10 +18,15 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.bundle import read_bundle_files
+from ge_core.harbor.attempt_outcome import AttemptFailure, recorded_agent_failure
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
+    SOURCE_AGENT_OUTCOME_UNAVAILABLE,
+    SOURCE_AGENT_OUTCOME_UNKNOWN,
+    agent_outputs_recorded,
     harbor_regrade_refusal,
     recorded_regrade_refusal,
+    source_agent_refusal,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -30,6 +35,158 @@ from ge_core.retry_policy import REGRADE_ERROR
 
 class RegradeEligibilityUnavailable(RuntimeError):
     """Stored task eligibility could not be determined right now."""
+
+
+async def source_agent_trial_payloads(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, list[Mapping[str, Any]]]:
+    """Read source-trial evidence once per source job, including ambiguity."""
+    if not job_ids:
+        return {}
+    records: dict[UUID, list[Mapping[str, Any]]] = {}
+    rows = await session.execute(
+        sa.select(Trial.job_id, Trial.harbor_payload).where(Trial.job_id.in_(job_ids))
+    )
+    for job_id, payload in rows:
+        if job_id is not None:
+            records.setdefault(job_id, []).append(payload)
+    return records
+
+
+def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
+    """Refuse an unknown, ambiguous or failed source agent before regrading."""
+    return source_agent_failure_refusal(source_agent_trial_failure(payloads))
+
+
+def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
+    """Name the refusal for a resolved source-agent failure."""
+    if failure is None:
+        return None
+    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
+        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+    return "source agent failed; rerun the agent"
+
+
+def source_agent_trial_failure(
+    payloads: Sequence[Mapping[str, Any]],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    require_output: bool = True,
+) -> AttemptFailure | None:
+    """Resolve a source failure, allowing ingest's retained record as fallback."""
+    if len(payloads) == 1:
+        payload = payloads[0]
+        if failure := recorded_agent_failure(payload):
+            return failure
+        if not source_agent_refusal(payload) and (
+            not require_output or agent_outputs_recorded(payload)
+        ):
+            return None
+    elif agent_record is not None and agent_outputs_recorded(agent_record):
+        return None
+    return unknown_source_agent_failure()
+
+
+def unknown_source_agent_failure() -> AttemptFailure:
+    """The withheld grade's failure when its source outcome is unavailable."""
+    return AttemptFailure(
+        "agent",
+        SOURCE_AGENT_OUTCOME_UNKNOWN,
+        "retained source agent outcome is unavailable; grade withheld",
+        False,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RegradeRoot:
+    """A lineage root and the outcome of its retained source agent."""
+
+    trial: Trial
+    source_agent_job_id: UUID | None
+    source_failure: AttemptFailure | None = None
+    cyclic: bool = False
+
+
+async def resolve_regrade_roots(
+    session: AsyncSession,
+    trials: Sequence[Trial],
+    *,
+    check_source: bool = True,
+    agent_records: Mapping[UUID, Mapping[str, Any]] | None = None,
+) -> dict[UUID, RegradeRoot]:
+    """Walk lineages in batches and check any source-only root's agent."""
+    frontier = {trial.trial_id: trial for trial in trials}
+    seen = {trial_id: {trial_id} for trial_id in frontier}
+    resolved: dict[UUID, RegradeRoot] = {}
+    while frontier:
+        job_ids = {
+            trial.job_id for trial in frontier.values() if trial.job_id is not None
+        }
+        jobs = (
+            {
+                job.job_id: job
+                for job in await session.scalars(
+                    sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+                )
+            }
+            if job_ids
+            else {}
+        )
+        parent_ids = {
+            job.retry_of_trial_id
+            for job in jobs.values()
+            if job.retry_of_trial_id is not None
+        }
+        parents = (
+            {
+                trial.trial_id: trial
+                for trial in await session.scalars(
+                    sa.select(Trial).where(Trial.trial_id.in_(parent_ids))
+                )
+            }
+            if parent_ids
+            else {}
+        )
+        next_frontier: dict[UUID, Trial] = {}
+        for start_id, trial in frontier.items():
+            job = jobs.get(trial.job_id) if trial.job_id is not None else None
+            parent_id = job.retry_of_trial_id if job is not None else None
+            source_id = job.source_agent_job_id if job is not None else None
+            if parent_id is None or (
+                parent_id == trial.trial_id and source_id is not None
+            ):
+                resolved[start_id] = RegradeRoot(trial, source_id)
+            elif parent_id in seen[start_id]:
+                resolved[start_id] = RegradeRoot(trial, source_id, cyclic=True)
+            elif parent_id not in parents:
+                resolved[start_id] = RegradeRoot(trial, source_id)
+            else:
+                seen[start_id].add(parent_id)
+                next_frontier[start_id] = parents[parent_id]
+        frontier = next_frontier
+    if check_source:
+        source_ids = {
+            root.source_agent_job_id
+            for root in resolved.values()
+            if root.source_agent_job_id is not None and not root.cyclic
+        }
+        payloads = await source_agent_trial_payloads(session, source_ids)
+        for start_id, root in resolved.items():
+            if root.source_agent_job_id is not None and not root.cyclic:
+                record = (
+                    agent_records.get(start_id) if agent_records is not None else None
+                )
+                failure = source_agent_trial_failure(
+                    payloads.get(root.source_agent_job_id, []), agent_record=record
+                )
+                if failure is None:
+                    failure = source_agent_trial_failure(
+                        [root.trial.harbor_payload], require_output=False
+                    )
+                resolved[start_id] = RegradeRoot(
+                    root.trial, root.source_agent_job_id, failure
+                )
+    return resolved
 
 
 def config_regrade_reasons(config: Mapping[str, Any]) -> list[str]:

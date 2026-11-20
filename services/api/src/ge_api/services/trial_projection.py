@@ -96,7 +96,7 @@ from ge_core.harbor.attempt_outcome import (
     REFUSAL,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
 from ge_core.harbor.trajectory_metrics import metric_number
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -317,6 +317,11 @@ async def load_trial_detail(
             session, root, principal, REPLACE_GRADING
         ):
             detail.grading_retry_reason = OWNER_REGRADES_THE_RUN
+        if detail.grading_retry_reason is None:
+            try:
+                await regrade_root_trial(session, root, check_source=True)
+            except JobSubmissionRefused as exc:
+                detail.grading_retry_reason = str(exc)
         root_job = (
             source_job
             if root is trial
@@ -352,11 +357,11 @@ async def load_trial_detail(
                 .limit(1)
             )
         if detail.grading_retry_reason is None:
-            # Any retained trial is regradable (principal, 2026-09-15); what
-            # went wrong last time is on `attempt_failure`, not a gate here.
             if not agent_outputs_recorded(root.harbor_payload):
                 detail.grading_retry_reason = "agent execution did not complete"
-            elif (refusal := grading_evidence_refusal(root_job, root)) is not None:
+            elif refusal := source_agent_refusal(
+                root.harbor_payload
+            ) or grading_evidence_refusal(root_job, root):
                 detail.grading_retry_reason = refusal
             else:
                 try:

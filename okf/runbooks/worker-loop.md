@@ -790,6 +790,10 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 - Capacity, credential, agent, and verifier failures must retain their structured
   stage and reason. Consult job/provider evidence rather than interpreting a
   queue status as proof that a model was reached.
+- A grading replacement's failure belongs to the grader stage, including a direct
+  runner failure or a demoted legacy agent-phase projection. Its source trial or
+  source agent job identifies it on docker, gke and gcpbatch; the original error
+  stays visible and the grader retry policy decides a runner reason's retryability.
 - Job retries are diagnosed from persisted lineage and the job's workflow
   history in Temporal Web.
 - 182: a runner's `failure_retryable` is narrowed, never trusted verbatim.

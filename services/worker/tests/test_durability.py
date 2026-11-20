@@ -1453,6 +1453,63 @@ async def test_a_checkpointed_capacity_failure_survives_a_restart(
     assert job.failure_retryable is True
 
 
+class _TransportClassifyingRunner(FakeRunner):
+    """A runner reporting an agent-stage transport failure before collection."""
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        """Return the runner's terminal classification."""
+        return handle.model_copy(
+            update={
+                "status": RunStatus.FAILED,
+                "error": "runner transport failed",
+                "failure_stage": "agent",
+                "failure_reason": "runner_transport",
+                "failure_retryable": True,
+            }
+        )
+
+
+async def test_a_source_only_regrade_checkpoint_survives_a_restart(
+    session, users, worker_settings
+) -> None:
+    """A replacement keeps grader-stage classification across terminal recovery."""
+    crashing = _TransportClassifyingRunner()
+    service = make_service(session, crashing, worker_settings)
+    source = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    source.status = RunStatus.FAILED
+    replacement = await service.submit(
+        session, {"jobs": []}, submitted_by="dev-contributor"
+    )
+    replacement.source_agent_job_id = source.job_id
+    await session.flush()
+    job = await launch_next(service, session)
+    assert job is not None and job.job_id == replacement.job_id
+    assert job.retry_of_trial_id is None
+
+    crashing.collect_error = RuntimeError("worker died before bookkeeping")
+    outcome = await service.poll(session, job)
+    assert outcome.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.FAILED
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "grader",
+        "runner_transport",
+        True,
+    )
+
+    await session.flush()
+    await session.refresh(job)
+    fresh_runner = FakeRunner(result=job_result([]))
+    fresh = make_service(session, fresh_runner, worker_settings)
+    outcome = await fresh.poll(session, job)
+    assert outcome.status is RunStatus.FAILED
+    assert fresh_runner.submissions == []
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "grader",
+        "runner_transport",
+        False,
+    )
+
+
 async def test_a_new_process_finds_the_handle_in_the_database_not_in_memory(
     session, users, runner, worker_settings
 ) -> None:

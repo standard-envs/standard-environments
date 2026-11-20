@@ -70,6 +70,7 @@ from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    grading_evidence_refusal,
     regrade_root_trial,
     replacement_gradings,
     replacement_hold,
@@ -84,6 +85,9 @@ from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     recorded_version_refusal,
     regrade_refusals,
+    resolve_regrade_roots,
+    source_agent_trial_payloads,
+    source_agent_trial_refusal,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -108,6 +112,7 @@ from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
@@ -123,6 +128,7 @@ from ge_core.retry_policy import (
     SystemErrorKind,
     classify_retry_outcome,
     decide_retry_schedule,
+    retry_policy_row,
 )
 
 logger = logging.getLogger(__name__)
@@ -534,6 +540,7 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     if group.cancel_requested_at is not None:
         return sa.false()  # only Retry cancelled group reopens a cancelled group
     sibling = aliased(RunGroupAttemptExecution)
+    agent_source = aliased(JobSubmission)
     # Every slot the job ever ran for: one replaced since still left its trial there.
     ran_for_one_slot = (
         sa.select(sa.func.count())
@@ -553,6 +560,14 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
         sa.or_(
             JobSubmission.failure_stage == "grader",
             JobSubmission.retry_of_trial_id.is_not(None),
+            JobSubmission.source_agent_job_id.is_not(None),
+        ),
+        sa.or_(
+            JobSubmission.source_agent_job_id.is_(None),
+            sa.exists().where(
+                agent_source.job_id == JobSubmission.source_agent_job_id,
+                agent_source.purged_at.is_(None),
+            ),
         ),
         # Graded in place: only its kept trial regrades, by Harbor's rule per trial;
         # its output ref is the in-place agent tree, which no grader job follows.
@@ -587,6 +602,7 @@ async def _refused_regrades(
             Task,
             JobSubmission.sandbox_graded_in_place,
             JobSubmission.retry_of_trial_id,
+            JobSubmission.source_agent_job_id,
         )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
@@ -595,8 +611,8 @@ async def _refused_regrades(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
-        .join(kept, sa.or_(own, kept.trial_id == JobSubmission.retry_of_trial_id))
-        .join(Task, Task.task_id == kept.task_id)
+        .outerjoin(kept, sa.or_(own, kept.trial_id == JobSubmission.retry_of_trial_id))
+        .outerjoin(Task, Task.task_id == kept.task_id)
         .where(
             RunGroupAttemptExecution.group_id == group_id,
             _operator_regrade_candidates(group),
@@ -604,13 +620,97 @@ async def _refused_regrades(
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
     found = list(rows.tuples())
+    source_only_ids: set[UUID] = set()
+    for trial, _, _, root, source_id in found:
+        if root is None and source_id is not None and trial is None:
+            source_only_ids.add(source_id)
+    source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
     # The press regrades the record of the lineage root, the trial a regrade job graded.
-    roots = {root or trial.trial_id for trial, _, _, root in found}
+    root_ids = {root for _, _, _, root, _ in found if root is not None}
+    root_trials = (
+        {
+            trial.trial_id: trial
+            for trial in await session.scalars(
+                sa.select(Trial).where(Trial.trial_id.in_(root_ids))
+            )
+        }
+        if root_ids
+        else {}
+    )
+    candidates = dict(root_trials)
+    candidates.update(
+        {
+            trial.trial_id: trial
+            for trial, _, _, root, source_id in found
+            if root is None and source_id is not None and trial is not None
+        }
+    )
+    resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
+    root_trials = {trial_id: resolved_roots[trial_id].trial for trial_id in root_trials}
+    source_ids = {
+        source_id or root_trials[root].job_id
+        for _, _, _, root, source_id in found
+        if root is not None and root in root_trials
+    } | {
+        source_id or trial.job_id
+        for trial, _, _, root, source_id in found
+        if root is None and trial is not None
+    }
+    source_ids.discard(None)
+    sources = (
+        {
+            source.job_id: source
+            for source in await session.scalars(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id.in_(source_ids))
+                .options(selectinload(JobSubmission.provider_phases))
+            )
+        }
+        if source_ids
+        else {}
+    )
+    roots = {
+        root_trials[root].trial_id if root in root_trials else trial.trial_id
+        for trial, _, _, root, _ in found
+        if trial is not None
+    }
     refusals = await regrade_refusals(session, roots)
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
-    for trial, task, graded_in_place, root in found:
-        regrades = refusals.get(root or trial.trial_id, [])
+    for trial, task, graded_in_place, root, source_id in found:
+        resolution_id = root or (
+            trial.trial_id if trial is not None and source_id is not None else None
+        )
+        resolution = resolved_roots.get(resolution_id) if resolution_id else None
+        if resolution is not None and (resolution.cyclic or resolution.source_failure):
+            refused += 1
+            continue
+        if (
+            root is None
+            and source_id is not None
+            and trial is None
+            and source_agent_trial_refusal(source_only_trials.get(source_id, []))
+        ):
+            refused += 1
+            continue
+        if root is not None or (trial is not None and task is not None):
+            source_trial = root_trials.get(root) if root is not None else trial
+            source_key = source_id or (source_trial.job_id if source_trial else None)
+            source = sources.get(source_key) if source_key is not None else None
+            if (
+                source_trial is None
+                or source is None
+                or source.purged_at is not None
+                or not agent_outputs_recorded(source_trial.harbor_payload)
+                or source_agent_refusal(source_trial.harbor_payload) is not None
+                or grading_evidence_refusal(source, source_trial) is not None
+            ):
+                refused += 1
+                continue
+        if trial is None or task is None:
+            continue  # A retained CAS tree can be regraded without a trial row.
+        root_id = root_trials[root].trial_id if root in root_trials else trial.trial_id
+        regrades = refusals.get(root_id, [])
         # A slot regrades its trial's own version; one not graded in place ran that
         # version's steps, so only Harbor's recorded verdict can refuse it (no read).
         if recorded_version_refusal(trial.task_id, trial, regrades) is not None:
@@ -1386,12 +1486,17 @@ def _operator_retry_classification(source: JobSubmission) -> RetryClassification
 def _is_grader_regrade(source: JobSubmission) -> bool:
     """A grader-stage failure regrades retained output only when the source backs
     exactly one slot: a packed job records no slot-to-trial link (Macroscope PR 244)."""
-    if source.failure_stage != "grader" or source.retained_output_ref is None:
+    if source.retained_output_ref is None:
         return False
     if source.sandbox_graded_in_place:
         return False  # its output ref is the in-place agent tree; its trial regrades
     if _is_grading_replacement(source.harbor_job_config):
-        return True  # a regrade is single-slot by construction
+        # A grading replacement is single-slot and has no new agent phase.
+        return (
+            source.failure_stage == "grader" or source.source_agent_job_id is not None
+        )
+    if source.failure_stage != "grader":
+        return False
     targets = source.harbor_job_config.get("agents")
     attempts = source.harbor_job_config.get("n_attempts")
     return (
@@ -1802,6 +1907,51 @@ async def _regrade_trial_id(
     return own or source.retry_of_trial_id
 
 
+async def _source_only_regrade_refusal(
+    session: AsyncSession, source: JobSubmission, *, automatic: bool
+) -> str | None:
+    """Check retained trials, allowing a pre-start automatic retry without one."""
+    assert source.source_agent_job_id is not None
+    rows = await source_agent_trial_payloads(
+        session, {source.source_agent_job_id, source.job_id}
+    )
+    own = rows.get(source.job_id, [])
+    if own and (refusal := source_agent_trial_refusal(own)):
+        return refusal
+    retained = rows.get(source.source_agent_job_id, [])
+    refusal = source_agent_trial_refusal(retained)
+    if refusal and automatic and not retained and not own:
+        original = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == source.source_agent_job_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        row = (
+            retry_policy_row(original.failure_reason, original.failure_stage)
+            if original is not None and original.failure_stage == "grader"
+            else None
+        )
+        ref = original.retained_output_ref if original is not None else None
+        digest, _, owner = (ref or "").rpartition(":")
+        if (
+            original is not None
+            and original.purged_at is None
+            and (
+                original.status is RunStatus.FAILED
+                or original.terminal_status is RunStatus.FAILED
+            )
+            and digest.startswith("cas:")
+            and len(digest) > len("cas:")
+            and owner == str(original.job_id)
+            and ref == source.retained_output_ref
+            and row is not None
+            and row.pre_start
+        ):
+            return None
+    return refusal
+
+
 async def owner_principal(session: AsyncSession, user_id: str) -> Principal:
     """The run's owner with their own role, so the task page's visibility rule is
     theirs and not that of an admin who pressed the button."""
@@ -1826,7 +1976,11 @@ async def _trial_regrade_job(
             .where(Trial.trial_id == trial_id)
             .with_for_update(key_share=True)
         )
-        root = await regrade_root_trial(session, trial) if trial is not None else None
+        root = (
+            await regrade_root_trial(session, trial, check_source=True)
+            if trial is not None
+            else None
+        )
         if root is not None and root is not trial:
             await session.execute(
                 sa.select(Trial.trial_id)
@@ -2094,11 +2248,30 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current logical attempt already has a retry request")
     # The automatic scheduler regrades a grader-stage failure and an operator's Retry
     # reruns it; an operator's Regrade grades the run's trial, or its retained output.
-    regrade_trial_id = (
-        await _regrade_trial_id(session, source) if regrade is not None else None
-    )
     grader_regrade = _is_grader_regrade(source) and (
         operator_request_id is None or regrade is not None
+    )
+    if grader_regrade and regrade is None and source.retry_of_trial_id is not None:
+        root_trial = await session.get(Trial, source.retry_of_trial_id)
+        if root_trial is None:
+            raise RunGroupRefused("retained source agent outcome is unavailable")
+        try:
+            await regrade_root_trial(session, root_trial, check_source=True)
+        except JobSubmissionRefused as exc:
+            raise RunGroupRefused(str(exc)) from exc
+    if (
+        (regrade is not None or grader_regrade)
+        and source.retry_of_trial_id is None
+        and source.source_agent_job_id is not None
+        and (
+            refusal := await _source_only_regrade_refusal(
+                session, source, automatic=operator_request_id is None
+            )
+        )
+    ):
+        raise RunGroupRefused(refusal)
+    regrade_trial_id = (
+        await _regrade_trial_id(session, source) if regrade is not None else None
     )
     if (
         regrade is None

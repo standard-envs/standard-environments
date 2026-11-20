@@ -114,7 +114,12 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
-from ge_api.services.regrade import latest_regrade_choice, regrade_task_choices
+from ge_api.services.regrade import (
+    latest_regrade_choice,
+    regrade_task_choices,
+    resolve_regrade_roots,
+    source_agent_failure_refusal,
+)
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -163,6 +168,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
+    source_agent_refusal,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -1919,6 +1925,9 @@ async def retry_grading_job(
     job_ids = {grading.job_id}
     if root.job_id is not None:
         job_ids.add(root.job_id)
+        root_job = await session.get(JobSubmission, root.job_id)
+        if root_job is not None and root_job.source_agent_job_id is not None:
+            job_ids.add(root_job.source_agent_job_id)
     job_ids.add(grading.source_agent_job_id or root.job_id or grading.job_id)
     locked_jobs = {
         job.job_id: job
@@ -1943,7 +1952,10 @@ async def retry_grading_job(
     grading = locked_jobs.get(trial.job_id)
     if grading is None:
         raise JobSubmissionRefused("the source job is no longer recorded")
-    root = await regrade_root_trial(session, trial)
+    root_resolution = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
+    if root_resolution.cyclic:
+        raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
+    root = root_resolution.trial
     if root is not trial:
         # Regrading a replacement regrades the attempt it stands for: one
         # lineage root, so no two successful regrades can both count.
@@ -1956,6 +1968,8 @@ async def retry_grading_job(
         assert trial is not None
         if not await may_grade(session, trial, principal, purpose):
             raise JobSubmissionRefused("no such trial")
+    if refusal := source_agent_failure_refusal(root_resolution.source_failure):
+        raise JobSubmissionRefused(refusal)
     # Only the graded job's submitter inherits its judge rows, which others read as
     # redacted; anyone else names the judge they add.
     inherits = grading.submitted_by == submitted_by
@@ -2002,6 +2016,10 @@ async def retry_grading_job(
             return replacement
     if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
+    # A CAS-only replacement's agent marker can be a legacy grader error or a genuine
+    # source failure; without provenance it stays refused.
+    if refusal := source_agent_refusal(trial.harbor_payload):
+        raise JobSubmissionRefused(refusal)
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
@@ -2518,29 +2536,18 @@ def _judge_credential_refusal(
 GRADING_LINEAGE_CYCLIC = "regrade lineage is cyclic; this trial cannot be regraded"
 
 
-async def regrade_root_trial(session: AsyncSession, trial: Trial) -> Trial:
-    """The retained attempt a trial stands for: itself, or the trial its
-    grading-replacement job regraded, followed to the root of the lineage.
-    Never truncated (Codex PR 397 r5); a cycle is refused, not walked."""
-    current = trial
-    seen = {trial.trial_id}
-    while current.job_id is not None:
-        job = await session.get(JobSubmission, current.job_id)
-        if job is None or job.retry_of_trial_id is None:
-            return current
-        if (
-            job.retry_of_trial_id == current.trial_id
-            and job.source_agent_job_id is not None
-        ):
-            return current
-        if job.retry_of_trial_id in seen:
-            raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
-        parent = await session.get(Trial, job.retry_of_trial_id)
-        if parent is None:
-            return current
-        seen.add(parent.trial_id)
-        current = parent
-    return current
+async def regrade_root_trial(
+    session: AsyncSession, trial: Trial, *, check_source: bool = False
+) -> Trial:
+    """Follow a trial's regrade lineage and optionally refuse an unknown source."""
+    root = (await resolve_regrade_roots(session, [trial], check_source=check_source))[
+        trial.trial_id
+    ]
+    if root.cyclic:
+        raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
+    if refusal := source_agent_failure_refusal(root.source_failure):
+        raise JobSubmissionRefused(refusal)
+    return root.trial
 
 
 async def grading_source_judge(

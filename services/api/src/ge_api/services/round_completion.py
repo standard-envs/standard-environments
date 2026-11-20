@@ -96,6 +96,7 @@ from ge_api.services.leaderboard_model_groups import (
 from ge_api.services.regrade import (
     latest_task_versions,
     regrade_refusals,
+    resolve_regrade_roots,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -117,7 +118,7 @@ from ge_core.harbor.harness_releases import (
     harness_release,
 )
 from ge_core.harbor.launch_options import MODEL_PROVIDERS, provider_row_for_harness
-from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -594,7 +595,16 @@ async def _regradable(
     found = [
         (trial, job, stored)
         for trial, job, stored in rows.tuples()
-        if trial.task_id is not None and agent_outputs_recorded(trial.harbor_payload)
+        if trial.task_id is not None
+        and agent_outputs_recorded(trial.harbor_payload)
+        and source_agent_refusal(trial.harbor_payload) is None
+    ]
+    roots = await resolve_regrade_roots(session, [trial for trial, _, _ in found])
+    found = [
+        row
+        for row in found
+        if not roots[row[0].trial_id].cyclic
+        and roots[row[0].trial_id].source_failure is None
     ]
     # A regrade grades the latest version, so on an older round it could never fill
     # the task, and the plan would offer it again: those tasks are re-run instead.

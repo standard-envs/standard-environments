@@ -101,6 +101,12 @@ from ge_api.services.evaluation_config_lineage import (
     source_agent_quantization,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.regrade import (
+    resolve_regrade_roots,
+    source_agent_trial_failure,
+    source_agent_trial_payloads,
+    unknown_source_agent_failure,
+)
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
 )
@@ -204,6 +210,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_error,
+    recorded_agent_failure,
     refusal_scored_zero,
     ungraded_agent_error,
     zero_reward_view,
@@ -234,7 +241,11 @@ from ge_core.harbor.harness_releases import (
     pinned_version,
 )
 from ge_core.harbor.pin import running_harbor_commit
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
+from ge_core.harbor.regrade_policy import (
+    HARBOR_COMMIT_KEY,
+    SOURCE_AGENT_OUTCOME_UNKNOWN,
+    source_agent_refusal,
+)
 from ge_core.harbor.reward_details import (
     CriterionResult,
     InvalidRewardDetails,
@@ -1606,6 +1617,63 @@ class _TrialIngestionContext:
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
 
 
+async def _regrade_source_failure(
+    session: AsyncSession,
+    *,
+    retry_of_trial_id: UUID | None,
+    source_agent_job_id: UUID | None,
+    source_payload: Mapping[str, Any] | None,
+    agent_record: Mapping[str, Any] | None,
+    trial_result: Mapping[str, Any],
+    reward_errors: Mapping[str, Any] | None,
+) -> AttemptFailure | None:
+    """Resolve the retained source failure before classifying a new grade."""
+    failure = recorded_agent_failure(source_payload or {})
+    if (
+        failure is None
+        and source_payload is not None
+        and source_agent_refusal(source_payload)
+    ):
+        failure = unknown_source_agent_failure()
+    if retry_of_trial_id is not None:
+        source_trial = await session.get(Trial, retry_of_trial_id)
+        if source_trial is None:
+            return unknown_source_agent_failure()
+        records = (
+            {source_trial.trial_id: agent_record} if agent_record is not None else None
+        )
+        root = (
+            await resolve_regrade_roots(session, [source_trial], agent_records=records)
+        )[source_trial.trial_id]
+        if root.cyclic:
+            return unknown_source_agent_failure()
+        if failure is None:
+            failure = root.source_failure or recorded_agent_failure(
+                root.trial.harbor_payload
+            )
+            if failure is None and source_agent_refusal(root.trial.harbor_payload):
+                failure = unknown_source_agent_failure()
+    if retry_of_trial_id is None and source_agent_job_id is not None:
+        rows = await source_agent_trial_payloads(session, {source_agent_job_id})
+        failure = source_agent_trial_failure(
+            rows.get(source_agent_job_id, []), agent_record=agent_record
+        )
+    if failure is not None or agent_record is None:
+        return failure
+    # Ignoring a failed source agent step could count its answer.
+    # Keep agent failures; only earlier verifier failures yield to the new grader.
+    step_failure = classify_step_failures(
+        {**trial_result, "step_results": []},
+        agent_record=agent_record,
+        reward_errors=reward_errors,
+    )
+    return (
+        step_failure
+        if step_failure is not None and step_failure.phase == "agent"
+        else None
+    )
+
+
 async def ingest_trial_result(
     session: AsyncSession,
     trial_result: dict[str, Any],
@@ -1747,10 +1815,26 @@ async def ingest_trial_result(
             else None
         }
 
-    # 166: an agent phase that finished without one model call failed before
-    # scoring; its verifier output is recorded, never counted as a score.
-    # On a regrade, scrubbed_trial is the grader result, not the source agent
-    # execution, so classify_agent_phase reads the agent record when present.
+    lineage = (
+        (
+            await session.execute(
+                sa.select(
+                    JobSubmission.retry_of_trial_id,
+                    JobSubmission.source_agent_job_id,
+                    Trial.harbor_payload.label("source_payload"),
+                )
+                .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
+                .where(JobSubmission.job_id == job_id)
+            )
+        ).one_or_none()
+        if job_id is not None
+        else None
+    )
+    grading_only = lineage is not None and (
+        lineage.retry_of_trial_id is not None or lineage.source_agent_job_id is not None
+    )
+    # A regrade's grader record must not replace a failed source agent with a score.
+    # Its agent evidence is the retained source, never the new grader's usage.
     error_evidence = timeout_grade_evidence(evidence.authority)
     trusted_calls = (
         evidence.agent_model_calls if evidence.agent_model_calls_trusted else None
@@ -1765,26 +1849,61 @@ async def ingest_trial_result(
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
-    attempt_failure = (
-        (None if scored_error else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(
-            scrubbed_trial,
+    source_failure = (
+        await _regrade_source_failure(
+            session,
+            retry_of_trial_id=lineage.retry_of_trial_id,
+            source_agent_job_id=lineage.source_agent_job_id,
+            source_payload=lineage.source_payload,
             agent_record=evidence.agent_record,
+            trial_result=scrubbed_trial,
             reward_errors=reward_errors,
         )
-        or classify_agent_phase(
-            evidence.agent_record
-            if evidence.agent_record is not None
-            else scrubbed_trial,
+        if grading_only and lineage is not None
+        else None
+    )
+    source_no_calls = (
+        classify_agent_phase(
+            evidence.agent_record,
             final_message=(
                 scrub(evidence.agent_final_message)
                 if evidence.agent_final_message
                 else None
             ),
-            gateway_requests=_successful_gateway_requests(_gateway_usage),
-            gateway_requests_scope="job",
             graded_error=scored_error,
+            include_steps=True,
             trajectory_model_calls=trusted_calls,
+        )
+        if grading_only and evidence.agent_record is not None
+        else None
+    )
+    attempt_failure = (
+        source_failure
+        or (None if scored_error else classify_agent_record(evidence.agent_record))
+        or source_no_calls
+        or classify_step_failures(
+            scrubbed_trial,
+            agent_record=evidence.agent_record,
+            reward_errors=reward_errors,
+            grading_only=grading_only,
+        )
+        or (
+            None
+            if grading_only
+            else classify_agent_phase(
+                evidence.agent_record
+                if evidence.agent_record is not None
+                else scrubbed_trial,
+                final_message=(
+                    scrub(evidence.agent_final_message)
+                    if evidence.agent_final_message
+                    else None
+                ),
+                gateway_requests=_successful_gateway_requests(_gateway_usage),
+                gateway_requests_scope="job",
+                graded_error=scored_error,
+                trajectory_model_calls=trusted_calls,
+            )
         )
         or classify_verifier_phase(
             scrubbed_trial,
@@ -2009,14 +2128,6 @@ async def ingest_trial_result(
     model_parameters: ModelParameters | None = None
     compaction_settings: FrozenCompaction | None = None
     if job_id is not None:
-        lineage = (
-            await session.execute(
-                sa.select(
-                    JobSubmission.retry_of_trial_id,
-                    JobSubmission.source_agent_job_id,
-                ).where(JobSubmission.job_id == job_id)
-            )
-        ).one_or_none()
         if lineage is not None:
             source_agent_job_id = lineage.source_agent_job_id
         if lineage is not None and lineage.retry_of_trial_id is not None:
@@ -2738,7 +2849,11 @@ async def _ingest_rewards(
                 **row,
                 "value": None,
                 "status": RewardStatus.ERRORED.value,
-                "error": attempt_failure.code,
+                "error": (
+                    attempt_failure.message
+                    if attempt_failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
+                    else attempt_failure.code
+                ),
                 "kind": "agent_failed",
             }
         raw_dimension = str(dimension)

@@ -1,0 +1,484 @@
+"""Source-agent evidence for grading replacements."""
+
+import pytest
+import sqlalchemy as sa
+from test_job_submission import FakeRunner, _harbor_job_with_trials, make_service
+from test_job_submission import ingested_task as ingested_task
+
+from ge_api.db.tables import Trial
+from ge_core.ports.runner import RunHandle, RunStatus
+
+
+@pytest.mark.parametrize("source_case", ["failed", "missing", "verified"])
+async def test_nested_cas_regrade_ingest_checks_the_original_agent(
+    session, users, ingested_task, bundle_storage, tmp_path, source_case
+) -> None:
+    """A nested replacement cannot score without a verified original agent."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "nested-cas", storage=bundle_storage
+    )
+    source_payload = {"agent_result": {"n_input_tokens": 10}}
+    if source_case == "failed":
+        source_payload["_ge_attempt_failure"] = {
+            "phase": "agent",
+            "code": "agent_environment_error",
+            "message": "source failed",
+            "retryable": False,
+        }
+    source = await _harbor_job_with_trials(
+        session,
+        ingested_task,
+        service,
+        [] if source_case == "missing" else [source_payload],
+    )
+    source.status = RunStatus.FAILED
+    await session.flush()
+    first = await _harbor_job_with_trials(
+        session, ingested_task, service, [{"agent_result": {"n_input_tokens": 10}}]
+    )
+    first.source_agent_job_id = source.job_id
+    first.status = RunStatus.FAILED
+    await session.flush()
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == first.job_id))
+    nested = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    nested.source_agent_job_id = source.job_id
+    nested.retry_of_trial_id = root.trial_id
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == nested.job_id))
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(trial.trial_id),
+            "trial_name": trial.trial_name,
+            "task_name": trial.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=nested.job_id,
+        submitted_by="dev-contributor",
+        _evidence=_TrialEvidence(),
+    )
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None
+    assert reward.status == ("scored" if source_case == "verified" else "errored")
+    if source_case != "verified":
+        assert reward.kind == "agent_failed"
+
+
+async def test_regrade_never_counts_a_stored_failed_source_agent(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A verifier cannot turn a recorded source-agent failure into a score."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+    from ge_api.services.trial_policy import counted_trial
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "failed-source",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    root.harbor_payload = {
+        "agent_result": {"completed": True},
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "agent",
+            "code": "agent_environment_error",
+            "message": "source failed",
+            "retryable": False,
+        },
+    }
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    job.retry_of_trial_id = root.trial_id
+    job.source_agent_job_id = source.job_id
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(trial.trial_id),
+            "trial_name": trial.trial_name,
+            "task_name": trial.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {
+                "n_input_tokens": 100,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 10,
+            },
+            "agent_execution": {"finished_at": "2026-11-20T06:00:30Z"},
+            "exception_info": None,
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=job.job_id,
+        submitted_by="dev-contributor",
+        _evidence=_TrialEvidence(agent_record=None),
+    )
+    await session.refresh(trial)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None and (reward.status, reward.kind) == (
+        "errored",
+        "agent_failed",
+    )
+    assert trial.harbor_payload["_ge_attempt_failure"]["phase"] == "agent"
+    assert not await session.scalar(
+        sa.select(counted_trial(Trial)).where(Trial.trial_id == trial.trial_id)
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "source_case", "lineage"),
+    [
+        ("docker", "stored", "trial"),
+        ("gke", "stored", "trial"),
+        ("gcpbatch", "stored", "trial"),
+        ("gcpbatch", "stored", "source-only"),
+        ("gcpbatch", "markerless", "source-only"),
+        ("gcpbatch", "unknown", "source-only"),
+        ("gcpbatch", "unknown-empty", "source-only"),
+        ("gcpbatch", "zero-multi", "source-only"),
+        ("gcpbatch", "exception", "trial"),
+        ("gcpbatch", "zero-calls", "trial"),
+        ("gcpbatch", "step", "trial"),
+    ],
+)
+async def test_regrade_never_counts_a_failed_source_agent(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    environment,
+    source_case,
+    lineage,
+) -> None:
+    """A successful verifier cannot turn a failed source agent into a score."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+    from ge_api.services.trial_policy import counted_trial
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "failed-source",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    if source_case == "stored":
+        root.harbor_payload = {
+            "agent_result": {"completed": True},
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_environment_error",
+                "message": "source failed",
+                "retryable": False,
+            },
+        }
+    elif source_case == "markerless":
+        root.harbor_payload = {
+            "agent_result": {"completed": True},
+            "exception_info": {"exception_type": "AgentAuthenticationError"},
+        }
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    job.environment = environment
+    job.retry_of_trial_id = root.trial_id if lineage == "trial" else None
+    job.source_agent_job_id = source.job_id
+    if source_case.startswith("unknown") or source_case == "zero-multi":
+        await session.delete(root)
+    await session.flush()
+    agent_record = None
+    if source_case == "unknown-empty":
+        agent_record = {"agent_result": None}
+    elif source_case == "exception":
+        agent_record = {
+            "agent_result": {"completed": True},
+            "exception_info": {
+                "exception_type": "RuntimeError",
+                "exception_message": "source failed",
+            },
+        }
+    elif source_case == "zero-calls":
+        agent_record = {
+            "agent_result": {
+                "n_input_tokens": 0,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+            "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+        }
+    elif source_case == "zero-multi":
+        agent_record = {
+            "step_results": [
+                {
+                    "step_name": "reviewer",
+                    "agent_result": {
+                        "n_input_tokens": 0,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+                }
+            ]
+        }
+    elif source_case == "step":
+        agent_record = {
+            "step_results": [
+                {
+                    "step_name": "shared",
+                    "agent_result": {"completed": True},
+                    "exception_info": {
+                        "exception_type": "RuntimeError",
+                        "exception_message": "source failed",
+                    },
+                }
+            ]
+        }
+    result = {
+        "id": str(trial.trial_id),
+        "trial_name": trial.trial_name,
+        "task_name": trial.task_name,
+        "started_at": "2026-11-20T06:00:00Z",
+        "finished_at": "2026-11-20T06:01:00Z",
+        "agent_result": {
+            "n_input_tokens": 100,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 10,
+        },
+        "agent_execution": {"finished_at": "2026-11-20T06:00:30Z"},
+        "exception_info": None,
+        "verifier_result": {"rewards": {"reward": 1.0}},
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job.job_id,
+        submitted_by="dev-contributor",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+    await session.refresh(trial)
+    assert trial.harbor_payload["_ge_attempt_failure"]["phase"] == "agent"
+    if source_case.startswith("unknown") or source_case == "markerless":
+        assert trial.harbor_payload["_ge_attempt_failure"]["message"] == (
+            "retained source agent outcome is unavailable; grade withheld"
+        )
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None and (reward.status, reward.kind) == (
+        "errored",
+        "agent_failed",
+    )
+    if source_case.startswith("unknown") or source_case == "markerless":
+        assert reward.error == (
+            "retained source agent outcome is unavailable; grade withheld"
+        )
+    assert not await session.scalar(
+        sa.select(counted_trial(Trial)).where(Trial.trial_id == trial.trial_id)
+    )
+    current = await service._demote_failed_attempts(
+        session, job, RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+    )
+    assert current.status is RunStatus.FAILED
+    await service._record_terminal_failure(session, job, current, demoted=True)
+    assert job.failure_stage == "grader"
+
+
+@pytest.mark.parametrize(
+    "source_kind", ["trial", "agent-record", "multi-step-record", "multi-step-trusted"]
+)
+async def test_source_only_regrade_counts_a_verified_agent(
+    session, users, ingested_task, bundle_storage, tmp_path, source_kind
+) -> None:
+    """A verified source agent's successful replacement remains scored."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+    from ge_api.services.trial_policy import counted_trial
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "verified", storage=bundle_storage
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    if source_kind == "trial":
+        root.harbor_payload = {"agent_result": {"n_input_tokens": 10}}
+    else:
+        await session.delete(root)
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    job.source_agent_job_id = source.job_id
+    await session.flush()
+    agent_record = None
+    if source_kind == "agent-record":
+        agent_record = {"agent_result": {"n_input_tokens": 10}}
+    elif source_kind in ("multi-step-record", "multi-step-trusted"):
+        agent_record = {
+            "step_results": [
+                {
+                    "step_name": "reviewer",
+                    "agent_result": {
+                        "n_input_tokens": 0
+                        if source_kind == "multi-step-trusted"
+                        else 10,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+                }
+            ]
+        }
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(trial.trial_id),
+            "trial_name": trial.trial_name,
+            "task_name": trial.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=job.job_id,
+        submitted_by="dev-contributor",
+        _evidence=_TrialEvidence(
+            agent_record=agent_record,
+            agent_model_calls=1 if source_kind == "multi-step-trusted" else None,
+            agent_model_calls_trusted=source_kind == "multi-step-trusted",
+        ),
+    )
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None and reward.status == "scored"
+    assert await session.scalar(
+        sa.select(counted_trial(Trial)).where(Trial.trial_id == trial.trial_id)
+    )
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize("lineage", ["both", "trial-only", "source-only"])
+async def test_grading_replacement_step_failure_is_ingested_and_demoted_as_grader(
+    session, users, ingested_task, bundle_storage, tmp_path, environment, lineage
+) -> None:
+    """A grading replacement's step exception is a grading failure."""
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "regrade-step",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    root.harbor_payload = {"agent_result": {"n_input_tokens": 10}}
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    job.environment = environment
+    job.source_agent_job_id = source.job_id if lineage != "trial-only" else None
+    job.retry_of_trial_id = root.trial_id if lineage != "source-only" else None
+    await session.flush()
+    result = {
+        "id": str(trial.trial_id),
+        "trial_name": trial.trial_name,
+        "task_name": trial.task_name,
+        "started_at": "2026-11-20T06:00:00Z",
+        "finished_at": "2026-11-20T06:01:00Z",
+        "agent_result": None,
+        "exception_info": None,
+        "step_results": [
+            {
+                "step_name": "shared",
+                "exception_info": {
+                    "exception_type": "ValueError",
+                    "exception_message": "network_mode='allowlist'",
+                },
+                "verifier_result": None,
+            }
+        ],
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job.job_id,
+        submitted_by="dev-contributor",
+        _evidence=_TrialEvidence(
+            agent_record={
+                "step_results": [
+                    {
+                        "step_name": "validator",
+                        "exception_info": {
+                            "exception_type": "VerifierTimeoutError",
+                            "exception_message": "old grader timed out",
+                        },
+                    }
+                ]
+            }
+        ),
+    )
+    await session.refresh(trial)
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert (failure["phase"], failure["code"]) == ("verifier", "grader_exception")
+    assert "network_mode='allowlist'" in failure["message"]
+    current = await service._demote_failed_attempts(
+        session, job, RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+    )
+    await service._record_terminal_failure(session, job, current, demoted=True)
+    assert (job.failure_stage, job.failure_reason) == ("grader", "grader_exception")
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize("lineage", ["both", "trial-only", "source-only"])
+async def test_grading_replacement_runner_failure_stays_grader(
+    session, users, ingested_task, bundle_storage, tmp_path, environment, lineage
+) -> None:
+    """A replacement's direct runner failure is grader-stage on every lane."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "regrade-runner",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    job.environment = environment
+    job.retry_of_trial_id = root.trial_id if lineage != "source-only" else None
+    job.source_agent_job_id = source.job_id if lineage != "trial-only" else None
+    current = RunHandle(
+        job_id=job.job_id,
+        status=RunStatus.FAILED,
+        failure_stage="agent",
+        failure_reason="runner_transport",
+        failure_retryable=True,
+    )
+    await service._record_terminal_failure(session, job, current)
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "grader",
+        "runner_transport",
+        False,
+    )

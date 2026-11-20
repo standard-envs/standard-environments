@@ -238,6 +238,87 @@ async def _add_judge(client, trial_id, judge, credential, **extra):
     )
 
 
+@pytest.mark.parametrize(
+    ("error", "synthetic_zero"),
+    [
+        ("AgentTimeoutError", False),
+        ("AgentSafetyRefusalError", False),
+        ("AgentTimeoutError", True),
+    ],
+)
+async def test_a_counted_agent_error_can_be_regraded_and_receive_another_judge(
+    client, api_app, session, users, task, tmp_path, error, synthetic_zero
+) -> None:
+    """A counted agent error can be regraded and graded by another judge."""
+    from ge_api.services.results import _TrialEvidence
+
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix=f"counted-{error}"
+    )
+    result = _trial_result(
+        trial.trial_id, usage=412, rewards={} if synthetic_zero else {"reward": 0.5}
+    )
+    if synthetic_zero:
+        result["verifier"] = {"started_at": "2026-09-03T17:34:00Z"}
+    result["trial_name"] = trial.trial_name
+    result["task_name"] = task.name
+    result["exception_info"] = {"exception_type": error, "exception_message": "stopped"}
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=source.job_id,
+        submitted_by=OWNER,
+        _task_id_override=task.task_id,
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    await session.refresh(trial)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None and (reward.status, reward.value) == (
+        "scored",
+        0.0 if synthetic_zero else 0.5,
+    )
+    assert trial.exception_type is None
+    assert "_ge_attempt_failure" not in trial.harbor_payload
+
+    credential = await _openai_key(client, f"counted_{error.lower()}")
+    additional = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    regrade = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": credential},
+        headers=as_user(OWNER),
+    )
+    assert (additional.status_code, regrade.status_code) == (202, 202), (
+        additional.text,
+        regrade.text,
+    )
+    replacement = await _finish(session, task, regrade.json()["job_id"], reward=0.7)
+    replacement_reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == replacement.trial_id)
+    )
+    assert replacement_reward is not None
+    assert (replacement_reward.status, replacement_reward.value) == ("scored", 0.7)
+    replacement_result = _trial_result(
+        replacement.trial_id, usage=12, rewards={"reward": 0.7}
+    )
+    replacement_result["trial_name"] = replacement.trial_name
+    replacement_result["task_name"] = task.name
+    await ingest_trial_result(
+        session,
+        replacement_result,
+        job_id=replacement.job_id,
+        submitted_by=OWNER,
+        _task_id_override=task.task_id,
+        _evidence=_TrialEvidence(authority="batch_attested", agent_record=result),
+    )
+    replacement_reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == replacement.trial_id)
+    )
+    assert replacement_reward is not None
+    assert (replacement_reward.status, replacement_reward.value) == ("scored", 0.7)
+
+
 async def test_two_judges_grade_one_trial_at_once_and_a_repeat_grades_again(
     client, api_app, session, users, task, tmp_path
 ):

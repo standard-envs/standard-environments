@@ -103,6 +103,21 @@ class AttemptFailure(NamedTuple):
         }
 
 
+def recorded_agent_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
+    """The platform's stored agent failure, if any."""
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    if not isinstance(failure, Mapping) or failure.get("phase") != "agent":
+        return None
+    code = failure.get("code")
+    message = failure.get("message")
+    return AttemptFailure(
+        "agent",
+        code if isinstance(code, str) and code else AGENT_ENVIRONMENT_ERROR,
+        message if isinstance(message, str) else None,
+        failure.get("retryable") is True,
+    )
+
+
 def bounded_message(text: str) -> str:
     """*text* within `MAX_MESSAGE_CHARS`: a cut keeps its start, which names the
     failure, and its end, where Harbor appends the failed command's stderr."""
@@ -164,9 +179,10 @@ def classify_agent_phase(
     gateway_requests_scope: Literal["agent", "job"] = "agent",
     trajectory_model_calls: int | None = None,
     graded_error: bool = False,
+    include_steps: bool = False,
 ) -> AttemptFailure | None:
-    """Prefer gateway/ATIF calls over usage across the completed execution records.
-    Unknown usage, or a recorded cost, cannot establish an agent failure."""
+    """Prefer gateway/ATIF calls over usage; include_steps checks each agent step.
+    Unknown usage or a recorded cost cannot establish an agent failure."""
     info = trial_result.get("exception_info")
     if info and not (
         graded_error
@@ -174,10 +190,12 @@ def classify_agent_phase(
         and info.get("exception_type") in GRADED_AGENT_ERROR_TYPES
     ):
         return None
+    # Retained-source checks need step usage even without a graded exception;
+    # graded_error separately controls exception and job-wide gateway evidence.
     steps = trial_result.get("step_results")
     records = (
         steps_with_agent(steps)
-        if graded_error and isinstance(steps, list) and steps
+        if (graded_error or include_steps) and isinstance(steps, list) and steps
         else [trial_result]
     )
     if not records:  # No agent started, so no usage can name an agent failure.
@@ -517,6 +535,7 @@ def classify_step_failures(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    grading_only: bool = False,
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than a counted
     agent error or a cancellation; a split run's agent steps are in its agent record."""
@@ -525,11 +544,12 @@ def classify_step_failures(
     graded = _successful_grade(trial_result, reward_errors)
     failed = [
         (step.get("step_name") or "unnamed", failure)
-        for record in (agent_record, trial_result)
+        for record in (None if grading_only else agent_record, trial_result)
         if record is not None and isinstance(record.get("step_results"), list)
         for step in record["step_results"]
         if isinstance(step, Mapping)
-        and (failure := _step_failure(step, graded=graded)) is not None
+        and (failure := _step_failure(step, graded=graded, grading_only=grading_only))
+        is not None
     ]
     if not failed:
         return None
@@ -555,7 +575,9 @@ def _cancelled(info: object) -> bool:
     return isinstance(kind, str) and "cancel" in kind.lower()
 
 
-def _step_failure(step: Mapping[str, Any], *, graded: bool) -> AttemptFailure | None:
+def _step_failure(
+    step: Mapping[str, Any], *, graded: bool, grading_only: bool
+) -> AttemptFailure | None:
     """One step's failure: a verifier exception, an unbuilt grader image or the agent
     mapping; None when clean or Harbor counts it beside a *graded* trial's reward."""
     info = step.get("exception_info")
@@ -567,6 +589,14 @@ def _step_failure(step: Mapping[str, Any], *, graded: bool) -> AttemptFailure | 
     if _cancelled(info):
         return None
     image = classify_verifier_phase(step, None)  # grader images are named by path
+    if grading_only:
+        name = str(kind or "error")
+        return image or AttemptFailure(
+            "verifier",
+            grading_exception_reason(name),
+            exception_detail(name, info),
+            retry_can_help(name),
+        )
     if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
         return image or classify_agent_record(step)
     if kind in GRADER_EXCEPTION_TYPES:

@@ -1481,9 +1481,9 @@ async def test_recording_a_trial_works_out_no_grading_retry_choices(
     worked_out: list[object] = []
     real = trial_projection.regrade_root_trial
 
-    async def counted(db: Any, row: Any) -> Any:
-        worked_out.append(row.trial_id)
-        return await real(db, row)
+    async def counted(db: Any, row: Any, *, check_source: bool = False) -> Any:
+        worked_out.append((row.trial_id, check_source))
+        return await real(db, row, check_source=check_source)
 
     monkeypatch.setattr(trial_projection, "regrade_root_trial", counted)
     try:
@@ -1500,7 +1500,7 @@ async def test_recording_a_trial_works_out_no_grading_retry_choices(
         del api_app.state.lane_output_storage
 
     assert served.status_code == 200
-    assert worked_out == [trial.trial_id]
+    assert worked_out == [(trial.trial_id, False), (trial.trial_id, True)]
 
 
 async def test_a_regraded_trials_agent_phase_build_log_is_recorded_staged_and_replayed(

@@ -632,7 +632,8 @@ model that differ only in those values would otherwise read alike.
 **Complete this round (2026-10-01).** `GET /datasets/{id}/leaderboard/completion?config_digest=&incomplete_offset=`
 (signed-in only) returns the run-group requests that run every task the round at that
 panel position still misses with its exact configuration
-(`services/round_completion.py`). `config_digest` is the digest the panel showed, and a
+(`services/round_completion.py`). A source trial with a recorded agent failure is rerun,
+not regraded, even if it retained an output. `config_digest` is the digest the panel showed, and a
 mismatch is refused as a moved round. It replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
 env, gateway, lane); it prefers a job graded by a judge the round shows (when the caller keeps
@@ -698,7 +699,9 @@ Since 2026-10-08 the judge is not the round's identity: optional `judge=NAME=val
 selectors and `judge_credential_id` replace the source's judge env and credential in the
 plan (and its idempotency key), and the response's `regrades` names each missing task
 whose caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`),
-ran the current task revision and keeps evidence `retry-grading` accepts;
+ran the current task revision and keeps evidence `retry-grading` accepts; on Docker,
+GKE and GCP Batch, a source-only replacement whose original agent outcome is missing,
+ambiguous or failed is planned as a new run instead of an unaccepted regrade;
 those tasks leave the run-group requests, and the confirm posts each to
 `POST /trials/{trial_id}/retry-grading` with the same judge; the launched line counts
 the re-runs and accepted regrades, not the plan's task count, and a task whose regrade
