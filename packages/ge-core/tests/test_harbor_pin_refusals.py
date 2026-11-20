@@ -1,5 +1,5 @@
-"""Pins for harbor-patches#98, #99 and #101, read from the installed Harbor, so a
-replay that loses one of its rules fails at the pin move."""
+"""Pins for harbor-patches#98, #99, #101 and #105, read from the installed Harbor, so
+a replay that loses one of its rules fails at the pin move."""
 
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ _MAX_SCHEMA_PROPERTIES = 24
 _TOKENS_IN = 100
 _TOKENS_OUT = 10
 _COST = 0.001
+# The top of the two-point Likert scale the mixed-format parts use, normalized to 1.0.
+_LIKERT_TOP = 2
 
 
 def _bad_request(message: str) -> Any:
@@ -35,8 +37,11 @@ def _bad_request(message: str) -> Any:
     return litellm.BadRequestError(message=message, model="m", llm_provider="openai")
 
 
-def _refusing_judge(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """Stub the judge call as an Anthropic-like provider; return what it receives."""
+def _refusing_judge(
+    monkeypatch: pytest.MonkeyPatch, scored: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Stub the judge as an Anthropic-like provider, answering a name-free schema for
+    the *scored* names; return what it receives."""
     from rewardkit import judges
 
     sent: list[dict[str, Any]] = []
@@ -46,12 +51,20 @@ def _refusing_judge(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         roles = [message["role"] for message in kwargs["messages"]]
         schema = kwargs["response_format"]["json_schema"]["schema"]
         names = list(schema["properties"])
-        sent.append({"roles": roles, "names": names})
+        text = "\n".join(_message_text(message) for message in kwargs["messages"])
+        sent.append({"roles": roles, "names": names, "text": text})
         if roles == ["system"]:
             raise _bad_request(_SYSTEM_ONLY_REFUSAL)
         if len(names) > _MAX_SCHEMA_PROPERTIES:
             raise _bad_request(_GRAMMAR_REFUSAL)
-        reply = {name: {"score": "yes", "reasoning": "ok"} for name in names}
+        if names == ["scores"]:
+            entries = [
+                {"criterion": name, "score": "yes", "reasoning": "ok"}
+                for name in scored or []
+            ]
+            reply: dict[str, Any] = {"scores": entries}
+        else:
+            reply = {name: _top(schema["properties"][name]) for name in names}
         message = SimpleNamespace(content=json.dumps(reply))
         usage = SimpleNamespace(
             prompt_tokens=_TOKENS_IN * len(names),
@@ -65,6 +78,21 @@ def _refusing_judge(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     monkeypatch.setattr(judges.litellm, "acompletion", answer)
     return sent
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    """A request message's text, from a plain string or from its text blocks."""
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in content)
+
+
+def _top(entry: dict[str, Any]) -> dict[str, Any]:
+    """The top score for one criterion's entry schema: yes, or the Likert maximum."""
+    score = entry.get("properties", {}).get("score", {})
+    top = _LIKERT_TOP if score.get("type") == "integer" else "yes"
+    return {"score": top, "reasoning": "ok"}
 
 
 @pytest.mark.parametrize(
@@ -81,15 +109,20 @@ async def test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_h
     count: int,
     request_sizes: list[int],
 ) -> None:
-    """A refused part is graded as two halves, each split again while it is refused;
-    every criterion is graded once, in order, and usage sums the accepted requests."""
+    """A refused part of mixed score formats is halved until accepted; every criterion
+    is graded once, in order, and usage sums the accepted requests."""
     from rewardkit import judges
-    from rewardkit.models import Criterion, LLMJudge
+    from rewardkit.models import Binary, Criterion, Likert, LLMJudge
 
     sent = _refusing_judge(monkeypatch)
     answer = tmp_path / "answer.md"
     answer.write_text("the agent's final report")
-    criteria = [Criterion(description=f"r{i}", name=f"r{i:02d}") for i in range(count)]
+    # Mixed formats keep a schema naming every criterion, the one that can be refused.
+    formats = [Binary(), Likert(points=_LIKERT_TOP)]
+    criteria = [
+        Criterion(description=f"r{i}", name=f"r{i:02d}", output_format=formats[i % 2])
+        for i in range(count)
+    ]
     weights = [float(i + 1) for i in range(count)]
     model = "openai/byok/acme/claude-haiku"
 
@@ -116,6 +149,31 @@ async def test_the_pinned_rewardkit_grades_a_part_too_large_for_one_grammar_in_h
     assert result.usage["models"][model]["input_tokens"] == _TOKENS_IN * count
 
 
+async def test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criteria sharing a score format get a schema naming none of them, so a part past
+    the grammar limit goes out once (harbor-patches#105) instead of in halves."""
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    names = [f"r{i:02d}" for i in range(30)]
+    sent = _refusing_judge(monkeypatch, scored=names)
+    answer = tmp_path / "answer.md"
+    answer.write_text("the agent's final report")
+
+    result = await judges.arun_llm(
+        LLMJudge(model="openai/byok/acme/claude-haiku", files=(str(answer),)),
+        [Criterion(description=name, name=name) for name in names],
+    )
+
+    assert [request["names"] for request in sent] == [["scores"]]
+    # The fake scores every name it was given, so the rubric itself must list all 30.
+    assert [name for name in names if f"- '{name}':" not in sent[0]["text"]] == []
+    assert [score.name for score in result.scores] == names
+    assert all(score.value == 1.0 for score in result.scores)
+
+
 async def test_the_pinned_rewardkit_does_not_split_any_other_bad_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -140,15 +198,15 @@ async def test_the_pinned_rewardkit_does_not_split_any_other_bad_request(
 async def test_the_pinned_rewardkit_retries_a_system_only_refusal_with_a_user_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A criterion with no files sends only the system prompt, which LiteLLM refuses for
-    Anthropic; the user turn is added after that refusal and never before it."""
+    """A batched criterion with no files sends only the system prompt, which LiteLLM
+    refuses for Anthropic; the user turn is added after that refusal, never before."""
     from rewardkit import judges
     from rewardkit.models import Criterion, LLMJudge
 
     sent = _refusing_judge(monkeypatch)
 
     result = await judges.arun_llm(
-        LLMJudge(model="openai/byok/acme/claude-haiku", mode="individual"),
+        LLMJudge(model="openai/byok/acme/claude-haiku"),
         [Criterion(description="rate it", name="score")],
     )
 

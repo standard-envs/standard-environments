@@ -1,0 +1,128 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-19 judge-cache section against harbor-patches git diff 64d7feea..ac78d9da (rewardkit judges.py _arun_llm_individual first-request ordering and closing block, reward.py shared_llm_call and _guard_files, runner.py grouping), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock; ran test_harbor_pin_judge_cache.py red on 64d7feea (2 and 4 requests) and green on ac78d9da; GE readers of per-reward usage searched in services/, packages/ and web/src. Earlier pin sections not re-read."
+  details: "Pin moved 64d7feea -> ac78d9da (harbor-patches#105, prompt-cache-writes)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:13Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor 0.25 pin paragraph (lines 436-457) against the updated pin lines in both pyproject files and uv.lock and the new harbor-fork-chain.md section; the rest of the note was not re-read."
+  details: "Pinned commit is now ac78d9da; added #105 to the 0.25 patch summary."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:14Z"
+  kind: reread
+  status: pass
+  method: "Read the new Grading guide sentence against docs_seed/grading.json block grading-judged-criteria-p-4 and RewardKit ac78d9da reward.py shared_llm_call (LLMJudge frozen equality, same system_prompt, distinct names, guard files) and LLMJudge.mode default batched in models.py; the rest of the note was not re-read."
+  details: "Added the Grading guide's paragraph on rubric files graded together (harbor-patches#105 pin)."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:36:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed; only harbor and harbor-rewardkit moved (64d7feea -> ac78d9da, same versions), every other entry unchanged. Searched the five notes for harbor-patches, rewardkit, 64d7feea and ac78d9da: only local-workos-setup.md matched, in old attestation lines unrelated to the Harbor commit; none was re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:44:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Grading guide sentence against docs_seed/grading.json block grading-judged-criteria-p-4 and RewardKit ac78d9da reward.py shared_llm_call (LLMJudge frozen equality, same system_prompt, distinct names, guard files) and models.py LLMJudge.mode default batched; read the Run setup Harness options sentence against test_run_setup_harness_options_table_follows_the_pinned_harnesses in test_docs_seed_content.py:415, which compares each row with user_facing_launch_options; the rest of the note was not re-read."
+  details: "Added the Grading guide's paragraph on rubric files graded together (harbor-patches#105 pin); the Harness options sentence now names the test that holds the table (review finding)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:44:14Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor 0.25 pin paragraph (lines 436-457) against the updated pin lines in both pyproject files and uv.lock, the new harbor-fork-chain.md section, and the fork-chain sections for each earlier pin (64d7feea spelled as there); the rest of the note was not re-read."
+  details: "Pinned commit is now ac78d9da; added #105 to the 0.25 patch summary and 64d7feea to the earlier pins (review finding)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-19T23:44:15Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-19 judge-cache section against harbor-patches git diff 64d7feea..ac78d9da (rewardkit judges.py _arun_llm_individual first-request ordering and closing block, reward.py shared_llm_call and _guard_files, runner.py grouping), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock; ran test_harbor_pin_judge_cache.py red on 64d7feea (2 and 4 requests) and green on ac78d9da; GE readers of per-reward usage searched in services/, packages/ and web/src. Earlier pin sections not re-read."
+  details: "Pin moved 64d7feea -> ac78d9da (harbor-patches#105); states that grade parity on the new layout is unverified (review finding)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T00:13:04Z"
+  kind: reread
+  status: pass
+  method: "Read the new refusal-pin bullet of the 2026-11-19 judge-cache section against rewardkit judges.py at ac78d9da (_scores_as_array, _build_response_schema, _arun_llm_call closing block, _acompletion system-only retry, _arun_llm_halves) and the edited test_harbor_pin_refusals.py; ran that file green on ac78d9da (25 passed) and its RewardKit cases on 64d7feea's exported source (only the new large-part case red). Earlier pin sections, including the 3ed8058c description of these tests, not re-read."
+  details: "Refusal pins follow the new layout: mixed-format halving cases, batched system-only retry, new one-request case for a large same-format part."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T01:18:37Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten 2026-11-19 judge-cache section against ge_criteria/verifier.py (_run_all_resilient 532-617 gathers one run_reward_resilient per reward, each awaiting reward.arun at 474; it imports only the runner layout helpers at 39-46), RewardKit ac78d9da runner.py _run_all 657-669 (shared_llm_call and arun_shared_llm grouping) and _load_directory_tomls (one reward per judge TOML), judges.py arun_llm and _arun_llm_individual 523-600 and _scores_as_array; ran test_platform_judge_cache.py green on ac78d9da (2 passed) and on the exported 64d7feea RewardKit source (individual case red with two prefixes per part, batched case green). The refusal-pin bullet and earlier pin sections were not re-read."
+  details: "PR 2401 Devin finding: the platform verifier runs each reward alone, so the section scopes the shared prefix and the array schema to one reward, moves part grouping to RewardKit's own runner, which GE never calls, drops the cost-model figure (the platform saving is unmeasured) and adds the platform tests."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T01:18:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor 0.25 pin paragraph (lines 436-457) against the rewritten harbor-fork-chain.md section and ge_criteria/verifier.py, which calls neither shared_llm_call nor arun_shared_llm; the rest of the note was not re-read."
+  details: "The harbor-patches#105 summary now says the shared prefix covers one rubric's individual requests and that part grouping runs only in RewardKit's own runner."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T01:18:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Grading guide sentence against docs_seed/grading.json block grading-judged-criteria-p-4, ge_criteria/verifier.py (each reward run alone through reward.arun), RewardKit ac78d9da judges.py _arun_llm_individual, _marks_cache and _scores_as_array, and runner.py _load_directory_tomls (one reward per judge TOML file); the rest of the note was not re-read."
+  details: "The Grading guide paragraph now says each rubric file is graded on its own, so files sharing a judge never share a request; it describes the per-file individual prefix and the batched array answer instead of files graded together."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T01:30:46Z"
+  kind: reread
+  status: pass
+  method: "Read the runner and platform test bullets of the 2026-11-19 judge-cache section against the edited test_harbor_pin_judge_cache.py and test_platform_judge_cache.py, RewardKit ac78d9da reward.py shared_llm_call 513-529 and _guard_files 532-534 (guard files must match) and reward.py:238 (per-criterion files refused in batched mode); ran both files green on ac78d9da (6 passed) and on the exported 64d7feea source (5 failed; the platform batched case passes on both pins), and the guard case against a mutant whose _guard_files returns a constant (only own-guard-files failed). The rest of the section and earlier pin sections were not re-read."
+  details: "PR 2401 second review round: the tests bullet adds the guarded-judge case (same guard files share a rubric, own files keep a rubric each) and the rubric-in-prefix assertions; the runner bullet says guards differ only in individual mode."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T02:34:00Z"
+  kind: reread
+  status: pass
+  method: "Read the runner test bullets of the 2026-11-19 judge-cache section against the edited test_harbor_pin_judge_cache.py batched case, RewardKit ac78d9da reward.py (aggregate_scores returns 0.0 for no scores, arun_shared_llm slices scores per reward) and judges.py parse_judge_response; ran the batched case green on ac78d9da and red on a mutant whose shared call drops the second part's criteria. Did not reread the rest of the note."
+  details: "PR 2401 review round 2 (thread 5zzPl): the batched runner test bullet now says the one request's rubric names all four criteria, and why a part left out would still score 0.0."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T06:37:50Z"
+  kind: reread
+  status: pass
+  method: "read against grading.json"
+  details: "Round 5: the Judged criteria passage now says the Claude prompt cache serves the shared opening only once it reaches the model's minimum length, matching the reworded grading.json sentence (grading-judged-criteria-p-4)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T06:37:51Z"
+  kind: reread
+  status: pass
+  method: "read against the pinned rewardkit judges.py"
+  details: "Round 5: the harbor-patches#105 individual-mode bullet now says requests after the first read the shared prefix from cache only once it reaches the model's minimum length for prompt caching; judges.py:635 and :702 mark it with cache_control ephemeral."

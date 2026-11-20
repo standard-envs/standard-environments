@@ -883,3 +883,61 @@ tests, and `packages/rewardkit` is identical at both commits.
   `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` takes a whole
   number of tokens and needs a picked model. A later pin move that changes a harness's options
   updates that table.
+
+## 2026-11-19 pin move for judge requests that share a cached prefix
+
+The pin moved from `64d7feea` to `ac78d9da`, the head of `patched/v0.25.0` after
+harbor-patches#105 (`Patch: prompt-cache-writes`, two commits, merged by rebase). Upstream's base
+did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`, `reward.py`,
+`runner.py` and their tests.
+
+- GE grades through `ge-rewardkit` (`ge_criteria/verifier.py`), which runs each reward (one judge
+  TOML file) alone through `reward.arun`. Everything below applies to one reward's requests, and
+  parts that share a judge never share a request on the platform.
+- Individual mode: every request for one reward sends the same system prompt (the template plus
+  that reward's whole rubric, marked for Claude's cache), then the evidence with a marker on its
+  last block, then a closing block naming the one criterion to score. Requests are byte-identical
+  through the evidence, so after the first one each reads it from cache once that prefix reaches
+  the model's minimum length for prompt caching (a shorter one is sent in full each time). The first
+  request of each evidence and score schema runs before the rest, since Anthropic serves an entry
+  only once its writer's response has begun. The judge now reads the rubric, the evidence, then the criterion to
+  score, where it read only its own criterion before the evidence.
+- Batched mode: the judge answers two or more criteria of one reward that share a score format in
+  one name-free array, `{"scores": [{"criterion", "score", "reasoning"}]}`.
+- An agent judge's reply example has the shape its schema requires.
+- RewardKit's own runner (`rewardkit.runner._run_all`, with `shared_llm_call` in `reward.py`) also
+  groups parts that share a judge: one batched request, every part's rubric in each individual
+  request, the shared usage recorded on the first part, and a guarded judge grouped only when each
+  part's guard reads the same files. Guards can read different files only in individual mode,
+  because RewardKit refuses per-criterion `files` in batched mode. No GE path calls that runner
+  (`ge_criteria` imports only its layout helpers), so none of this grouping reaches a platform
+  grade.
+- The saving on platform grades is unmeasured, and scores were not replayed on the new layout
+  (principal, 2026-11-19), so grade parity with the old pin is unverified.
+- `packages/ge-core/tests/test_harbor_pin_judge_cache.py` runs RewardKit's `run` on two parts of
+  two criteria on one Claude judge against a fake model:
+  - `test_the_pin_grades_parts_that_share_a_judge_in_one_request` expects one batched request
+    whose rubric names all four criteria. A part left out of that request would still score
+    0.0, because RewardKit totals a part with no scores as 0.0.
+  - `test_the_pin_sends_individual_criteria_one_cached_prefix` expects four individual requests
+    whose prefix is byte-identical and names all four criteria.
+  - `test_the_pin_groups_guarded_parts_only_when_their_guards_read_the_same_files` runs a guarded
+    judge in individual mode. Parts whose guards read the same files share one rubric, and parts
+    whose criteria read files of their own keep a rubric each.
+  - All of them fail on `64d7feea`, which sends two batched requests and gives each individual
+    request a rubric naming only its own criterion, and pass on `ac78d9da`.
+- `packages/ge-criteria/tests/test_platform_judge_cache.py` grades the same two parts through
+  `ge_criteria.verifier.run`. In batched mode each part sends its own request on both pins. In
+  individual mode each part's requests share one prefix through the evidence that names both of the
+  part's criteria, and the part's first request ends before the rest start. That case fails on
+  `64d7feea`, where each request's rubric names only its own criterion, and passes on `ac78d9da`.
+- At this pin, criteria that share one score format get the name-free schema, which does not grow
+  with the criteria, so the grammar limit no longer refuses them. Every individual request now ends
+  in a user turn, the closing block. `test_harbor_pin_refusals.py` follows:
+  - The halving cases alternate Binary and two-point Likert criteria, whose schema still names each
+    criterion and so can still be refused.
+  - The system-only retry case runs in batched mode, the one mode that can still send the system
+    prompt alone.
+  - `test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_request` sends 30 Binary
+    criteria to the same refusing provider and expects one request. It fails on `64d7feea`, which
+    is refused and halves the part, and passes on `ac78d9da`. The other cases pass on both pins.

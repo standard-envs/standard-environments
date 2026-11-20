@@ -88,7 +88,14 @@ lists each pinned harness's other user-facing options and values as `user_facing
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
 with the pin, so a pin move that changes them fails until the table is edited.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
-harnesses offer `disable web search`, with the values and default it states. The
+harnesses offer `disable web search`, with the values and default it states. The Grading guide's Judged criteria section
+(harbor-patches#105 pin) says the platform grades each rubric file on its own, so files that share a judge never share a
+request. The platform verifier (`ge-rewardkit`, `ge_criteria/verifier.py`) runs each reward alone. In `individual` mode each
+request shows every criterion of the file, the evidence, then the one to score. With a Claude judge, once that shared
+opening reaches the model's minimum length for prompt caching, the provider serves it from its cache to every request after
+the first; the guide says a shorter opening is sent in full with every request. The first request for each set of evidence
+files goes out before the rest. In `batched` mode the judge returns the scores of criteria that share a score format as one list
+(RewardKit's `_scores_as_array` in `judges.py`). The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
