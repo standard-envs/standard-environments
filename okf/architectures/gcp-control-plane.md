@@ -403,7 +403,9 @@ the threshold, however much CPU they add up to. A stall in `loop_cpu_ms` with no
 off) or from many task steps that were each under 0.2 s. SQL text, parameters and actual
 URLs are not included in either record. Rows and the 1 s threshold
 (`STATEMENT_LEDGER_DB_MS`; 2026-11-19 status 200 `db_ms` p50 110.08 ms against status 201
-`db_ms` p50 8094.92 ms) freeze on the final body. At or over that threshold the line
+`db_ms` p50 8094.92 ms) freeze on the final body. A finished call stays a raw
+interval until driver time passes that threshold, then folds into its shape, so a
+short request never projects. At or over that threshold the line
 includes `db_statements` (shape, count, total_ms, longest_ms, the longest call's UTC
 interval and backend pid, and a lock-failure SQLSTATE only). Under the threshold at the
 final body the field is omitted, even when later SQL pushes `db_ms` over 1 s. SQL after
