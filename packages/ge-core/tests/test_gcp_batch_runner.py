@@ -943,6 +943,51 @@ async def test_group_cancel_adopts_a_grader_whose_create_response_was_lost(
     assert done.status is RunStatus.SUCCEEDED and h.reservations.held == {}
 
 
+async def test_group_cancel_releases_a_pending_grader_hold_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restarted worker releases the hold when Batch never created the grader."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    agent_done = await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    grader_name = h.job_name(spec.job_id, BatchPhase.GRADER)
+
+    async def disconnect_before_create(request: BatchJobRequest) -> BatchJobView:
+        """Leave the saved create intent and hold without a Batch job."""
+        raise ConnectionError("disconnected before create")
+
+    with monkeypatch.context() as crash:
+        crash.setattr(h.batch, "create_job", disconnect_before_create)
+        with pytest.raises(ConnectionError, match="disconnected before create"):
+            await h.runner.status(handle, observer=observer)
+
+    saved = await h.runner.read_typed_handle(spec.job_id)
+    assert saved is not None and saved.advance_pending is not None
+    assert saved.phase is BatchPhase.GRADER and saved.live().job_name is None
+    assert saved.live().reservation is None
+    assert len(h.reservations.held) == 1 and grader_name not in h.batch.jobs
+    (hold,) = h.reservations.held
+    observed = AsyncMock(wraps=h.batch.get_job)
+    monkeypatch.setattr(h.batch, "get_job", observed)
+
+    observer.group_cancelled = True
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    done = await h.runner.status(handle, observer=observer)
+
+    observed.assert_awaited_once_with(grader_name)
+    assert done.status is RunStatus.CANCELLED
+    assert done.retained_output_ref == f"cas:{agent_done.output_digest}:{spec.job_id}"
+    saved = await h.runner.read_typed_handle(spec.job_id)
+    assert saved is not None and saved.advance_pending is None
+    assert saved.terminal_status == RunStatus.CANCELLED.value
+    assert h.reservations.held == {} and h.reservations.released.count(hold) == 1
+    assert len(h.batch.requests) == 1 and h.batch.cancelled == []
+
+
 @pytest.mark.parametrize("protocol", [1, 2, 3])
 async def test_state_machine_agent_then_grader_then_a_terminal_read_from_the_bucket(
     tmp_path: Path,
