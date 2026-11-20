@@ -101,6 +101,10 @@ function overflowIndicatorFaults(ast: ts.SourceFile): number[] {
       if (classAttr) {
         const anyTokens = new Set(classTokens(classAttr));
         const guaranteed = new Set(classTokens(classAttr, true));
+        // Review finding shown invalid: the guard requires `overflow-y-hidden` to be
+        // unconditional on `overflow-x-auto` containers with negative-inset children; no
+        // real component mixes conditional `overflow-x-auto` with `-bottom-`/`-top-`
+        // (completed-runs-table.tsx:296 and echart.tsx:109 carry none).
         if (anyTokens.has("overflow-x-auto") && !guaranteed.has("overflow-y-hidden") && hasOutOfBoxIndicator(node)) {
           faults.push(ast.getLineAndCharacterOfPosition(classAttr.getStart(ast)).line + 1);
         }
