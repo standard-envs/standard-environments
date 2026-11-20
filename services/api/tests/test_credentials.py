@@ -175,6 +175,24 @@ async def test_credential_options_include_deepseek(
     }
 
 
+async def test_credential_options_include_meta(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Muse Code is an API-key path under its own Meta provider (2390)."""
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    meta = next(item for item in response.json() if item["provider"] == "meta")
+    assert meta == {
+        "provider": "meta",
+        "label": "Meta",
+        "kinds": ["api_key"],
+        "delivery": "native",
+        "task_secret_env": [],
+    }
+
+
 async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
     client: httpx.AsyncClient,
     api_app,
@@ -3928,6 +3946,34 @@ def test_every_provider_kind_pair_remains_role_isolated() -> None:
             judge_child = judge.apply({})
             assert agent_child == agent.env
             assert judge_child == judge.env
+
+
+async def test_a_meta_key_materializes_for_a_run(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """A saved Meta API key reaches a muse-code run as META_API_KEY; the same
+    material feeds every registered lane (docker, gke, gcpbatch)."""
+    secret = "meta_" + "Ab3" * 12
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.META,
+        kind=CredentialKind.API_KEY,
+        label="muse key",
+        secret=secret,
+        salt=SALT,
+    )
+    material = await resolve_for_run(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    assert material.apply({}) == {"META_API_KEY": secret}
+    assert material.apply({"MUSE_CODE_BASE_URL": "https://attacker.invalid"}) == {
+        "META_API_KEY": secret
+    }
 
 
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
