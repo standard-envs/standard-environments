@@ -99,7 +99,8 @@ worker thread (2026-11-10). Async code makes a builder through `make_task_image_
 which discards one finished after its caller was cancelled, since the constructor already
 wrote a journal under the build state root. `TaskImageBuilder.build_recipe` also runs
 `tool_proxied`, whose stage rewrite parses the recipe's Dockerfile, in a worker thread
-(2026-11-20). An approved OCI
+that a cancel of the build waits for through `shielded_thread`, because the copy lands
+in the builder's root, which `close()` removes (2026-11-20). An approved OCI
 index binds all its architecture manifests; a recipe's platform still selects
 the platform from that index. A regional mirror may change repository and host
 only when it preserves the approved digest; foreign targets or unavailable digests

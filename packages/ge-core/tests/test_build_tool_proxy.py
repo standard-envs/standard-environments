@@ -1,7 +1,9 @@
 """Build steps whose tools ignore HTTP(S)_PROXY: stage defaults and build args."""
 
+import asyncio
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -203,3 +205,42 @@ async def test_a_recipe_setting_a_tool_proxy_variable_keeps_its_own(
         assert ("ignore", True) in calls
     finally:
         await builder.close()
+
+
+async def test_a_cancelled_build_waits_for_the_proxy_copy_to_finish(
+    tmp_path, monkeypatch
+):
+    """The copy lands in the builder's root, which `close()` removes after a cancel, so
+    the cancel waits for the worker thread instead of leaving it running."""
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
+    loop = asyncio.get_running_loop()
+    running, release, finished = asyncio.Event(), threading.Event(), []
+
+    def tool_proxied(recipe):
+        """Hold the copy in its worker thread until the test releases it."""
+        loop.call_soon_threadsafe(running.set)
+        release.wait(5)
+        finished.append(recipe.key)
+        return tmp_path / "copy.Dockerfile", []
+
+    async def command(*args, **kwargs):
+        """Answer the cleanup's docker calls as the other builder tests do."""
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    monkeypatch.setattr(builder, "tool_proxied", tool_proxied)
+    recipe = sources.recipes[0]
+    task = asyncio.create_task(builder.build_recipe(recipe, 10))
+    try:
+        await running.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished == [recipe.key]
+    await builder.close()

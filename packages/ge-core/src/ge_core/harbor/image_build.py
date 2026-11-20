@@ -50,6 +50,7 @@ from ge_core.harbor.source_network import (
 )
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.scrubber import scrub
+from ge_core.thread_work import shielded_thread
 
 _LOG = logging.getLogger(__name__)
 
@@ -405,8 +406,8 @@ class TaskImageBuilder:
     def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
         """The recipe and its `tool_proxy_variables` arguments: a copy whose stages
         default each to its TOOL_PROXY_ARG argument; none offline."""
-        # A plain `def` for build_recipe's `to_thread` hop: the stage rewrite parses the
-        # Dockerfile, which async code reaches only through a worker thread.
+        # A plain `def` for build_recipe's worker-thread hop: the stage rewrite parses
+        # the Dockerfile, which async code reaches only through a worker thread.
         variables = {} if self.offline_runs else self.network.tool_proxy_variables()
         if not variables:
             return recipe.dockerfile, []
@@ -432,10 +433,8 @@ class TaskImageBuilder:
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
-        # Review findings shown invalid: the AST test in test_parse_bundle_off_loop.py
-        # fails if this goes back to a plain call; recipes build one at a time in a
-        # per-builder root that close() or cleanup_image_builds removes after a cancel.
-        dockerfile, proxy_args = await asyncio.to_thread(self.tool_proxied, recipe)
+        # A cancel waits for the copy, which close() would otherwise race to remove.
+        dockerfile, proxy_args = await shielded_thread(self.tool_proxied, recipe)
         self.record(recipe=recipe.key, status="building", image=tag)
         args = [
             "buildx",
