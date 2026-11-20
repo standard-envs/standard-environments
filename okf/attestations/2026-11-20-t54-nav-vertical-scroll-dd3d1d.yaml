@@ -1,0 +1,7 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "gemini/t54-nav-vertical-scroll"
+  at: "2026-11-20T00:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (T54, 2026-11-19): named because app-shell.tsx changed. Searched okf/runbooks/workos-auth-foundation.md for app-shell, nav, header, overflow and scrollbar; its shell header passage describes saved-name hiding, page views and role labels, not nav height or overflow styling. The rest was not re-read."
+  details: "Added h-full overflow-y-hidden to primary <nav> in app-shell.tsx; WorkOS auth/profile/header rules are unchanged."

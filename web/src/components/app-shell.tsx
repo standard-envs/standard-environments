@@ -64,7 +64,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           <span className="hidden text-[15px] sm:block">{SITE_NAME.toLowerCase()}</span>
         </Link>
 
-        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <nav className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
           {nav.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (

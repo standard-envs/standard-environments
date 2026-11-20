@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { compile } from "tailwindcss";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Identity } from "@/contracts";
@@ -210,4 +211,26 @@ it("names the desktop documentation toggle for its current action", /** Check th
   fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
   expect(screen.getByRole("button", { name: "Close documentation", expanded: true })).toBeVisible();
   vi.unstubAllGlobals();
+});
+
+it("keeps top nav full header height with vertical scroll suppressed so the active underline stays inside", /** Check compiled nav styles hold height: 100%, overflow-x: auto and overflow-y: hidden beside the -bottom-[11px] underline. */ async () => {
+  render(<AppShell><p>workspace</p></AppShell>);
+  const nav = screen.getByRole("navigation");
+  const active = within(nav).getByRole("link", { name: "Evaluations" });
+  const indicator = active.querySelector("span.h-px");
+  expect(indicator).not.toBeNull();
+  const compiler = await compile("@tailwind utilities;");
+  const sheet = document.createElement("style");
+  sheet.textContent = compiler.build([...Array.from(nav.classList), ...Array.from(indicator!.classList)]);
+  document.head.appendChild(sheet);
+  try {
+    const navStyle = window.getComputedStyle(nav);
+    const indicatorStyle = window.getComputedStyle(indicator!);
+    expect(navStyle.height).toBe("100%");
+    expect(navStyle.overflowX).toBe("auto");
+    expect(navStyle.overflowY).toBe("hidden");
+    expect(indicatorStyle.bottom).toBe("-11px");
+  } finally {
+    sheet.remove();
+  }
 });
