@@ -27,9 +27,57 @@ function lineAt(text: string, index: number) {
   return text.slice(0, index).split("\n").length;
 }
 
+/** Extract static class tokens from a JSX `className` attribute expression. */
+function classTokens(attr: ts.JsxAttribute): string[] {
+  const init = attr.initializer;
+  if (!init) return [];
+  const text: string[] = [];
+  const walk = (node: ts.Node): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text.push(node.text);
+    else ts.forEachChild(node, walk);
+  };
+  walk(init);
+  return text.join(" ").split(/\s+/).filter(Boolean);
+}
+
+/** Find `overflow-x-auto` containers whose descendants extend vertically outside the box. */
+function overflowIndicatorFaults(ast: ts.SourceFile): number[] {
+  const faults: number[] = [];
+  const hasOutOfBoxIndicator = (node: ts.Node): boolean => {
+    let found = false;
+    const scan = (cur: ts.Node): void => {
+      if (found) return;
+      if (ts.isJsxAttribute(cur) && ts.isIdentifier(cur.name) && cur.name.text === "className") {
+        if (classTokens(cur).some(/** Spot a negative vertical inset utility. */ (c) => /^-(bottom|top)-/.test(c))) {
+          found = true;
+          return;
+        }
+      }
+      ts.forEachChild(cur, scan);
+    };
+    ts.forEachChild(node, scan);
+    return found;
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxElement(node)) {
+      const classAttr = node.openingElement.attributes.properties.find(
+        (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && ts.isIdentifier(p.name) && p.name.text === "className",
+      );
+      if (classAttr) {
+        const tokens = new Set(classTokens(classAttr));
+        if (tokens.has("overflow-x-auto") && !tokens.has("overflow-y-hidden") && hasOutOfBoxIndicator(node)) {
+          faults.push(ast.getLineAndCharacterOfPosition(classAttr.getStart(ast)).line + 1);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return faults;
+}
+
 /** Find `cn(...)` calls where `twMerge` unconditionally drops an earlier class token. */
-function cnSelfConflictFaults(source: string): number[] {
-  const ast = ts.createSourceFile("module.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+function cnSelfConflictFaults(ast: ts.SourceFile): number[] {
   const faults: number[] = [];
   const inlined = new Set<ts.Node>();
   /** Check one unconditional sequence of `clsx` expressions and recurse into conditional branches. */
@@ -117,7 +165,8 @@ function tsxFrameFaults(source: string): number[] {
     if (!(hidden || unbounded || unreachable || widened || stranded)) return [];
     return [lineAt(source, match.index + Math.max(0, match[0].search(/overflow-|grid-cols-\[minmax/)))];
   });
-  return [...frameFaults, ...cnSelfConflictFaults(source)];
+  const ast = ts.createSourceFile("module.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  return [...frameFaults, ...cnSelfConflictFaults(ast), ...overflowIndicatorFaults(ast)];
 }
 
 /** Name the lines of a stylesheet whose rules break a frame rule. */
@@ -191,6 +240,11 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className={cn("min-w-0", cn("flex-[1_1_230px]"))} />')).toEqual([]);
     expect(tsxFrameFaults('<header className={cn("py-3", compact && "py-1.5", kind === "px-4 p-2" && "px-2")} />')).toEqual([]);
     expect(tsxFrameFaults('// cn("min-w-0 basis-[230px] flex-1")\n<div className="flex" />')).toEqual([]);
+  });
+
+  it("requires overflow-x-auto containers with negative-offset indicators to suppress vertical scroll", () => {
+    expect(tsxFrameFaults('<nav className="flex overflow-x-auto"><a className="relative"><span className="absolute -bottom-[11px] h-px" /></a></nav>')).toEqual([1]);
+    expect(tsxFrameFaults('<nav className="flex h-full overflow-x-auto overflow-y-hidden"><a className="relative"><span className="absolute -bottom-[11px] h-px" /></a></nav>')).toEqual([]);
   });
 
   it("reads CSS module frames the same way", () => {
