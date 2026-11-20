@@ -1194,12 +1194,14 @@ CALLERS = [
 ]
 PROBE = (
     "import os\n\n\ndef test_probe():\n"
+    '    """Write the database URL and worker id this test saw."""\n'
     "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
     "        log.write(os.environ.get('GE_API_TEST_DATABASE_URL', 'unset')\n"
     "                  + '\\n' + os.environ['PYTEST_XDIST_WORKER'])\n"
 )
 LANE_PROBE = (
     "import os\n\n\ndef test_probe():\n"
+    '    """Write the database URL this lane saw, under its worker id."""\n'
     "    name = os.environ['PYTEST_XDIST_WORKER']\n"
     "    with open(os.path.join(os.environ['PROBE_DIR'], name), 'w') as log:\n"
     "        log.write(os.environ['GE_API_TEST_DATABASE_URL'])\n"

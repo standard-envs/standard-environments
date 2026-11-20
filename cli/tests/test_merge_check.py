@@ -882,6 +882,7 @@ def test_the_merged_gate_runs_a_prs_tests_on_the_slot_database(
     base = _git(clone, "rev-parse", "HEAD")
     probe = (
         "import os\n\n\ndef test_probe():\n"
+        '    """Write the database URL this test saw."""\n'
         "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
         "        log.write(os.environ.get('GE_API_TEST_DATABASE_URL', 'unset'))\n"
     )
