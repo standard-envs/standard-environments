@@ -19,11 +19,11 @@ import os
 import stat
 import subprocess
 import sys
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
 from review_core.aggregator.cli import MAX_SUMMARY_BYTES
+from review_core.ci.api import API, BOT, _pages, _request
 from review_core.ci.comments import (
     SUMMARY_MARKER,
     TITLE,
@@ -37,32 +37,7 @@ from review_core.ci.guard import (
     _strings,
     credentials,
 )
-
-API = "https://api.github.com"
-BOT = "github-actions[bot]"  # who posts; only its own markers count as already posted
-
-
-def _request(method: str, url: str, token: str, body: dict | None = None):
-    """One GitHub REST call; returns the parsed JSON response."""
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "code-review",
-    })  # fmt: skip
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        raw = resp.read()
-    return json.loads(raw) if raw else {}
-
-
-def _pages(request: Callable, url: str, token: str, limit: int = 50) -> list[dict]:
-    """Every item of a paged GitHub list, up to `limit` pages of 100."""
-    items: list[dict] = []
-    for page in range(1, limit + 1):
-        batch = request("GET", f"{url}?per_page=100&page={page}", token)
-        items += batch
-        if len(batch) < 100:
-            break
-    return items
+from review_core.ci.history import body_threads, changed_since, open_count
 
 
 def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summary: str | None,
@@ -86,7 +61,6 @@ def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summa
         found = [*comments, *reviews]
         ours = [c for c in found if (c.get("user") or {}).get("login") == bot]
         posted = posted_findings([c.get("body", "") for c in ours])
-        from review_core.ci.history import body_threads, changed_since, open_count  # imports us
 
         # Findings left in a review body have no thread; they count as open until their file
         # changes since the commit they were raised on (see `changed_since`).

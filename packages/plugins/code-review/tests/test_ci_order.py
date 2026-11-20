@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from review_core.ci import order  # noqa: E402
-from review_core.ci.guard import CredentialInOutput, _check, _encodings, credentials  # noqa: E402
+from review_core.ci.guard import CredentialInOutput, _check, credentials, encodings  # noqa: E402
 from review_core.launcher.runners import _from_env_file  # noqa: E402
 
 KEY = "se_" + "k9Q2" * 12
@@ -248,8 +248,8 @@ def test_a_secret_under_the_floor_gets_its_base64_runs_when_a_caller_lowers_it()
     secret = "pw-8chrs"
     raw = secret.encode()
 
-    assert _encodings(secret) == [secret, secret[::-1], raw.hex()]
-    lowered = _encodings(secret, floor=1)
+    assert encodings(secret) == [secret, secret[::-1], raw.hex()]
+    lowered = encodings(secret, floor=1)
     # Each byte offset a transcript can hold it at gives eight characters only this secret makes.
     assert base64.b64encode(raw).decode()[:8] in lowered
     assert base64.b64encode(b"." + raw).decode()[4:12] in lowered

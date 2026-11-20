@@ -17,7 +17,9 @@ prompt here is reviewed by the edited prompts.
 
 ## Changing a prompt
 
-Edit the skill under `src/plugin/skills/`, then regenerate, so each task's baked copy of the
+A copy in another repository (made by general-environments' `scripts/copy-review-plugins.sh`)
+leaves out `generator/`, `evals/` and `tests/`, so prompts change in general-environments and are
+copied again. There, edit the skill under `src/plugin/skills/`, then regenerate, so each task's baked copy of the
 skills matches:
 
     python3 packages/plugins/code-review/generator/generate.py

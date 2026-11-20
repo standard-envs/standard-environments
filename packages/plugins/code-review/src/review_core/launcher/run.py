@@ -180,8 +180,8 @@ def _launch(argv, env, workdir, run_dir, timeout_sec, on_event, idle_sec=None, a
 
 
 def arms() -> tuple[str, ...]:
-    """Every arm a run can be of: plain, and each arm of the manifest contract with a providers.toml
-    row; a row with a command takes a store (`_store_identity`), so a new row needs no code edit."""
+    """Every arm a run can be of: plain, and each arm in `ARMS` (the manifest contract) that has a
+    providers.toml row. A row for a listed arm needs no code edit; a new arm joins `ARMS` too."""
     rows = load_providers().providers
     return tuple(a for a in MANIFEST_ARMS if a == "plain" or a in rows)
 
@@ -401,6 +401,8 @@ def run_review(
         arm, store_hash = _store_identity(store)
         if wanted is not None and wanted != arm:
             raise ValueError(f"arm {wanted!r} does not match the store, which is of arm {arm!r}")
+    # Review (deep-alert-triage PR 41), shown invalid: providers.toml has a `none` row, the plain
+    # arm's, so an explicit plain run reads it and runs with no store.
     elif wanted is None or not rows["none" if wanted == "plain" else wanted].command:
         arm = wanted or "plain"
     else:

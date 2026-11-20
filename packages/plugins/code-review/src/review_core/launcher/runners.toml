@@ -262,6 +262,8 @@ copy_to = "{home}/.claude/skills"
 [claude-ci.permissions]
 sandbox = "workspace-write"
 writable_roots = ["{workdir}"]
+# Review (macmanage PR 3), shown invalid by the owner's ruling of 2026-11-19: a reviewer keeps its
+# sign-in and the network by design; the settings file above only keeps its writes in the checkout.
 network = true
 
 # Antigravity on a platform sign-in, started as Harbor's adapter starts it (probed 2026-11-12 on

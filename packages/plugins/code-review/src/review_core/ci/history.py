@@ -13,8 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from review_core.ci.api import API, BOT, _pages, _request
 from review_core.ci.comments import _MARKER
-from review_core.ci.github import API, BOT, _pages, _request
 
 MAX_REPLY = 600  # characters of one reply
 MAX_FILE = 40_000  # characters of the whole file
