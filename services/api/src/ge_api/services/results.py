@@ -102,8 +102,10 @@ from ge_api.services.evaluation_config_lineage import (
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
+    resolve_regrade_roots,
     source_agent_trial_failure,
     source_agent_trial_payloads,
+    unknown_source_agent_failure,
 )
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
@@ -1632,12 +1634,25 @@ async def _regrade_source_failure(
         and source_payload is not None
         and source_agent_refusal(source_payload)
     ):
-        failure = AttemptFailure(
-            "agent",
-            SOURCE_AGENT_OUTCOME_UNKNOWN,
-            "retained source agent outcome is unavailable; grade withheld",
-            False,
+        failure = unknown_source_agent_failure()
+    if retry_of_trial_id is not None:
+        source_trial = await session.get(Trial, retry_of_trial_id)
+        if source_trial is None:
+            return unknown_source_agent_failure()
+        records = (
+            {source_trial.trial_id: agent_record} if agent_record is not None else None
         )
+        root = (
+            await resolve_regrade_roots(session, [source_trial], agent_records=records)
+        )[source_trial.trial_id]
+        if root.cyclic:
+            return unknown_source_agent_failure()
+        if failure is None:
+            failure = root.source_failure or recorded_agent_failure(
+                root.trial.harbor_payload
+            )
+            if failure is None and source_agent_refusal(root.trial.harbor_payload):
+                failure = unknown_source_agent_failure()
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
         failure = source_agent_trial_failure(

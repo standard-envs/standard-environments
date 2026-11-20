@@ -85,6 +85,7 @@ from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     recorded_version_refusal,
     regrade_refusals,
+    resolve_regrade_roots,
     source_agent_trial_payloads,
     source_agent_trial_refusal,
     stored_task_toml,
@@ -636,6 +637,8 @@ async def _refused_regrades(
         if root_ids
         else {}
     )
+    resolved_roots = await resolve_regrade_roots(session, list(root_trials.values()))
+    root_trials = {trial_id: root.trial for trial_id, root in resolved_roots.items()}
     source_ids = {
         source_id or root_trials[root].job_id
         for _, _, _, root, source_id in found
@@ -659,12 +662,18 @@ async def _refused_regrades(
         else {}
     )
     roots = {
-        root or trial.trial_id for trial, _, _, root, _ in found if trial is not None
+        root_trials[root].trial_id if root in root_trials else trial.trial_id
+        for trial, _, _, root, _ in found
+        if trial is not None
     }
     refusals = await regrade_refusals(session, roots)
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for trial, task, graded_in_place, root, source_id in found:
+        resolution = resolved_roots.get(root) if root is not None else None
+        if resolution is not None and (resolution.cyclic or resolution.source_failure):
+            refused += 1
+            continue
         if (
             root is None
             and source_id is not None
@@ -690,7 +699,8 @@ async def _refused_regrades(
                 continue
         if trial is None or task is None:
             continue  # A retained CAS tree can be regraded without a trial row.
-        regrades = refusals.get(root or trial.trial_id, [])
+        root_id = root_trials[root].trial_id if root in root_trials else trial.trial_id
+        regrades = refusals.get(root_id, [])
         # A slot regrades its trial's own version; one not graded in place ran that
         # version's steps, so only Harbor's recorded verdict can refuse it (no read).
         if recorded_version_refusal(trial.task_id, trial, regrades) is not None:
@@ -1911,7 +1921,11 @@ async def _trial_regrade_job(
             .where(Trial.trial_id == trial_id)
             .with_for_update(key_share=True)
         )
-        root = await regrade_root_trial(session, trial) if trial is not None else None
+        root = (
+            await regrade_root_trial(session, trial, check_source=True)
+            if trial is not None
+            else None
+        )
         if root is not None and root is not trial:
             await session.execute(
                 sa.select(Trial.trial_id)
@@ -2182,6 +2196,14 @@ async def _create_run_group_attempt_replacement(
     grader_regrade = _is_grader_regrade(source) and (
         operator_request_id is None or regrade is not None
     )
+    if grader_regrade and regrade is None and source.retry_of_trial_id is not None:
+        root_trial = await session.get(Trial, source.retry_of_trial_id)
+        if root_trial is None:
+            raise RunGroupRefused("retained source agent outcome is unavailable")
+        try:
+            await regrade_root_trial(session, root_trial, check_source=True)
+        except JobSubmissionRefused as exc:
+            raise RunGroupRefused(str(exc)) from exc
     if (
         (regrade is not None or grader_regrade)
         and source.retry_of_trial_id is None

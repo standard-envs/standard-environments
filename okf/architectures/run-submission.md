@@ -1046,6 +1046,8 @@ since in production they were mostly quotas that reset hours later.
   trial and group actions and rerun by round completion. A source-only CAS replacement
   without an unambiguous retained source trial is withheld from operator and automatic
   regrades; an ingested grade without source evidence is errored with its reason.
+  Nested replacements follow their trial lineage to that source-only root and check its
+  original agent, including when an already queued grade is ingested.
   A completed agent timeout or refusal whose reward Harbor counts stays regradable.
   Source-outcome provenance for new CAS replacements is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
