@@ -35,6 +35,7 @@ SLOT_COUNT = 10
 #: `main` here and `bounded_suite.run` are the only slot holders, and both export it.
 SLOT_DATABASE = "ge_test_slot"
 #: The server a caller that names none gets: the default of `ge_api.testing`.
+#: This file imports only the standard library, so it holds a copy that a test pins.
 DEFAULT_TEST_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
 
 
@@ -42,10 +43,9 @@ def slot_environment(index: int, url: str | None = None) -> dict[str, str]:
     """What the holder of slot *index* exports: its worker id and the slot database
     on the server of *url*, the caller's `GE_API_TEST_DATABASE_URL`."""
     server = urlsplit(url or DEFAULT_TEST_URL)
-    return {
-        "PYTEST_XDIST_WORKER": f"gw{index}",
-        "GE_API_TEST_DATABASE_URL": server._replace(path=f"/{SLOT_DATABASE}").geturl(),
-    }
+    query = f"?{server.query}" if server.query else ""
+    slot = f"{server.scheme}://{server.netloc}/{SLOT_DATABASE}{query}"
+    return {"PYTEST_XDIST_WORKER": f"gw{index}", "GE_API_TEST_DATABASE_URL": slot}
 
 
 def _directory() -> str:
@@ -838,6 +838,8 @@ def main() -> int:
     temp = make_gate_temp_dir()
     slots = acquire_slots(1)
     try:
+        # The command holds the slot whatever it is, as with `gw<n>`;
+        # the Zero gate is no pytest.
         caller = os.environ.get("GE_API_TEST_DATABASE_URL")
         env = os.environ | {"TMPDIR": temp} | slot_environment(slots.indexes[0], caller)
         if "PYTEST_ADDOPTS" in env:

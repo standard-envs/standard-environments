@@ -1244,6 +1244,30 @@ def test_the_wrapper_gives_its_command_the_slot_database(
     assert capfd.readouterr().out.split() == [slot, "gw0"]
 
 
+@pytest.mark.parametrize(
+    ("caller", "slot"),
+    [
+        (
+            "postgresql+asyncpg:///ge_test_x?host=/var/run/postgresql",
+            "postgresql+asyncpg:///ge_test_slot?host=/var/run/postgresql",
+        ),
+        (
+            "postgresql+asyncpg://ge:ge@db:5544/ge_test_x?ssl=disable",
+            "postgresql+asyncpg://ge:ge@db:5544/ge_test_slot?ssl=disable",
+        ),
+        (
+            "postgresql+asyncpg://u:p%40w@h:5432/ge_test_x",
+            "postgresql+asyncpg://u:p%40w@h:5432/ge_test_slot",
+        ),
+    ],
+)
+def test_the_slot_database_keeps_everything_but_the_database_name(
+    caller: str, slot: str
+) -> None:
+    """A socket host, a query and an escaped password all carry into the slot URL."""
+    assert suite_lock.slot_environment(0, caller)["GE_API_TEST_DATABASE_URL"] == slot
+
+
 def test_the_default_server_is_the_one_the_test_helpers_default_to() -> None:
     """A caller naming no test database gets the server `ge_api.testing` defaults to."""
     from ge_api import testing

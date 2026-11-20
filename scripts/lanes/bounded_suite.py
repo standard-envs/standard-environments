@@ -814,6 +814,8 @@ def main() -> int:
                 pytest_args,
                 workers=slots.indexes,
                 slot_fds=slots.inherited,
+                # `inherited` is the slot fds then the legacy fd,
+                # so zip stops at the slots.
                 holders=dict(zip(slots.indexes, slots.inherited, strict=False)),
             )
         finally:
