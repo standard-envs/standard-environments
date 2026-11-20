@@ -241,20 +241,23 @@ function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradin
   return groupBy(gradings, gradedConfiguration(executions));
 }
 
+/** A recorded judge's backend, model, and effort selectors. */
+type RecordedJudge = { backend?: unknown; model?: unknown; effort?: unknown };
+
 /** A recorded judge as "backend · model · effort", leaving out what it did not name; the one name every page shows. */
-export function judgeName(judge: { backend?: unknown; model?: unknown; effort?: unknown } | null | undefined): string {
+export function judgeName(judge: RecordedJudge | null | undefined): string {
   if (typeof judge?.backend !== "string") return "task default judge";
   return [displayModelName(judge.backend), displayModelName(judge.model), typeof judge.effort === "string" ? effortLabel({ reasoningEffort: judge.effort }) : judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
 }
 
 /** The judge a grading recorded, named by `judgeName`. */
 export function judgeLabel(e: ExecutionMetrics): string {
-  return judgeName(e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined);
+  return judgeName(recordedJudge(e));
 }
 
 /** The judge fields recorded for this execution. */
-function recordedJudge(e: ExecutionMetrics): { backend?: unknown; model?: unknown; effort?: unknown } {
-  return (e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined) ?? {};
+function recordedJudge(e: ExecutionMetrics): RecordedJudge {
+  return (e.configuration?.judge as RecordedJudge | undefined) ?? {};
 }
 
 /** The aggregation key uses the recorded judge fields, not their display labels. */
