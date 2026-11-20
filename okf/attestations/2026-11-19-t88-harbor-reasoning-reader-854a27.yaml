@@ -1,0 +1,21 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/t88-harbor-reasoning-reader"
+  at: "2026-11-19T22:22:52Z"
+  kind: reread
+  status: pass
+  method: "Read the runbooks and checked their Harbor reader sections against HARBOR_READERS, the lock-change selector, the scope test and the installed-Harbor reasoning tests; unrelated runbook behavior was not reverified."
+  details: "Registered the Antigravity reasoning-token reader and updated the reader count and table."
+- note: "okf/runbooks/harbor-update.md"
+  by: "codex/t88-harbor-reasoning-reader"
+  at: "2026-11-19T22:22:52Z"
+  kind: reread
+  status: pass
+  method: "Read the runbooks and checked their Harbor reader sections against HARBOR_READERS, the lock-change selector, the scope test and the installed-Harbor reasoning tests; unrelated runbook behavior was not reverified."
+  details: "Registered the Antigravity reasoning-token reader and updated the reader count and table."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/t88-harbor-reasoning-reader"
+  at: "2026-11-19T23:16:59Z"
+  kind: reread
+  status: pass
+  method: "Read the Antigravity reasoning pin section against the installed-Harbor reasoning tests, metric-registry test and GE sealed token extraction; earlier pin history was not reverified."
+  details: "Corrected the test module, current test coverage and GE metrics assertions."
