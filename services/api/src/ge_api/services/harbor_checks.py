@@ -304,7 +304,7 @@ async def _check_catalog_bound_options(
         )
     offered = catalog_choices_for([picked])
     for option in bound:
-        assert option.catalog_field is not None  # `bound` holds catalog-bound options
+        assert option.catalog_field is not None
         allowed = offered[option.catalog_field]
         if spelled_scalar(pick.agent_options[option.name]) not in allowed:
             raise HarborChecksRefused(
