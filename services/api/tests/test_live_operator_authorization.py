@@ -531,7 +531,7 @@ async def test_original_operator_key_is_reauthenticated_before_private_frames(
             Identity(provider=_PROVIDER, subject="user_operator", user_id="operator")
         )
     principals = DatabasePrincipalRepository(factory)
-    keys = ApiKeyRepository(factory, principals)
+    keys = ApiKeyRepository(factory)
     key = await keys.issue("operator")
     identity = ApiKeyIdentity(
         OidcIdentity(

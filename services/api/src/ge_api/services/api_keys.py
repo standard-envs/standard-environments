@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.last_used import LAST_USED_WINDOW, stamp_last_used
-from ge_core.ports.identity import Principal, PrincipalRepository
+from ge_core.ports.identity import Principal
 
 _SECRET_BYTES = 32
 _SALT_BYTES = 16
@@ -80,53 +80,77 @@ class ApiKeyLimited(ApiKeyRefused):
     """Self-service issuance refused by the hourly rate."""
 
 
+def _live_key_at(now: datetime | sa.ColumnElement[datetime]) -> sa.ColumnElement[bool]:
+    """Whether a key is neither revoked nor expired at the check time."""
+    return sa.and_(
+        ApiKey.revoked_at.is_(None),
+        sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+    )
+
+
 class ApiKeyRepository:
-    """Owns its own sessionmaker, matching `DatabasePrincipalRepository`."""
+    """Issue, authenticate and revoke API keys through the application's sessions."""
 
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        principals: PrincipalRepository,
         *,
         key_prefix: str = "ge-sk-",
     ) -> None:
+        """Keep the session factory and configured key prefix."""
         self._sessions = sessions
-        self._principals = principals
         self._key_prefix = key_prefix
 
     async def authenticate(self, presented: str) -> Principal | None:
+        """Verify the key and read its owner's current principal on one checkout."""
         parsed = _parse(presented, self._key_prefix)
         if parsed is None:
             return None
         prefix, secret = parsed
         async with self._sessions() as session, session.begin():
-            row = await session.get(ApiKey, prefix)
-            if row is None or row.revoked_at is not None:
-                return None
-            now = datetime.now(UTC)
-            if row.expires_at is not None and row.expires_at <= now:
-                return None
-            if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
-                return None
-            user_id = row.user_id
-            # A warm key skips the second transaction; a possibly-stale one
-            # still goes through the UPDATE's WHERE, so callers race in Postgres.
-            maybe_stale = (
-                row.last_used_at is None or now - row.last_used_at >= LAST_USED_WINDOW
-            )
-        if maybe_stale:
-            # Best-effort: a failed touch must never fail authentication.
-            with contextlib.suppress(Exception):
-                await self._touch_last_used(prefix, now)
-        return await self._principals.principal_for(user_id)
-
-    async def _touch_last_used(self, prefix: str, now: datetime) -> int:
-        async with self._sessions() as session, session.begin():
-            return int(
-                await stamp_last_used(
-                    session, ApiKey.last_used_at, ApiKey.prefix == prefix, now
+            row = await session.scalar(
+                sa.select(ApiKey).where(
+                    ApiKey.prefix == prefix, _live_key_at(sa.func.statement_timestamp())
                 )
             )
+            if row is None or not hmac.compare_digest(
+                _hash(secret, row.salt), row.key_hash
+            ):
+                return None
+            # Review (2026-11-19), shown invalid: main wires only
+            # DatabasePrincipalRepository. Its principal_for calls this method in a
+            # new session. Reusing this session keeps the lookup on one checkout.
+            principal = await DatabasePrincipalRepository.locked_principal(
+                session, row.user_id
+            )
+            now = datetime.now(UTC)
+            if row.last_used_at is None or now - row.last_used_at >= LAST_USED_WINDOW:
+                with contextlib.suppress(Exception):
+                    async with session.begin_nested():
+                        await self._touch_last_used(session, prefix, now)
+            return principal
+
+    @staticmethod
+    async def _touch_last_used(
+        session: AsyncSession, prefix: str, now: datetime
+    ) -> int:
+        """Update usage for a live cold key only when its row lock is available."""
+        live = _live_key_at(sa.func.statement_timestamp())
+        # The request holds identity locks. Skip a key-row holder such as revoke.
+        lockable = (
+            sa.select(ApiKey.prefix)
+            .where(ApiKey.prefix == prefix, live)
+            .with_for_update(key_share=True, skip_locked=True)
+            .scalar_subquery()
+        )
+        return int(
+            await stamp_last_used(
+                session,
+                ApiKey.last_used_at,
+                sa.and_(ApiKey.prefix == lockable, live),
+                now,
+            )
+        )
 
     async def issue(
         self,
@@ -190,8 +214,7 @@ async def list_own_keys(session: AsyncSession, user_id: str) -> list[ApiKey]:
         sa.select(ApiKey)
         .where(
             ApiKey.user_id == user_id,
-            ApiKey.revoked_at.is_(None),
-            sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+            _live_key_at(now),
         )
         .order_by(ApiKey.created_at.desc(), ApiKey.prefix)
     )

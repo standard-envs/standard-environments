@@ -19,6 +19,7 @@ from ge_api.db.tables.identity import Identity, User
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.testing import statement_log
+from ge_core.adapters.api_key_identity import ApiKeyIdentity
 from ge_core.adapters.oidc_identity import OidcIdentity, workos_provider
 from ge_core.config import IdentitySettings
 from ge_core.ports.identity import Role
@@ -173,19 +174,33 @@ async def test_one_authenticated_request_runs_the_listed_statements(
 
 
 @pytest.mark.parametrize("warm", [False, True])
-async def test_api_key_authentication_records_its_checkout_gap(
-    alice, connection_events, log, warm
+async def test_api_key_authentication_uses_one_checkout(
+    alice, api_app, client, connection_events, log, warm
 ):
-    """An API key validates its credential and stamps a cold key separately."""
-    repository = ApiKeyRepository(alice, DatabasePrincipalRepository(alice))
+    """Both key paths run in one transaction, with a savepoint for a cold key."""
+    repository = ApiKeyRepository(alice)
     key = await repository.issue("alice-user")
+    services = api_app.state.services
+    identity = ApiKeyIdentity(services.identity, repository, "ge-sk-")
+    api_app.state.services = replace(services, identity=identity)
+    headers = {"Authorization": f"Bearer {key}"}
     if warm:
-        assert (await repository.authenticate(key)).user_id == "alice-user"
+        assert (
+            await client.get("/identity/current", headers=headers)
+        ).status_code == 200
     connection_events.clear()
     with log() as statements:
-        assert (await repository.authenticate(key)).user_id == "alice-user"
-    assert len(statements) == (9 if warm else 12)
-    assert connection_events == ["checkout", "begin"] * (2 if warm else 3)
+        response = await client.get("/identity/current", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "user_id": "alice-user",
+        "role": Role.CONTRIBUTOR.value,
+        "capabilities": [],
+        "display_name": None,
+        "profile_complete": True,
+    }
+    assert connection_events == ["checkout", "begin"]
+    assert len(statements) == (8 if warm else 11)
 
 
 async def _commit_statements(sessions, log, lock: str | None, end: str) -> list[str]:

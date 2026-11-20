@@ -541,7 +541,7 @@ async def test_issue_blocks_on_an_inflight_deletion_lock_then_resolves(
         {"k": f"{PROVIDER}\nuser_lockheld"},
     )
 
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     issue_task = asyncio.create_task(repo.issue(principal.user_id))
     await asyncio.sleep(0.3)
     assert not issue_task.done(), "issue() must block behind the held exclusive lock"
@@ -562,7 +562,7 @@ async def test_issue_refuses_a_tombstoned_owner_inside_the_insert_transaction(
     share lock, so the CLI's earlier check cannot be raced by a reconcile."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     user_id = await _seed_tombstoned_user(sessions)
-    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    repo = ApiKeyRepository(sessions)
     with pytest.raises(ApiKeyRefused):
         await repo.issue(user_id)
     async with sessions() as session:

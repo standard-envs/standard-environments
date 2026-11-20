@@ -287,7 +287,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         principal_repository=principal_repository,
         api_key_authenticator=ApiKeyRepository(
             app.state.sessionmaker,
-            principal_repository,
             key_prefix=core_settings.identity.api_key_prefix,
         ),
         handle_store=PostgresHandleStore(app.state.sessionmaker),
