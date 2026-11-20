@@ -799,6 +799,8 @@ def _by_task(
         name = _part(BYTASK, key)
         if not rows:
             parts[_part(name, 0)] = PublicByTask(groups=list(published), tasks=[])
+        # The existing CHUNK size partitions rows; none are dropped, and the reader
+        # requests every chunk, so this adds no limit on the data returned.
         for number, chunk in enumerate(batched(rows, CHUNK)):
             parts[_part(name, number)] = PublicByTask(
                 groups=list(published), tasks=list(chunk)
