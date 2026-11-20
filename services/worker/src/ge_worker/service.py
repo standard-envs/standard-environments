@@ -482,6 +482,8 @@ def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) ->
     # 182: retained regardless of outcome, so a restart never loses it.
     if current.retained_output_ref is not None:
         job.retained_output_ref = current.retained_output_ref
+    if current.group_cancelled_at is not None and job.cancel_requested_at is None:
+        job.cancel_requested_at = current.group_cancelled_at
     if current.failure_reason is None:
         return
     if current.failure_stage in ("agent", "grader"):

@@ -168,6 +168,10 @@ class RecordingObserver:
         #: same index or not — the real observer's fpFEQ veto contract.
         self.zero_wave_answer: SettledPlacement | None = None
 
+    async def group_cancelled_at(self) -> datetime | None:
+        """Keep group cancellation off by default."""
+        return None
+
     async def group_paused_at(self) -> datetime | None:
         """Keep the test group unpaused."""
         return None
@@ -686,6 +690,173 @@ async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     third = await h.runner.submit(spec)
     assert len(h.batch.requests) == 1
     assert _typed(third).agent.job_name == _typed(first).agent.job_name
+
+
+class GroupCancelObserver(RecordingObserver):
+    """Expose group intent independently of a per-job force cancel."""
+
+    group_cancelled = False
+    requested_at = datetime(2026, 11, 20, tzinfo=UTC)
+
+    async def group_cancelled_at(self) -> datetime | None:
+        """Return the committed group intent."""
+        return self.requested_at if self.group_cancelled else None
+
+
+async def test_group_cancel_stops_an_unstarted_batch_grader_and_releases_its_hold(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Group Cancel releases an idle grader hold after Batch confirms shutdown."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    h.batch.async_cancel = True
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    handle = await h.runner.status(handle, observer=observer)
+    grader = _typed(handle).grader
+    assert grader is not None
+    assert grader.job_name is not None and grader.reservation in h.reservations.held
+    h.batch.set_state(grader.job_name, SCHEDULED)
+    retained = handle.retained_output_ref
+    assert retained is not None
+
+    observe = h.batch.get_job
+    observed: list[str] = []
+
+    async def observe_once(name: str):
+        """Record each Batch status read for this provider event."""
+        observed.append(name)
+        return await observe(name)
+
+    monkeypatch.setattr(h.batch, "get_job", observe_once)
+    observer.group_cancelled = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert observed == [grader.job_name]
+    assert h.batch.cancelled == [grader.job_name]
+    assert grader.reservation in h.reservations.held
+    assert handle.status is RunStatus.RUNNING and handle.next_look_at is None
+
+    observer.group_cancelled = False  # Retry reopens the group while Batch drains.
+    h.batch.set_state(grader.job_name, RUNNING, at=h.now)
+    handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [grader.job_name]
+    assert handle.next_look_at is None and grader.reservation in h.reservations.held
+    h.batch.set_state(grader.job_name, CANCELLED)
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    settled = await h.runner.status(handle, observer=observer)
+    assert settled.status is RunStatus.CANCELLED
+    assert settled.failure_reason is None
+    assert settled.retained_output_ref == retained
+    assert settled.group_cancelled_at == observer.requested_at
+    assert h.reservations.held == {}
+    assert len(h.batch.requests) == 2
+
+
+@pytest.mark.parametrize("batch_running", [True, False], ids=["batch", "compute"])
+async def test_a_started_batch_grader_finishes_after_group_cancel(
+    tmp_path: Path, batch_running: bool
+) -> None:
+    """Either Batch RUNNING or a consumed hold keeps the original grader running."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    handle = await h.runner.status(handle, observer=observer)
+    grader = _typed(handle).grader
+    assert grader is not None and grader.job_name is not None and grader.reservation
+    h.batch.set_state(
+        grader.job_name, RUNNING if batch_running else SCHEDULED, at=h.now
+    )
+    if not batch_running:
+        h.reservations.consumed[grader.reservation] = 1
+
+    observer.group_cancelled = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [] and grader.reservation in h.reservations.held
+    assert handle.status is RunStatus.RUNNING
+
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    h.batch.set_state(grader.job_name, SUCCEEDED)
+    done = await h.runner.status(handle, observer=observer)
+    assert done.status is RunStatus.SUCCEEDED and h.reservations.held == {}
+    assert len(h.batch.requests) == 2
+
+
+@pytest.mark.parametrize("cancel_at_create", [False, True])
+async def test_group_cancel_at_grader_handoff_keeps_the_agents_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel_at_create: bool
+) -> None:
+    """A new grader is refused both before reserving and before Batch creates it."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    agent_done = await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    save = h.handles.save
+
+    async def cancel_on_create_intent(job_id, provider, raw):
+        """Commit Cancel when the worker saves the grader create intent."""
+        await save(job_id, provider, raw)
+        typed = GcpBatchHandle.model_validate_json(raw)
+        if typed.phase is BatchPhase.GRADER and typed.advance_pending is not None:
+            observer.group_cancelled = True
+
+    if cancel_at_create:
+        monkeypatch.setattr(h.handles, "save", cancel_on_create_intent)
+    else:
+        observer.group_cancelled = True
+    done = await h.runner.status(handle, observer=observer)
+    assert done.status is RunStatus.CANCELLED
+    assert done.retained_output_ref == f"cas:{agent_done.output_digest}:{spec.job_id}"
+    assert len(h.reservations.attempts) == (2 if cancel_at_create else 1)
+    assert h.reservations.held == {} and len(h.batch.requests) == 1
+
+
+async def test_group_cancel_adopts_a_grader_whose_create_response_was_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A running intended grader is adopted with its hold after worker replacement."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    create = h.batch.create_job
+    grader_name = h.job_name(spec.job_id, BatchPhase.GRADER)
+
+    async def create_then_disconnect(request):
+        """Lose the response after Batch accepted and started the grader."""
+        await create(request)
+        h.batch.set_state(grader_name, RUNNING)
+        raise ConnectionError("lost create response")
+
+    monkeypatch.setattr(h.batch, "create_job", create_then_disconnect)
+    with pytest.raises(ConnectionError, match="lost create response"):
+        await h.runner.status(handle, observer=observer)
+    monkeypatch.setattr(h.batch, "create_job", create)
+    observer.group_cancelled = True
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    current = await h.runner.status(handle, observer=observer)
+    grader = _typed(current).grader
+    assert grader is not None and grader.job_name == grader_name
+    assert grader.reservation in h.reservations.held and h.batch.cancelled == []
+    assert len(h.batch.requests) == 2
+
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    h.batch.set_state(grader_name, SUCCEEDED)
+    done = await h.runner.status(current, observer=observer)
+    assert done.status is RunStatus.SUCCEEDED and h.reservations.held == {}
 
 
 @pytest.mark.parametrize("protocol", [1, 2, 3])

@@ -223,6 +223,10 @@ class _GroupAt:
         """A decision at candidate 0 in *machine_type*."""
         self.decision = SettledPlacement(0, machine_type, None)
 
+    async def group_cancelled_at(self) -> None:
+        """Keep group cancellation off in the shape tests."""
+        return None
+
     async def group_paused_at(self) -> None:
         """Keep the placement test group unpaused."""
         return None

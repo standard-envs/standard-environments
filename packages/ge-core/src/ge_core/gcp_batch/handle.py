@@ -20,7 +20,8 @@ from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Schema 4 adds preparation holds, 5 VM-slot ownership, and 6 graded_in_place.
 #: Schema 7 guards quota cancellation. Schema 8 guards Pause cancellation and parking.
-HANDLE_SCHEMA_VERSION = 8
+#: Schema 9 prevents an older worker from replacing a grader whose stop is pending.
+HANDLE_SCHEMA_VERSION = 9
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -144,6 +145,10 @@ class GcpBatchHandle(BaseModel):
     secret_id: str | None = None
     secret_deleted: bool = False
     cancel_requested: bool = False
+    #: The exact grader job selected for ordinary group cancellation.
+    grader_cancel_job_name: str | None = None
+    grader_cancel_requested_at: datetime | None = None
+    grader_cancel_sent: bool = False
     #: Pause cancel intent. Suspend placement clocks until Batch settles it.
     pause_cancel_requested_at: datetime | None = None
     #: The clock stop for a confirmed park, with no allocation or placement deadline.

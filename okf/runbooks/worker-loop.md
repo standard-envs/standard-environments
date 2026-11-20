@@ -1264,6 +1264,16 @@ loaded model's reported settings on its row as it stores the variant
 and launches only its own job.
 `test_live_acceptance` uses it; production claiming is unchanged.
 
+## Batch grader cancellation
+
+Ordinary run-group Cancel wakes the dispatcher after commit. The full dispatch pass
+signals current owned Batch graders that may still be unstarted. It checks the
+durable phase first, since a worker can save the grader handle before publishing it
+to the job row. Started graders and requests already sent need no repeat signal. The worker resolves the stored
+group intent through the placement observer and uses the existing Batch events
+to finish an issued cancel. The terminal checkpoint saves the original request
+time and any retained agent output.
+
 ## GPU run groups (2026-10-02)
 
 Group sizing reads the job's `gpus` kwarg through `placement.phase_placement`: a GPU job's group is sized and seeded on its GPU shapes (T4 then L4 for worldauditbench-threejs), never the estate's CPU types, and siblings submit the decided GPU shape as `machine_type`. In a group mixing GPU and CPU tasks, the observer hands each sibling only a shape of its own class (for a GPU task, one of its own shapes); otherwise it follows the decision's candidate index with no shape, so neither class chases the other's shape. A CPU job places exactly as before.

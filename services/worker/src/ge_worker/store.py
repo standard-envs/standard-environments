@@ -105,8 +105,20 @@ def _held_by_a_paused_group() -> sa.Exists:
 
 def current_group_pause_at() -> sa.ColumnElement[datetime | None]:
     """The latest pause of a group whose current execution is this job."""
+    return _current_group_control_at(RunGroup.paused_at)
+
+
+def current_group_cancel_at() -> sa.ColumnElement[datetime | None]:
+    """The current group cancellation time for this job."""
+    return _current_group_control_at(RunGroup.cancel_requested_at)
+
+
+def _current_group_control_at(
+    column: sa.orm.InstrumentedAttribute[datetime | None],
+) -> sa.ColumnElement[datetime | None]:
+    """Read a control for the group this execution currently belongs to."""
     return (
-        sa.select(sa.func.max(RunGroup.paused_at))
+        sa.select(sa.func.max(column))
         .select_from(RunGroupAttemptCurrentExecution)
         .join(
             RunGroupAttemptSlot,
