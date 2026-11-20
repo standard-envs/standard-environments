@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+from uuid import uuid4
+
 import pytest
 import sqlalchemy as sa
 from psycopg import errors as pg_errors
@@ -17,6 +25,55 @@ class _InterruptedTest(RuntimeError):
 class _MissingDatabaseResult:
     def scalar(self):
         return None
+
+
+def test_mixed_api_worker_api_keeps_the_migrated_database() -> None:
+    """A worker fixture between API tests must not erase their migrated database."""
+    base = sa.engine.make_url(testing.test_database_url())
+    name = f"ge_test_mix_{uuid4().hex[:12]}"
+    env = os.environ.copy()
+    env["GE_API_TEST_DATABASE_URL"] = base.set(database=name).render_as_string(
+        hide_password=False
+    )
+    worker = env.get("PYTEST_XDIST_WORKER")
+    env["PYTEST_XDIST_WORKER"] = worker if worker and worker != "master" else "gw0"
+    env.pop("PYTEST_CURRENT_TEST", None)
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "--tb=short",
+                "services/api/tests/test_analyze_hold_during_run.py::test_a_score_mark_is_held_from_its_write",
+                "services/worker/tests/test_billing_job.py::test_a_pass_prices_the_lines_it_imported",
+                "services/api/tests/test_analyze_hold_during_run.py::test_a_failure_awaiting_its_automatic_retry_holds_the_board",
+            ],
+            cwd=Path(__file__).resolve().parents[3],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout
+        assert "3 passed" in result.stdout
+    finally:
+        admin = testing._admin_engine(base)
+        try:
+            with admin.connect() as connection:
+                owned = connection.scalars(
+                    sa.text(
+                        "SELECT datname FROM pg_database "
+                        "WHERE starts_with(datname, :prefix)"
+                    ),
+                    {"prefix": f"{name}_"},
+                ).all()
+                for database in owned:
+                    testing._drop(connection, database)
+        finally:
+            admin.dispose()
 
 
 def test_api_app_does_not_inherit_platform_gateway_configuration(api_app) -> None:
@@ -350,10 +407,19 @@ def test_a_scratch_create_retries_while_a_sibling_copies_template1() -> None:
     assert calls == ['CREATE DATABASE "ge_test_x_tpb_1"'] * 3
 
 
+def _fixture_request() -> pytest.FixtureRequest:
+    """Give direct fixture calls a stash separate from the running suite."""
+    return cast(
+        pytest.FixtureRequest,
+        SimpleNamespace(config=SimpleNamespace(stash=pytest.Stash())),
+    )
+
+
 def test_each_lane_recreates_a_database_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
-    """Lanes `gw0` and `gw1` resolve distinct databases, and each is recreated."""
+    """Each distinct lane is recreated once, even when multiple suites ask for it."""
     recreated: list[str] = []
     monkeypatch.setattr(
         testing, "recreate_worker_database", lambda url, worker: recreated.append(url)
@@ -364,14 +430,47 @@ def test_each_lane_recreates_a_database_of_its_own(
         "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x",
     )
     urls = []
+    isolated = _fixture_request()
+    real = set(request.config.stash.get(testing._WORKER_DATABASES, set()))
     for lane in ("gw0", "gw1"):
         monkeypatch.setenv("PYTEST_XDIST_WORKER", lane)
-        urls.append(testing.database_url.__wrapped__())
+        urls.append(testing.database_url.__wrapped__(isolated))
+        assert testing.database_url.__wrapped__(isolated) == urls[-1]
     assert urls[0] != urls[1] and recreated == urls
+    assert request.config.stash.get(testing._WORKER_DATABASES, set()) == real
     assert [sa.engine.make_url(u).database for u in urls] == [
         "ge_test_x_gw0",
         "ge_test_x_gw1",
     ]
+
+
+def test_worker_database_is_retried_after_recreation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """A failed setup is not recorded as an initialized worker database."""
+    attempts: list[str] = []
+
+    def recreate(url: str, worker: str) -> None:
+        """Fail the first setup and allow the next one."""
+        attempts.append(url)
+        if len(attempts) == 1:
+            raise RuntimeError("failed to recreate")
+
+    monkeypatch.setattr(testing, "recreate_worker_database", recreate)
+    monkeypatch.setattr(testing, "configure_test_database_url", lambda url: None)
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL",
+        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_retry_fixture",
+    )
+    isolated = _fixture_request()
+    real = set(request.config.stash.get(testing._WORKER_DATABASES, set()))
+    with pytest.raises(RuntimeError, match="failed to recreate"):
+        testing.database_url.__wrapped__(isolated)
+    assert testing.database_url.__wrapped__(isolated) == attempts[0]
+    assert attempts == [attempts[0], attempts[0]]
+    assert request.config.stash.get(testing._WORKER_DATABASES, set()) == real
 
 
 def test_a_clone_outlasts_the_servers_statement_timeout(

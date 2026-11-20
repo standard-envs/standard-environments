@@ -84,19 +84,7 @@ def test_database_url() -> str:
 
 
 def worker_database_url(base: str, worker: str | None) -> str:
-    """The database this xdist worker owns, derived from the configured one.
-
-    Rule 10 gives every agent its own database because the suite resets schema;
-    xdist workers are the same problem one level down, and the same answer
-    applies. The name is *derived and stable* -- `ge_test_x` becomes
-    `ge_test_x_gw3` on worker 3, every run -- so a run reuses last run's
-    database rather than accumulating one per invocation. The root conftest
-    recreates that exact worker database before collection, so stable naming
-    does not preserve rows committed outside the rollback fixture.
-
-    `None` or `"master"` means no xdist, and the base name is used unchanged, so
-    a plain `pytest` run still lands where it always did.
-    """
+    """Return a worker-suffixed URL, or base for no worker or master."""
     if not worker or worker == "master":
         return base
     url = sa.engine.make_url(base)
@@ -489,14 +477,21 @@ def configure_test_database_url(url: str) -> None:
     get_api_settings.cache_clear()
 
 
+#: A pytest run owns each worker database once across suite fixture registrations.
+_WORKER_DATABASES = pytest.StashKey[set[str]]()
+
+
 @pytest.fixture(scope="session")
-def database_url() -> str:
+def database_url(request: pytest.FixtureRequest) -> str:
     """The database this session owns, recreated once per worker (read from
     `PYTEST_XDIST_WORKER`, so it works without xdist) when a suite asks for it."""
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     url = worker_database_url(test_database_url(), worker)
     if worker and worker != "master":
-        recreate_worker_database(url, worker)
+        initialized = request.config.stash.setdefault(_WORKER_DATABASES, set())
+        if url not in initialized:
+            recreate_worker_database(url, worker)
+            initialized.add(url)
     else:
         ensure_database(url)
     # Point the application at the same database, so anything constructing a

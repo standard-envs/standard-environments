@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/t93-mixed-fixtures"
+  at: "2026-11-20T06:25:37Z"
+  kind: reread
+  status: pass
+  method: "Read the lane database and suite-slot passages against ge_api.testing.database_url, recreate_worker_database, both conftest registrations and the mixed-suite regression; the rest of the runbook was not re-read."
+  details: "One pytest run records each recreated worker database in config stash so API and worker fixture registrations share it; failed recreation is retried and later pytest runs recreate it again."
