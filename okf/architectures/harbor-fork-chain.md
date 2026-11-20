@@ -917,3 +917,13 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
   two criteria on one Claude judge against a fake model. They fail on `64d7feea`, which sends two
   batched requests and four individual requests with four different prefixes, and pass on
   `ac78d9da`.
+- At this pin, criteria that share one score format get the name-free schema, which does not grow
+  with the criteria, so the grammar limit no longer refuses them. Every individual request now ends
+  in a user turn, the closing block. `test_harbor_pin_refusals.py` follows:
+  - The halving cases alternate Binary and two-point Likert criteria, whose schema still names each
+    criterion and so can still be refused.
+  - The system-only retry case runs in batched mode, the one mode that can still send the system
+    prompt alone.
+  - `test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_request` sends 30 Binary
+    criteria to the same refusing provider and expects one request. It fails on `64d7feea`, which
+    is refused and halves the part, and passes on `ac78d9da`. The other cases pass on both pins.

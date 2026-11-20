@@ -70,3 +70,10 @@
   status: pass
   method: "Read the new 2026-11-19 judge-cache section against harbor-patches git diff 64d7feea..ac78d9da (rewardkit judges.py _arun_llm_individual first-request ordering and closing block, reward.py shared_llm_call and _guard_files, runner.py grouping), packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock; ran test_harbor_pin_judge_cache.py red on 64d7feea (2 and 4 requests) and green on ac78d9da; GE readers of per-reward usage searched in services/, packages/ and web/src. Earlier pin sections not re-read."
   details: "Pin moved 64d7feea -> ac78d9da (harbor-patches#105); states that grade parity on the new layout is unverified (review finding)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T00:13:04Z"
+  kind: reread
+  status: pass
+  method: "Read the new refusal-pin bullet of the 2026-11-19 judge-cache section against rewardkit judges.py at ac78d9da (_scores_as_array, _build_response_schema, _arun_llm_call closing block, _acompletion system-only retry, _arun_llm_halves) and the edited test_harbor_pin_refusals.py; ran that file green on ac78d9da (25 passed) and its RewardKit cases on 64d7feea's exported source (only the new large-part case red). Earlier pin sections, including the 3ed8058c description of these tests, not re-read."
+  details: "Refusal pins follow the new layout: mixed-format halving cases, batched system-only retry, new one-request case for a large same-format part."
