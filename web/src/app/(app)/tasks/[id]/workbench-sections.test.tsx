@@ -120,17 +120,23 @@ it("shows the task definition as one column of sections, in order, without openi
   expect(draft).not.toHaveBeenCalled();
 });
 
-it("says in the header that a fork is behind its origin, and nothing once it is current", async () => {
-  const fork: Task = { ...TASK, org: VIEWER, name: "apex-0001-fork", forkOrigin: { version: 3, latestVersion: 5, canUpdate: true } };
+it("keeps Update fork in the header as the behind indicator clears", async () => {
+  const fork: Task = {
+    ...TASK,
+    org: VIEWER,
+    name: "apex-0001-fork",
+    contributorId: VIEWER,
+    isFork: true,
+    forkOrigin: { version: 3, latestVersion: 5, canUpdate: true },
+  };
   const { unmount } = renderTaskPage(fork);
   expect(await screen.findByText("behind origin v3 → v5")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Update to v5" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Update fork" })).toBeEnabled();
   unmount();
 
   renderTaskPage({ ...fork, forkOrigin: { version: 3, latestVersion: null, canUpdate: false } });
-  await screen.findByRole("region", { name: "Task definition" });
+  expect(await screen.findByRole("button", { name: "Update fork" })).toBeEnabled();
   expect(screen.queryByText(/behind origin/)).toBeNull();
-  expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
 });
 
 it("reads the bundle manifest and the runs only once their sections come near", async () => {
