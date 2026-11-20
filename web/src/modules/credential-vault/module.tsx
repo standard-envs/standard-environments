@@ -41,6 +41,7 @@ import {
   CREDENTIAL_NAME_RULE,
   MAX_CREDENTIAL_LABEL_LENGTH,
   MIN_CREDENTIAL_LENGTH,
+  type CliListing,
   type Credential,
   type CredentialDraft,
   type CredentialKind,
@@ -96,7 +97,7 @@ export default function CredentialVault({
   const [showRevoked, setShowRevoked] = useState(false);
   const [checking, setChecking] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
-  // Review 2026-11-19 (file size): refresh state stays here. A row component and
+  // Review (2026-11-19), shown invalid: refresh state stays here. A row component and
   // a catalog-header split would not change what a click does.
   const [modelsPending, setModelsPending] = useState<ReadonlySet<string>>(() => new Set());
   const [modelsNotes, setModelsNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -133,7 +134,7 @@ export default function CredentialVault({
   }
 
   /** Queue a fresh listing for one sign-in. An empty queue is status, not an error. */
-  // Review 2026-11-19: the clears stay written out. Each one returns the
+  // Review (2026-11-19), shown invalid: the clears stay written out. Each one returns the
   // same map or set when that sign-in is absent, so a helper would not change it.
   async function refreshModels(credentialId: string) {
     setModelsPending((current) => new Set(current).add(credentialId));
@@ -271,7 +272,7 @@ export default function CredentialVault({
       ) : null}
       {catalogNote ? (
         <p
-          // Review 2026-11-19: empty status stays text-ok. text-faint is the usage
+          // Review (2026-11-19), shown invalid: empty status stays text-ok. text-faint is the usage
           // line and would blend into the row; status keeps its own color.
           className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-ok"
           role="status"
@@ -396,7 +397,7 @@ function allowanceLeft(percent: number): string {
 }
 
 /** Status for a models refresh: an empty queue is a stored-list gap, not an error. */
-function modelsRefreshNote(queued: readonly { harness: string; version: string }[]): string {
+function modelsRefreshNote(queued: readonly CliListing[]): string {
   if (queued.length === 0) return "No stored list to refresh.";
   return `Queued ${queued.map((pair) => `${pair.harness} ${pair.version}`).join(", ")}.`;
 }
@@ -564,7 +565,7 @@ function CredentialRow({
           {usage ? <UsageLine usage={usage} /> : null}
           {modelsNote ? (
             <p
-              // Review 2026-11-19: empty status stays text-ok. text-faint is the usage
+              // Review (2026-11-19), shown invalid: empty status stays text-ok. text-faint is the usage
               // line and would blend into the row; status keeps its own color.
               className="mt-1 font-mono text-[10.5px] text-ok"
               role="status"
@@ -599,7 +600,7 @@ function CredentialRow({
           ) : null}
         </div>
 
-        {/* Review 2026-11-19: a live admin key keeps Refresh models. The guide
+        {/* Review (2026-11-19), shown invalid: a live admin key keeps Refresh models. The guide
             gives every live sign-in the button, and an empty queue is status. */}
         {allowModelsRefresh && !revoked ? (
           <Button
