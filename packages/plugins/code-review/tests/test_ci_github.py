@@ -299,6 +299,7 @@ def test_each_escaped_word_takes_its_own_reading():
         )
 
 
+@pytest.mark.timeout(20)
 def test_escaped_words_alike_are_one_group_however_many():
     """200 copies of `ab\\.` are one group counted together; a reading kept per word made a review
     of many alike escapes a search over which words to use, which ran for minutes."""

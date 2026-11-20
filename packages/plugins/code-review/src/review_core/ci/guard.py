@@ -9,6 +9,7 @@ import os
 import re
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 MIN_CREDENTIAL = 16  # shorter strings in a login file are ids and modes, not credentials
 # The marks Markdown or prose puts around a word; a piece of a credential may sit inside them.
@@ -96,9 +97,24 @@ def _places(word: str, stretch: re.Pattern[str]) -> list[tuple[str, ...]]:
     return found
 
 
-# A kind of place: its readings, how many (per word, in an escaped group), and for words an escape
-# changes, their group and reading (1 as sent, 2 as shown with escapes removed).
-_Kind = tuple[tuple[str, ...], int, "tuple[int, int] | None"]
+class _Kind(NamedTuple):
+    """A kind of place: its readings, how many (per word, in an escaped group), and for words an
+    escape changes, their group and reading (1 as sent, 2 as shown with escapes removed)."""
+
+    ways: tuple[str, ...]
+    count: int
+    group: int | None = None
+    reading: int = 0
+
+
+def _kinds(plain: Counter[tuple[str, ...]], alike: Counter[tuple]) -> tuple[list[_Kind], list[int]]:
+    """The kinds of place in plain places and in groups of escaped words, and each group's size;
+    a group's id is its index in the sizes."""
+    kinds = [_Kind(ways, n) for ways, n in plain.items()]
+    for g, readings in enumerate(alike):
+        for r, places in enumerate(readings, start=1):
+            kinds += [_Kind(ways, n, g, r) for ways, n in places]
+    return kinds, list(alike.values())
 
 
 def _pieces(texts: list[str], alphabet: str) -> tuple[list[_Kind], list[int]]:
@@ -114,11 +130,7 @@ def _pieces(texts: list[str], alphabet: str) -> tuple[list[_Kind], list[int]]:
             plain.update(sent)
         else:
             alike[(tuple(sorted(sent.items())), tuple(sorted(shown.items())))] += 1
-    kinds: list[_Kind] = [(ways, n, None) for ways, n in plain.items()]
-    for g, readings in enumerate(alike):
-        for r, places in enumerate(readings, start=1):
-            kinds += [(ways, n, (g, r)) for ways, n in places]
-    return kinds, list(alike.values())
+    return _kinds(plain, alike)
 
 
 def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
@@ -128,38 +140,34 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
     # Readings the needle lacks are dropped first, so places and groups left alike share a counter.
     plain: Counter[tuple[str, ...]] = Counter()
     readings: dict[int, tuple[Counter[tuple[str, ...]], ...]] = {}
-    for ways, n, group in every:
-        if not (kept := tuple(way for way in ways if way in needle)):
+    for kind in every:
+        if not (kept := tuple(way for way in kind.ways if way in needle)):
             continue
-        if group is None:
-            plain[kept] += n
+        if kind.group is None:
+            plain[kept] += kind.count
         else:
-            readings.setdefault(group[0], (Counter(), Counter()))[group[1] - 1][kept] += n
+            sides = readings.setdefault(kind.group, (Counter(), Counter()))
+            sides[kind.reading - 1][kept] += kind.count
     alike: Counter[tuple[tuple, tuple]] = Counter()
     for g, (sent, shown) in readings.items():
-        if (
-            sent <= shown or shown <= sent
-        ):  # one reading gives all the other does: each word takes it
+        # A group whose one reading gives all the other does is its words, each read that way.
+        if sent <= shown or shown <= sent:
             for ways, n in (shown if sent <= shown else sent).items():
                 plain[ways] += n * words[g]
         else:
             alike[(tuple(sorted(sent.items())), tuple(sorted(shown.items())))] += words[g]
-    kinds: list[_Kind] = [(ways, n, None) for ways, n in plain.items()]
-    for g, both in enumerate(alike):
-        for r, found in enumerate(both, start=1):
-            kinds += [(ways, n, (g, r)) for ways, n in found]
-    words = list(alike.values())
-    held = [frozenset(ways) for ways, _, _ in kinds]
+    kinds, words = _kinds(plain, alike)
+    held = [frozenset(kind.ways) for kind in kinds]
     of_group: dict[tuple[int, int], list[int]] = {}
-    for i, (_, _, group) in enumerate(kinds):
-        if group:
-            of_group.setdefault(group, []).append(i)
+    for i, kind in enumerate(kinds):
+        if kind.group is not None:
+            of_group.setdefault((kind.group, kind.reading), []).append(i)
 
     def fits(used: tuple[int, ...], g: int) -> bool:
         """Whether group g's words, each read one way, hold its uses: the fewest each reading
         needs (its most used place over that place's count per word) total at most its size."""
         need = (
-            max((-(-used[j] // kinds[j][1]) for j in of_group.get((g, r), ())), default=0)
+            max((-(-used[j] // kinds[j].count) for j in of_group.get((g, r), ())), default=0)
             for r in (1, 2)
         )
         return sum(need) <= words[g]
@@ -167,8 +175,10 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
     of_way: dict[str, list[int]] = {}
     # Plain places with the fewest readings come first: once one gives a piece, a place holding all
     # its readings is not tried for it too, as that place stays free for whatever the first would.
-    for i in sorted(range(len(kinds)), key=lambda i: (kinds[i][2] is not None, len(kinds[i][0]))):
-        for way in kinds[i][0]:
+    for i in sorted(
+        range(len(kinds)), key=lambda i: (kinds[i].group is not None, len(kinds[i].ways))
+    ):
+        for way in kinds[i].ways:
             of_way.setdefault(way, []).append(i)
     sizes = sorted({len(way) for way in of_way})
     first = (0, (0,) * len(kinds))
@@ -183,17 +193,17 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
                 break
             took: list[frozenset[str]] = []
             for i in of_way.get(needle[start:end], ()):
-                n, group = kinds[i][1:]
+                kind = kinds[i]
                 more = (*used[:i], used[i] + 1, *used[i + 1 :])
                 if any(t <= held[i] for t in took):
                     continue
-                if more[i] > n if group is None else not fits(more, group[0]):
+                if more[i] > kind.count if kind.group is None else not fits(more, kind.group):
                     continue
                 step = (end, more)
                 if step not in seen:
                     seen.add(step)
                     todo.append(step)
-                if group is None:
+                if kind.group is None:
                     took.append(held[i])
     return False
 
