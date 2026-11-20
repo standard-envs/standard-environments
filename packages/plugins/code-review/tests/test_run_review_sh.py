@@ -1,11 +1,13 @@
 """`run-review.sh` on an Off card, with no key, with a sign-in pick whose install and login copies
 must not leak, and on which of a pull request's files reach the review."""
 
+import http.server
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run-review.sh"
@@ -228,12 +230,47 @@ def test_a_git_that_cannot_read_the_skip_marks_fails_the_run(tmp_path: Path) -> 
     assert "could not read the skip marks" in done.stderr
 
 
-def test_the_order_it_fetches_does_not_outlive_the_script(tmp_path: Path) -> None:
-    """The order folder holds a login copy, so it goes on exit, here when the fetch fails."""
-    env = _pull_request(tmp_path) | {"SE_API_KEY": "k" * 20, "CR_API_URL": "http://127.0.0.1:9/"}
+class _Order(http.server.BaseHTTPRequestHandler):
+    """Answers every POST with the server's `order`, as the platform answers a card's order."""
 
-    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+    def do_POST(self) -> None:
+        """Send the order as JSON."""
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.dumps(self.server.order).encode()  # type: ignore[attr-defined]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: object) -> None:
+        """Keep the server's request lines out of the test output."""
+
+
+def test_the_order_it_fetches_does_not_outlive_the_script(tmp_path: Path) -> None:
+    """A fetched sign-in order lays out a login copy and run.env; both are gone when the script
+    exits, here when the row's install fails after the order was laid out."""
+    work = tmp_path / "temp" / "code-review"
+    login, seen = work / "order" / "home" / ".codex" / "auth.json", tmp_path / "seen"
+    install = f'install = \'cp "{login}" "{seen}"; exit 3\''
+    row = f'[fake]\nharness = "fake"\ncredential = "sign_in"\n{install}\n'
+    registry = tmp_path / "runners.toml"
+    registry.write_text(FAKE_ROW.replace("[fake]\n", row, 1))
+    order = {"harness": "fake", "credential": "sign_in", "model": "m", "effort": "high",
+             "files": {".codex/auth.json": json.dumps({"tokens": {"a": "t" * 40}})},
+             "env": {"FAKE_TOKEN": "f" * 40}, "key_env": None}  # fmt: skip
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Order)
+    server.order = order  # type: ignore[attr-defined]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+    env = _pull_request(tmp_path)
+    env |= {"SE_API_KEY": "k" * 20, "CR_REGISTRY": str(registry), "CR_API_URL": url}
+
+    try:
+        done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+    finally:
+        server.shutdown()
 
     assert done.returncode != 0
-    assert (tmp_path / "temp" / "code-review" / "tool").is_dir()
-    assert not (tmp_path / "temp" / "code-review" / "order").exists()
+    assert seen.is_file(), done.stderr  # the login copy was there when the install ran
+    assert not (work / "order").exists()
