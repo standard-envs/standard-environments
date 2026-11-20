@@ -1781,6 +1781,7 @@ async def pause_run_group(
     # queued behind a `max_concurrency` of 1, which admission already rules out each
     # pass, so a pause adds no new growth and gets no per-user quota.
     if group.paused_at is None:
+        # The run-group summary trigger queues this change in the same commit.
         group.paused_at = datetime.now(UTC)
         wake_dispatcher_on_commit(session.sync_session)
     await session.commit()

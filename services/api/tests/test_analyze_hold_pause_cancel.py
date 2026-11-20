@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupJob,
+    RunGroupSummaryAsk,
 )
 from ge_api.services import (
     analyze_parts,
@@ -52,7 +53,12 @@ from ge_api.services.run_groups import (
     request_group_cancel,
     resume_run_group,
 )
-from ge_api.testing import drain_score_queue, statement_log, worker_sessions
+from ge_api.testing import (
+    drain_group_asks,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.store import defer_unstarted_launch, nack, requeue_interrupted_launch
@@ -154,13 +160,16 @@ async def _cancel(session, run):
 async def test_a_pause_releases_its_boards_after_commit(session, users, monkeypatch):
     """The summary ask releases held scores after Pause has committed."""
     benchmark, _, run, _ = await _paused_run(session, running=False)
+    await session.execute(sa.delete(RunGroupSummaryAsk))
+    await session.commit()
     started = _starts(monkeypatch)
     with statement_log(session) as statements:
         await pause_run_group(session, run.group_id, _submitter(run))
     assert not any("FOR NO KEY UPDATE" in sql for sql in statements)
     assert not any("INTO analyze_board_parts" in sql for sql in statements)
     assert started == []
-    await refresh_group(session, run.group_id)
+    assert await session.scalar(sa.select(RunGroupSummaryAsk.group_id)) == run.group_id
+    await drain_group_asks(session)
     await session.commit()
     owner = ("benchmark", benchmark.benchmark_id)
     assert started == [({owner}, {owner})]
@@ -204,7 +213,6 @@ async def test_the_last_job_commit_reasks_after_the_pause_summary_pass(
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from ge_api.db.tables import JobSubmission, User
-    from ge_api.testing import drain_group_asks
 
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
