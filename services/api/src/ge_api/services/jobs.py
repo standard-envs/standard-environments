@@ -3101,6 +3101,7 @@ def launch_option_kwargs(
     model_effort: str | None = None,
     catalog_models: Sequence[CatalogModel] = (),
     catalog_evidence: bool = True,
+    catalog_required: bool = True,
     gateway_provider: str | None = None,
 ) -> dict[str, str | int | bool]:
     """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
@@ -3130,7 +3131,11 @@ def launch_option_kwargs(
         # measured catalog values to admit against, so it is refused (PR 387 r3).
         catalog_choices = {CATALOG_EFFORTS: [], CATALOG_CONTEXT_WINDOWS: []}
     try:
-        if catalog_choices is None and _names_a_passthrough_option(agent, options):
+        if (
+            catalog_choices is None
+            and catalog_required
+            and _names_a_passthrough_option(agent, options)
+        ):
             # Its only vocabulary is the picked model's catalog values, and no catalog
             # model is in hand.
             catalog_choices = {CATALOG_EFFORTS: [], CATALOG_CONTEXT_WINDOWS: []}
@@ -3150,11 +3155,9 @@ def launch_option_kwargs(
 
 
 def _names_a_passthrough_option(agent: str, options: Mapping[str, Any]) -> bool:
-    """Whether `options` sets a catalog-bound effort with no static vocabulary."""
+    """Whether `options` sets a catalog-bound option that has no static vocabulary."""
     return any(
-        option.name in options
-        and option.catalog_field == CATALOG_EFFORTS
-        and not option.choices
+        option.name in options and option.catalog_field and not option.choices
         for option in user_facing_launch_options(agent)
     )
 

@@ -320,7 +320,11 @@ async def _checker_kwargs(
     if not pick.agent_options:
         return {}
     if gateway_model is None:
-        return launch_option_kwargs(None, agent=agent, agent_options=pick.agent_options)
+        # A saved native pick was already validated when saved; no catalog rows are
+        # in hand here, so re-admit its values rather than refuse them.
+        return launch_option_kwargs(
+            None, agent=agent, agent_options=pick.agent_options, catalog_required=False
+        )
     provider, _, _ = gateway_model.partition("/")
     served = await gateway_option_models(catalogs, agent, gateway_model)
     return launch_option_kwargs(

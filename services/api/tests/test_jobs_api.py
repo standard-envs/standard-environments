@@ -7764,10 +7764,13 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
             {"context_window": 256_000},
             catalog_evidence=False,
         )
-    # Harbor Checks re-admits a saved native pick without catalog rows in hand.
-    assert kwargs(grok, "grok-build", {"context_window": 256_000}) == {
-        "context_window": 256_000
-    }
+    # A fresh native submission with no picked model is fail-closed.
+    with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
+        kwargs(grok, "grok-build", {"context_window": 256_000})
+    # Harbor Checks re-admits a saved native pick, already validated when saved.
+    assert kwargs(
+        grok, "grok-build", {"context_window": 256_000}, catalog_required=False
+    ) == {"context_window": 256_000}
 
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
