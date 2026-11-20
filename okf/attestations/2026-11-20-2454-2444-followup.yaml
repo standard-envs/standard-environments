@@ -1,0 +1,26 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "agy/2454-2444-followup"
+  at: "2026-11-20T18:55:00Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass queueing paragraph against user_cli_models.bound_catalog_fields, record_listing and _context_windows_pending; the rest of the note was not re-read."
+  details: "The backfill now keys on a bound catalog field the good list lacks and that no recorded tried_catalog_fields covers, so a pre-feature failed relist no longer blocks it and one attempt covers every bound field."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/2454-2444-followup"
+  at: "2026-11-20T18:55:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor checks pick sentence against harbor_checks._check_catalog_bound_options; the rest of the note was not re-read."
+  details: "Attestation only: the guide now names the refusal for a pick whose launch options cannot be inspected; no code behavior or note text changed beyond that sentence's coverage."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/2454-2444-followup"
+  at: "2026-11-20T18:55:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launch_option_kwargs, catalog_choices and admit_launch_options; the shared catalog_choices_for helper keeps launch_option_kwargs' output identical, so no documented admission behavior changes. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/2454-2444-followup"
+  at: "2026-11-20T18:55:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the settings-plugins Harbor checks sentence; only guide prose changed and the docs authoring process this note describes is unchanged. Not re-read otherwise."

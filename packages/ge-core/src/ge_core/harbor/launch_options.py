@@ -17,6 +17,7 @@ from ge_core.harbor.custom_agent_loader import (
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
+from ge_core.ports.model_gateway import CatalogModel
 
 __all__ = [
     "CATALOG_CONTEXT_WINDOWS",
@@ -27,6 +28,7 @@ __all__ = [
     "LaunchOptionPolicy",
     "LaunchOptionRefused",
     "admit_launch_options",
+    "catalog_choices_for",
     "declared_launch_options",
     "launch_options_for",
     "provider_row_for_harness",
@@ -376,6 +378,28 @@ def _options_model_refuses(harness: str, name: str, value: Scalar) -> bool:
     except ValidationError:
         return True
     return False
+
+
+def catalog_choices_for(
+    models: Sequence[CatalogModel],
+) -> dict[str, tuple[Scalar, ...]]:
+    """The catalog values every given model offers, by bound field: one model's own
+    values, else what all of a fan-out share, in the first model's order."""
+    if not models:
+        return {CATALOG_EFFORTS: (), CATALOG_CONTEXT_WINDOWS: ()}
+    first, rest = models[0], models[1:]
+    return {
+        CATALOG_EFFORTS: tuple(
+            value
+            for value in dict.fromkeys(first.efforts)
+            if all(value in model.efforts for model in rest)
+        ),
+        CATALOG_CONTEXT_WINDOWS: tuple(
+            value
+            for value in dict.fromkeys(first.context_windows)
+            if all(value in model.context_windows for model in rest)
+        ),
+    }
 
 
 def admit_launch_options(

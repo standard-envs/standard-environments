@@ -79,8 +79,8 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.launch_options import (
-    CATALOG_EFFORTS,
     LaunchOptionRefused,
+    catalog_choices_for,
     spelled_scalar,
     user_facing_launch_options,
 )
@@ -302,12 +302,10 @@ async def _check_catalog_bound_options(
         raise HarborChecksRefused(
             f"{names} needs the picked model's fresh list; refresh the model list"
         )
+    offered = catalog_choices_for([picked])
     for option in bound:
-        allowed = (
-            picked.efforts
-            if option.catalog_field == CATALOG_EFFORTS
-            else picked.context_windows
-        )
+        assert option.catalog_field is not None  # `bound` holds catalog-bound options
+        allowed = offered[option.catalog_field]
         if spelled_scalar(pick.agent_options[option.name]) not in allowed:
             raise HarborChecksRefused(
                 f"{option.name} is not offered for the picked model; "
