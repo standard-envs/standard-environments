@@ -260,7 +260,8 @@ def _lock_features(clause: ForUpdateArg) -> set[str]:
 
 
 def _project(statement: Any) -> str:
-    """Verb, known tables, and recognized features; unclassified on any raw SQL."""
+    """Verb, known tables, and recognized features; unclassified on any raw SQL.
+    An ORM annotated table matches the schema table it copies."""
     verb = _verb(statement)
     if verb is None:
         return "unclassified"
@@ -273,9 +274,10 @@ def _project(statement: Any) -> str:
         if isinstance(element, ColumnClause) and element.is_literal:
             return "unclassified"
         if isinstance(element, Table):
-            if id(element) not in known:
+            plain = element._deannotate()
+            if not isinstance(plain, Table) or id(plain) not in known:
                 return "unclassified"
-            tables.add(element.fullname)
+            tables.add(plain.fullname)
         elif isinstance(element, Function):
             name = element.name
             if name in _ADVISORY:
