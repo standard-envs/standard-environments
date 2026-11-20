@@ -5141,4 +5141,204 @@ describe("thinking tokens in transcript projection and merges", () => {
       expect(mounted.result.current.resources.transcript?.tokens.thinking).toBe(215),
     );
   });
+
+  it.each([
+    ["complete", false],
+    ["error", false],
+    ["complete", true],
+  ] as const)(
+    "keeps a finished %s trial header thinking count unknown during mid-replay (retainedMetrics=%s)",
+    async (recordedStatus, withRetainedMetrics) => {
+      const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+      vi.spyOn(api, "fetchApiTrial").mockResolvedValue(
+        trialDetail(trialId, { finished_at: null, n_reasoning_tokens: null }),
+      );
+      vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+        ...fixtures.transcript,
+        trialId,
+        status: recordedStatus,
+        costUsd: 0.42,
+        retainedMetrics: withRetainedMetrics
+          ? {
+              total_trajectories: 1,
+              observed_trajectories: 1,
+              known_prompt_tokens: 300,
+              prompt_tokens_covered_trajectories: 1,
+              known_cached_tokens: null,
+              cached_tokens_covered_trajectories: 0,
+              known_completion_tokens: 80,
+              completion_tokens_covered_trajectories: 1,
+              known_cost_usd: 0.42,
+              cost_usd_covered_trajectories: 1,
+              estimated_cost_usd: null,
+              estimated_trajectories: 0,
+              pricing_basis: null,
+            }
+          : null,
+        tokens: { input: 300, cache: null, output: 80, thinking: null },
+      });
+      vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: `${trialId}:t`,
+            trial_name: "t",
+            agent_name: "claude-code",
+            state: "running",
+            last_step_id: 1,
+            estimated_cost_usd: 0.1,
+            live_tier: "incremental",
+          },
+        });
+        await onEvent({
+          type: "step",
+          id: 1,
+          data: {
+            step_id: 1,
+            source: "agent",
+            message: "first replayed turn",
+            tool_calls: [{ tool_call_id: "c1", function_name: "Bash", arguments: {} }],
+            metrics: {
+              prompt_tokens: 300,
+              completion_tokens: 80,
+              extra: { output_tokens_details: { thinking_tokens: 43 } },
+            },
+          },
+        });
+        await new Promise(() => {});
+      });
+      const { Wrapper } = wrapper();
+      const mounted = renderHook(
+        () => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+
+      await waitFor(() => {
+        const current = mounted.result.current.resources.transcript;
+        expect(current?.status).toBe(recordedStatus);
+        expect(current?.steps.some((s) => s.id === "1:message")).toBe(true);
+      });
+      const current = mounted.result.current.resources.transcript!;
+      expect(current.tokens.thinking).toBeNull();
+      expect(current.steps.find((s) => s.id === "1:message")?.tokens).toEqual({
+        input: 300,
+        output: 80,
+        thinking: 43,
+      });
+    },
+  );
+
+  it("preserves a valid recorded thinking total during mid-replay while keeping the turn count", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(
+      trialDetail(trialId, { finished_at: null, n_reasoning_tokens: 160 }),
+    );
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+      ...fixtures.transcript,
+      trialId,
+      status: "complete",
+      tokens: { input: 62930, cache: 58000, output: 363, thinking: 160 },
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: {
+          stream_ref: `${trialId}:t`,
+          trial_name: "t",
+          agent_name: "claude-code",
+          state: "running",
+          last_step_id: 1,
+          live_tier: "incremental",
+        },
+      });
+      await onEvent({
+        type: "step",
+        id: 1,
+        data: {
+          step_id: 1,
+          source: "agent",
+          message: "first replayed turn",
+          tool_calls: [{ tool_call_id: "c1", function_name: "Bash", arguments: {} }],
+          metrics: {
+            prompt_tokens: 300,
+            completion_tokens: 80,
+            extra: { output_tokens_details: { thinking_tokens: 43 } },
+          },
+        },
+      });
+      await new Promise(() => {});
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(
+        mounted.result.current.resources.transcript?.steps.some((s) => s.id === "1:message"),
+      ).toBe(true),
+    );
+    const current = mounted.result.current.resources.transcript!;
+    expect(current.status).toBe("complete");
+    expect(current.tokens.thinking).toBe(160);
+    expect(current.steps.find((s) => s.id === "1:message")?.tokens?.thinking).toBe(43);
+  });
+
+  it.each(["complete", "failed"] as const)(
+    "keeps header thinking count unknown on a %s terminal notice generated from a preview",
+    async (terminalType) => {
+      const trialId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb:trial-1";
+      vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: trialId,
+            trial_name: "trial-1",
+            agent_name: "claude-code",
+            state: "running",
+            last_step_id: 1,
+            live_tier: "incremental",
+          },
+        });
+        await onEvent({
+          type: "step",
+          id: 1,
+          data: {
+            step_id: 1,
+            source: "agent",
+            message: "partial preview turn",
+            tool_calls: [{ tool_call_id: "c1", function_name: "Bash", arguments: {} }],
+            metrics: {
+              prompt_tokens: 300,
+              completion_tokens: 80,
+              extra: { output_tokens_details: { thinking_tokens: 43 } },
+            },
+          },
+        });
+        if (terminalType === "complete") {
+          await onEvent({
+            type: "complete",
+            data: { state: "complete", trial_id: null, trajectory: null },
+          });
+        } else {
+          await onEvent({ type: "failed", data: { state: "failed", detail: "boom" } });
+        }
+      });
+      const { Wrapper } = wrapper();
+      const mounted = renderHook(
+        () => useLiveTranscript(trialId, "dev-contributor", true),
+        { wrapper: Wrapper },
+      );
+
+      await waitFor(() =>
+        expect(mounted.result.current.transcript?.status).toBe(
+          terminalType === "complete" ? "complete" : "error",
+        ),
+      );
+      const current = mounted.result.current.transcript!;
+      expect(current.tokens.thinking).toBeNull();
+      expect(current.steps.find((s) => s.id === "1:message")?.tokens?.thinking).toBe(43);
+    },
+  );
 });

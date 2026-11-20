@@ -1237,12 +1237,15 @@ export function useWorkspace(
     const recorded = transcript.data;
     const trajectory = legacyTrajectory ?? (prepared.isPending ? null : prepared.trajectory);
     if (!recorded || !trajectory) return recorded;
-    const projected = transcriptFromAtif(recorded.trialId, trajectory, prepared.hasMore && !legacyTrajectory || recorded.status === "queued" ? "running" : recorded.status, recorded.costUsd);
     const completeTrajectory = !prepared.hasMore || Boolean(legacyTrajectory);
-    const sealedThinking = extractFinalThinkingTokens(trajectory, trajectory.steps).sealed;
-    const thinking =
-      recorded.tokens.thinking ??
-      (completeTrajectory || sealedThinking ? projected.tokens.thinking ?? null : null);
+    const projected = transcriptFromAtif(
+      recorded.trialId,
+      trajectory,
+      !completeTrajectory || recorded.status === "queued" ? "running" : recorded.status,
+      recorded.costUsd,
+      { sourceComplete: completeTrajectory },
+    );
+    const thinking = recorded.tokens.thinking ?? projected.tokens.thinking ?? null;
     return {
       ...recorded,
       tokens: { ...recorded.tokens, thinking },
@@ -1514,9 +1517,10 @@ function withRecordedVersion(
   if (!live || !recorded) return live;
   // A finished row's stream is a replay: its "running" previews are history, not the trial's state.
   const replaying = live.status === "running" && (recorded.status === "complete" || recorded.status === "error");
+  // Never promote a partial mid-replay preview subtotal into a finished trial's header.
   const mergedTokens = {
     ...recorded.tokens,
-    thinking: recorded.tokens.thinking ?? live.tokens.thinking ?? null,
+    thinking: recorded.tokens.thinking ?? (replaying ? null : (live.tokens.thinking ?? null)),
   };
   return {
     ...live,
@@ -1804,7 +1808,7 @@ function transcriptFromPreview(
     status,
     state?.estimated_cost_usd,
     tier !== null && tier !== "raw",
-    { liveTier: tier, phase: livePhase(steps, status) },
+    { liveTier: tier, phase: livePhase(steps, status), sourceComplete: false },
   );
 }
 
@@ -1861,6 +1865,8 @@ export interface TranscriptContext {
   readonly phase?: string | null;
   readonly liveTier?: "incremental" | "snapshot" | "raw" | null;
   readonly terminalError?: string | null;
+  /** False for partial previews or paged displays whose step sum is incomplete. */
+  readonly sourceComplete?: boolean;
 }
 
 export function transcriptFromAtif(
@@ -2150,7 +2156,13 @@ function transcriptFromAtifView(
       input: trajectory.final_metrics?.total_prompt_tokens ?? null,
       cache: trajectory.final_metrics?.total_cached_tokens ?? null,
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
-      thinking: extractFinalThinkingTokens(trajectory, ordered).total,
+      thinking: (() => {
+        const extracted = extractFinalThinkingTokens(trajectory, ordered);
+        const liveRunning = status === "running" && context?.liveTier !== undefined;
+        return extracted.sealed || context?.sourceComplete !== false || liveRunning
+          ? extracted.total
+          : null;
+      })(),
     },
     steps: converted,
     ...(context?.lane !== undefined ? { lane: context.lane } : {}),

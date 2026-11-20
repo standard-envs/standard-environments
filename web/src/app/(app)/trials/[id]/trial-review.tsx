@@ -499,7 +499,14 @@ export function Traces({
       transcript?.status === "queued"
         ? "running"
         : (transcript?.status ?? "complete");
-    const projected = transcriptFromAtif(trialId, trajectory, trajectoryOpen && !legacyTrajectory && prepared.hasMore ? "running" : status);
+    const incompletePrepared = trajectoryOpen && !legacyTrajectory && prepared.hasMore;
+    const projected = transcriptFromAtif(
+      trialId,
+      trajectory,
+      incompletePrepared ? "running" : status,
+      undefined,
+      { sourceComplete: !incompletePrepared },
+    );
     return { ...projected, status };
   }, [content.data, transcript, trialId, trajectoryOpen, legacyTrajectory, prepared.trajectory, prepared.hasMore]);
 
