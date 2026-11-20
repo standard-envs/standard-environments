@@ -135,6 +135,7 @@ covers:
   - "packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py"
   - "packages/ge-core/src/ge_core/runner_bootstrap.py"
   - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/local_supervisors.py"
   - "services/worker/src/ge_worker/workflows/job_workflow.py"
   - "services/worker/src/ge_worker/workflows/task_qa.py"
   - "services/worker/src/ge_worker/workflows/plugin_run.py"
@@ -862,23 +863,27 @@ authorization and durable evidence rules.
    Keep the current capability boundary.
 9. `packages/ge-core/src/ge_core/adapters/local_runner.py` subscribes to native
    receipt and runtime changes before cancellation and waits for a receipt or its
-   six-second deadline. On a `host`-queue worker, the exit callback wakes active
-   workflows (retrying a failed `mark_looks` on failure-only backoff), and
-   `wake_exited_beside` (`mark_exited_supervisors`) runs once at worker start across all
-   running local rows with per-row error handling (marking and waking healthy exited
-   siblings that have neither `look_at` nor `due_at`, while `retry_beside` retries any
-   row whose adoption raised) to arm kernel exit waiters (`pidfd_open` on Linux,
-   `kqueue` `NOTE_EXIT` on macOS, implemented in `local_runner_waiters.py`) before the
-   dead-pid check on live supervisors. When a supervisor dies without an exit receipt
-   while its separate Harbor runtime group remains active,
+   six-second deadline. On a `host`-queue worker, the exit callback in
+   `services/worker/src/ge_worker/local_supervisors.py` wakes active workflows
+   (retrying a failed `mark_looks` on failure-only backoff), and `wake_exited_beside`
+   (`mark_exited_supervisors`) runs once at worker start across all running local rows
+   with per-row error handling (marking and waking healthy exited siblings that have
+   neither `look_at` nor `due_at`, while `retry_beside` retries any row whose adoption
+   raised, reusing already-armed live supervisor waiters) to arm kernel exit waiters
+   (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS, implemented in
+   `local_runner_waiters.py`) before the dead-pid check on live supervisors, carrying
+   kernel-confirmed supervisor exit proof into `_status_sync` so an adopted non-child
+   zombie supervisor never strands its job. When a supervisor dies without an exit
+   receipt while its separate Harbor runtime group remains active,
    `LocalSupervisorWaiters.watch_surviving_runtime` (called from `_status_sync` and
    `adopt_or_exited`) arms a kernel exit waiter on a live non-zombie group member
    (verifying start identity after arming, never re-arming a waited PID, and
-   propagating `OSError` when no live member could be subscribed so startup or poll
-   failure-retry paths re-adopt, while `harbor_runtime.group_is_zombie_only` reports
-   owned zombie-only groups `INACTIVE` immediately with zero polling and fails closed
-   when Linux `/proc` hides or refuses entries), or sets a one-shot `due_at` for an
-   unclaimed dead-owner launch intent; a worker without `host` scope keeps no local
+   propagating `OSError` / `PermissionError` when no live member could be subscribed or
+   restricted `/proc` prevents verifying a zombie-only group so startup or poll
+   failure-retry paths re-adopt until reaped, while `harbor_runtime.group_is_zombie_only`
+   reports owned zombie-only groups `INACTIVE` immediately with zero polling and fails
+   closed when Linux `/proc` hides or refuses entries), or sets a one-shot `due_at` for
+   an unclaimed dead-owner launch intent; a worker without `host` scope keeps no local
    runner.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and

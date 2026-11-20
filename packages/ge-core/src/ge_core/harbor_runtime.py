@@ -187,6 +187,23 @@ def non_zombie_group_members(pgid: int) -> list[int]:
     return [pid for pid, uid, is_zombie in states if uid == my_uid and not is_zombie]
 
 
+def group_visibility_restricted(pgid: int) -> bool:
+    """True when process-group membership for *pgid* cannot be read completely."""
+    return pgid > 0 and _group_member_states(pgid, strict=True) is None
+
+
+def pid_is_zombie(pid: int) -> bool:
+    """True when Linux `/proc/<pid>/stat` proves *pid* is in zombie or dead state."""
+    if pid <= 0 or not sys.platform.startswith("linux"):
+        return False
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text()
+        fields = stat_text[stat_text.rfind(")") + 2 :].split()
+    except (OSError, UnicodeError, IndexError, ValueError):
+        return False
+    return bool(fields) and fields[0] in {"Z", "X", "x"}
+
+
 def group_is_zombie_only(pgid: int, leader_pid: int, leader_identity: str) -> bool:
     """True when *pgid* holds only exited (`Z`) members of ours and zero live ones."""
     if sys.platform.startswith("linux") and leader_pid > 0:

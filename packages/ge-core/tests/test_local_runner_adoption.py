@@ -595,3 +595,159 @@ async def test_failed_waiter_thread_start_discards_candidate_so_retry_can_rearm(
         if proc.poll() is None:
             proc.kill()
         proc.wait(timeout=5)
+
+
+def test_zombie_group_under_restricted_proc_raises_for_recovery_instead_of_stranding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When `hidepid` or an unreadable `/proc` entry prevents `group_is_zombie_only`
+    from proving a zombie-only group finished and no live member can be watched,
+    `watch_surviving_runtime` raises `PermissionError` so callers retry until reaped."""
+    from ge_core import harbor_runtime
+
+    proc_root = tmp_path / "proc"
+    (proc_root / "sys/kernel/random").mkdir(parents=True)
+    (proc_root / "sys/kernel/random/boot_id").write_text("boot-1\n")
+    (proc_root / "mounts").write_text("proc /proc proc rw,relatime,hidepid=2 0 0\n")
+    leader = proc_root / "100"
+    leader.mkdir()
+    zeros = " ".join(["0"] * 15)
+    (leader / "stat").write_text(f"100 (harbor) Z 1 100 100 {zeros} 4242 0\n")
+
+    real_path = Path
+
+    def fake_path(raw: str | os.PathLike[str]) -> Path:
+        """Redirect `/proc` lookups into `proc_root`."""
+        text = os.fspath(raw)
+        if text == "/proc":
+            return proc_root
+        if text.startswith("/proc/"):
+            return proc_root / text.removeprefix("/proc/")
+        return real_path(raw)
+
+    zombie_reaped = False
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        """Simulate Linux `killpg(pgid, 0)` succeeding until `init` reaps the zombie."""
+        assert pgid == 100 and sig == 0
+        if zombie_reaped:
+            raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(harbor_runtime.sys, "platform", "linux")
+    monkeypatch.setattr(harbor_runtime, "Path", fake_path)
+    monkeypatch.setattr(harbor_runtime.os, "killpg", fake_killpg)
+    monkeypatch.setattr(
+        os,
+        "pidfd_open",
+        lambda _pid, _flags=0: (_ for _ in ()).throw(
+            ProcessLookupError(3, "No such process")
+        ),
+        raising=False,
+    )
+
+    runner = LocalHarborRunner(tmp_path / "runs")
+    runner.on_supervisor_exit = lambda _jid: None
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    handle = RunHandle(
+        job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid)
+    )
+    runner._write_handle(handle)
+    runtime_path = job_dir / "runtime.json"
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "run_id": str(uuid4()),
+                "pid": 100,
+                "pgid": 100,
+                "start_identity": "linux:boot-1:4242",
+            }
+        )
+    )
+    os.chmod(runtime_path, 0o600)
+
+    with pytest.raises(PermissionError):
+        runner.adopt_or_exited(job_id)
+    with pytest.raises(PermissionError):
+        runner._status_sync(handle)
+
+    zombie_reaped = True
+    assert runner.adopt_or_exited(job_id) is True
+    assert runner._status_sync(handle).status is RunStatus.FAILED
+
+
+async def test_adopted_supervisor_held_as_non_child_zombie_finishes_on_status_check(
+    tmp_path: Path,
+) -> None:
+    """An adopted non-child supervisor that exits without `exit_code` and stays a
+    zombie under its own parent still transitions to FAILED on `runner.status`."""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import subprocess, sys\n"
+                "child = subprocess.Popen(\n"
+                "    [sys.executable, '-c',"
+                " 'import os, sys; sys.stdin.read(); os._exit(1)'],\n"
+                "    stdin=subprocess.PIPE,\n"
+                "    start_new_session=True,\n"
+                ")\n"
+                "print(child.pid, flush=True)\n"
+                "sys.stdin.readline()\n"
+                "assert child.stdin is not None\n"
+                "child.stdin.close()\n"
+                "sys.stdin.read()\n"
+                "child.wait()\n"
+            ),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdin is not None
+        sup_pid = int(holder.stdout.readline().strip())
+        runner = LocalHarborRunner(tmp_path / "runs")
+        job_id = uuid4()
+        runner.job_dir(job_id).mkdir(parents=True)
+        handle = RunHandle(
+            job_id=job_id, status=RunStatus.RUNNING, external_ref=str(sup_pid)
+        )
+        runner._write_handle(handle)
+
+        loop = asyncio.get_running_loop()
+        exited = asyncio.Event()
+        runner.on_supervisor_exit = lambda _jid: loop.call_soon_threadsafe(exited.set)
+
+        assert runner.adopt_or_exited(job_id) is False
+        holder.stdin.write("exit-child\n")
+        holder.stdin.flush()
+        await asyncio.wait_for(exited.wait(), timeout=2.0)
+
+        os.kill(sup_pid, 0)
+        current = await runner.status(handle)
+        assert current.status is RunStatus.FAILED
+        assert current.error == "harbor process disappeared without an exit code"
+
+        runner2 = LocalHarborRunner(tmp_path / "runs2")
+        runner2.on_supervisor_exit = lambda _jid: None
+        job_id2 = uuid4()
+        runner2.job_dir(job_id2).mkdir(parents=True)
+        handle2 = RunHandle(
+            job_id=job_id2, status=RunStatus.RUNNING, external_ref=str(sup_pid)
+        )
+        runner2._write_handle(handle2)
+        assert runner2.adopt_or_exited(job_id2) is True
+        restarted = await runner2.status(handle2)
+        assert restarted.status is RunStatus.FAILED
+    finally:
+        if holder.stdin is not None and not holder.stdin.closed:
+            holder.stdin.close()
+        if holder.poll() is None:
+            holder.kill()
+        holder.wait(timeout=5)

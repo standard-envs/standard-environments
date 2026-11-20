@@ -726,3 +726,100 @@ async def test_mark_exited_supervisors_adopts_off_loop_with_no_open_transaction(
     assert observed == [(False, 0)]
     async with factory() as check:
         assert (await check.get_one(JobSubmission, ended.job_id)).look_at is not None
+
+
+async def test_start_pass_retry_reuses_live_supervisor_waiter_without_rearming(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When one row fails adoption on the first start pass and triggers a retry, an
+    already-adopted live sibling is not re-armed on retry and still wakes on exit."""
+    from ge_worker.local_supervisors import wake_exited_beside
+
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.02)
+
+    runner = LocalHarborRunner(tmp_path / "runs")
+    armed_pids: list[int] = []
+    real_arm = runner._waiters._arm_wait()
+
+    def counting_arm(pid: int) -> Any:
+        """Record every kernel exit subscription requested for a PID."""
+        armed_pids.append(pid)
+        return real_arm(pid)
+
+    runner._waiters._arm_wait = lambda: counting_arm
+    live_row, flaky_row = _running(), _running()
+    session.add_all([live_row, flaky_row])
+    await session.flush()
+
+    live_proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    runner.job_dir(live_row.job_id).mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(
+            job_id=live_row.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=str(live_proc.pid),
+        )
+    )
+    flaky_dir = runner.job_dir(flaky_row.job_id)
+    flaky_dir.mkdir(parents=True)
+    (flaky_dir / "handle.json").write_text("{corrupt")
+    os.chmod(flaky_dir / "handle.json", 0o600)
+
+    service = _service(session, runner, serves=["host", "control"])
+    real_mark = service.mark_exited_supervisors
+    passes = 0
+
+    async def healing_mark() -> list[UUID]:
+        """Repair `flaky_row` after the first start pass fails."""
+        nonlocal passes
+        passes += 1
+        try:
+            return await real_mark()
+        except Exception:
+            if passes == 1:
+                (flaky_dir / "handle.json").unlink()
+                (flaky_dir / "exit_code").write_text("0\n")
+            raise
+
+    monkeypatch.setattr(service, "mark_exited_supervisors", healing_mark)
+    woken: list[UUID] = []
+    flaky_woke = asyncio.Event()
+    live_woke = asyncio.Event()
+
+    async def wake(ids: list[UUID]) -> int:
+        """Record woken job IDs and signal as `flaky_row` and `live_row` wake."""
+        woken.extend(ids)
+        if flaky_row.job_id in ids:
+            flaky_woke.set()
+        if live_row.job_id in ids:
+            live_woke.set()
+        return len(ids)
+
+    try:
+        service.watch_supervisors(asyncio.get_running_loop(), wake)
+        wake_exited_beside(service, wake)
+        await asyncio.wait_for(flaky_woke.wait(), timeout=2)
+        assert passes == 2
+        assert armed_pids == [live_proc.pid]
+        assert woken == [flaky_row.job_id]
+
+        assert live_proc.stdin is not None
+        live_proc.stdin.close()
+        await asyncio.to_thread(live_proc.wait, 5)
+        await asyncio.wait_for(live_woke.wait(), timeout=2)
+        assert woken == [flaky_row.job_id, live_row.job_id]
+        assert armed_pids == [live_proc.pid]
+    finally:
+        runner.on_supervisor_exit = None
+        if live_proc.stdin is not None and not live_proc.stdin.closed:
+            live_proc.stdin.close()
+        if live_proc.poll() is None:
+            live_proc.kill()
+        live_proc.wait(timeout=5)
+        await background.stop_beside()

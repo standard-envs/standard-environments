@@ -101,6 +101,7 @@ from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
     abandon_owned_launch_intent,
+    pid_is_zombie,
     read_runtime_record,
     signal_runtime,
     write_launch_intent,
@@ -537,7 +538,9 @@ class LocalHarborRunner:
                     and handle.external_ref is not None
                 ):
                     try:
-                        supervisor_alive = _pid_alive(int(handle.external_ref))
+                        supervisor_alive = not self._waiters.supervisor_exited(
+                            job_id, handle.external_ref
+                        ) and _pid_alive(int(handle.external_ref))
                     except ValueError:
                         supervisor_alive = True
                     staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
@@ -569,7 +572,11 @@ class LocalHarborRunner:
                     supervisor_pid = int(handle.external_ref)
                 except ValueError:
                     return RuntimeState.UNKNOWN
-                if not supervisor_exited and _pid_alive(supervisor_pid):
+                if (
+                    not supervisor_exited
+                    and not self._waiters.supervisor_exited(job_id, handle.external_ref)
+                    and _pid_alive(supervisor_pid)
+                ):
                     return RuntimeState.ACTIVE
                 # With no published or staged runtime record, this supervisor
                 # died before the write-before-exec boundary. `_status_sync`
@@ -1655,9 +1662,11 @@ class LocalHarborRunner:
         # It takes a kill with no exit file, a worker restart and a pid reused while the
         # job waits, on the development lane.
         handle = self.read_handle(job_id)
-        return bool(
-            handle and handle.external_ref and not _pid_alive(int(handle.external_ref))
-        )
+        if not handle or not handle.external_ref:
+            return False
+        if self._waiters.supervisor_exited(job_id, handle.external_ref):
+            return True
+        return not _pid_alive(int(handle.external_ref))
 
     def _watch_surviving_runtime(
         self, job_id: UUID, *, supervisor_exited: bool = False
@@ -1908,6 +1917,9 @@ class LocalHarborRunner:
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
             return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
+        supervisor_exited = supervisor_exited or self._waiters.supervisor_exited(
+            handle.job_id, persisted.external_ref
+        )
 
         runtime_state, next_look_at = self._watch_surviving_runtime(
             handle.job_id, supervisor_exited=supervisor_exited
@@ -2088,6 +2100,7 @@ class LocalHarborRunner:
 
 
 def _pid_alive(pid: int) -> bool:
+    """True when *pid* still executes; reaps own zombies and skips Linux `Z` PIDs."""
     # A launcher-owned zombie still answers kill(pid, 0). Reap only this exact
     # child so dead pre-claim supervisors cannot keep launch intent alive.
     if pid > 0:
@@ -2099,8 +2112,8 @@ def _pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True  # exists, owned by someone else
-    return True
+        return not pid_is_zombie(pid)
+    return not pid_is_zombie(pid)
 
 
 def _read_exit_code(path: Path) -> int:

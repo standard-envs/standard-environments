@@ -222,3 +222,17 @@
   status: pass
   method: "Re-verified item 9 of live-events.md after removing unused _watched_supervisors alias in local_runner.py; rest of note not re-read."
   details: "Remove unused _watched_supervisors alias on LocalHarborRunner."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T23:51:58Z"
+  kind: reread
+  status: pass
+  method: "Read both okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and verified item 9 and the local-supervisor recovery section against harbor_runtime.py, local_runner_waiters.py, local_runner.py, local_supervisors.py, service.py and main.py."
+  details: "Extract local_supervisors.py from JobService, preserve kernel-confirmed supervisor exit proof across _status_sync for non-child zombies, retry restricted /proc zombie-group checks, and cover live waiter reuse across start-pass retries."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T23:51:58Z"
+  kind: reread
+  status: pass
+  method: "Read both okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and verified item 9 and the local-supervisor recovery section against harbor_runtime.py, local_runner_waiters.py, local_runner.py, local_supervisors.py, service.py and main.py."
+  details: "Extract local_supervisors.py from JobService, preserve kernel-confirmed supervisor exit proof across _status_sync for non-child zombies, retry restricted /proc zombie-group checks, and cover live waiter reuse across start-pass retries."

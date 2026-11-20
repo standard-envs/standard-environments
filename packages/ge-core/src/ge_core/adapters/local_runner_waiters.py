@@ -17,6 +17,7 @@ from typing import Protocol
 from uuid import UUID
 
 from ge_core.harbor_runtime import (
+    group_visibility_restricted,
     launch_intent_remaining,
     non_zombie_group_members,
     process_start_identity,
@@ -121,18 +122,31 @@ class LocalSupervisorWaiters:
 
     def __init__(self, *, arm_wait: Callable[[], ArmExitWait] | None = None) -> None:
         """Initialize per-host OS waiter bookkeeping for kernel handles."""
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         # Review: OS process handles live in this host's kernel process table, not in
-        # Postgres; this tracks active waiter threads to prevent duplicate `kqueue`/
-        # `pidfd` descriptors on the same PID (Code rule 13).
+        # Postgres; this tracks active waiter threads and kernel-confirmed supervisor
+        # exits to stop duplicate handles or zombie-PID strandings (Code rule 13).
         self.watched_supervisors: dict[UUID, int] = {}
+        self._exited_supervisors: dict[UUID, int] = {}
         self._waited_runtime_pids: dict[UUID, set[int]] = {}
         self._arm_wait = arm_wait or (lambda: arm_pid_exit_wait)
 
     def clear_job(self, job_id: UUID) -> None:
-        """Drop remembered runtime PIDs once *job_id*'s runtime record is retired."""
+        """Drop remembered PIDs once *job_id*'s runtime record is retired."""
         with self._lock:
             self._waited_runtime_pids.pop(job_id, None)
+            self._exited_supervisors.pop(job_id, None)
+
+    def supervisor_exited(self, job_id: UUID, external_ref: str | None) -> bool:
+        """True if kernel exit was already observed for *job_id*'s supervisor PID."""
+        if not external_ref:
+            return False
+        try:
+            pid = int(external_ref)
+        except ValueError:
+            return False
+        with self._lock:
+            return self._exited_supervisors.get(job_id) == pid
 
     def watch_launched_supervisor(
         self,
@@ -142,6 +156,7 @@ class LocalSupervisorWaiters:
     ) -> None:
         """Start the daemon thread that reaps a newly spawned supervisor on exit."""
         with self._lock:
+            self._exited_supervisors.pop(job_id, None)
             self.watched_supervisors[job_id] = process.pid
         try:
             threading.Thread(
@@ -163,8 +178,10 @@ class LocalSupervisorWaiters:
         job_id: UUID,
     ) -> None:
         """Reap the launched supervisor on exit, then invoke `on_supervisor_exit`."""
+        exited = False
         try:
             process.wait()
+            exited = True
         except Exception:  # noqa: BLE001 -- wake the worker to recheck on error
             logger.exception(
                 "waiting on supervisor %d for job %s failed", process.pid, job_id
@@ -173,6 +190,8 @@ class LocalSupervisorWaiters:
             with self._lock:
                 if self.watched_supervisors.get(job_id) == process.pid:
                     del self.watched_supervisors[job_id]
+                    if exited:
+                        self._exited_supervisors[job_id] = process.pid
         callback = runner.on_supervisor_exit
         if callback is not None:
             callback(job_id)
@@ -184,6 +203,8 @@ class LocalSupervisorWaiters:
         close_wait: Callable[[], None],
         pid: int,
         job_id: UUID,
+        *,
+        is_supervisor: bool = False,
     ) -> None:
         """Block on an adopted process's kernel exit event, then wake its job."""
         failed = False
@@ -201,6 +222,8 @@ class LocalSupervisorWaiters:
             with self._lock:
                 if self.watched_supervisors.get(job_id) == pid:
                     del self.watched_supervisors[job_id]
+                    if is_supervisor and not failed:
+                        self._exited_supervisors[job_id] = pid
                 if failed and (waited := self._waited_runtime_pids.get(job_id)):
                     waited.discard(pid)
         callback = runner.on_supervisor_exit
@@ -303,30 +326,46 @@ class LocalSupervisorWaiters:
         if supervisor_alive:
             return state, None
         job_dir = runner.job_dir(job_id)
+        runtime_path = job_dir / _RUNTIME_STATE_FILE
         if state is RuntimeState.UNKNOWN:
-            if not any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
-                remaining = launch_intent_remaining(
-                    job_dir / _RUNTIME_STATE_FILE,
-                    timeout_seconds=runner._launch_intent_timeout_seconds,
-                )
-                if remaining is not None:
-                    if remaining <= 0:
-                        return (
-                            runner._runtime_state_sync(
-                                job_id, supervisor_exited=supervisor_exited
-                            ),
-                            None,
-                        )
-                    return state, datetime.now(UTC) + timedelta(seconds=remaining)
-            return state, None
+            if any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
+                return state, None
+            remaining = launch_intent_remaining(
+                runtime_path,
+                timeout_seconds=runner._launch_intent_timeout_seconds,
+            )
+            if remaining is not None:
+                if remaining <= 0:
+                    return (
+                        runner._runtime_state_sync(
+                            job_id, supervisor_exited=supervisor_exited
+                        ),
+                        None,
+                    )
+                return state, datetime.now(UTC) + timedelta(seconds=remaining)
+            try:
+                record = read_runtime_record(runtime_path)
+            except (OSError, UnicodeError, ValueError):
+                return state, None
+            if not group_visibility_restricted(record.pgid):
+                return state, None
         if runner.on_supervisor_exit is None:
             return state, None
         armed, arm_error = self._arm_runtime_member_waiter(runner, job_id)
         if armed:
             return state, None
         state = runner._runtime_state_sync(job_id, supervisor_exited=supervisor_exited)
-        if state is not RuntimeState.INACTIVE and arm_error is not None:
-            raise arm_error
+        if state is not RuntimeState.INACTIVE:
+            if arm_error is not None:
+                raise arm_error
+            try:
+                checked = read_runtime_record(runtime_path)
+            except (OSError, UnicodeError, ValueError):
+                checked = None
+            if checked is not None and group_visibility_restricted(checked.pgid):
+                raise PermissionError(
+                    f"process group {checked.pgid} visibility is restricted"
+                )
         return state, None
 
     def adopt_or_exited(
@@ -361,29 +400,34 @@ class LocalSupervisorWaiters:
             return False
         arm = self._arm_wait()
         with self._lock:
-            watched = self.watched_supervisors.get(job_id)
-            if watched == pid and not runner.exited(job_id):
-                return False
-            if watched is None:
-                armed = arm(pid)
-                if armed is not None:
-                    wait_exit, close_wait = armed
-                    if not runner.exited(job_id):
-                        self.watched_supervisors[job_id] = pid
-                        try:
-                            threading.Thread(
-                                target=self._await_adopted,
-                                args=(runner, wait_exit, close_wait, pid, job_id),
-                                name=f"supervisor-adopted-{job_id}",
-                                daemon=True,
-                            ).start()
-                        except BaseException:
-                            if self.watched_supervisors.get(job_id) == pid:
-                                del self.watched_supervisors[job_id]
-                            close_wait()
-                            raise
-                        return False
-                    close_wait()
+            if self._exited_supervisors.get(job_id) != pid:
+                watched = self.watched_supervisors.get(job_id)
+                if watched == pid and not runner.exited(job_id):
+                    return False
+                if watched is None:
+                    armed = arm(pid)
+                    if armed is None:
+                        self._exited_supervisors[job_id] = pid
+                    else:
+                        wait_exit, close_wait = armed
+                        if not runner.exited(job_id):
+                            self.watched_supervisors[job_id] = pid
+                            try:
+                                threading.Thread(
+                                    target=self._await_adopted,
+                                    args=(runner, wait_exit, close_wait, pid, job_id),
+                                    kwargs={"is_supervisor": True},
+                                    name=f"supervisor-adopted-{job_id}",
+                                    daemon=True,
+                                ).start()
+                            except BaseException:
+                                if self.watched_supervisors.get(job_id) == pid:
+                                    del self.watched_supervisors[job_id]
+                                close_wait()
+                                raise
+                            return False
+                        close_wait()
+                        self._exited_supervisors[job_id] = pid
         state, _ = self.watch_surviving_runtime(
             runner, job_id, supervisor_exited=True, pid_alive=pid_alive
         )

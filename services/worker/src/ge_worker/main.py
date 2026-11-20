@@ -80,6 +80,7 @@ from ge_worker.control_lease import (
 )
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.instance_lock import acquire_instance_locks
+from ge_worker.local_supervisors import wake_exited_beside
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.plugin_triggers import build_trigger_consumer
 from ge_worker.repo_imports import RepoImportActivities
@@ -92,7 +93,7 @@ from ge_worker.schema_gate import (
     assert_database_schema_current,
 )
 from ge_worker.score_drain import ScoreDrainActivities
-from ge_worker.service import JobService, wake_exited_beside
+from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity

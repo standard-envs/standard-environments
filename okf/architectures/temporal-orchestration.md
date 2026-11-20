@@ -197,6 +197,7 @@ covers:
   - "services/worker/src/ge_worker/workflows/*.py"
   - "services/worker/src/ge_worker/activities.py"
   - "services/worker/src/ge_worker/image_build.py"
+  - "services/worker/src/ge_worker/local_supervisors.py"
   - "services/worker/src/ge_worker/main.py"
   - "services/worker/src/ge_worker/service.py"
   - "services/worker/src/ge_worker/activity_heartbeat.py"
@@ -683,22 +684,25 @@ reports the stop, retried by Temporal.
 
 A local supervisor's exit uses no sweep: `_local_runners` is empty when `host` is not in
 `WorkerSettings.serves` (even when `build_services` constructed a default `LocalHarborRunner`),
-and on a `host` worker the waiter thread `LocalHarborRunner` starts at launch sets `look_at` and
-signals the workflow at once (`watch_supervisors`, which reads the default lane's runner as well
-as `Services.runners`), retrying a failed `mark_looks` commit with `retry_beside`. At startup, a
-`host` worker runs `wake_exited_beside` (`mark_exited_supervisors`, retried on a failed read or
-row adoption) once across every running local row (`workflow_run_id IS NOT NULL`), closing the
-read session before adopting each row off the event loop (`asyncio.to_thread`) and setting
-`look_at` in a short follow-up session only on exited rows that carry neither `look_at` nor
-`due_at` (committing and waking healthy exited siblings even if another row's adoption fails).
-When a supervisor disappears without an exit code while its separately-sessioned Harbor runtime
-lives, `LocalSupervisorWaiters.watch_surviving_runtime` (in `local_runner_waiters.py`, shared by
-`_status_sync` and `adopt_or_exited`) arms a kernel exit waiter on a non-zombie runtime group
-member (verifying start identity after arming and propagating `OSError` when every live member's
-subscription fails so startup `retry_beside` or poll `due_at` retries, while
-`harbor_runtime.group_is_zombie_only` reports owned zombie-only groups `INACTIVE` immediately with
-zero polling and fails closed on restricted `/proc`) or sets a one-shot `due_at` for an expiring
-dead-owner launch intent.
+and on a `host` worker `ge_worker.local_supervisors` wires the waiter thread `LocalHarborRunner`
+starts at launch to set `look_at` and signal the workflow at once (`watch_supervisors`, which
+reads the default lane's runner as well as `Services.runners`), retrying a failed `mark_looks`
+commit with `retry_beside` and retaining kernel-confirmed supervisor exit proof across
+`_status_sync` even when an adopted non-child supervisor remains a zombie. At startup, a `host`
+worker runs `wake_exited_beside` (`mark_exited_supervisors`, retried on a failed read or row
+adoption while reusing live supervisor waiters already armed) once across every running local row
+(`workflow_run_id IS NOT NULL`), closing the read session before adopting each row off the event
+loop (`asyncio.to_thread`) and setting `look_at` in a short follow-up session only on exited rows
+that carry neither `look_at` nor `due_at` (committing and waking healthy exited siblings even if
+another row's adoption fails). When a supervisor disappears without an exit code while its
+separately-sessioned Harbor runtime lives, `LocalSupervisorWaiters.watch_surviving_runtime` (in
+`local_runner_waiters.py`, shared by `_status_sync` and `adopt_or_exited`) arms a kernel exit
+waiter on a non-zombie runtime group member (verifying start identity after arming and
+propagating `OSError` / `PermissionError` when every live member's subscription fails or
+restricted `/proc` prevents confirming a zombie-only group so startup `retry_beside` or poll
+`due_at` retries until reaped, while `harbor_runtime.group_is_zombie_only` reports owned
+zombie-only groups `INACTIVE` immediately with zero polling and fails closed on restricted
+`/proc`) or sets a one-shot `due_at` for an expiring dead-owner launch intent.
 
 ## Errors and history
 
