@@ -40,8 +40,8 @@ def _bad_request(message: str) -> Any:
 def _refusing_judge(
     monkeypatch: pytest.MonkeyPatch, scored: list[str] | None = None
 ) -> list[dict[str, Any]]:
-    """Stub the judge as an Anthropic-like provider, answering a name-free schema for
-    the *scored* names; return what it receives."""
+    """Answer name-free schemas for *scored*, named schemas with their top values;
+    return the requests received by the Anthropic-like fake."""
     from rewardkit import judges
 
     sent: list[dict[str, Any]] = []

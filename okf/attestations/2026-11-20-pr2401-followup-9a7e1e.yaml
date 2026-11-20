@@ -1,3 +1,5 @@
+# The reread covers only the changed runner-test bullet.
+# Its method records the sources checked and the remaining scope.
 - note: "okf/architectures/harbor-fork-chain.md"
   by: "codex/eq-pr2401-followup"
   at: "2026-11-20T07:37:15Z"
