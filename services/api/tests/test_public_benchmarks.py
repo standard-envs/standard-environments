@@ -122,10 +122,10 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """Moves with the leaderboard, analysis, measures or by-task models, pydantic's
-    schema or the figure precision; each asks each listing a pass: update on purpose."""
+    """Moves with the public models, figure precision or By task chunk format; each
+    asks each listing a pass: update on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "1b833750f44914ae49ce8a374a227113f84e7db852b693a84db8986266695295"
+        "f6b0b855fdd27c8ba700ed3628cb346546d84d368dde4c52ec1aaa4718a86e58"
     )
 
 
@@ -195,7 +195,7 @@ async def test_a_listing_stores_every_column_the_page_shows(session, users):
         "card",
         "leaderboard",
         "measures",
-        *(f"bytask:{key}" for key in public_benchmarks.MEASURED),
+        *(f"bytask:{key}:0" for key in public_benchmarks.MEASURED),
         "status",
         "tasks:0",
         "runs:0",
@@ -840,7 +840,7 @@ async def test_a_chunk_with_no_members_left_is_deleted(session, users, monkeypat
         "card",
         "leaderboard",
         "measures",
-        *(f"bytask:{key}" for key in public_benchmarks.MEASURED),
+        *(f"bytask:{key}:0" for key in public_benchmarks.MEASURED),
         "status",
         "tasks:0",
         "runs:0",

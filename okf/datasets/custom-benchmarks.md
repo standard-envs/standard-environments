@@ -387,8 +387,8 @@ and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the bench
 build, so one page serves both, and a listing's id in the query string is what names it.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
-read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `bytask:<key>`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
-shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
+read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `bytask:<key>:<n>`, `tasks:<n>` and `runs:<n>`; tasks and runs split on `ordinal // 50`, so removing a member
+shifts no other such part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
 
@@ -453,7 +453,7 @@ pass and store the parts without the new fields; the score and control workers r
 fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
-`PublicAnalysis`, `PublicMeasures` and `PublicByTask` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+`PublicAnalysis`, `PublicMeasures` and `PublicByTask` JSON schemas with their titles and descriptions removed, plus the By task chunk format and size, so a field, type or chunk format change moves it and a
 docstring edit does not. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
@@ -510,18 +510,21 @@ counts as it does on the leaderboard. The part is gated on the leaderboard's dig
 while a run is going, as `analysis` is; with no row a stranger counts, a pass stores `none:<digest>` and no part. These rules hold on every lane
 alike.
 
-The `bytask:<key>` parts (2026-11-15), one per key in `MEASURED`, hold the figures behind the By task card: for each
+The `bytask:<key>:<n>` parts hold the figures behind the By task card: for each
 member task with a cell, the mean of that key per row over its counted trials and the trial count `n`. They come from the
 same read as `measures`, the stored board's `cells` on the copy path and the keyed cells otherwise, so they count the
 same trials. `groups` lists the rows' public keys in the `measures` order, and each task's `means` and `n` index it inside
 the same part. A task is named by the `org` and `name` its Tasks row shows, never by ordinal, because each part is
 written only when its own digest moves and a visitor can hold a newer `tasks` part beside an older `bytask` one. A row
 that never ran a task is null on 0, a cell of a family that is no longer a member is dropped, and tasks are sorted by
-org and name. The parts are written, kept, held mid-run and dropped with `measures`, under its source digest, empty ones
-included, and a stored `measures` missing any of them is rebuilt even mid-run, so a page that finds `measures` can always
-ask for every `bytask` part. They carry
-no version, trial or account. The page asks for one measure at a time with `publicBenchmark.bytask`, which reads the unchunked
-`bytask:<key>` name and the chunked `bytask:<key>:<n>` names alike, since the owner's design loads See more's figures only when it opens; on RandomBench (330 tasks, 10 rows) a part is 45 to 59 KiB.
+org and name, then split into chunks of at most the existing 50-task `CHUNK` size; an empty measure still has chunk 0.
+The parts are written, kept, held mid-run and dropped with `measures`. Their names and digests in the listing's source
+digests identify the complete set, so a missing or extra chunk rebuilds `measures` even mid-run. The shape change asks
+each existing listing to rebuild, and the same transaction deletes legacy single parts and stale chunks as it writes
+the new chunks. They carry no version, trial or account. The page asks for one measure at a time with
+`publicBenchmark.bytask`, which reads the unchunked `bytask:<key>` name and chunked `bytask:<key>:<n>` names alike,
+since the owner's design loads See more's figures only when it opens. It reads every chunk for the measure, so this
+limits each row rather than total egress; each chunk repeats the groups and adds its own envelope.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names

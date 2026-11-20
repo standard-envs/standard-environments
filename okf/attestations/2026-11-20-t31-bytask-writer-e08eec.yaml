@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/t31-followups-audit"
+  at: "2026-11-20T05:02:48Z"
+  kind: reread
+  status: pass
+  method: "Read the public-board storage, source-shape and By task sections against refresh_listing, _by_task, _store, the reader and lifecycle tests; did not re-read other sections."
+  details: "By task writes 50-row numbered chunks, records the expected set and atomically replaces legacy or stale parts."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/t31-followups-audit"
+  at: "2026-11-20T05:17:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for public benchmark, bytask, By task and custom-benchmarks references; neither documents the public bytask part format. Did not read the notes in full."
+  details: "Dependency-only: public listing chunk format changed; these notes need no text change."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/t31-followups-audit"
+  at: "2026-11-20T05:17:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for public benchmark, bytask, By task and custom-benchmarks references; neither documents the public bytask part format. Did not read the notes in full."
+  details: "Dependency-only: public listing chunk format changed; these notes need no text change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/t31-followups-audit"
+  at: "2026-11-20T05:18:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public-board storage, shape and By task sections against the writer, reader and lifecycle tests; other sections were not re-read."
+  details: "By task emits numbered chunks atomically, records their expected set and retains all-chunk reads with repeated metadata."

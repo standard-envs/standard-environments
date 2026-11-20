@@ -83,7 +83,7 @@ def test_a_task_with_a_tiny_cost_keeps_it_in_its_by_task_mean():
     member = SimpleNamespace(task=SimpleNamespace(org="o", name="t"))
     cell = {"key": "cost_usd", "task": "o/t", "config": "c", "mean": 1.23e-05, "n": 2}
     part = public_benchmarks._by_task([cell], ["c"], ["g"], [member])
-    assert part["bytask:cost_usd"].tasks[0].means == [1.23e-05]
+    assert part["bytask:cost_usd:0"].tasks[0].means == [1.23e-05]
 
 
 def test_a_tiny_mean_reward_keeps_its_digits_in_the_analysis_part():

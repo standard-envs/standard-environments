@@ -7,6 +7,7 @@ import math
 from collections import defaultdict
 from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import batched
 from typing import Any, NamedTuple, cast
 from uuid import UUID
 
@@ -118,7 +119,7 @@ TASKS = "tasks"
 RUNS = "runs"
 ANALYSIS = "analysis"
 MEASURES = "measures"
-#: Each `MEASURED` key's task means, as `bytask:<key>`, built and held with `measures`.
+#: Each `MEASURED` key's task means, as `bytask:<key>:<n>`, held with `measures`.
 BYTASK = "bytask"
 #: Starts a source digest with no stored part: nothing to build on that source.
 _ABSENT = "none:"
@@ -212,7 +213,7 @@ _SHAPE_DIGEST = _digest(
         _bare(model.model_json_schema(mode="serialization"))
         for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
-    + [[_FINE, _DIGITS, _NOISE]]
+    + [[_FINE, _DIGITS, _NOISE], [BYTASK, CHUNK]]
 )
 
 
@@ -776,8 +777,8 @@ def _by_task(
     published: Sequence[str],
     members: Sequence[MemberRow],
 ) -> dict[str, PublicByTask]:
-    """Each `MEASURED` key's part: each member task's mean and count per group where a
-    group has a cell, groups in the `measures` rows' order and tasks by org and name."""
+    """Each `MEASURED` key's chunks of task means, sorted by org and name and with
+    groups in the `measures` rows' order; even an empty measure has a chunk."""
     found = {(c["key"], c["task"], c["config"]): c for c in cells}
     tasks = sorted({(member.task.org, member.task.name) for member in members})
     parts = {}
@@ -795,7 +796,13 @@ def _by_task(
                     n=[0 if c is None else c["n"] for c in got],
                 )
             )
-        parts[_part(BYTASK, key)] = PublicByTask(groups=list(published), tasks=rows)
+        name = _part(BYTASK, key)
+        if not rows:
+            parts[_part(name, 0)] = PublicByTask(groups=list(published), tasks=[])
+        for number, chunk in enumerate(batched(rows, CHUNK)):
+            parts[_part(name, number)] = PublicByTask(
+                groups=list(published), tasks=list(chunk)
+            )
     return parts
 
 
@@ -898,11 +905,14 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     benchmark the stranger can no longer read raises, and leaves every part in place."""
     stored = await _stored(session, listing.listing_id)
     sources = _remembered(listing.source_digests, stored)
-    # A page asks `bytask` only when `measures` is stored, so a `measures` missing one
-    # is rebuilt now, never held: the two are only ever stored together.
-    if (
-        MEASURES in stored
-        and not {_part(BYTASK, key) for key in MEASURED} <= stored.keys()
+    prefix = f"{BYTASK}:"
+    expected = {part for part in listing.source_digests if part.startswith(prefix)}
+    found = {part for part in stored if part.startswith(prefix)}
+    # Each chunk's digest in sources names the complete set, including the last chunk;
+    # any missing or extra part rebuilds measures immediately, even during a run.
+    if MEASURES in stored and (
+        expected != found
+        or not {_part(_part(BYTASK, key), 0) for key in MEASURED} <= found
     ):
         sources.pop(MEASURES, None)
     members = await _members(session, listing.benchmark_id)
@@ -1018,6 +1028,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             documents.append(_Document(ANALYSIS, analysis.model_dump(mode="json")))
             sources[ANALYSIS] = wanted
     if stale[MEASURES]:
+        for name in tuple(sources):
+            if name.startswith(prefix):
+                del sources[name]
         if items:
             configs, rounds, keys, published, cells = await public_measures(
                 session,
@@ -1030,10 +1043,10 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             )
             measures = _measures(configs, rounds, keys, published, items)
             documents.append(_Document(MEASURES, measures.model_dump(mode="json")))
-            documents.extend(
-                _Document(name, part.model_dump(mode="json"))
-                for name, part in _by_task(cells, keys, published, members).items()
-            )
+            for name, task_part in _by_task(cells, keys, published, members).items():
+                document = _Document(name, task_part.model_dump(mode="json"))
+                documents.append(document)
+                sources[name] = document.digest
             sources[MEASURES] = measured
         else:
             sources[MEASURES] = _ABSENT + measured
@@ -1046,7 +1059,7 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             named.add(part)
     # The per-task parts are built, held and dropped with `measures`.
     if MEASURES in named:
-        named |= {_part(BYTASK, key) for key in MEASURED}
+        named |= {part for part in sources if part.startswith(prefix)}
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )
