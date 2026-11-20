@@ -18,7 +18,13 @@ from test_placement_decision import (
     _service,
 )
 
-from ge_api.db.tables import JobSubmission, RunGroup, ScoreRefreshQueue
+from ge_api.db.tables import (
+    JobProviderPhase,
+    JobSubmission,
+    RunGroup,
+    RunnerHandle,
+    ScoreRefreshQueue,
+)
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import PlacementObserver, RunHandle, RunStatus
 from ge_worker import store
@@ -91,6 +97,60 @@ async def test_a_poll_move_records_a_secured_vm_and_stops_counting_the_sibling(
     assert jobs[0].external_ref == "secured"
     assert {row.phase for row in jobs[0].provider_phases} == {"agent"}
     assert await store.run_group_vm_count(session, group_id) == 1
+
+
+async def test_quota_sizing_reads_the_park_before_the_resume_poll_returns(
+    session,
+    users,
+) -> None:
+    """Count the freed VM even if the projection still describes the old attempt."""
+    group_id, (job, _) = await _seed_group(session, count=2)
+    acquired = datetime.now(UTC)
+    typed = GcpBatchHandle(
+        job_id=job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(job_name="old-agent", capacity_acquired_at=acquired),
+    )
+    job.status = RunStatus.RUNNING
+    job.external_ref = typed.model_dump_json()
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            provider="gcpbatch",
+            phase="agent",
+            external_job_name="old-agent",
+            capacity_acquired_at=acquired,
+        )
+    )
+    await session.flush()
+    assert await store.run_group_vm_count(session, group_id) == 1
+
+    durable = RunnerHandle(
+        job_id=job.job_id, provider="gcpbatch", handle=job.external_ref
+    )
+    session.add(durable)
+    await session.flush()
+    assert await store.run_group_vm_count(session, group_id) == 1
+
+    # The park is durable before an early Resume places within the same status pass.
+    typed.agent = PhaseRecord(attempt=1, reservation_state="released")
+    typed.user_paused_at = acquired
+    durable.handle = typed.model_dump_json()
+    await session.flush()
+    assert await store.run_group_vm_count(session, group_id) == 2
+
+    typed.user_paused_at = None
+    durable.handle = typed.model_dump_json()
+    await session.flush()
+    assert (
+        GcpBatchHandle.model_validate_json(job.external_ref).agent.job_name
+        == "old-agent"
+    )
+    assert await store.run_group_vm_count(session, group_id) == 2
+    unkept, kept = await store.run_group_launch_needs(session, group_id)
+    assert unkept + sum(count for _, _, count in kept) == 2
 
 
 async def test_a_checkpoint_records_provider_metadata(

@@ -98,3 +98,10 @@
   status: pass
   method: "Read the Pause and reservation cleanup section against the placement deadlines, factory client setup, and the park cleanup path. Other sections were outside this check."
   details: "Pause is rechecked at a crossed placement deadline. Orphan cleanup opens a temporary client with the same project and credentials and checks only this attempt's hold."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T08:53:12Z"
+  kind: reread
+  status: pass
+  method: "Read the sibling sizing section against siblings_needing_vms, PostgresHandleStore.save, and the two-sibling stored-state regression. Other sections were outside this check."
+  details: "Existing Batch handle rows qualify the provider phase projection, including Resume before the worker poll returns."

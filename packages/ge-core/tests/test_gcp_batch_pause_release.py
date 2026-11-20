@@ -449,6 +449,34 @@ async def test_resume_or_owner_cancel_during_batch_acknowledgment(
         assert len(h.batch.requests) == 2
 
 
+async def test_batch_success_wins_a_pending_pause_cancel(tmp_path: Path) -> None:
+    """A completed agent still passes its output to the grader while paused."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    observer = PauseObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert _typed(handle).pause_cancel_requested_at is not None
+    assert h.batch.cancelled == [first.job_name]
+
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first.job_name, SUCCEEDED, at=h.now)
+    handle = await h.runner.status(handle, observer=observer)
+    typed = _typed(handle)
+    assert typed.pause_cancel_requested_at is None and not handle.parked_for_pause
+    assert typed.agent.output_digest and typed.phase is BatchPhase.GRADER
+    assert typed.grader is not None and typed.grader.job_name is not None
+
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    h.batch.set_state(typed.grader.job_name, SUCCEEDED, at=h.now)
+    completed = await h.runner.status(handle, observer=observer)
+    assert completed.status is RunStatus.SUCCEEDED and completed.job_id == spec.job_id
+
+
 async def test_pause_retains_an_unconfirmed_delete_until_resume_can_reacquire(
     tmp_path: Path,
 ) -> None:

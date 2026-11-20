@@ -3857,7 +3857,7 @@ class GcpBatchRunner:
         stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
         target = typed.advance_pending
         consumed = record.reservation_state == "consumed"
-        running = view.state == RUNNING or record.running_at is not None or consumed
+        running = _phase_started(record)
         quota_cancel_ran = False
         if target is not None and target.release_for_quota:
             if (

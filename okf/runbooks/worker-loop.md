@@ -655,8 +655,10 @@ both on the group's machine type. The sibling set, `siblings_needing_vms` in
 `ge_worker.launch_needs`, is the pending siblings and the running ones with no provider
 phase whose VM is secured and not yet released (`capacity_acquired_at` set, `ended_at`
 null); quota usage already holds that VM, so counting it too asks headroom for it twice.
-Each launch, preparation checkpoint and handle move persists the phase rows, so a VM
-secured or released within the last poll is still read as it was before.
+Each launch, preparation checkpoint and handle move persists the phase rows. If a Batch
+runner handle exists, it must still name the phase's job for sizing to count its VM as
+secured. A park saved during the same poll can therefore restore the sibling's launch
+need before the projected phase row changes.
 
 The pick and the waiting verdict require each eligible zone to offer every
 distinct type the siblings would launch there (#2157). The quota wave estimates
