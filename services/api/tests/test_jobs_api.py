@@ -12031,3 +12031,35 @@ async def test_operator_cancel_does_not_disclose_private_job(client, session, us
     await session.refresh(job)
     assert job.cancel_requested_at is not None
     assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+
+
+async def test_an_exact_gateway_target_admits_its_catalog_bound_effort(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """One exact target on the gateway carries catalog rows, so its catalog-bound
+    effort is admitted against them rather than refused as a native one is."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("anthropic/claude-haiku-5.5", ["low", "high"])])
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "codex",
+                    "provider_model_id": "openrouter/anthropic/claude-haiku-5.5",
+                }
+            ],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"
