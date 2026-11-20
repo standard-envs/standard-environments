@@ -433,6 +433,8 @@ run "every_production_alert_reaches_the_operator" {
         google_monitoring_alert_policy.error_lines["ge-dev-main"],
         google_monitoring_alert_policy.job_failures["ge-dev-main"],
         google_monitoring_alert_policy.missed_events["ge-dev-main"],
+        google_monitoring_alert_policy.undrained_passes["ge-dev-main"],
+        google_monitoring_alert_policy.warning_flood["ge-dev-main"],
         google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"],
         google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"],
         google_monitoring_alert_policy.billing_failures["ge-dev-main"],
@@ -464,6 +466,24 @@ run "every_production_alert_reaches_the_operator" {
   }
 }
 
+run "each_repeated_work_alert_reads_its_own_metric" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+    alert_email     = "ops@example.com"
+  }
+
+  assert {
+    condition = (
+      strcontains(google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].filter, "logging.googleapis.com/user/${google_logging_metric.undrained_passes["ge-dev-main"].name}\"")
+      && strcontains(google_monitoring_alert_policy.warning_flood["ge-dev-main"].conditions[0].condition_threshold[0].filter, "logging.googleapis.com/user/${google_logging_metric.warning_lines["ge-dev-main"].name}\"")
+      && google_logging_metric.undrained_passes["ge-dev-main"].name != google_logging_metric.warning_lines["ge-dev-main"].name
+    )
+    error_message = "The start-pass alert reads ge/undrained_passes and the warning alert reads ge/warning_lines."
+  }
+}
+
 run "no_production_alerting_without_the_main_vm" {
   command = plan
 
@@ -476,6 +496,10 @@ run "no_production_alerting_without_the_main_vm" {
     condition = (
       length(google_logging_metric.error_lines) == 0
       && length(google_logging_metric.job_failures) == 0
+      && length(google_logging_metric.warning_lines) == 0
+      && length(google_logging_metric.undrained_passes) == 0
+      && length(google_monitoring_alert_policy.undrained_passes) == 0
+      && length(google_monitoring_alert_policy.warning_flood) == 0
       && length(google_monitoring_alert_policy.critical_lines) == 0
       && length(google_monitoring_uptime_check_config.public) == 0
       && length(google_monitoring_alert_policy.uptime) == 0

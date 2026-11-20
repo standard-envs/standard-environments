@@ -13,10 +13,11 @@ locals {
   # ge_core.process_logging puts the level third; uvicorn's own lines start with it.
   # Character classes, not backslashes: no escaping to get wrong between HCL and the filter.
   level_match = {
-    for level in ["ERROR", "CRITICAL"] :
+    for level in ["WARNING", "ERROR", "CRITICAL"] :
     level => "jsonPayload.message=~\"^[^ ]+ [^ ]+ ${level} |^${level}:\""
   }
   service_label = "EXTRACT(jsonPayload.container.metadata.\"com.docker.compose.service\")"
+  logger_label  = "REGEXP_EXTRACT(jsonPayload.message, \"[[]([^]]+)[]]\")"
   # A failed job the user's own configuration caused does not page the operator.
   user_caused_failure_reasons = [
     "credential_configuration",
@@ -47,7 +48,45 @@ resource "google_logging_metric" "error_lines" {
   }
   label_extractors = {
     service = local.service_label
-    logger  = "REGEXP_EXTRACT(jsonPayload.message, \"[[]([^]]+)[]]\")"
+    logger  = local.logger_label
+  }
+}
+
+resource "google_logging_metric" "warning_lines" {
+  for_each = local.main_vm
+  name     = "ge/warning_lines"
+  filter   = "${local.control_plane_logs} AND ${local.level_match.WARNING}"
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key = "service"
+    }
+    labels {
+      key = "logger"
+    }
+  }
+  label_extractors = {
+    service = local.service_label
+    logger  = local.logger_label
+  }
+}
+
+resource "google_logging_metric" "undrained_passes" {
+  for_each = local.main_vm
+  name     = "ge/undrained_passes"
+  # The line `refresh_stale` (trace_metrics.py) logs for a start pass that could not list its
+  # trials or left some unsaved; a trial's own `refresh failed trial=` line is not counted.
+  filter = "${local.control_plane_logs} AND jsonPayload.message=~\" refresh ([{].*'(unavailable|failed)': |unavailable type=)\""
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key = "pass"
+    }
+  }
+  label_extractors = {
+    pass = "REGEXP_EXTRACT(jsonPayload.message, \"[]] (.+) refresh \")"
   }
 }
 
@@ -201,6 +240,66 @@ resource "google_monitoring_alert_policy" "missed_events" {
   depends_on = [google_project_service.required]
 }
 
+# From 2026-11-15 to 2026-11-20 every worker start logged `trial records refresh {'unavailable':
+# 4950}` and read the vault for each; one outage leaves one such line, a loop leaves two in a day.
+resource "google_monitoring_alert_policy" "undrained_passes" {
+  for_each              = local.main_vm
+  display_name          = "GE start pass left work undone"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "A worker start pass left trials unsaved twice in a day, by pass"
+    condition_threshold {
+      filter          = "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/${google_logging_metric.undrained_passes[each.key].name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 1
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "86400s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "The named worker start pass (`trial records` or `trace metrics`) could not list its trials, or left some unsaved, on two or more passes in 24 hours, so each worker start repeats the same work. Its line, `<pass> refresh {...}`, counts those trials under `unavailable` and `failed`. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
+# Busiest hour of WARNING lines per logger, 2026-11-13 to 20: ge_api.services.job_logs 4,993 (11-20)
+# and ge_api.db.background 2,074 (11-16), both loops; every other logger stayed at or under 168.
+resource "google_monitoring_alert_policy" "warning_flood" {
+  for_each              = local.main_vm
+  display_name          = "GE warning flood"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "More than 1,000 WARNING lines in an hour, by service and logger"
+    condition_threshold {
+      filter          = "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/${google_logging_metric.warning_lines[each.key].name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 1000
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "3600s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "The named service and logger wrote more than 1,000 WARNING lines in an hour: work that repeats, such as a retry loop or a pass that never finishes. Read the lines with `jsonPayload.message=~\"^[^ ]+ [^ ]+ WARNING \"` on that service. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 # The one line a `ge-billing` pass logs when bill lines jumped in it (ge_worker.cost_jumps).
 # One line a pass: a matched-log policy notifies at most once in its rate-limit period.
 resource "google_monitoring_alert_policy" "cost_line_jump" {
@@ -225,7 +324,7 @@ resource "google_monitoring_alert_policy" "cost_line_jump" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "A service and SKU on the bill reached the floor and the multiple of its own prior seven-day average (GE_WORKER_COST_JUMP_FLOOR_USD, GE_WORKER_COST_JUMP_MULTIPLE). The log line lists each one with its day, cost and average. Nothing is broken; read which change made the line appear. ${local.runbook}"
+    content   = "A service and SKU on the bill reached the floor and the multiple of its own prior seven-day average (GE_WORKER_COST_JUMP_FLOOR_USD, GE_WORKER_COST_JUMP_MULTIPLE). The log line lists each one with its day, cost and average. Find the change that made the line appear: a jump can be the first sign of work that repeats, as the KMS line of 2026-11-16 was. ${local.runbook}"
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]
