@@ -27,11 +27,14 @@ function lineAt(text: string, index: number) {
   return text.slice(0, index).split("\n").length;
 }
 
+const VERTICAL_CLIPS = ["overflow-hidden", "overflow-clip", "overflow-y-hidden", "overflow-y-clip"];
+
 /** Extract static class tokens from a JSX `className` attribute expression. */
 function classTokens(attr: ts.JsxAttribute): string[] {
   const init = attr.initializer;
   if (!init) return [];
   const text: string[] = [];
+  /** Collect string literal segments inside `node`. */
   const walk = (node: ts.Node): void => {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text.push(node.text);
     else ts.forEachChild(node, walk);
@@ -40,29 +43,43 @@ function classTokens(attr: ts.JsxAttribute): string[] {
   return text.join(" ").split(/\s+/).filter(Boolean);
 }
 
+/** Return the `className` attribute on a JSX opening or self-closing element. */
+function classAttrOf(node: ts.JsxOpeningLikeElement): ts.JsxAttribute | undefined {
+  return node.attributes.properties.find(
+    /** Match a `className` JSX attribute. */
+    (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && ts.isIdentifier(p.name) && p.name.text === "className",
+  );
+}
+
 /** Find `overflow-x-auto` containers whose descendants extend vertically outside the box. */
 function overflowIndicatorFaults(ast: ts.SourceFile): number[] {
   const faults: number[] = [];
-  const hasOutOfBoxIndicator = (node: ts.Node): boolean => {
+  /** True when an unclipped descendant of `node` uses a negative vertical inset utility. */
+  const hasOutOfBoxIndicator = (node: ts.JsxElement): boolean => {
     let found = false;
+    /** Walk JSX descendants while stopping at elements that clip vertical overflow. */
     const scan = (cur: ts.Node): void => {
       if (found) return;
-      if (ts.isJsxAttribute(cur) && ts.isIdentifier(cur.name) && cur.name.text === "className") {
-        if (classTokens(cur).some(/** Spot a negative vertical inset utility. */ (c) => /^-(bottom|top)-/.test(c))) {
+      if (ts.isJsxElement(cur) || ts.isJsxSelfClosingElement(cur)) {
+        const attr = classAttrOf(ts.isJsxElement(cur) ? cur.openingElement : cur);
+        const tokens = attr ? classTokens(attr) : [];
+        if (tokens.some(/** Spot a negative vertical inset utility. */ (c) => /^-(bottom|top)-/.test(c))) {
           found = true;
+          return;
+        }
+        if (tokens.some(/** Stop before descendants whose box already clips overflow. */ (c) => VERTICAL_CLIPS.includes(c))) {
           return;
         }
       }
       ts.forEachChild(cur, scan);
     };
-    ts.forEachChild(node, scan);
+    for (const child of node.children) scan(child);
     return found;
   };
+  /** Visit each JSX element to flag unguarded `overflow-x-auto` containers. */
   const visit = (node: ts.Node): void => {
     if (ts.isJsxElement(node)) {
-      const classAttr = node.openingElement.attributes.properties.find(
-        (p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && ts.isIdentifier(p.name) && p.name.text === "className",
-      );
+      const classAttr = classAttrOf(node.openingElement);
       if (classAttr) {
         const tokens = new Set(classTokens(classAttr));
         if (tokens.has("overflow-x-auto") && !tokens.has("overflow-y-hidden") && hasOutOfBoxIndicator(node)) {
@@ -245,6 +262,7 @@ describe("layout frames", () => {
   it("requires overflow-x-auto containers with negative-offset indicators to suppress vertical scroll", () => {
     expect(tsxFrameFaults('<nav className="flex overflow-x-auto"><a className="relative"><span className="absolute -bottom-[11px] h-px" /></a></nav>')).toEqual([1]);
     expect(tsxFrameFaults('<nav className="flex h-full overflow-x-auto overflow-y-hidden"><a className="relative"><span className="absolute -bottom-[11px] h-px" /></a></nav>')).toEqual([]);
+    expect(tsxFrameFaults('<nav className="flex overflow-x-auto"><div className="relative overflow-hidden"><span className="absolute -bottom-[11px] h-px" /></div></nav>')).toEqual([]);
   });
 
   it("reads CSS module frames the same way", () => {
