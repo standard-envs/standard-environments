@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
     RunGroupPlacementDecision,
 )
 from ge_api.services.job_env import build_job_env
@@ -98,6 +99,22 @@ def _held_by_a_paused_group() -> sa.Exists:
         RunGroupAttemptExecution.job_id == JobSubmission.job_id,
         RunGroup.group_id == RunGroupAttemptExecution.group_id,
         RunGroup.paused_at.is_not(None),
+    )
+
+
+def current_group_pause_at() -> sa.ColumnElement[datetime]:
+    """The latest pause of a group whose current execution is this job."""
+    return (
+        sa.select(sa.func.max(RunGroup.paused_at))
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+        .where(RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
     )
 
 

@@ -99,9 +99,13 @@ class PlacementDecisionObserver:
             )
         return requested is not None
 
-    async def pause_requested(self) -> bool:
+    async def group_paused_at(self) -> datetime | None:
         async with self._sessionmaker() as session:
-            return await store.held_by_a_paused_group(session, self._job_id)
+            return await session.scalar(
+                sa.select(store.current_group_pause_at())
+                .select_from(JobSubmission)
+                .where(JobSubmission.job_id == self._job_id)
+            )
 
     async def attempt_started(
         self,

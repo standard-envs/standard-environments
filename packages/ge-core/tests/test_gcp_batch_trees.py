@@ -149,6 +149,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
     historical["schema_version"] = version
     historical.pop("pause_cancel_requested_at")
     historical.pop("user_paused_at")
+    historical.pop("observed_group_pause_at")
     if version < 6:
         historical.pop("graded_in_place")
     if version < 5:
@@ -166,6 +167,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         graded_in_place=version >= 6,
         pause_cancel_requested_at=None,
         user_paused_at=None,
+        observed_group_pause_at=None,
     )
     expected["agent"] = dict(
         historical["agent"], runner_preparation_slot_acquired_at=None

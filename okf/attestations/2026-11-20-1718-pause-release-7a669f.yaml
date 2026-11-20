@@ -56,3 +56,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for pause, reservations, runner ports, guide targets and retry authority. Read the matching campaign admission, phase admission, guide import and credential retry passages. Other sections were outside this check."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
+  details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
+  details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
+  details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."

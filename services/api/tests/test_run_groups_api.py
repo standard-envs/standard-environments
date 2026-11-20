@@ -2585,6 +2585,7 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     group_id = created.json()["group_id"]
     assert created.json()["paused_at"] is None
 
+    monkeypatch.setattr(db_session, "_waker", wake)
     stranger = await client.post(
         f"/run-groups/{group_id}/pause", headers=as_user("dev-reviewer")
     )
@@ -2596,7 +2597,6 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     stored = await session.get(RunGroup, UUID(group_id))
     assert stored is not None and stored.paused_at is not None
 
-    monkeypatch.setattr(db_session, "_waker", wake)
     refused = await client.post(
         f"/run-groups/{group_id}/resume", headers=as_user("dev-reviewer")
     )
@@ -2606,65 +2606,50 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     assert refused.status_code == 404, refused.text
     assert resumed.status_code == 200, resumed.text
     assert resumed.json()["paused_at"] is None
-    assert wakes == [True]
+    assert wakes == [True, True]
 
 
-async def test_pause_and_resume_wake_owned_batch_trials(client, session, users) -> None:
-    """Both transitions stamp only the current Batch jobs with a workflow owner."""
-    dataset_id, tasks = await _benchmark(session, count=4)
-    request = _request(dataset_id, tasks, key="pause-batch-wake")
-    request["run"]["n_attempts"] = 1
-    created = await client.post(
-        "/run-groups",
-        json=request,
-        headers=as_user(USER),
-    )
-    assert created.status_code == 202, created.text
-    group_id = UUID(created.json()["group_id"])
-    jobs = list(
-        await session.scalars(
-            sa.select(JobSubmission)
-            .join(
-                RunGroupAttemptCurrentExecution,
-                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
-            )
-            .join(
-                RunGroupAttemptSlot,
-                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
-            )
-            .where(RunGroupAttemptSlot.group_id == group_id)
-        )
-    )
-    assert len({job.job_id for job in jobs}) == 4
-    batch, local, unowned, pending = jobs
-    for job in jobs:
-        job.look_at = None
-        job.status = RunStatus.RUNNING
-        job.workflow_run_id = str(uuid4())
-    for job in (batch, unowned, pending):
+@pytest.mark.parametrize("action", ["pause", "resume"])
+async def test_group_control_commits_while_the_worker_holds_its_job(
+    isolated_engine, action
+) -> None:
+    """A writer holding a Batch job row cannot block a group control commit."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_analyze_hold_pause_cancel import OWNER, _job, _launch, _submitter
+    from test_custom_benchmark_rounds_api import _benchmark as comparison_benchmark
+
+    from ge_api.db.tables import User
+    from ge_core.ports.identity import Role
+    from ge_worker.store import fail_unstarted_launch
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await comparison_benchmark(seed, 1)
+        group = await _launch(seed, benchmark, tasks, tasks)
+        job = await _job(seed, group, tasks[0], RunStatus.RUNNING)
         job.environment = "gcpbatch"
-    unowned.workflow_run_id = None
-    pending.status = RunStatus.PENDING
-    await session.commit()
-    # Staging the owned rows fires the normal job-status wake trigger.
-    for job in jobs:
-        await session.refresh(job)
-        job.look_at = None
-    await session.commit()
+        job.workflow_run_id = "batch-owner"
+        job.attempts = 1
+        if action == "resume":
+            group.paused_at = datetime.now(UTC)
+        await seed.commit()
 
-    for action in ("pause", "resume"):
-        response = await client.post(
-            f"/run-groups/{group_id}/{action}", headers=as_user(USER)
+    async with factory() as worker, factory() as control:
+        held = await worker.get_one(JobSubmission, job.job_id)
+        await fail_unstarted_launch(
+            worker, held, error="required task secret missing", failure_retryable=False
         )
-        assert response.status_code == 200, response.text
-        for job in jobs:
-            await session.refresh(job)
-        assert batch.look_at is not None, action
-        assert local.look_at is None
-        assert unowned.look_at is None
-        assert pending.look_at is None
-        batch.look_at = None
-        await session.commit()
+        await control.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+        change = {
+            "pause": run_groups_service.pause_run_group,
+            "resume": run_groups_service.resume_run_group,
+        }[action]
+        read = await change(control, group.group_id, _submitter(group))
+        assert (read.paused_at is not None) == (action == "pause")
+        assert worker.in_transaction()
+        await worker.rollback()
 
 
 async def test_a_cancelled_group_cannot_be_paused(client, session, users) -> None:

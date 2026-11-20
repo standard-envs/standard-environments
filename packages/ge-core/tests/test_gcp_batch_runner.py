@@ -168,8 +168,8 @@ class RecordingObserver:
         #: same index or not — the real observer's fpFEQ veto contract.
         self.zero_wave_answer: SettledPlacement | None = None
 
-    async def pause_requested(self) -> bool:
-        return False
+    async def group_paused_at(self) -> datetime | None:
+        return None
 
     async def cancel_requested(self) -> bool:
         self.cancel_checks += 1

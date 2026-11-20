@@ -25,6 +25,7 @@ from ge_api.services.run_group_retries import (
     owner_principal,
     settled_failed_or_void_tasks,
 )
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     _run_group_reads,
@@ -33,6 +34,7 @@ from ge_api.services.run_groups import (
     group_list_filters,
     stockout_read,
 )
+from ge_api.services.watched_groups import release_paused
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -209,6 +211,12 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
     if group is not None:
         [read] = await _run_group_reads(session, (group,))
         await store_run_group(session, group, read)
+        if (
+            group.paused_at is not None
+            and await unsettled(session, [group_id])
+            and not await unsettled(session, [group_id], paused=False)
+        ):
+            await release_paused(session, [group_id])
     await session.execute(
         sa.delete(RunGroupSummaryAsk).where(
             RunGroupSummaryAsk.ask_id

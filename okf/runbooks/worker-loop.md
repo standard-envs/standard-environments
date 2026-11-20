@@ -712,8 +712,11 @@ happen while still globally paced is recorded as
 
 A paused GCP Batch agent that has confirmed release of its unused reservation frees its
 shared VM slot. The runner stores the parked state in its handle. It stays out of the
-held-head placement queue and has no due time. The Pause and Resume commits use the
-existing `look_at` wake. Resume reacquires a slot through the normal preparation path.
+held-head placement queue and has no due time. The Pause and Resume commits signal
+the dispatcher. Its full pass compares the stored Batch handle with the group's
+pause state. The worker records the pause timestamp it acted on, and a successful
+Resume clears the park. The deployment reconcile's existing dispatcher wake recovers
+a missed signal. Resume reacquires a slot through the normal preparation path.
 
 When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
 creates an unbound Batch job to wait SCHEDULED (ticket 183, removing

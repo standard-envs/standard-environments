@@ -1683,7 +1683,7 @@ class GcpBatchRunner:
         if typed.cancel_requested or await _cancel_wanted(observer):
             await self._release_left_behind(typed)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
-        paused = await _pause_wanted(typed, observer)
+        paused = await _group_pause_at(typed, observer)
         if typed.user_paused_at is not None:
             if paused:
                 return self._run_handle(typed, RunStatus.RUNNING)
@@ -2009,7 +2009,7 @@ class GcpBatchRunner:
                 # create from this stale position on that answer.
                 zero_wave = True
                 break
-            if await _pause_wanted(typed, observer):
+            if await _group_pause_at(typed, observer):
                 return self._run_handle(
                     await self._park_for_pause(typed), RunStatus.RUNNING
                 )
@@ -2333,7 +2333,7 @@ class GcpBatchRunner:
             if hold is not None:
                 await self._release_reservation(hold.name, zone=hold.zone)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
-        if await _pause_wanted(typed, observer):
+        if await _group_pause_at(typed, observer):
             return self._run_handle(
                 await self._park_for_pause(typed, hold=hold), RunStatus.RUNNING
             )
@@ -2480,7 +2480,7 @@ class GcpBatchRunner:
             typed.model_dump_json(),
             preparing=typed.live().runner_preparation_held_at is not None,
         )
-        if await _pause_wanted(typed, observer):
+        if await _group_pause_at(typed, observer):
             return self._run_handle(
                 await self._park_for_pause(typed, hold=hold), RunStatus.RUNNING
             )
@@ -3737,16 +3737,19 @@ class GcpBatchRunner:
         record = _merge_view(record, view)
         typed = _with_record(typed, record)
 
-        new_pause_cancel = (
-            view.state in LIVE_STATES
+        pause_at = (
+            await _group_pause_at(typed, observer)
+            if view.state in LIVE_STATES
             and view.state != CANCELLATION_IN_PROGRESS
             and not _phase_started(record)
             and typed.pause_cancel_requested_at is None
             and typed.advance_pending is None
             and not typed.budget_expired
-            and await _pause_wanted(typed, observer)
+            else None
         )
-        if new_pause_cancel or typed.pause_cancel_requested_at is not None:
+        if pause_at is not None:
+            typed = typed.model_copy(update={"observed_group_pause_at": pause_at})
+        if pause_at is not None or typed.pause_cancel_requested_at is not None:
             if view.state in LIVE_STATES:
                 if (
                     record.reservation
@@ -3784,7 +3787,7 @@ class GcpBatchRunner:
                         return self._run_handle(typed, RunStatus.RUNNING)
                 except BatchJobMissing:
                     return await self._finish_pause_cancel(typed, observer)
-                if new_pause_cancel and _phase_started(record):
+                if pause_at is not None and _phase_started(record):
                     # The final check saw the job running before we sent anything.
                     typed = typed.model_copy(update={"pause_cancel_requested_at": None})
             if typed.pause_cancel_requested_at is not None and view.state == CANCELLED:
@@ -4310,8 +4313,8 @@ class _SizedSiblingObserver:
         """The group's own answer."""
         return await self._inner.cancel_requested()
 
-    async def pause_requested(self) -> bool:
-        return await self._inner.pause_requested()
+    async def group_paused_at(self) -> datetime | None:
+        return await self._inner.group_paused_at()
 
     async def attempt_started(
         self,
@@ -4612,14 +4615,12 @@ def _phase_started(record: PhaseRecord) -> bool:
     )
 
 
-async def _pause_wanted(
+async def _group_pause_at(
     typed: GcpBatchHandle, observer: PlacementObserver | None
-) -> bool:
-    return (
-        typed.phase is BatchPhase.AGENT
-        and observer is not None
-        and await observer.pause_requested()
-    )
+) -> datetime | None:
+    if typed.phase is BatchPhase.AGENT and observer is not None:
+        return await observer.group_paused_at()
+    return None
 
 
 #: Outcome vocabulary: held, not_offered, stockout, cancelled, quota_recreate,

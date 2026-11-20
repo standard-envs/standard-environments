@@ -223,8 +223,8 @@ class _GroupAt:
         """A decision at candidate 0 in *machine_type*."""
         self.decision = SettledPlacement(0, machine_type, None)
 
-    async def pause_requested(self) -> bool:
-        return False
+    async def group_paused_at(self) -> None:
+        return None
 
     async def cancel_requested(self) -> bool:
         """No cancel."""

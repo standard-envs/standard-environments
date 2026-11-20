@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,8 +25,8 @@ class PauseObserver(RecordingObserver):
 
     paused = False
 
-    async def pause_requested(self) -> bool:
-        return self.paused
+    async def group_paused_at(self) -> datetime | None:
+        return datetime(2026, 11, 20, tzinfo=UTC) if self.paused else None
 
 
 async def test_pausing_an_unstarted_batch_trial_releases_its_idle_reservation(
@@ -46,6 +46,7 @@ async def test_pausing_an_unstarted_batch_trial_releases_its_idle_reservation(
     handle = await h.runner.status(handle, observer=observer)
     assert h.batch.cancelled == [first.job_name]
     assert first.reservation in h.reservations.held
+    assert _typed(handle).observed_group_pause_at == await observer.group_paused_at()
 
     h.batch.set_state(first.job_name, CANCELLED)
     _restart_preparation_runner(h, tmp_path / "replacement-host")

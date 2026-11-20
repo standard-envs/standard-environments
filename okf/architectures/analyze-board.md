@@ -1073,29 +1073,18 @@ one, so `_closed_runs` reads a job queued in a paused group as stopped, as it re
 finished one. A replacement queued into a paused run with nothing launched counts the
 same way. An automatic retry's replacement is queued in the commit that records its
 decision, which asks anyway, so the two asks start one pass; an operator's retry into such
-a run asks one more pass. `pause_run_group` locks the group's current jobs after its row,
-as a cancel does. When work was open and no claimed job is still going
-(`unsettled(paused=False)`, read after a flush because production's session does not
-autoflush), it names the run to its commit (`db.session.release_at_commit`). A pause of a
-settled run, or of one with a launched job still going, asks nothing. The commit (`watched_groups.release_paused`) builds only what the
-run's boards held: `mark_family_boards(held_only=True)` marks `data` the boards and model
-setups the run may count that carry a score mark, and asks their owners' passes at once
-(`run_finished`). It names the run itself, where `_closed_runs` names a run only through a
-job that stopped running, because at such a pause no job is left to stop: every current
-job is queued, such as a retry the scheduler queued after a scored attempt failed. A pause
-with nothing scored since
-the run's last build marks nothing, so pausing and resuming in a loop rebuilds no board
-(Codex security review, 2026-11-17). A public listing holds its parts in its own refresh
-and keeps no mark, so the commit also asks the refresh of each listed benchmark holding one
-of the run's families (`custom_benchmarks.refresh_listings`, owner kind `listing`). As
-with a rename, that refresh comes after the listing's 30-second gap, and no board's pass
-runs for it. When the pause also asks a held board's pass at once, the `_ask_listings`
-listener asks that benchmark's listing at once too. That listener is registered after
-`_ask_for_settled_runs`, which makes the pause's asks, so it reads them ("Marks and the
-rebuild"). Each pause asks the refresh once per listed benchmark, and the listing's
-workflow (`AnalyzeBoardRebuildWorkflow`) merges every ask that lands during a refresh or
-its gap into one more refresh, so pausing and resuming in a loop refreshes the listing at
-most once per pause, with no cap. A resume asks nothing and makes the run going again: its
+a run asks one more pass. Pause commits the group's timestamp, generating a durable
+`run_group_summary_asks` row. The summary pass rechecks the committed state in its own
+transaction. If the group has work held by Pause and no claimed job is still going,
+`watched_groups.release_paused` releases the held results. A job that commits while
+the summary pass still sees it as running leaves another summary ask. This covers the
+case where the worker read the group just before Pause committed.
+
+`mark_family_boards(held_only=True)` marks `data` only for boards and model setups
+that carry a score mark and asks their rebuilds. A public listing holds its parts in
+its refresh and keeps no score mark. The summary pass also asks the listed benchmark
+to refresh. A listing can merge multiple asks into one refresh through its existing
+workflow. A resume asks nothing and makes the run going again: its
 next score is held, and its end, or the next pause once nothing it launched is still
 going, builds it. A cancel of a paused run
 takes its locks in the same order and asks as any cancel does. The

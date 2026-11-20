@@ -148,6 +148,8 @@ class GcpBatchHandle(BaseModel):
     pause_cancel_requested_at: datetime | None = None
     #: The start of a confirmed pause, with no allocation or placement deadline.
     user_paused_at: datetime | None = None
+    #: The group pause seen by the last placement decision.
+    observed_group_pause_at: datetime | None = None
     #: v1 only: a stalled phase whose cancel is in flight, to be recreated on the
     #: fallback machine type. Consumed by the upgrade the runner completes.
     fallback_pending: bool = False

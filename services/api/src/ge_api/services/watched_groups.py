@@ -16,7 +16,7 @@ from sqlalchemy.util import await_only
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
-from ge_api.db.session import PAUSED_KEY, SETTLED_KEY
+from ge_api.db.session import SETTLED_KEY
 from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
@@ -248,20 +248,15 @@ async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
 
 
 def ask_settled_on_commit(sync_session: Session) -> None:
-    """`before_commit` listener: ask for the jobs `ask_at_commit` recorded, then build
-    what the runs `release_at_commit` recorded held; a savepoint release is skipped."""
+    """Ask for the jobs `ask_at_commit` recorded when the outer transaction commits."""
     if sync_session.in_nested_transaction():
         return
     jobs = sync_session.info.pop(SETTLED_KEY, None)
-    paused = sync_session.info.pop(PAUSED_KEY, None)
     session = async_session(sync_session)
-    if (jobs or paused) and session is not None:
+    if jobs and session is not None:
         # The commit's own flush comes after this listener: the cancel's stamps first.
         await_only(session.flush())
-        if jobs:
-            await_only(ask_after_retry_decisions(session, jobs))
-        if paused:
-            await_only(release_paused(session, paused))
+        await_only(ask_after_retry_decisions(session, jobs))
 
 
 async def _covered(

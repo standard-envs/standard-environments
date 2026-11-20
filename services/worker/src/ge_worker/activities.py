@@ -13,6 +13,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from temporalio import activity
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.common import WorkflowIDConflictPolicy
@@ -24,7 +25,9 @@ from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.gateway_cleanup import start_gateway_cleanup
 from ge_api.services.pass_timing import pass_count, pass_lap, timed_row
 from ge_api.services.run_group_retries import automatic_retry_due
-from ge_core.config import TemporalSettings
+from ge_core.config import RunnerEnvironment, TemporalSettings
+from ge_core.gcp_batch.client import CANCELLATION_IN_PROGRESS, LIVE_STATES, RUNNING
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
@@ -32,7 +35,7 @@ from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.plugin_runs import plugin_run_workflow_id
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
-from ge_worker.store import StaleRun
+from ge_worker.store import StaleRun, current_group_pause_at
 from ge_worker.task_qa import task_qa_workflow_id
 from ge_worker.workflows.payloads import (
     AwaiterInput,
@@ -423,7 +426,53 @@ class JobActivities:
     @activity.defn(name="dispatch_admit")
     @boundary
     async def admit(self) -> int:
-        return await self._wake(await self._service.admit())
+        admitted = await self._wake(await self._service.admit())
+        return admitted + await self._wake_group_controls()
+
+    async def _wake_group_controls(self) -> int:
+        """Signal stored Pause or Resume changes on a full dispatcher pass."""
+        batch = JobSubmission.environment == RunnerEnvironment.GCPBATCH.value
+        handle = sa.cast(sa.case((batch, JobSubmission.external_ref)), JSONB)
+        agent = handle["agent"]
+        paused_at = current_group_pause_at()
+        parked = handle["user_paused_at"].astext.is_not(None)
+        observed = sa.cast(
+            handle["observed_group_pause_at"].astext, sa.DateTime(timezone=True)
+        )
+        pause_due = sa.and_(
+            paused_at.is_not(None),
+            observed.is_distinct_from(paused_at),
+            ~parked,
+            handle["phase"].astext == BatchPhase.AGENT.value,
+            handle["pause_cancel_requested_at"].astext.is_(None),
+            handle["budget_expired"].astext.is_distinct_from("true"),
+            agent["running_at"].astext.is_(None),
+            agent["reservation_state"].astext.is_distinct_from("consumed"),
+            sa.or_(
+                agent["job_name"].astext.is_(None),
+                sa.and_(
+                    agent["state"].astext.in_(
+                        LIVE_STATES - {RUNNING, CANCELLATION_IN_PROGRESS}
+                    ),
+                    handle["advance_pending"]["region"].astext.is_(None),
+                ),
+            ),
+        )
+        async with self._service.sessionmaker() as session:
+            job_ids = (
+                await session.scalars(
+                    sa.select(JobSubmission.job_id).where(
+                        *JOBS.owned(self._service.deployment),
+                        batch,
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.terminal_status.is_(None),
+                        JobSubmission.cancel_requested_at.is_(None),
+                        sa.or_(pause_due, sa.and_(paused_at.is_(None), parked)),
+                    )
+                )
+            ).all()
+        _, woken = await self._signal([(job_id, None) for job_id in job_ids])
+        return woken
 
     @activity.defn(name="dispatch_wake_due")
     @boundary

@@ -45,6 +45,7 @@ from ge_api.services.analyze_rebuild import (
 )
 from ge_api.services.leaderboard_model_refresh import marked_model_group_owners
 from ge_api.services.public_benchmarks import ANALYSIS, MEASURES
+from ge_api.services.run_group_summaries import refresh_group
 from ge_api.services.run_groups import (
     cancel_run_group,
     pause_run_group,
@@ -139,8 +140,10 @@ def _submitter(run):
 
 
 async def _pause(session, run):
-    """Pause *run* as its submitter does, committing as the route does."""
+    """Commit Pause and then process the run group's summary ask."""
     await pause_run_group(session, run.group_id, _submitter(run))
+    await refresh_group(session, run.group_id)
+    await session.commit()
 
 
 async def _cancel(session, run):
@@ -148,16 +151,17 @@ async def _cancel(session, run):
     await cancel_run_group(session, run.group_id, _submitter(run))
 
 
-async def test_a_pause_locks_every_job_and_asks_once(session, users, monkeypatch):
-    """A pause holds a run's queued jobs with no deadline, so its commit ends the run
-    for its boards and asks once, after locking every job whose drain could race it."""
+async def test_a_pause_releases_its_boards_after_commit(session, users, monkeypatch):
+    """The summary ask releases held scores after Pause has committed."""
     benchmark, _, run, _ = await _paused_run(session, running=False)
     started = _starts(monkeypatch)
     with statement_log(session) as statements:
-        await _pause(session, run)
-    locks = [i for i, s in enumerate(statements) if "FOR NO KEY UPDATE" in s]
-    marks = [i for i, s in enumerate(statements) if "INTO analyze_board_parts" in s]
-    assert locks and marks and locks[-1] < marks[0]
+        await pause_run_group(session, run.group_id, _submitter(run))
+    assert not any("FOR NO KEY UPDATE" in sql for sql in statements)
+    assert not any("INTO analyze_board_parts" in sql for sql in statements)
+    assert started == []
+    await refresh_group(session, run.group_id)
+    await session.commit()
     owner = ("benchmark", benchmark.benchmark_id)
     assert started == [({owner}, {owner})]
 
@@ -191,6 +195,41 @@ async def test_a_paused_run_ends_once_with_its_last_launched_job(
     assert await _drained(session, rebuild=False) == ({owner}, {owner})
     marks = await analyze_parts.marks_of(session, [board.board_id])
     assert [why for _, why in marks.values()] == [analyze_parts.DATA]
+
+
+async def test_the_last_job_commit_reasks_after_the_pause_summary_pass(
+    isolated_engine, monkeypatch
+):
+    """A worker that read the unpaused group can finish after the Pause summary."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import JobSubmission, User
+    from ge_api.testing import drain_group_asks
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        benchmark, _, run, running = await _paused_run(seed, running=True)
+        await seed.commit()
+    owner = ("benchmark", benchmark.benchmark_id)
+    await rebuild_owner(factory, *owner)
+    async with factory() as seed:
+        [board] = await _boards(seed, benchmark)
+        await analyze_parts.mark_boards(seed, [board.board_id], analyze_parts.SCORE)
+        await seed.commit()
+
+    started = _starts(monkeypatch)
+    async with factory() as worker, factory() as control:
+        job = await worker.get_one(JobSubmission, running.job_id)
+        job.status = RunStatus.SUCCEEDED
+        await score_projection.project_pending(worker)
+        await _pause(control, run)
+        assert started == []
+        await worker.commit()
+        await drain_group_asks(control)
+        await control.commit()
+    assert started == [({owner}, {owner})]
 
 
 async def _succeeded(session, job):
@@ -337,25 +376,12 @@ async def test_pausing_a_run_with_nothing_open_asks_nothing(
     assert started == []
 
 
-async def test_a_pause_then_a_cancel_lock_in_one_order_and_each_ask(
-    session, users, monkeypatch
-):
-    """A pause and then a cancel each lock the group, then its jobs, before any board
-    mark, the order a job's own drain keeps (its row, then the mark); each asks."""
+async def test_pause_then_cancel_each_ask_for_the_board(session, users, monkeypatch):
+    """The summary recheck and a later Cancel each release the held board."""
     benchmark, _, run, _ = await _paused_run(session, running=False)
     started = _starts(monkeypatch)
-    for request in (_pause, _cancel):
-        with statement_log(session) as statements:
-            await request(session, run)
-        group = [
-            i
-            for i, s in enumerate(statements)
-            if "FROM run_groups" in s and "FOR UPDATE" in s
-        ]
-        jobs = [i for i, s in enumerate(statements) if "FOR NO KEY UPDATE" in s]
-        marks = [i for i, s in enumerate(statements) if "INTO analyze_board_parts" in s]
-        assert group and jobs and marks
-        assert group[0] < jobs[0] and jobs[-1] < marks[0]
+    await _pause(session, run)
+    await _cancel(session, run)
     owner = ("benchmark", benchmark.benchmark_id)
     assert started == [({owner}, {owner})] * 2
 
