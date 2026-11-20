@@ -915,7 +915,9 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
   (principal, 2026-11-19), so grade parity with the old pin is unverified.
 - `packages/ge-core/tests/test_harbor_pin_judge_cache.py` runs RewardKit's `run` on two parts of
   two criteria on one Claude judge against a fake model:
-  - `test_the_pin_grades_parts_that_share_a_judge_in_one_request` expects one batched request.
+  - `test_the_pin_grades_parts_that_share_a_judge_in_one_request` expects one batched request
+    whose rubric names all four criteria. A part left out of that request would still score
+    0.0, because RewardKit totals a part with no scores as 0.0.
   - `test_the_pin_sends_individual_criteria_one_cached_prefix` expects four individual requests
     whose prefix is byte-identical and names all four criteria.
   - `test_the_pin_groups_guarded_parts_only_when_their_guards_read_the_same_files` runs a guarded

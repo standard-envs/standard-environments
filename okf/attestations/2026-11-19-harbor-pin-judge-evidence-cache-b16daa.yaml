@@ -105,3 +105,10 @@
   status: pass
   method: "Read the runner and platform test bullets of the 2026-11-19 judge-cache section against the edited test_harbor_pin_judge_cache.py and test_platform_judge_cache.py, RewardKit ac78d9da reward.py shared_llm_call 513-529 and _guard_files 532-534 (guard files must match) and reward.py:238 (per-criterion files refused in batched mode); ran both files green on ac78d9da (6 passed) and on the exported 64d7feea source (5 failed; the platform batched case passes on both pins), and the guard case against a mutant whose _guard_files returns a constant (only own-guard-files failed). The rest of the section and earlier pin sections were not re-read."
   details: "PR 2401 second review round: the tests bullet adds the guarded-judge case (same guard files share a rubric, own files keep a rubric each) and the rubric-in-prefix assertions; the runner bullet says guards differ only in individual mode."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T02:34:00Z"
+  kind: reread
+  status: pass
+  method: "Read the runner test bullets of the 2026-11-19 judge-cache section against the edited test_harbor_pin_judge_cache.py batched case, RewardKit ac78d9da reward.py (aggregate_scores returns 0.0 for no scores, arun_shared_llm slices scores per reward) and judges.py parse_judge_response; ran the batched case green on ac78d9da and red on a mutant whose shared call drops the second part's criteria. Did not reread the rest of the note."
+  details: "PR 2401 review round 2 (thread 5zzPl): the batched runner test bullet now says the one request's rubric names all four criteria, and why a part left out would still score 0.0."

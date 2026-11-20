@@ -103,6 +103,8 @@ def test_the_pin_grades_parts_that_share_a_judge_in_one_request(
     scores, requests = _run(_two_parts(tmp_path, "batched"), tmp_path)
 
     assert len(requests) == 1
+    rubric = re.findall(r"^- '([^']+)':", requests[0][0]["text"], re.MULTILINE)
+    assert sorted(rubric) == ["r001", "r002", "r003", "r004"]
     assert scores == {"part1": 1.0, "part2": 0.0}
 
 
