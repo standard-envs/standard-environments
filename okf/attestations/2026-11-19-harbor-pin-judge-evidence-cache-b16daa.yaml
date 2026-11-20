@@ -112,3 +112,17 @@
   status: pass
   method: "Read the runner test bullets of the 2026-11-19 judge-cache section against the edited test_harbor_pin_judge_cache.py batched case, RewardKit ac78d9da reward.py (aggregate_scores returns 0.0 for no scores, arun_shared_llm slices scores per reward) and judges.py parse_judge_response; ran the batched case green on ac78d9da and red on a mutant whose shared call drops the second part's criteria. Did not reread the rest of the note."
   details: "PR 2401 review round 2 (thread 5zzPl): the batched runner test bullet now says the one request's rubric names all four criteria, and why a part left out would still score 0.0."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T06:37:50Z"
+  kind: reread
+  status: pass
+  method: "read against grading.json"
+  details: "Round 5: the Judged criteria passage now says the Claude prompt cache serves the shared opening only once it reaches the model's minimum length, matching the reworded grading.json sentence (grading-judged-criteria-p-4)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T06:37:51Z"
+  kind: reread
+  status: pass
+  method: "read against the pinned rewardkit judges.py"
+  details: "Round 5: the harbor-patches#105 individual-mode bullet now says requests after the first read the shared prefix from cache only once it reaches the model's minimum length for prompt caching; judges.py:635 and :702 mark it with cache_control ephemeral."

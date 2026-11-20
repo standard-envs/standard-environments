@@ -146,6 +146,8 @@ def test_the_pin_sends_individual_criteria_one_cached_prefix(
 
     prefixes = set()
     for r in requests:
+        marks = [b["cache_control"] for b in r if "cache_control" in b]
+        assert marks == [{"type": "ephemeral"}] * 2
         last = max(i for i, b in enumerate(r) if "cache_control" in b)
         prefix = r[: last + 1]
         rubric = re.findall(r"^- '([^']+)':", prefix[0]["text"], re.MULTILINE)

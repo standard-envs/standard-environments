@@ -897,9 +897,10 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
 - Individual mode: every request for one reward sends the same system prompt (the template plus
   that reward's whole rubric, marked for Claude's cache), then the evidence with a marker on its
   last block, then a closing block naming the one criterion to score. Requests are byte-identical
-  through the evidence, so after the first one each reads it from cache; the first request of each
-  evidence and score schema runs before the rest, since Anthropic serves an entry only once its
-  writer's response has begun. The judge now reads the rubric, the evidence, then the criterion to
+  through the evidence, so after the first one each reads it from cache once that prefix reaches
+  the model's minimum length for prompt caching (a shorter one is sent in full each time). The first
+  request of each evidence and score schema runs before the rest, since Anthropic serves an entry
+  only once its writer's response has begun. The judge now reads the rubric, the evidence, then the criterion to
   score, where it read only its own criterion before the evidence.
 - Batched mode: the judge answers two or more criteria of one reward that share a score format in
   one name-free array, `{"scores": [{"criterion", "score", "reasoning"}]}`.

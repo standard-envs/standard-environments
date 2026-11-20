@@ -124,6 +124,8 @@ def test_the_platform_verifier_sends_a_parts_individual_criteria_one_cached_pref
         mine = [r for r in requests if _named(r)[0] in (lead, *rest)]
         prefixes = set()
         for r in mine:
+            marks = [b["cache_control"] for b in r if "cache_control" in b]
+            assert marks == [{"type": "ephemeral"}] * 2
             last = max((i for i, b in enumerate(r) if "cache_control" in b), default=-1)
             prefix = r[: last + 1]
             rubric = re.findall(r"^- '([^']+)':", prefix[0]["text"], re.MULTILINE)
