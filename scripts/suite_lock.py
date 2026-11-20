@@ -15,7 +15,6 @@ import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
-from urllib.parse import urlsplit
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
 _CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
@@ -37,14 +36,18 @@ SLOT_DATABASE = "ge_test_slot"
 #: The server a caller that names none gets: the default of `ge_api.testing`.
 #: This file imports only the standard library, so it holds a copy that a test pins.
 DEFAULT_TEST_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
+#: SQLAlchemy's URL grammar, as `ge_api.testing` parses it: server, /database, ?query.
+#: A password may hold `#` or `?`, so the server part is kept exactly as written.
+_URL = re.compile(r"([\w+]+://(?:[^:/]*(?::[^@]*)?@)?[^/?]*)(?:/[^?]*)?(\?.*)?", re.S)
 
 
 def slot_environment(index: int, url: str | None = None) -> dict[str, str]:
     """What the holder of slot *index* exports: its worker id and the slot database
     on the server of *url*, the caller's `GE_API_TEST_DATABASE_URL`."""
-    server = urlsplit(url or DEFAULT_TEST_URL)
-    query = f"?{server.query}" if server.query else ""
-    slot = f"{server.scheme}://{server.netloc}/{SLOT_DATABASE}{query}"
+    match = _URL.fullmatch(url or DEFAULT_TEST_URL)
+    if match is None:
+        raise ValueError("GE_API_TEST_DATABASE_URL is not a database URL")
+    slot = f"{match[1]}/{SLOT_DATABASE}{match[2] or ''}"
     return {"PYTEST_XDIST_WORKER": f"gw{index}", "GE_API_TEST_DATABASE_URL": slot}
 
 
