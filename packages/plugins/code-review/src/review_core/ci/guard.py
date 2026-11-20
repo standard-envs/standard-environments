@@ -67,9 +67,8 @@ def _forms(text: str) -> tuple[str, str]:
     return text, re.sub(r"\s+", "", text.replace("\\", ""))
 
 
-# What each bare comparison removes: all but ASCII letters and digits, so a letter of another
-# script such as `ʼ` cannot stand between characters as a mark; and all but letters and digits of
-# any script, so a credential written in one keeps its letters.
+# Bare forms keep ASCII letters and digits (dropping marks like `ʼ` that Python calls letters),
+# then letters and digits of any script, so a credential written in one keeps its letters.
 _NOT_LETTERS = (re.compile(r"[^A-Za-z0-9]+"), re.compile(r"[\W_]+"))
 
 
