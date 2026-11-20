@@ -40,6 +40,9 @@ class RebuildAskFrame:
     owners: set[Owner] = field(default_factory=set)
     run_finished: set[Owner] = field(default_factory=set)
     causes: dict[Owner, set[str]] = field(default_factory=dict)
+    # PR 2409 round 1's "cause tracking has no production consumer" is invalid: cause
+    # sets in the frame are the shared prerequisite Sol's spec asks for, and Analyze 1a
+    # owns cause transport and is the consumer built on this branch.
 
     def merge(self, child: RebuildAskFrame) -> None:
         """Union a released savepoint's asks, run-end flags, and causes into self."""
@@ -103,6 +106,9 @@ def _frames(
         session.info[_FRAMES_KEY] = frames
     root = session.get_transaction()
     if root is not None and (root_frame := frames.get(root)) is not None:
+        # PR 2409 round 1's "stop reconciling mirrored ask sets" is invalid: in
+        # production REBUILD_KEY holds this frame's own set or nothing, so this runs
+        # only when a test replaces the key, whose rewrite is its own change.
         if root_frame.owners and session.info.get(REBUILD_KEY) is not root_frame.owners:
             ext = set(session.info.get(REBUILD_KEY) or ())
             root_frame.owners.clear()
