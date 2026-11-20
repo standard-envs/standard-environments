@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 from starlette.responses import Response
 
+from ge_api import performance
 from ge_api.db.tables import Task, User
 from ge_api.performance import RequestTimingMiddleware, _timings
 from ge_core.models.review import ReviewState
@@ -55,7 +56,7 @@ def _assert_ledger_row(row: dict, *, sqlstate: str | None = None) -> None:
     ]
     if sqlstate is not None:
         keys.append("sqlstate")
-    assert list(row) == keys
+    assert set(row) == set(keys)
     assert isinstance(row["count"], int) and row["count"] >= 1
     assert isinstance(row["total_ms"], int | float)
     assert isinstance(row["longest_ms"], int | float)
@@ -272,6 +273,23 @@ async def test_overlapping_statement_ledgers_stay_separate(engine, caplog):
     assert sorted(counts) == [2, 5]
 
 
+def test_a_logged_ledger_row_matches_by_field() -> None:
+    """A parsed ledger row matches its fields in any JSON key order."""
+    payload = {
+        "backend_pid": 7,
+        "ended_at": "2026-11-20T00:00:01.000Z",
+        "started_at": "2026-11-20T00:00:00.000Z",
+        "longest_ms": 1.2,
+        "total_ms": 1.2,
+        "count": 1,
+        "shape": "select tasks",
+    }
+    row = json.loads(json.dumps(payload))
+    _assert_ledger_row(row)
+    refused = json.loads(json.dumps({"sqlstate": "55P03", **payload}))
+    _assert_ledger_row(refused, sqlstate="55P03")
+
+
 async def test_an_ordinary_request_omits_the_statement_ledger(engine, caplog):
     """A request under the driver threshold logs no statement ledger."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
@@ -291,6 +309,38 @@ async def test_an_ordinary_request_omits_the_statement_ledger(engine, caplog):
     assert "db_statements" not in line
     assert "db_statements" not in record.message
     _assert_timing_header(messages)
+
+
+async def test_an_ordinary_request_builds_no_statement_shape(
+    engine, caplog, monkeypatch
+):
+    """An ordinary request records driver time and builds no statement shape."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    calls = {"n": 0}
+    real = performance._shape
+
+    def counting(*args, **kwargs):
+        """Count each shape build and keep the real projection."""
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(performance, "_shape", counting)
+
+    async def app(scope, receive, send):
+        """Read one user and answer."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "ordinary-shape")
+            )
+        await _ok(send)
+
+    await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 1
+    assert line["db_ms"] < 1000
+    assert "db_statements" not in line
+    assert "db_statements" not in record.message
+    assert calls["n"] == 0
 
 
 async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, caplog):
@@ -430,6 +480,38 @@ async def test_a_lock_refusal_records_sqlstate_and_its_timeout(engine, caplog):
     assert timed_rows[advisory]["total_ms"] >= 300
     assert "wait_ms" not in timed_record.message
     assert str(key) not in timed_record.message
+
+
+async def test_an_uncontended_advisory_lock_records_its_shape(engine, caplog):
+    """A successful advisory lock records driver time and no sqlstate."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    key = 4141414141414
+    advisory = "select pg_advisory_lock"
+
+    async def app(scope, receive, send):
+        """Sleep past the threshold, take an unheld advisory lock, then release it."""
+        async with AsyncSession(engine) as session:
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+            try:
+                await session.execute(sa.select(sa.func.pg_advisory_lock(key)))
+            finally:
+                await session.execute(sa.text("SELECT pg_advisory_unlock_all()"))
+        await _ok(send)
+
+    await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 3
+    assert line["db_ms"] >= 1000
+    assert "db_statements" in line
+    rows = {row["shape"]: row for row in line["db_statements"]}
+    assert rows["unclassified"]["count"] == 2
+    assert rows[advisory]["count"] == 1
+    _assert_ledger_row(rows["unclassified"])
+    _assert_ledger_row(rows[advisory])
+    assert "wait_ms" not in record.message
+    assert str(key) not in record.message
+    assert "SELECT" not in record.message
+    assert "pg_sleep" not in record.message
 
 
 async def test_sql_after_the_final_body_cannot_open_the_statement_ledger(

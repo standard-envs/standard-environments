@@ -13,7 +13,7 @@ from collections.abc import Callable, Coroutine, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import perf_counter, thread_time
 from typing import Any, Literal
 
@@ -85,9 +85,21 @@ class _StatementTally:
 
 
 @dataclass
+class _OpenInterval:
+    """One finished driver call kept until the ledger freezes.
+    The compiled clause, never the context, the SQL text or parameters."""
+
+    statement: Any
+    elapsed: float
+    started_at: datetime | None
+    backend_pid: int | None
+    sqlstate: str | None
+
+
+@dataclass
 class RequestTimings:
     """Counters shared only by tasks belonging to one HTTP request.
-    Shape rows freeze on the final body and are dropped after the log."""
+    Clauses stay until freeze; shapes are built only if the ledger emits."""
 
     db_ms: float = 0.0
     db_queries: int = 0
@@ -98,6 +110,7 @@ class RequestTimings:
     statements: dict[str, _StatementTally] = field(default_factory=dict)
     ledger_closed: bool = False
     ledger_rows: list[dict[str, Any]] | None = None
+    intervals: list[_OpenInterval] = field(default_factory=list)
 
 
 _timings: ContextVar[RequestTimings | None] = ContextVar(
@@ -164,8 +177,8 @@ def _failed_query(context: Any) -> None:
 def _record_query(
     context: Any, connection: Any = None, sqlstate: str | None = None
 ) -> None:
-    """Finish a driver interval exactly once, then count its shape.
-    A closed ledger still adds driver time and skips the shape."""
+    """Finish a driver interval exactly once and keep its clause.
+    A closed ledger still adds driver time and skips the clause."""
     started = getattr(context, "_ge_query_started", None)
     timings = _timings.get()
     if started is None or timings is None:
@@ -178,7 +191,15 @@ def _record_query(
     context._ge_query_wall = None
     if timings.ledger_closed or timings.ledger_rows is not None:
         return
-    _note_statement(timings, _shape(context), elapsed, started_at, connection, sqlstate)
+    timings.intervals.append(
+        _OpenInterval(
+            statement=_compiled_statement(context),
+            elapsed=elapsed,
+            started_at=started_at,
+            backend_pid=_backend_pid(connection) if connection is not None else None,
+            sqlstate=sqlstate,
+        )
+    )
 
 
 def _lock_sqlstate(context: Any) -> str | None:
@@ -209,11 +230,21 @@ def _known_table_ids() -> frozenset[int]:
     return _known_tables
 
 
-def _shape(context: Any) -> str:
-    """A safe shape for one compiled statement, or unclassified."""
+def _compiled_statement(context: Any) -> Any:
+    """The compiled clause, or None for raw SQL and anything unreadable."""
     try:
         compiled = getattr(context, "compiled", None)
         statement = getattr(compiled, "statement", None)
+        if isinstance(statement, TextClause):
+            return None
+        return statement
+    except Exception:
+        return None
+
+
+def _shape(statement: Any) -> str:
+    """A safe shape for one compiled statement, or unclassified."""
+    try:
         if statement is None:
             return "unclassified"
         return _project(statement)
@@ -274,6 +305,9 @@ def _project(statement: Any) -> str:
         if isinstance(element, ColumnClause) and element.is_literal:
             return "unclassified"
         if isinstance(element, Table):
+            # Review finding shown invalid: no query in services/api/src uses
+            # sa.table or TableClause, so no running request reaches a branch
+            # this Table check would skip.
             plain = element._deannotate()
             if not isinstance(plain, Table) or id(plain) not in known:
                 return "unclassified"
@@ -301,15 +335,19 @@ def _note_statement(
     shape: str,
     elapsed: float,
     started_at: datetime | None,
-    connection: Any,
+    backend_pid: int | None,
     sqlstate: str | None,
 ) -> None:
     """Add one finished interval; the first lock SQLSTATE on a shape stays.
-    A closed ledger records nothing more."""
-    if timings.ledger_closed or timings.ledger_rows is not None:
+    Nothing more is recorded once the ledger rows are set."""
+    if timings.ledger_rows is not None:
         return
     tally = timings.statements.get(shape)
-    ended = datetime.now(UTC)
+    ended = (
+        started_at + timedelta(milliseconds=elapsed)
+        if started_at is not None
+        else datetime.now(UTC)
+    )
     if tally is None:
         timings.statements[shape] = _StatementTally(
             count=1,
@@ -317,7 +355,7 @@ def _note_statement(
             longest_ms=elapsed,
             started_at=started_at or ended,
             ended_at=ended,
-            backend_pid=_backend_pid(connection) if connection is not None else None,
+            backend_pid=backend_pid,
             sqlstate=sqlstate,
         )
         return
@@ -329,7 +367,7 @@ def _note_statement(
         tally.longest_ms = elapsed
         tally.started_at = started_at or tally.started_at
         tally.ended_at = ended
-        tally.backend_pid = _backend_pid(connection) if connection is not None else None
+        tally.backend_pid = backend_pid
 
 
 def _utc_stamp(moment: datetime) -> str:
@@ -362,13 +400,26 @@ def _statement_rows(timings: RequestTimings) -> list[dict[str, Any]]:
 
 
 def _freeze_ledger(timings: RequestTimings) -> None:
-    """Freeze this response's threshold and rows so later SQL cannot join."""
+    """Freeze this response's threshold and rows so later SQL cannot join.
+    Shapes are built only when this request emits the ledger."""
     if timings.ledger_closed or timings.ledger_rows is not None:
         return
     timings.ledger_closed = True
-    timings.ledger_rows = (
-        _statement_rows(timings) if timings.db_ms >= STATEMENT_LEDGER_DB_MS else []
-    )
+    intervals = timings.intervals
+    timings.intervals = []
+    if timings.db_ms >= STATEMENT_LEDGER_DB_MS:
+        for interval in intervals:
+            _note_statement(
+                timings,
+                _shape(interval.statement),
+                interval.elapsed,
+                interval.started_at,
+                interval.backend_pid,
+                interval.sqlstate,
+            )
+        timings.ledger_rows = _statement_rows(timings)
+    else:
+        timings.ledger_rows = []
 
 
 def _close_ledger(timings: RequestTimings) -> list[dict[str, Any]]:
@@ -376,6 +427,7 @@ def _close_ledger(timings: RequestTimings) -> list[dict[str, Any]]:
     _freeze_ledger(timings)
     rows = list(timings.ledger_rows or [])
     timings.statements.clear()
+    timings.intervals.clear()
     timings.ledger_rows = None
     timings.ledger_closed = True
     return rows
