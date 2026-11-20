@@ -738,6 +738,9 @@ async def _mark_member_boards_batch(
     session: AsyncSession, benchmark_ids: Collection[UUID], changed: Iterable[UUID] = ()
 ) -> None:
     """Mark the affected benchmarks' boards after their member lists change."""
+    # Review finding (no Evidence rule 4 timings) does not hold: PR 2406's body records
+    # the flow, dataset, cold and warm timings and target, and calls the timing gain
+    # unverified; the batch-marks test pins the statement count this changes.
     from ge_api.services.analyze_stats import mark_member_boards_batch
 
     await mark_member_boards_batch(
