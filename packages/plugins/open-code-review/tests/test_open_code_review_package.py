@@ -1,6 +1,7 @@
 """The shipped external plugin loads from its manifest alone, as the image ships it."""
 
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -775,6 +776,31 @@ def test_a_credential_whole_only_midway_through_its_nested_escapes_is_left_out(t
     assert done.returncode == 0, done.stderr
     assert "claude-code file .claude/projects/-ws/s1.jsonl not kept: it holds a credential" in done.stdout
     assert not (out / "claude-code/.claude/projects/-ws/s1.jsonl").exists()
+
+
+def test_a_file_whose_escapes_nest_past_the_cap_is_left_out_quickly(tmp_path):
+    """`\\u005cu005c...` reveals one escape per reading (20,000 levels, a gigabyte held), so past 16
+    levels it is left out; a key with a `\\n` and an `é`, whole only 12 levels down, is still found."""
+    import json
+
+    key = "ge-sk-a1B2\\nc3D4é"
+    sessions = tmp_path / "home/.claude/projects/-ws"
+    sessions.mkdir(parents=True)
+    (sessions / "deep.jsonl").write_text(json.dumps({"out": "\\" + "u005c" * 20_000}) + "\n")
+    nested = key
+    for _ in range(11):
+        nested = json.dumps({"out": nested})
+    (sessions / "nested.jsonl").write_text(nested + "\n")
+
+    started = time.monotonic()
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {"ANTHROPIC_API_KEY": key})
+
+    assert done.returncode == 0, done.stderr
+    assert time.monotonic() - started < 30
+    file = "claude-code file .claude/projects/-ws"
+    assert f"{file}/deep.jsonl not kept: its JSON escapes nest over 16 levels" in done.stdout
+    assert f"{file}/nested.jsonl not kept: it holds a credential" in done.stdout
+    assert not (out / "claude-code/.claude/projects/-ws").exists()
 
 
 def test_a_non_ascii_credential_is_blanked_as_json_holds_it_and_as_go_escapes_it(tmp_path):

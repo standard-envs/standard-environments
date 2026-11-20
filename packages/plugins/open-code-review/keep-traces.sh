@@ -96,13 +96,25 @@ def holds_secret(run):
     return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
 
 
+# Twice the deepest nesting in 400 local Claude Code and Codex sessions (8 levels, 2026-11-20); a
+# crafted run of backslash escapes reveals one escape per reading, so a deeper file is left out.
+ESCAPE_LEVELS = 16
+
+
+class TooDeep(Exception):
+    """A text whose JSON escapes nest more than ESCAPE_LEVELS deep."""
+
+
 def escape_levels(text):
-    """`text`, then each reading of its JSON escapes, one nesting level at a time, until none is
-    left; a surrogate pair (`\\ud83d\\udc96`) is read as the one character it writes."""
-    levels = [text]
-    while (read := JSON_ESCAPE.sub(read_escape, levels[-1])) != levels[-1]:
-        levels.append(read.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass"))
-    return levels
+    """`text`, then each reading of its JSON escapes, one nesting level at a time, holding only the
+    current one; a surrogate pair (`\\ud83d\\udc96`) is read as the one character it writes."""
+    view = text
+    for _ in range(ESCAPE_LEVELS):
+        yield view
+        if (read := JSON_ESCAPE.sub(read_escape, view)) == view:
+            return
+        view = read.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
+    raise TooDeep
 
 
 def read_escape(match):
@@ -149,6 +161,9 @@ for label, patterns in sources.items():
             target = out / label / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data.replace(b"\0", BLANK))
+        except TooDeep:
+            warn(f"{label} file {rel} not kept: its JSON escapes nest over {ESCAPE_LEVELS} levels")
+            continue
         except OSError as exc:
             warn(f"{label} file {rel} not kept: {type(exc).__name__}")
             continue

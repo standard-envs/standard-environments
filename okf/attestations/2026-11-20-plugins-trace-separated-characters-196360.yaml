@@ -26,3 +26,24 @@
   status: pass
   method: "Re-read the Its traces bullet's check sentence against keep-traces.sh escape_levels and holds_credential; the rest of the note was not re-read."
   details: "keep-traces.sh checks a trace at each level of its JSON escapes, so a credential whole only midway through nested strings is found."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T19:46:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's check sentence against keep-traces.sh ESCAPE_LEVELS, escape_levels and the TooDeep warning; the 8-level depth is from depth.py over 400 local session files."
+  details: "Added the 16-level nesting cap and why it exists (PR 2455 round 4)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T19:46:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the traces-artifact sentence against settings-plugins.json li-12 after adding the nesting cap."
+  details: "settings-plugins li-12 now names the 16-level JSON escape cap (PR 2455 round 4)."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T19:47:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces check sentence after the edit landed, against keep-traces.sh ESCAPE_LEVELS, escape_levels and the TooDeep warning; the 8-level depth is from a script over 400 local session files."
+  details: "The 16-level nesting cap and why it exists (PR 2455 round 4); supersedes the record made before this edit landed."
