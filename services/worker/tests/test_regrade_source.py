@@ -19,6 +19,7 @@ from ge_core.ports.runner import RunHandle, RunStatus
         ("unknown", "errored"),
         ("forged", "errored"),
         ("contradictory", "errored"),
+        ("awaiting-grade", "scored"),
     ],
 )
 async def test_cas_regrade_ingest_uses_recorded_source_outcome(
@@ -37,7 +38,13 @@ async def test_cas_regrade_ingest_uses_recorded_source_outcome(
     job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
     job.source_agent_job_id = source.job_id
     job.source_agent_provenance = {
-        "outcome": "succeeded" if outcome in {"forged", "contradictory"} else outcome,
+        "outcome": (
+            "succeeded"
+            if outcome in {"forged", "contradictory"}
+            else "unknown"
+            if outcome == "awaiting-grade"
+            else outcome
+        ),
         "trial_id": "forged" if outcome == "forged" else str(uuid4()),
     }
     trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
@@ -56,11 +63,19 @@ async def test_cas_regrade_ingest_uses_recorded_source_outcome(
         job_id=job.job_id,
         submitted_by="dev-contributor",
         _evidence=_TrialEvidence(
+            authority="batch_attested"
+            if outcome == "awaiting-grade"
+            else "legacy_unverified",
             agent_record=(
                 {"exception_info": {"exception_type": "AgentAuthenticationError"}}
                 if outcome == "contradictory"
+                else {
+                    "agent_result": {"n_input_tokens": 10},
+                    "exception_info": {"exception_type": "AgentSafetyRefusalError"},
+                }
+                if outcome == "awaiting-grade"
                 else None
-            )
+            ),
         ),
     )
     reward = await session.scalar(

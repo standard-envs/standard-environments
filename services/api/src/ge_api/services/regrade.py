@@ -28,6 +28,7 @@ from ge_core.harbor.attempt_outcome import (
     recorded_agent_failure,
 )
 from ge_core.harbor.batch_evidence import attested_agent_trial, load_phase_tree
+from ge_core.harbor.error_policy import reward_counts
 from ge_core.harbor.evidence import strip_reserved_fields
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
@@ -88,6 +89,35 @@ def has_provenance_decision(provenance: Mapping[str, Any] | None) -> bool:
     return True
 
 
+def agent_phase_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
+    """Defer reward-counting exceptions until the grader supplies evidence."""
+    pending = False
+
+    def without_countable_exception(record: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Remove an exception whose reward may count from the failure check."""
+        nonlocal pending
+        info = record.get("exception_info")
+        kind = info.get("exception_type") if isinstance(info, Mapping) else None
+        if isinstance(kind, str) and reward_counts(kind):
+            pending = True
+            return {**record, "exception_info": None}
+        return record
+
+    checked = dict(without_countable_exception(payload))
+    steps = checked.get("step_results")
+    if isinstance(steps, list):
+        checked["step_results"] = [
+            without_countable_exception(step) if isinstance(step, Mapping) else step
+            for step in steps
+        ]
+    failure = classify_agent_record(checked) or classify_step_failures(checked)
+    if failure is not None:
+        return failure
+    if pending:
+        return unknown_source_agent_failure()
+    return source_agent_trial_failure([payload])
+
+
 async def source_agent_provenance(
     session: AsyncSession, source: JobSubmission, storage: ObjectStorage | None
 ) -> dict[str, Any] | None:
@@ -146,9 +176,7 @@ async def source_agent_provenance(
         sanitized = strip_reserved_fields(raw)
         if not isinstance(sanitized, Mapping):
             return {"outcome": "unknown", "trial_id": str(trial_id)}
-        failure = classify_agent_record(sanitized) or classify_step_failures(sanitized)
-        if failure is None:
-            failure = source_agent_trial_failure([sanitized])
+        failure = agent_phase_failure(sanitized)
         outcome = (
             "succeeded"
             if failure is None

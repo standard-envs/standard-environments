@@ -157,6 +157,10 @@ async def test_attested_cas_source_without_trial_survives_grader_failure(
         "no_output",
         "purged",
         "failed",
+        "reward_timeout",
+        "reward_refusal",
+        "reward_step",
+        "reward_mixed",
     ],
 )
 async def test_batch_source_requires_bound_attested_agent_evidence(
@@ -201,6 +205,32 @@ async def test_batch_source_requires_bound_attested_agent_evidence(
             result = json.loads(result_file.read_text())
             if damage == "no_output":
                 result["agent_result"] = None
+            elif damage in {"reward_timeout", "reward_refusal"}:
+                result["exception_info"] = {
+                    "exception_type": (
+                        "AgentTimeoutError"
+                        if damage == "reward_timeout"
+                        else "AgentSafetyRefusalError"
+                    )
+                }
+                if damage == "reward_refusal":
+                    result["verifier_result"] = {"rewards": {"reward": 1.0}}
+            elif damage in {"reward_step", "reward_mixed"}:
+                result["step_results"] = [
+                    {
+                        "step_name": "agent",
+                        "agent_result": {"n_input_tokens": 10},
+                        "exception_info": {"exception_type": "AgentSafetyRefusalError"},
+                    }
+                ]
+                if damage == "reward_mixed":
+                    result["step_results"].append(
+                        {
+                            "step_name": "failed",
+                            "agent_result": {"n_input_tokens": 10},
+                            "exception_info": {"exception_type": "RuntimeError"},
+                        }
+                    )
             else:
                 result["exception_info"] = {
                     "exception_type": "AgentAuthenticationError"
@@ -212,9 +242,11 @@ async def test_batch_source_requires_bound_attested_agent_evidence(
         handle_row.handle = handle.model_dump_json()
     await session.flush()
     evidence = await source_agent_provenance(session, source, bundle_storage)
-    assert evidence["outcome"] == ("failed" if damage == "failed" else "unknown")
-    if damage == "failed":
-        response = await _regrade(client, group_id, "failed-source")
+    assert evidence["outcome"] == (
+        "failed" if damage in {"failed", "reward_mixed"} else "unknown"
+    )
+    if damage in {"failed", "reward_mixed"}:
+        response = await _regrade(client, group_id, f"failed-source-{damage}")
         assert response.status_code == 202 and response.json()["created_count"] == 0
     else:
         response = await _regrade(client, group_id, f"unknown-source-{damage}")
