@@ -28,13 +28,16 @@ import sys
 import tomllib
 from pathlib import Path
 
-from review_core.ci.guard import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, credentials
+from review_core.ci.guard import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, _held_bare, credentials
 
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
 BLANK = b"[credential removed]"
 # Go's json.Marshal, which the fork's session writer uses, escapes these three; Python's does not.
 GO_ESCAPES = str.maketrans({"&": "\\u0026", "<": "\\u003c", ">": "\\u003e"})
+# A JSON string escape, which the check reads back: `<` as Go writes `<`, `\n` a line break.
+JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
+SHORT_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
 
 def warn(text):
@@ -93,6 +96,41 @@ def holds_secret(run):
     return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
 
 
+# Twice the deepest nesting in 400 local Claude Code and Codex sessions (8 levels, 2026-11-20); a
+# crafted run of backslash escapes reveals one escape per reading, so a deeper file is left out.
+ESCAPE_LEVELS = 16
+
+
+class TooDeep(Exception):
+    """A text whose JSON escapes nest more than ESCAPE_LEVELS deep."""
+
+
+def escape_levels(text):
+    """`text`, then each reading of its JSON escapes, one nesting level at a time, holding only the
+    current one; a surrogate pair (`\\ud83d\\udc96`) is read as the one character it writes."""
+    view = text
+    for _ in range(ESCAPE_LEVELS):
+        yield view
+        if (read := JSON_ESCAPE.sub(read_escape, view)) == view:
+            return
+        view = read.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
+    raise TooDeep
+
+
+def read_escape(match):
+    """The character one JSON string escape writes."""
+    return chr(int(match[1], 16)) if match[1] else SHORT_ESCAPES.get(match[2], match[2])
+
+
+def holds_credential(text):
+    """Whether `text`, at any level of its JSON escapes, holds a credential of 16 characters or
+    more (shorter ones match by chance) without backslashes and whitespace, or bare of marks."""
+    for view in escape_levels(text):
+        if any(e in form for form in _forms(view) for e in checked) or _held_bare([view], checked):
+            return True
+    return False
+
+
 # Review (PR 2287), shown not to apply: forms beyond the poster's and the JSON ones (percent
 # encoding, upper-case hex) need a session that re-encodes a credential on purpose, and it has
 # the network anyway (the principal's 2026-11-19 ruling: sessions run with no sandbox).
@@ -116,15 +154,16 @@ for label, patterns in sources.items():
             # A short credential base64-encoded with its neighbours (`Basic` + `user:pw`) gives no
             # run of its own, so a run that decodes to text holding one goes whole.
             data = B64_RUN.sub(lambda m: b"\0" if holds_secret(m.group()) else m.group(), data)
-            # The poster also checks a text with backslashes and whitespace removed, but only for
-            # credentials of its 16-character floor, as shorter runs match by chance once joined.
             text = data.replace(b"\0", b"").decode("utf-8", errors="replace")
-            if any(e in form for form in _forms(text) for e in checked):
+            if holds_credential(text):
                 warn(f"{label} file {rel} not kept: it holds a credential")
                 continue
             target = out / label / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data.replace(b"\0", BLANK))
+        except TooDeep:
+            warn(f"{label} file {rel} not kept: its JSON escapes nest over {ESCAPE_LEVELS} levels")
+            continue
         except OSError as exc:
             warn(f"{label} file {rel} not kept: {type(exc).__name__}")
             continue
