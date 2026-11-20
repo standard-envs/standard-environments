@@ -700,6 +700,41 @@ def test_any_gate_dependency_from_the_launcher_tree_fails_closed(
     assert merge_check.check(35, "origin") == 1
 
 
+@pytest.mark.parametrize(
+    ("merged_gate", "message"),
+    [
+        (
+            "import subprocess\n"
+            "def _diff_changes(base, head):\n"
+            "    raise subprocess.CalledProcessError(7, ['git', 'diff'], "
+            "stderr='bad diff')\n"
+            "def execute_gate(paths, **kwargs):\n    pass\n",
+            "git diff exited 7",
+        ),
+        (
+            "def _diff_changes(base, head):\n    return ()\n"
+            "def execute_gate(paths, **kwargs):\n"
+            "    raise FileNotFoundError(2, 'No such file', 'missing-tool')\n",
+            "missing-tool",
+        ),
+    ],
+)
+def test_gate_command_errors_keep_exit_two(
+    clone: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    merged_gate: str,
+    message: str,
+) -> None:
+    """Command errors are distinct from a gate test that ran and failed."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _open_pr(clone, 36, base, {"scripts/run_touched_tests.py": merged_gate})
+    monkeypatch.setattr(sys, "argv", ["merge_check.py", "36"])
+
+    assert merge_check.main() == 2
+    assert message in capfd.readouterr().out
+
+
 def test_leading_whitespace_in_first_changed_path_reaches_the_gate(
     clone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

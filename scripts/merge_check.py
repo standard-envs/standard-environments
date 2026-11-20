@@ -31,6 +31,7 @@ POLLING_POLICY = Path(__file__).with_name("polling_policy.py")
 GATE_RUNNER = """\
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -58,6 +59,14 @@ try:
     check_sources()
     changes = tuple(c for c in gate._diff_changes(request["base"], request["head"])
                     if c[0].startswith("R"))
+except subprocess.CalledProcessError as error:
+    print(f"merge-check: {shlex.join(error.cmd)} exited {error.returncode}")
+    print(error.stderr or "", flush=True)
+    raise SystemExit(2)
+except OSError as error:
+    print(f"merge-check: {error}", flush=True)
+    raise SystemExit(2)
+try:
     gate.execute_gate(request["paths"], changes=changes, base=request["base"])
     check_sources()
 except ValueError as error:
@@ -65,6 +74,9 @@ except ValueError as error:
     raise SystemExit(1)
 except subprocess.CalledProcessError:
     raise SystemExit(1)
+except OSError as error:
+    print(f"merge-check: {error}", flush=True)
+    raise SystemExit(2)
 """
 
 
@@ -157,6 +169,8 @@ def _tier_one() -> int:
 def check(pr: int, remote: str) -> int:
     """Build PR *pr*'s squash result on the *remote* branch it merges into and run both
     tiers on it."""
+    # Review finding shown invalid: the merged gate intentionally inherits the
+    # caller's environment, including TMPDIR, rather than the helper's later change.
     caller_env = os.environ.copy()
     launcher_scripts = Path(__file__).resolve().parent
     branch = _base_branch(pr)
@@ -208,6 +222,8 @@ def check(pr: int, remote: str) -> int:
             text=True,
             env=caller_env,
         )
+        if done.returncode == 2:
+            return 2
         if done.returncode:
             print("merge-check: the gate failed on the merge result", flush=True)
             return 1
