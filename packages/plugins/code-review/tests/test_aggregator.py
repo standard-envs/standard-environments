@@ -2,6 +2,7 @@
 Fixtures: ge-x599 trial 2f15c9fa's correctness P1 and language P2, two problems on one quote."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,8 @@ from code_review_fixtures import PACKAGE
 
 from review_core.aggregator.gates import GitReader
 from review_core.aggregator.pipeline import finalize, first_pass, rebuild
-from review_core.contracts.models import ContractError, load_findings, salvage_findings
+from review_core.aggregator.validate import VALIDATED_SEVERITIES
+from review_core.contracts.models import REVIEWERS, ContractError, load_findings, salvage_findings
 
 SKILL_CORE = PACKAGE / "src/plugin/skills/review-orchestrator/scripts/review_core"
 META = {"runner": "t", "model": "t", "effort": "t", "cli_version": "t", "sandbox_mode": "t"}
@@ -116,3 +118,12 @@ def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> Non
     for skill in sorted((PACKAGE / "src/plugin/skills").glob("review-*/SKILL.md")):
         text = skill.read_text(encoding="utf-8")
         assert not [name for name in absent if name in text], skill.parent.name
+
+
+def test_a_reviewer_skill_names_the_severities_the_validator_checks() -> None:
+    """The validator checks only the severities `validator_input` passes on, as the skill says."""
+    for name in REVIEWERS:
+        skill = PACKAGE / f"src/plugin/skills/review-{name.replace('_', '-')}/SKILL.md"
+        for sentence in re.split(r"(?<=[.;?!])\s+", skill.read_text(encoding="utf-8")):
+            if re.search(r"\bthe validator\b", sentence) and "finding" in sentence:
+                assert all(s in sentence for s in VALIDATED_SEVERITIES), (name, sentence[:120])

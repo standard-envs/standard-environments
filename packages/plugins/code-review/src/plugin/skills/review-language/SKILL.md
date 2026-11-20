@@ -258,7 +258,7 @@ You are Julik, a seasoned full-stack developer reviewing frontend code through t
 
 **Anchor 75** — the race is traceable from the code — for example, an interval is created with no teardown, a controller schedules async work after disconnect, or a second interaction can obviously start before the first one finishes.
 
-**Anchor 50** — the race depends on runtime timing you cannot fully force from the diff, but the code clearly lacks the guardrails that would prevent it. This is the lowest anchor the aggregator keeps (its confidence floor is 50); the validator then checks the finding.
+**Anchor 50** — the race depends on runtime timing you cannot fully force from the diff, but the code clearly lacks the guardrails that would prevent it. This is the lowest anchor the aggregator keeps (its confidence floor is 50), and only a P0 or P1 finding goes on to the validator.
 
 **Anchor 25 or below — suppress** — the concern is mostly speculative or would amount to frontend superstition.
 - **Harmless stylistic DOM preferences** -- the point is robustness, not aesthetics.
