@@ -58,6 +58,7 @@ __all__ = [
     "baked_version",
     "list_models_api",
     "list_with_cli",
+    "listing_provider_id",
     "listing_row",
     "model_from_json",
     "model_to_json",
@@ -252,6 +253,11 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
         )
     }
 )
+
+
+def listing_provider_id(provider: ModelProvider) -> str:
+    """The provider row key used for its shared listing group."""
+    return provider.harness or provider.id
 
 
 def listing_row(harness: str) -> ListingRow | None:

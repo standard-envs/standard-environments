@@ -69,7 +69,7 @@ from ge_api.services.user_cli_models import (
     request_sign_in_listings,
 )
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
-from ge_core.cli_listing import model_to_json
+from ge_core.cli_listing import listing_provider_id, model_to_json
 from ge_core.config import Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
@@ -1399,7 +1399,7 @@ async def _store_or_request_listings(
             session,
             group=ListingGroup(
                 user_id=credential.user_id,
-                harness=row.harness or row.id,
+                harness=listing_provider_id(row),
                 kind=credential.kind,
             ),
             version=UNVERSIONED,

@@ -47,6 +47,7 @@ from ge_core.cli_listing import (
     baked_version,
     list_models_api,
     list_with_cli,
+    listing_provider_id,
     listing_row,
     model_to_json,
 )
@@ -234,7 +235,7 @@ async def request_stale_listings(
     # (one each for codex, claude-code, antigravity-cli, grok-build and cursor-cli); if
     # two did, the start pass would only probe that CLI twice at worker start.
     for provider in MODEL_PROVIDERS.values():
-        harness = provider.harness or provider.id
+        harness = listing_provider_id(provider)
         row = listing_row(harness)
         if row is None:
             continue

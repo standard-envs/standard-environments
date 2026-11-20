@@ -114,7 +114,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    replacing its secret, queues each group it joins (for a gateway-only key such as
    `cheaperinference` or `deepseek`, registration's mandatory live catalog check
    stores its `*` group list directly instead of queueing a second listing,
-   2026-11-19); the platform's token refresh
+   2026-11-19). A direct store removes the matching waiting or leased request, so
+   an older worker claim cannot overwrite that list; group locks use harness order.
+   The platform's token refresh
    and a CLI's own rotation do not. Settings' Refresh models
    (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live
    sign-in at the group's newest listed release, else the newest cataloged one. The
