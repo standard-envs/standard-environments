@@ -393,9 +393,11 @@ def _has_started_verifier(payload: Mapping[str, Any]) -> bool:
 
 
 def _has_exception(payload: Mapping[str, Any]) -> bool:
-    """True when the trial or any step carries a typed `exception_info` mapping."""
+    """True when the trial or any step carries a non-empty `exception_type`."""
     return any(
-        isinstance(record.get("exception_info"), Mapping)
+        isinstance(info := record.get("exception_info"), Mapping)
+        and isinstance(kind := info.get("exception_type"), str)
+        and bool(kind.strip())
         for record in _trial_records(payload)
     )
 

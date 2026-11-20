@@ -19,3 +19,24 @@
   status: unknown
   method: "Dependency-only: Dependency-only (T33, 2026-11-19): named because docs_seed/runs.json changed. Searched the note for the runs guide, its Build log paragraph, remote graders and regrades and found none; the authoring rules and the other guides it describes were not reread."
   details: "The runs guide's Build log paragraph now says a remote run with no agent output ends at its agent phase with no grader; this note describes no runs-guide text."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/t33-regrade-build-failed"
+  at: "2026-11-20T00:12:58Z"
+  kind: reread
+  status: pass
+  method: "Searched compute-usage-metering.md for ComputeUsageMeasurement, _record_measurement, PhaseUsage, and test_compute_metering_batch; inspected lines 48-58, 85-95, and 126-136. Nothing in the billing/sizing measurement contract changed; metering.py now filters PhaseUsage keys against ComputeUsageMeasurement columns so control-only counts do not break inserts."
+  details: "No note change required; metering.py keeps the existing ComputeUsageMeasurement column contract."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/t33-regrade-build-failed"
+  at: "2026-11-20T00:12:59Z"
+  kind: reread
+  status: pass
+  method: "Edited lines 1850-1853 of okf/architectures/run-outcome-classification.md and lines 873-876 of okf/runbooks/worker-loop.md to qualify agent-phase settlement with the usage record nonzero-trial count prerequisite, matching two-vm-gcp-batch.md."
+  details: "Updated both OKF notes for the usage-record prerequisite on settled-at-agent gcpbatch jobs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/t33-regrade-build-failed"
+  at: "2026-11-20T00:12:59Z"
+  kind: reread
+  status: pass
+  method: "Edited lines 1850-1853 of okf/architectures/run-outcome-classification.md and lines 873-876 of okf/runbooks/worker-loop.md to qualify agent-phase settlement with the usage record nonzero-trial count prerequisite, matching two-vm-gcp-batch.md."
+  details: "Updated both OKF notes for the usage-record prerequisite on settled-at-agent gcpbatch jobs."

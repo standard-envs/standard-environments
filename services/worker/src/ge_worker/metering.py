@@ -176,6 +176,14 @@ async def _record_measurement(
                 session, job.harbor_job_config, job.source_agent_job_id
             )
     cores = used.trial_cpu_peak_cores
+    columns = frozenset(ComputeUsageMeasurement.__table__.columns.keys())
+    measured = {
+        key: value
+        for key, value in used.model_dump(
+            exclude={"trial_cpu_peak_cores", "interval_seconds"}
+        ).items()
+        if key in columns
+    }
     await session.execute(
         pg_insert(ComputeUsageMeasurement)
         .values(
@@ -183,7 +191,7 @@ async def _record_measurement(
             task_digest=task,
             agent=agent,
             model=model,
-            **used.model_dump(exclude={"trial_cpu_peak_cores", "interval_seconds"}),
+            **measured,
             trial_cpu_peak_cores=None if cores is None else Decimal(str(cores)),
             interval_seconds=Decimal(str(used.interval_seconds)),
         )

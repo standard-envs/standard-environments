@@ -164,6 +164,26 @@ def _batch_in_place_tree(tmp_path: Path, *, result: dict, settled: bool):
             "task_image_build_failed",
             False,
         ),
+        (
+            "empty-exception-mapping",
+            {
+                "agent_result": None,
+                "exception_info": {},
+            },
+            "invalid",
+            "verifier_not_scored",
+            False,
+        ),
+        (
+            "exception-mapping-without-type",
+            {
+                "agent_result": None,
+                "exception_info": {"exception_message": "missing type"},
+            },
+            "invalid",
+            "verifier_not_scored",
+            False,
+        ),
     ],
     ids=[
         "forged-no-output",
@@ -174,6 +194,8 @@ def _batch_in_place_tree(tmp_path: Path, *, result: dict, settled: bool):
         "forged-step-timeout-verifier-started",
         "genuine-timeout-no-verifier",
         "multistep-step-exception",
+        "empty-exception-mapping",
+        "exception-mapping-without-type",
     ],
 )
 async def test_settled_at_agent_ingest_rejects_forged_or_recorded_trials(

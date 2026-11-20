@@ -512,6 +512,28 @@ async def test_a_finished_phase_records_what_its_machine_used(session, users):
     assert len(await _closes(session, job)) == 2
 
 
+async def test_phase_usage_control_counts_do_not_break_measurement_insert(
+    session, users
+):
+    """Control-only agent-output counts stay out of the ComputeUsageMeasurement row."""
+    job = await _job(session)
+    await session.flush()
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+    await meter.ended(
+        PhaseEnding(
+            attempt_key=f"ge-{job.job_id}-agent",
+            running_at=NOW,
+            ended_at=NOW + timedelta(minutes=2),
+            completed=True,
+            usage={**USED, "trials": 2, "trials_without_agent_output": 2},
+        )
+    )
+    rows = await _measurements(session, job)
+    assert set(rows) == {f"ge-{job.job_id}-agent"}
+    assert rows[f"ge-{job.job_id}-agent"].trial_memory_peak_mib == 3072
+
+
 async def test_a_terminal_close_records_usage_from_the_phase_report(session, users):
     """A phase closed at job terminal takes its usage from the handle's record; a job
     of two tasks keys no task."""

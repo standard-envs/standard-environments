@@ -852,6 +852,22 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
             None,
         ),
         ({"agent_result": None}, None),
+        ({"agent_result": None, "exception_info": {}}, None),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_message": "docker build failed"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [{"step_name": "solve", "exception_info": {}}],
+            },
+            None,
+        ),
     ],
     ids=[
         "forged-top-reward",
@@ -872,6 +888,9 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
         "step-exception-recorded-output",
         "step-exception-started-verifier",
         "missing-exception",
+        "empty-exception-mapping",
+        "exception-mapping-without-type",
+        "step-empty-exception-mapping",
     ],
 )
 def test_settled_at_agent_rejects_rewards_files_or_recorded_output(
