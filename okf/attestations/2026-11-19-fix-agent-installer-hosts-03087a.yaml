@@ -26,3 +26,16 @@
   status: pass
   method: "Re-read the installer paragraph and the REVIEWED_HOSTS sentence against reviewed_hosts.py, harness_hosts' re-export and runner_contract._recipe_sources; ran test_runner_contract.py and the Skill2Env plugin tests; other sections not re-read"
   details: "The registry rows moved to reviewed_hosts.py so the runner image's import closure stays free of code loaders"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T02:15:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the installer download host paragraph against _with_installer_hosts and the new SHARED_STORAGE_HOSTS tuple in reviewed_hosts.py; other sections not re-read"
+  details: "The GCS exclusion is now registry data (SHARED_STORAGE_HOSTS), not a literal in source_network.py; the paragraph names it"
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T02:16:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the source_network.py mapping; the change is the shared-host filter in _with_installer_hosts, which this note does not describe; not re-read"

@@ -13,7 +13,11 @@ from urllib.parse import urlsplit
 
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.host_companions import with_companions, with_platform_hosts
-from ge_core.harbor.reviewed_hosts import INSTALLER_HOSTS, REVIEWED_HOSTS
+from ge_core.harbor.reviewed_hosts import (
+    INSTALLER_HOSTS,
+    REVIEWED_HOSTS,
+    SHARED_STORAGE_HOSTS,
+)
 from ge_core.task_tree import TaskPath
 
 _PORT = 3128
@@ -103,14 +107,15 @@ def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
 
 def _with_installer_hosts(hosts: tuple[str, ...]) -> tuple[str, ...]:
     """*hosts*, then the reviewed setup hosts of each harness whose installer they name
-    (job 08cdb18a); shared installer hosts and GCS stay the task's to list."""
+    (job 08cdb18a); shared installer and storage hosts stay the task's to list."""
     named = set(hosts)
+    shared = {*INSTALLER_HOSTS, *SHARED_STORAGE_HOSTS}
     downloads = (
         host
         for reviewed in REVIEWED_HOSTS.values()
         if named.intersection(reviewed.installers)
         for host in reviewed.setup
-        if host not in INSTALLER_HOSTS and host != "storage.googleapis.com"
+        if host not in shared
     )
     return tuple(dict.fromkeys([*hosts, *downloads]))
 

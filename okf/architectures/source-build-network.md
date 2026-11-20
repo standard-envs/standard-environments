@@ -80,8 +80,9 @@ steps every bucket.
 Agent CLI installers that a task image runs itself download from a second host. A
 harness's `installers` field in `REVIEWED_HOSTS` names its install script's host. A task
 image build (`platform_hosts`, never Skill2Env generation) that lists one also reaches that
-harness's setup hosts, minus the shared installer hosts and `storage.googleapis.com`
-(`_with_installer_hosts` in `source_network.py`), so a new CLI needs only its registry row.
+harness's setup hosts, minus the shared installer hosts and the bucket hosts in
+`SHARED_STORAGE_HOSTS`, today `storage.googleapis.com` (`_with_installer_hosts` in
+`source_network.py`), so a new CLI or bucket host needs only a registry line.
 The rows live in `reviewed_hosts.py`, which imports nothing that loads code: the batch runner
 image imports `source_network`, and `runner_contract` refuses a code loader in that closure.
 `antigravity.google`, `claude.ai` and `cursor.com` are listed today, adding one host each:

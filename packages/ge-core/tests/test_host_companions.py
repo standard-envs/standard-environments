@@ -299,3 +299,29 @@ async def test_a_registry_row_alone_gives_a_new_installer_its_download(
         assert "dl.example-cli.dev" in bypass["matchers"]
         assert "storage.googleapis.com" not in bypass["matchers"]
         assert "registry.npmjs.org" not in bypass["matchers"]
+
+
+@pytest.mark.asyncio
+async def test_a_shared_storage_host_in_a_setup_list_stays_the_tasks(
+    tmp_path, monkeypatch
+):
+    """Builds skip any `SHARED_STORAGE_HOSTS` entry a setup list names, so a new
+    bucket host is one registry line, not an edit to the build network."""
+    row = HarnessHosts(
+        setup=("dl.example-cli.dev", "blob.example-storage.net"),
+        inference=(),
+        installers=("example-cli.dev",),
+    )
+    monkeypatch.setattr(
+        source_network, "REVIEWED_HOSTS", MappingProxyType({"example-cli": row})
+    )
+    monkeypatch.setattr(
+        source_network, "SHARED_STORAGE_HOSTS", ("blob.example-storage.net",)
+    )
+    policy = _approved(tmp_path, ["example-cli.dev"])
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert "dl.example-cli.dev" in bypass["matchers"]
+        assert "blob.example-storage.net" not in bypass["matchers"]

@@ -7,7 +7,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-__all__ = ["INSTALLER_HOSTS", "REVIEWED_HOSTS", "HarnessHosts"]
+__all__ = ["INSTALLER_HOSTS", "REVIEWED_HOSTS", "SHARED_STORAGE_HOSTS", "HarnessHosts"]
+
+#: Hosts serving every customer's bucket: a reviewed setup list never opens one to a
+#: task image build, so only the task's own allowed_hosts may.
+SHARED_STORAGE_HOSTS: tuple[str, ...] = ("storage.googleapis.com",)
 
 #: How Harbor's agents install: distro packages, Node (nvm, npm), Python (pip, uv) and
 #: GitHub release assets. Shared by every agent, so one new agent needs no new row.
