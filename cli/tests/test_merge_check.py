@@ -45,7 +45,6 @@ import json as _fixture_json
 import os as _fixture_os
 import subprocess as _fixture_subprocess
 import sys as _fixture_sys
-from pathlib import Path as _FixturePath
 
 if _fixture_os.environ.get("MERGE_CHECK_REAL_SELECTOR") != "1":
     touched_surfaces = lambda paths, **kwargs: ([], False, [])
