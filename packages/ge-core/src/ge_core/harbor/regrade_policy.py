@@ -24,6 +24,8 @@ SOURCE_AGENT_OUTCOME_UNAVAILABLE = "retained source agent outcome is unavailable
 
 def _unclassified_exception(info: Any) -> bool:
     """An exception other than Harbor's explicitly grading-only refusal."""
+    # Review: a grader exception alone does not prove the retained agent succeeded.
+    # Markerless sources stay withheld until source-specific proof exists (#2436).
     if not info:
         return False
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
