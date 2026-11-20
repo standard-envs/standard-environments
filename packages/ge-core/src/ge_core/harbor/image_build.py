@@ -432,6 +432,9 @@ class TaskImageBuilder:
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
+        # Review findings shown invalid: the AST test in test_parse_bundle_off_loop.py
+        # fails if this goes back to a plain call; recipes build one at a time in a
+        # per-builder root that close() or cleanup_image_builds removes after a cancel.
         dockerfile, proxy_args = await asyncio.to_thread(self.tool_proxied, recipe)
         self.record(recipe=recipe.key, status="building", image=tag)
         args = [
