@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the Plugins guide sentence on the traces artifact against settings-plugins.json's settings-plugins-external-li-12 and keep-traces.sh holds_credential; the rest of the note was not re-read."
   details: "The Plugins guide says a trace is left out when a credential still shows once marks are removed, JSON escapes read first."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T19:25:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's check sentence against keep-traces.sh escape_levels and holds_credential; the rest of the note was not re-read."
+  details: "keep-traces.sh checks a trace at each level of its JSON escapes, so a credential whole only midway through nested strings is found."

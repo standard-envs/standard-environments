@@ -96,22 +96,24 @@ def holds_secret(run):
     return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
 
 
-def read_escapes(text):
-    """`text` with its JSON string escapes read, a nested string's too, until none is left; a
-    surrogate pair (`\\ud83d\\udc96`) becomes the one character it writes."""
-    while True:
-        read = JSON_ESCAPE.sub(
-            lambda m: chr(int(m[1], 16)) if m[1] else SHORT_ESCAPES.get(m[2], m[2]), text
-        )
-        if read == text:
-            return text.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
-        text = read
+def escape_levels(text):
+    """`text`, then each reading of its JSON escapes, one nesting level at a time, until none is
+    left; a surrogate pair (`\\ud83d\\udc96`) is read as the one character it writes."""
+    levels = [text]
+    while (read := JSON_ESCAPE.sub(read_escape, levels[-1])) != levels[-1]:
+        levels.append(read.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass"))
+    return levels
+
+
+def read_escape(match):
+    """The character one JSON string escape writes."""
+    return chr(int(match[1], 16)) if match[1] else SHORT_ESCAPES.get(match[2], match[2])
 
 
 def holds_credential(text):
-    """Whether `text`, as written or with JSON escapes read, holds a credential of 16 characters
-    or more (shorter ones match by chance) without backslashes and whitespace, or bare of marks."""
-    for view in {text, read_escapes(text)}:
+    """Whether `text`, at any level of its JSON escapes, holds a credential of 16 characters or
+    more (shorter ones match by chance) without backslashes and whitespace, or bare of marks."""
+    for view in escape_levels(text):
         if any(e in form for form in _forms(view) for e in checked) or _held_bare([view], checked):
             return True
     return False

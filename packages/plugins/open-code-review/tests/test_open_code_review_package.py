@@ -760,6 +760,23 @@ def test_a_spaced_credential_with_a_character_json_writes_as_a_surrogate_pair_is
     assert not (out / "claude-code/.claude/projects/-ws/s1.jsonl").exists()
 
 
+def test_a_credential_whole_only_midway_through_its_nested_escapes_is_left_out(tmp_path):
+    """Twice encoded, a key with a literal `\\n` and an `é` is whole only after two readings: the
+    third turns its `\\n` into a line break, so each level is checked."""
+    import json
+
+    key = "ge-sk-a1B2\\nc3D4é"
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text(json.dumps({"tool": json.dumps({"out": key})}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {"ANTHROPIC_API_KEY": key})
+
+    assert done.returncode == 0, done.stderr
+    assert "claude-code file .claude/projects/-ws/s1.jsonl not kept: it holds a credential" in done.stdout
+    assert not (out / "claude-code/.claude/projects/-ws/s1.jsonl").exists()
+
+
 def test_a_non_ascii_credential_is_blanked_as_json_holds_it_and_as_go_escapes_it(tmp_path):
     """A JSONL line holds a credential with a non-ASCII letter as \\u00e9, and the fork's Go session
     writer escapes `&`, `<` and `>` as \\u0026, \\u003c and \\u003e; every one of these is blanked."""
