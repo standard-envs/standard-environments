@@ -3121,9 +3121,7 @@ def launch_option_kwargs(
     """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
     options; ``model_effort`` aliases the row's effort kwarg for one release."""
     if admission is not LaunchOptionAdmission.CURRENT and catalog_models:
-        raise ValueError(
-            "only the current-catalog admission carries catalog_models"
-        )
+        raise ValueError("only the current-catalog admission carries catalog_models")
     options: dict[str, Any] = dict(agent_options)
     if model_effort is not None:
         if row is None or row.effort_agent_kwarg is None:

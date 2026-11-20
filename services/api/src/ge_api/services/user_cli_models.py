@@ -450,10 +450,10 @@ async def request_unlisted_groups(
                     r.get("kind") == kind.value for r in held.requested
                 ):
                     continue
-                if held is not None and _tried(
-                    held.versions, kind.value, version, live
-                ) and not _context_windows_pending(
-                    row, held, kind.value, version
+                if (
+                    held is not None
+                    and _tried(held.versions, kind.value, version, live)
+                    and not _context_windows_pending(row, held, kind.value, version)
                 ):
                     continue
                 # Review (2026-11-18), shown invalid: the read above takes no lock,
