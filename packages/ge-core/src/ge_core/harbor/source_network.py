@@ -362,8 +362,8 @@ class BuildNetwork:
         )
 
     def tool_proxy_variables(self, proxy: str | None = None) -> dict[str, str]:
-        """The proxy for tools that ignore HTTP(S)_PROXY, naming *proxy* (the RUN steps'
-        by default): the JVM's options, Node's fetch switch, Yarn 2+'s own variables."""
+        """Settings tools need behind *proxy* (RUN steps' by default): the JVM's, Node's
+        and Yarn 2+'s proxy, and npm's update check off, as it hangs npm 10 there."""
         url = proxy or self.run_proxy_url or self.proxy_url or ""
         if (options := self.jvm_proxy_options(url)) is None:
             return {}
@@ -372,6 +372,9 @@ class BuildNetwork:
             "NODE_USE_ENV_PROXY": "1",
             "YARN_HTTP_PROXY": url,
             "YARN_HTTPS_PROXY": url,
+            # npm 10's update check, racing the first fetch, stalls behind the proxy for
+            # good (gossamer's Plane `npm install` hung 2 h); npm 11's does not.
+            "NPM_CONFIG_UPDATE_NOTIFIER": "false",
         }
 
     def container_environment(self) -> dict[str, str]:

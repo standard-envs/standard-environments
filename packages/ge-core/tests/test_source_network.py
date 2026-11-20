@@ -180,6 +180,7 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
     assert environment["NODE_USE_ENV_PROXY"] == "1"
     assert environment["YARN_HTTPS_PROXY"] == "http://172.18.0.2:3128"
     assert environment["YARN_HTTP_PROXY"] == "http://172.18.0.2:3128"
+    assert environment["NPM_CONFIG_UPDATE_NOTIFIER"] == "false"
 
 
 @pytest.mark.asyncio
