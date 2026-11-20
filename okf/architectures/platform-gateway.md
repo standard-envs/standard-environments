@@ -973,20 +973,37 @@ of these hold:
 - The call's points (the deployment's own, or the SE rewrite's from `cache_points`)
   include the last-message point.
 - An assistant message comes before the last message.
-- The client's markers number 1 to 3. `_markers_in` counts every `cache_control` in the
-  messages, system and tools, a marker nested in a `tool_result`'s own content included,
-  because Anthropic counts those toward its limit of 4.
-- The last message's last block carries no marker.
+- LiteLLM's own judgment, `_targets_openai_prompt_cache_breakpoint` (given the model,
+  `custom_llm_provider`, `api_base` and `prompt_cache_options`), says `cache_control`
+  and not OpenAI's `prompt_cache_breakpoint`. It says the latter only for an OpenAI
+  model that takes the breakpoint, on OpenAI's own API or with `prompt_cache_options`
+  set; such a call goes as sent, and no production deployment carries the end point
+  there.
+- The client's markers number 1 to 3. `_markers_in` counts every `cache_control` and
+  `prompt_cache_breakpoint` in the messages, system and tools, a marker nested in a
+  `tool_result`'s own content included, because Anthropic counts those toward its limit
+  of 4.
+- The last message holds no marker anywhere: on the message, on any of its blocks, or
+  inside a block's own content. Such a marker is the client's end marker; it stays as
+  sent, TTL included, and the fill adds no second one.
 
-The fill sets `cache_control: {"type": "ephemeral"}` on that block and turns a string
-`content` into one text part. It returns a new kwargs holding a new message list and a
-new last message, because the call record logs the client's own body. LiteLLM then
-stands down as before, so the provider gets the client's markers plus one, 4 at most.
+The fill sets `cache_control: {"type": "ephemeral"}` on the last block of that message
+and turns a string `content` into one text part. It returns a new kwargs holding a new
+message list and a new last message, because the call record logs the client's own body.
+LiteLLM then stands down as before, so the provider gets the client's markers plus one,
+4 at most.
 The trigger is the deployment's last-message point and no model list, so a `google/*`
 route (system point only) and a model its rule leaves unmarked get no fill. A tool
 message's string becomes one text part, which Anthropic's transform nests inside
 `tool_result.content`. `test_a_call_marked_short_of_its_end_gets_the_end_marker` runs
 LiteLLM's own pass and Anthropic's transform on the hook's output with no network.
+`test_the_fill_puts_what_litellm_itself_puts_on_each_providers_wire` runs the Anthropic,
+Vertex AI, Bedrock Converse and OpenRouter transforms on a filled call and on the same
+conversation with no client marker, and both send the same markers. OpenRouter keeps
+markers only for a model whose name holds `claude`, `gemini`, `minimax`, `glm` or
+`z-ai`. The OpenAI rows `gpt-6.2-astra` and `gpt-6.2-sol` get an end point through a
+cache write price in the pinned cost map, and OpenRouter drops both LiteLLM's marker and
+the fill's, so the wire is the same (probe 2026-11-20, LiteLLM 1.100.4).
 The fill has its own counter because LiteLLM's skips a marker nested in a tool result:
 a `/v1/messages` call with 4 markers, one of them nested, came out with 5 (probe
 2026-11-20). `test_a_marker_inside_a_tool_result_counts_toward_the_four` holds that call

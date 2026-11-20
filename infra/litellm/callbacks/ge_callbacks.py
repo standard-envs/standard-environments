@@ -16,6 +16,7 @@ from litellm.exceptions import AuthenticationError
 from litellm.integrations.anthropic_cache_control_hook import (
     CACHE_BREAKPOINT_KEYS,
     MAX_CACHE_CONTROL_BLOCKS,
+    AnthropicCacheControlHook,
 )
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
@@ -204,25 +205,23 @@ def _markers_in(node: object) -> int:
 
 
 def _marked_end(message: object) -> object:
-    """*message* with a marker on its end block, as a new dict; the same object when
-    its end is marked or has no block to carry one."""
-    if not isinstance(message, dict) or _marked(message):
+    """*message* with a marker on its last block, as a new dict; the same object when
+    it holds a marker anywhere or has no block to carry one."""
+    if not isinstance(message, dict) or _markers_in(message):
         return message
     content = message.get("content")
     if isinstance(content, str):
         end = {"type": "text", "text": content, "cache_control": dict(END_MARKER)}
         return {**message, "content": [end]}
-    if isinstance(content, list) and content:
-        last = content[-1]
-        if isinstance(last, dict) and not _marked(last):
-            end = {**last, "cache_control": dict(END_MARKER)}
-            return {**message, "content": [*content[:-1], end]}
+    if isinstance(content, list) and content and isinstance(content[-1], dict):
+        end = {**content[-1], "cache_control": dict(END_MARKER)}
+        return {**message, "content": [*content[:-1], end]}
     return message
 
 
 def fill_end_marker(kwargs: dict, call_type: object) -> dict:
-    """Put an end marker on a chat or /v1/messages call with an assistant turn, 1 to 3
-    client markers and none at its end; any other call goes as sent."""
+    """Put an end marker on a `cache_control` chat or /v1/messages call with an
+    assistant turn, 1 to 3 client markers and none at its end; others go as sent."""
     messages = kwargs.get("messages")
     if (
         call_type not in FILLED_CALL_TYPES
@@ -240,6 +239,14 @@ def fill_end_marker(kwargs: dict, call_type: object) -> dict:
         return kwargs
     if not any(
         isinstance(m, dict) and m.get("role") == "assistant" for m in messages[:-1]
+    ):
+        return kwargs
+    # LiteLLM's own judgment of the marker key; OpenAI's dialect is not `cache_control`.
+    if AnthropicCacheControlHook._targets_openai_prompt_cache_breakpoint(
+        kwargs.get("model"),
+        kwargs.get("custom_llm_provider"),
+        kwargs.get("api_base") or kwargs.get("base_url"),
+        kwargs.get("prompt_cache_options"),
     ):
         return kwargs
     held = _markers_in([messages, kwargs.get("system"), kwargs.get("tools")])

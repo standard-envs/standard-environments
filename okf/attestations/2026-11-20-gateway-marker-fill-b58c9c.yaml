@@ -19,3 +19,17 @@
   status: pass
   method: "Read the API keys guide Call models paragraph against the settings-api-keys.json seed and the first 60 lines of test_call_models_guide.py; did not re-read the rest of the note."
   details: "Names the new Prompt caching on Claude calls part and says no test holds its text to the hook."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T15:17:49Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt caching section's fill_end_marker paragraphs, its conditions list (dialect, marker count, end gate) and the wire-test paragraph against ge_callbacks.py, test_ge_callbacks.py and the 2026-11-20 offline probes (per-route wire proof, OpenRouter write-price rows, marker-stripping rule); did not check the section's earlier paragraphs (rule, OpenRouter, CheaperInference, wire-check table) against code or re-read the other sections."
+  details: "Fill conditions now include the dialect judgment and a marker anywhere in the last message; one wire-test paragraph; every cache_control and prompt_cache_breakpoint counted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T15:17:50Z"
+  kind: reread
+  status: pass
+  method: "Read the API keys guide's Prompt caching on Claude calls blocks in settings-api-keys.json against ge_callbacks.py fill conditions and the OpenRouter marker-stripping rule; did not re-read the rest of the note."
+  details: "The guide's last-message and route bullets and closing paragraph now state the dialect skip and OpenRouter's marker removal."
