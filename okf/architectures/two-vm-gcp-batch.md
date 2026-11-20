@@ -917,8 +917,8 @@ reserving capacity and before creating a Batch job. If a Batch job is still queu
 reservation is unused, the runner saves a pause cancellation intent before asking Batch
 to stop it. It confirms the job is gone or CANCELLED, then confirms reservation deletion
 before clearing the attempt. Pause checks for the attempt's exact unrecorded reservation
-even when the replacement worker has reserve-first disabled. During an unfinished move
-it checks the exact names of both the cancelled attempt and its replacement.
+even when the replacement worker has reserve-first disabled. When the handle names a
+Batch job, Pause checks both its exact reservation name and the next attempt's name.
 An in-use reservation stays with the VM. A RUNNING observation prevents further pause
 cancellation requests and the agent can finish and grade.
 Batch cancellation has no state precondition. If a cancel sent for an idle job lands after

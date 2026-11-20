@@ -2316,11 +2316,12 @@ class GcpBatchRunner:
         released = await release(
             _reservation_name(typed.job_id, typed.phase, record.attempt)
         )
-        if typed.advance_pending is None or record.job_name is None:
+        replacement_attempt = _next_attempt(record)
+        if replacement_attempt == record.attempt:
             return released
-        # An unfinished move can leave both exact reservations unrecorded.
+        # A named job can leave a next-attempt hold without a move record.
         replacement_released = await release(
-            _reservation_name(typed.job_id, typed.phase, _next_attempt(record))
+            _reservation_name(typed.job_id, typed.phase, replacement_attempt)
         )
         return released or replacement_released
 
