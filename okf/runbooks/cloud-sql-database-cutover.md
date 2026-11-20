@@ -362,8 +362,8 @@ server default, `auto`; `connect_one` still passes any caller-supplied server se
 through unchanged. API, worker, orchestrator, lease and LISTEN connections can reuse
 generic prepared plans. A rollback or pool checkout does not force custom planning.
 
-Three statements pin their plan, each through `plan_as` (`ge_api/db/plan_mode.py`,
-2026-11-17). It reads the prior mode, changes it with transaction-local `set_config` and
+Four statements pin their plan through `plan_as` (`ge_api/db/plan_mode.py`).
+It reads the prior mode, changes it with transaction-local `set_config` and
 restores that exact mode before the next statement. The pinned statements are:
 
 - the campaign comparison's aggregate `means` SELECT (`force_custom_plan`, both
@@ -373,11 +373,15 @@ restores that exact mode before the next statement. The pinned statements are:
   reads and catalog search);
 - the by-tasks page statement `_graded_page` (`force_generic_plan`; production 3,411 ms
   custom against 130 ms generic; its custom plan read 1.4M buffers for 330 task ids on
-  a local seed, 2026-11-17).
+  a local seed, 2026-11-17);
+- the jobs SELECT in `compute_family` (`force_custom_plan`, whole-family and scoped
+  score projection, `services/score_projection.py`). The custom plan uses the bound
+  job IDs even when repeated executions would normally pick a generic plan.
 
-Each pin costs two statements. Only the comparison also uses a savepoint, so a failed
-SELECT rolls it back and restores the mode without ending the caller's transaction. The
-pins keep each query's cheaper plan and remove the global override. The comparison's pin
+Each pin costs two statements. The comparison and score projection also use a
+savepoint, so a failed SELECT rolls it back and restores the mode without ending the
+caller's transaction. The pins keep each query's cheaper plan and remove the global
+override. The comparison's pin
 does not implement the pending join rewrite, and none of the pins establishes a
 production latency improvement beyond the figures above. `SHOW plan_cache_mode` outside
 a pinned statement reads the prior mode. To revert, execute the statement directly
