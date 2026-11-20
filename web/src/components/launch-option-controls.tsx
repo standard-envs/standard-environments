@@ -64,6 +64,17 @@ export function LaunchOptionControls({
   );
 }
 
+/** The typed value a `<select>` spelling stands for, or undefined for the default. */
+function selectSpellingValue(
+  option: LaunchOption,
+  raw: string,
+): LaunchOptionValue | undefined {
+  if (raw === "") return undefined;
+  if (option.kind === "bool") return raw === "true";
+  if (option.kind === "int") return Number(raw);
+  return raw;
+}
+
 /** Render one launch option as a select when choices exist or an input otherwise. */
 function LaunchOptionControl({
   option,
@@ -135,18 +146,7 @@ function LaunchOptionControl({
         aria-label={ariaLabel}
         className={classes.control}
         value={value === undefined ? "" : String(value)}
-        onChange={(event) => {
-          const raw = event.target.value;
-          set(
-            raw === ""
-              ? undefined
-              : option.kind === "bool"
-                ? raw === "true"
-                : option.kind === "int"
-                  ? Number(raw)
-                  : raw,
-          );
-        }}
+        onChange={(event) => set(selectSpellingValue(option, event.target.value))}
       >
         {required ? <option value="" disabled>{`select ${label}`}</option> : <option value="">{defaultText}</option>}
         {choices.map((choice) => (
