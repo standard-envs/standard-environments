@@ -4005,6 +4005,20 @@ async def test_a_muse_code_launch_admits_a_shape_admitted_model(
     )
     assert launch.status_code == 202, launch.text
 
+    for refused in ("muse-3", "openrouter/muse-3"):
+        bad = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["muse-code"],
+                "models": [refused],
+                "agent_options": {"reasoning_effort": "high"},
+            },
+            headers=headers,
+        )
+        assert bad.status_code == 409, bad.text
+        assert "models not allowed for credential" in bad.json()["detail"]
+
 
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
