@@ -1238,6 +1238,14 @@ class GcpBatchRunner:
         record = typed.live()
         if record.state == RUNNING or record.runner_preparation_held_at is not None:
             return None
+        target = typed.advance_pending
+        if (
+            record.state in LIVE_STATES
+            and target is not None
+            and target.release_for_quota
+            and target.quota_held_before_running is not None
+        ):
+            return None
         looks = []
         if record.quota_held_at is not None:
             ceiling = timedelta(seconds=self._settings.quota_hold_total_seconds)
@@ -2110,9 +2118,14 @@ class GcpBatchRunner:
                 if returned
                 else "capacity reads failed everywhere this pass",
             )
-        if target is not None and target.release_for_quota and metric is not None:
+        if (
+            target is not None
+            and target.release_for_quota
+            and binding is not None
+            and binding.quota_blocked
+        ):
             return await self._wait_for_next_poll(
-                typed, attempt, f"capacity still meets {metric} quota"
+                typed, attempt, "quota still blocks placement"
             )
         hint = f" ({metric})" if metric else ""
         gpus = _gpu_types(typed.gpu_shapes.get(typed.phase.value, []))
@@ -3586,16 +3599,35 @@ class GcpBatchRunner:
         # poll must get the hold before this poll can also decide it's spent.
         stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
         target = typed.advance_pending
-        quota_release = target is not None and target.release_for_quota
-        if (
+        running = (
             view.state == RUNNING
             or record.running_at is not None
             or record.reservation_state == "consumed"
-        ):
+        )
+        quota_cancel_ran = False
+        if target is not None and target.release_for_quota:
+            if (
+                running
+                and view.state in LIVE_STATES
+                and record.quota_held_at is not None
+            ):
+                target = target.model_copy(
+                    update={"quota_held_before_running": record.quota_held_at}
+                )
+                # Keep the old deadline available if the sent cancel later wins.
+                record = record.model_copy(update={"quota_held_at": None})
+                typed = _with_record(typed, record).model_copy(
+                    update={"advance_pending": target}
+                )
+            quota_cancel_ran = running or target.quota_held_before_running is not None
+            if quota_cancel_ran and typed.budget_expired:
+                typed = typed.model_copy(update={"budget_expired": False})
+            if view.state not in LIVE_STATES and view.state != CANCELLED:
+                typed = self._apply_quota_hold(typed, False)
+                record = typed.live()
+        elif running:
             typed = self._apply_quota_hold(typed, False)  # capacity is in hand
-            if quota_release and view.state in LIVE_STATES:
-                typed = typed.model_copy(update={"advance_pending": None})
-        elif not quota_release:
+        else:
             typed = await self._track_quota_hold(typed, stall, observer)
         release_idle = (
             _idle_reservation(record)
@@ -3607,16 +3639,21 @@ class GcpBatchRunner:
             # whose fresh reservation is about to be consumed.
             stall = ("quota_wait", "QUOTA_CHECK")
         if typed.budget_expired or (
-            quota_release
-            and typed.advance_pending is not None
+            target is not None
+            and target.release_for_quota
+            and not quota_cancel_ran
+            and view.state in LIVE_STATES
             and self._budget_expired(typed)
         ):
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
-            if typed.advance_pending is not None:
-                # Intent is durable; a cancel that never reached Batch is retried,
-                # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
+            if quota_cancel_ran:
+                # Keep the sent cancel's intent until Batch reports its outcome.
+                if view.state == RUNNING:
+                    typed = await self._note_consumed(typed)
+            elif target is not None:
+                # Retry a cancel that has yet to reach Batch.
                 if view.state != CANCELLATION_IN_PROGRESS:
                     await self._cancel_job(job_name)
             elif view.state == RUNNING or record.reservation_state == "consumed":
@@ -3641,9 +3678,16 @@ class GcpBatchRunner:
                         return await self._refuse_placement(typed, exc)
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
-        if view.state == CANCELLED and typed.advance_pending is not None:
+        if view.state == CANCELLED and target is not None:
             if typed.cancel_requested or await _cancel_wanted(observer):
                 return await self._terminal(typed, RunStatus.CANCELLED, None)
+            if target.quota_held_before_running is not None:
+                typed = _with_record(
+                    typed,
+                    record.model_copy(
+                        update={"quota_held_at": target.quota_held_before_running}
+                    ),
+                )
             if self._budget_expired(typed):
                 return await self._expire_budget(typed, observer)
             return await self._complete_advance(typed, observer)

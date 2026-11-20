@@ -958,6 +958,8 @@ class BindingMetric(NamedTuple):
     limit: float = 0.0
     #: Quota fits and a zone offers all launch types: an empty sweep is stale.
     eligible_now: bool = False
+    #: Every candidate is quota-blocked, possibly by different metrics.
+    quota_blocked: bool = False
 
 
 async def binding_metric(
@@ -970,8 +972,7 @@ async def binding_metric(
     needs: Mapping[LaunchNeed, int] | None = None,
     cpu_settings: GcpBatchSettings | None = None,
 ) -> BindingMetric:
-    """The metric holding every candidate at zero (183, fpFEO): a real metric means
-    raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""
+    """Report the shared quota metric when one exists and why no candidate fits."""
     blocking: str | None = None
     blocking_row = _MetricFit("", 0.0, 0.0, 0)
     inconclusive = False
@@ -1064,9 +1065,13 @@ async def binding_metric(
         return BindingMetric(UNKNOWN_METRIC)
     if headroom_confirmed:
         return BindingMetric(None, eligible_now=eligible_now)
-    if not blocking:
+    if blocking is None:
         return BindingMetric(None)
-    return BindingMetric(blocking, blocking_row.headroom, blocking_row.limit)
+    if not blocking:
+        return BindingMetric(None, quota_blocked=True)
+    return BindingMetric(
+        blocking, blocking_row.headroom, blocking_row.limit, quota_blocked=True
+    )
 
 
 def phase_shapes(

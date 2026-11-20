@@ -3331,6 +3331,7 @@ def _quota_bound(tmp_path: Path) -> Harness:
 async def test_a_reserved_phase_releases_its_hold_while_global_quota_is_paced(
     tmp_path: Path, description: str, delete_times_out: bool
 ) -> None:
+    """Release an unused hold and resume when a VM fits the next quota wave."""
     h = _quota_bound(tmp_path)
     h.batch.async_cancel = True
     observer = RecordingObserver()
@@ -3391,13 +3392,19 @@ async def test_a_reserved_phase_releases_its_hold_while_global_quota_is_paced(
     assert h.batch.cancelled == [first.job_name]
 
 
+@pytest.mark.parametrize(
+    ("outcome", "owner_cancel"),
+    [(CANCELLED, False), (SUCCEEDED, False), (FAILED, False), (CANCELLED, True)],
+)
 async def test_a_quota_cancel_that_reaches_running_keeps_its_reservation(
-    tmp_path: Path,
+    tmp_path: Path, outcome: str, owner_cancel: bool
 ) -> None:
+    """Let the original job run while retaining the intent until Batch settles."""
     h = _quota_bound(tmp_path)
     h.batch.async_cancel = True
     observer = RecordingObserver()
-    handle = await h.launch(h.spec(), observer)
+    spec = h.spec()
+    handle = await h.launch(spec, observer)
     first = _typed(handle).agent
     assert first.job_name is not None and first.reservation is not None
     h.batch.set_state(
@@ -3405,14 +3412,15 @@ async def test_a_quota_cancel_that_reaches_running_keeps_its_reservation(
     )
     handle = await h.runner.status(handle, observer=observer)
     assert h.batch.cancelled == [first.job_name]
+    quota_deadline = h.now + timedelta(seconds=h.settings.quota_hold_total_seconds)
 
-    h.reservations.consumed[first.reservation] = 1  # type: ignore[attr-defined]
     h.batch.set_state(first.job_name, RUNNING, at=h.now)
     handle = await h.runner.status(handle, observer=observer)
+    _restart_preparation_runner(h, tmp_path / "replacement-host")
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
     handle = await h.runner.status(handle, observer=observer)
     typed = _typed(handle)
     assert handle.status is RunStatus.RUNNING
-    assert typed.advance_pending is None
     assert typed.agent.job_name == first.job_name
     assert typed.agent.reservation == first.reservation
     assert typed.agent.reservation_state == "consumed"
@@ -3420,10 +3428,55 @@ async def test_a_quota_cancel_that_reaches_running_keeps_its_reservation(
     assert h.batch.cancelled == [first.job_name]
     assert h.reservations.released == []  # type: ignore[attr-defined]
 
+    if outcome == CANCELLED:
+        h.batch.set_state(first.job_name, CANCELLATION_IN_PROGRESS, at=h.now)
+        handle = await h.runner.status(handle, observer=observer)
+        assert handle.next_look_at is None
+        assert h.batch.cancelled == [first.job_name]
+        assert h.reservations.released == []  # type: ignore[attr-defined]
+        h.capacity.quota[("us-east1", "CPUS")] = (32.0, 32.0)
+    elif outcome == SUCCEEDED:
+        await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    observer.cancel = owner_cancel
+    h.batch.set_state(first.job_name, outcome, at=h.now)
+    handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [first.job_name]
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+    if outcome == CANCELLED and not owner_cancel:
+        assert handle.placement_held and handle.next_look_at == quota_deadline
+        assert _typed(handle).agent.reservation is None
+        assert len(h.batch.requests) == 1
+        h.capacity.quota[("us-east1", "CPUS")] = (32.0, 28.0)
+        handle = await h.runner.status(handle, observer=observer)
+    typed = _typed(handle)
+    assert typed.advance_pending is None
+    if owner_cancel:
+        assert handle.status is RunStatus.CANCELLED
+        assert len(h.batch.requests) == 1
+    elif outcome == CANCELLED:
+        assert handle.status is RunStatus.RUNNING
+        assert typed.phase is BatchPhase.AGENT and typed.agent.attempt == 1
+        assert typed.agent.reservation not in (None, first.reservation)
+    elif outcome == SUCCEEDED:
+        assert handle.status is RunStatus.RUNNING
+        assert typed.phase is BatchPhase.GRADER and typed.agent.output_digest
+        grader = typed.live().job_name
+        assert grader is not None
+        await h.ship_done(spec.job_id, BatchPhase.GRADER)
+        h.batch.set_state(grader, SUCCEEDED, at=h.now)
+        handle = await h.runner.status(handle, observer=observer)
+        assert handle.status is RunStatus.SUCCEEDED
+        assert _typed(handle).advance_pending is None
+    else:
+        assert handle.status is RunStatus.FAILED
+        assert handle.failure_reason == "batch_job_failed"
+        assert len(h.batch.requests) == 1
+
 
 async def test_a_scheduled_job_with_a_reservation_in_use_is_not_cancelled_for_quota(
     tmp_path: Path,
 ) -> None:
+    """Keep the reservation when Compute sees a VM before Batch reports RUNNING."""
     h = _quota_bound(tmp_path)
     h.batch.async_cancel = True
     handle = await h.launch(h.spec())
@@ -3444,6 +3497,7 @@ async def test_a_scheduled_job_with_a_reservation_in_use_is_not_cancelled_for_qu
 async def test_a_reserved_phase_waits_when_regional_quota_still_blocks_placement(
     tmp_path: Path,
 ) -> None:
+    """Keep a released phase parked until the region has enough quota."""
     h = _quota_bound(tmp_path)
     h.batch.async_cancel = True
     handle = await h.launch(h.spec())
@@ -3471,6 +3525,47 @@ async def test_a_reserved_phase_waits_when_regional_quota_still_blocks_placement
     handle = await h.runner.status(handle)
     assert _typed(handle).agent.reservation not in (None, first.reservation)
     assert h.batch.requests[1].labels["goog-batch-skip-quota-check"] == "true"
+
+
+@pytest.mark.parametrize("recovers", [False, True])
+async def test_a_released_phase_waits_when_regions_hit_different_quotas(
+    tmp_path: Path, recovers: bool
+) -> None:
+    """Keep the quota deadline when no single metric explains the blocked regions."""
+    h = _two_regions(tmp_path, ALL_TWO_REGION_ZONES)
+    h.batch.async_cancel = True
+    handle = await h.launch(h.spec())
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    h.capacity.quota[("us-east1", "CPUS")] = (32.0, 32.0)
+    h.capacity.quota[("us-central1", "INSTANCES")] = (10.0, 10.0)
+    h.batch.set_state(
+        first.job_name, SCHEDULED, at=h.now, description="CODE_QUOTA_CHECK_FAILED"
+    )
+    handle = await h.runner.status(handle)
+    deadline = h.now + timedelta(seconds=h.settings.quota_hold_total_seconds)
+    assert _typed(handle).agent.quota_held_at == h.now
+    h.batch.set_state(first.job_name, CANCELLED, at=h.now)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING and handle.placement_held
+    assert handle.next_look_at == deadline
+    assert _typed(handle).agent.reservation is None
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
+    handle = await h.runner.status(handle)
+    assert handle.placement_held and len(h.batch.requests) == 1
+    if recovers:
+        h.capacity.quota[("us-central1", "INSTANCES")] = (10.0, 9.0)
+        handle = await h.runner.status(handle)
+        phase = _typed(handle).agent
+        assert phase.region == "us-central1" and phase.attempt == 1
+        assert phase.reservation not in (None, first.reservation)
+    else:
+        h.now = deadline
+        handle = await h.runner.status(handle)
+        assert handle.status is RunStatus.FAILED
+        assert handle.failure_reason == "capacity_unavailable"
+        assert len(h.batch.requests) == 1
 
 
 async def test_a_hold_on_our_own_quota_does_not_spend_the_placement_budget(
@@ -4326,6 +4421,7 @@ async def test_a_quota_recreate_adopted_after_a_crash_keeps_the_prior_hold(
 async def test_a_quota_recreate_recovers_the_fresh_hold_after_a_crash(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, accepted: bool
 ) -> None:
+    """Recover the fresh reservation whether Batch created the job before the crash."""
     h = _quota_bound(tmp_path)
     h.batch.async_cancel = True
     spec = h.spec()
@@ -4340,6 +4436,7 @@ async def test_a_quota_recreate_recovers_the_fresh_hold_after_a_crash(
     create = h.batch.create_job
 
     async def crash_during_create(request: BatchJobRequest) -> BatchJobView:
+        """Stop the worker just before or after the provider accepts creation."""
         if accepted:
             await create(request)
         raise RuntimeError("worker exited during create")
@@ -7574,6 +7671,7 @@ async def _as_legacy_quota_recreate(h: Harness, handle: RunHandle) -> RunHandle:
     target = payload["advance_pending"]
     assert target["skip_quota_check"]
     del target["release_for_quota"]
+    del target["quota_held_before_running"]
     payload["schema_version"] = 6
     await h.handles.save(handle.job_id, "gcp-batch", json.dumps(payload))
     legacy = await h.runner.read_handle(handle.job_id)

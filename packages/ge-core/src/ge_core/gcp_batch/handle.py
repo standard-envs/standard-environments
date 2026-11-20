@@ -39,6 +39,8 @@ class AdvanceTarget(BaseModel):
     skip_quota_check: bool = False
     #: Release the queued attempt's hold and place its replacement with a fresh one.
     release_for_quota: bool = False
+    #: Original wait start, kept off the live phase once Batch reports RUNNING.
+    quota_held_before_running: datetime | None = None
     #: Hold acquisition time, persisted before the external create so a
     #: crash-recovery adopt reuses it (fobSz).
     capacity_acquired_at: datetime | None = None
