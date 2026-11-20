@@ -443,6 +443,36 @@ async def test_many_queries_hold_one_tally_per_shape(engine):
     assert held["done_plain"] == 6
 
 
+async def test_sub_second_driver_calls_log_their_shape_when_the_total_crosses(
+    engine, caplog
+):
+    """Several sub-second driver calls log their shape once the total crosses."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def app(scope, receive, send):
+        """Run three sub-second sleeps whose driver time sums past the threshold."""
+        async with AsyncSession(engine) as session:
+            for _ in range(3):
+                await session.execute(sa.text("SELECT pg_sleep(0.4)"))
+        await _ok(send)
+
+    await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 3
+    assert line["db_ms"] >= 1000
+    assert "db_statements" in line
+    rows = line["db_statements"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["shape"] == "unclassified"
+    assert row["count"] == 3
+    assert row["longest_ms"] < 1000
+    assert row["total_ms"] >= 1000
+    _assert_ledger_row(row)
+    assert "pg_sleep" not in record.message
+    assert "SELECT" not in record.message
+
+
 async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, caplog):
     """A mapped select, insert, update, and delete name tasks, including a key share."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
