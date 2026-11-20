@@ -309,11 +309,11 @@ async def test_pause_adopts_a_batch_create_whose_response_was_lost(
     assert parked.parked_for_pause and h.reservations.held == {}
 
 
-@pytest.mark.parametrize("during_move", [False, True], ids=["launch", "move"])
+@pytest.mark.parametrize("case", ["launch", "move", "move-with-unrecorded-predecessor"])
 async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    during_move: bool,
+    case: str,
 ) -> None:
     """A replacement worker can park only after checking its predecessor's hold."""
     h = _quota_bound(tmp_path)
@@ -321,11 +321,19 @@ async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled
     assert isinstance(reservations, FakeReservations)
     observer = PauseObserver()
     spec = h.spec()
+    during_move = case != "launch"
+    predecessor = None
     if during_move:
         handle = await h.launch(spec, observer=observer)
         typed = _typed(handle)
         first = typed.agent
         assert first.job_name and first.region and first.zone and first.machine_type
+        predecessor = first.reservation
+        assert predecessor is not None
+        if case == "move-with-unrecorded-predecessor":
+            typed.agent = first.model_copy(
+                update={"reservation": None, "reservation_state": None}
+            )
         typed.advance_pending = AdvanceTarget(
             candidate_index=0,
             region=first.region,
@@ -349,7 +357,8 @@ async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled
         with pytest.raises(RuntimeError, match="reservation insert response lost"):
             await h.runner.status(handle, observer=observer)
     prior_releases = list(reservations.released)
-    [orphan] = reservations.held
+    [orphan] = [name for name in reservations.held if name != predecessor]
+    pending_holds = list(reservations.held)
     if during_move:
         assert orphan.endswith("-agent-r1-res")
     reservations.held[f"{orphan}-other"] = reservations.held[orphan]
@@ -362,9 +371,10 @@ async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled
 
     async def cleanup(name: str) -> bool:
         """Delete only the exact hold handed to the Pause cleanup client."""
-        assert name == orphan
+        assert name in (orphan, predecessor)
         hold = await reservations.find(name)
-        assert hold is not None
+        if hold is None:
+            return False
         await reservations.release(name, zone=hold.zone)
         return True
 
@@ -384,7 +394,7 @@ async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled
 
     parked = await h.runner.status(handle, observer=observer)
     assert parked.parked_for_pause and parked.job_id == handle.job_id
-    assert reservations.released == [*prior_releases, orphan]
+    assert reservations.released == [*prior_releases, *pending_holds]
     assert set(reservations.held) == {f"{orphan}-other"}
     assert h.batch.requests == accepted
 

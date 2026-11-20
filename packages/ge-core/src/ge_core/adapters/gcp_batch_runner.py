@@ -2305,19 +2305,24 @@ class GcpBatchRunner:
     async def _release_pause_orphan(self, typed: GcpBatchHandle) -> bool:
         """Confirm no unrecorded hold survives this attempt's Pause."""
         clients = await self._c()
-        if clients.reservations is not None:
-            return await self._release_left_behind(typed)
-        if clients.release_pause_reservation is None:
+        release = (
+            self._release_reservation_if_present
+            if clients.reservations is not None
+            else clients.release_pause_reservation
+        )
+        if release is None:
             raise ConnectionError("cannot check for an unrecorded Pause reservation")
         record = typed.live()
-        # An unfinished move still names its cancelled predecessor.
-        attempt = (
-            _next_attempt(record)
-            if typed.advance_pending is not None
-            else record.attempt
+        released = await release(
+            _reservation_name(typed.job_id, typed.phase, record.attempt)
         )
-        name = _reservation_name(typed.job_id, typed.phase, attempt)
-        return await clients.release_pause_reservation(name)
+        if typed.advance_pending is None or record.job_name is None:
+            return released
+        # An unfinished move can leave both exact reservations unrecorded.
+        replacement_released = await release(
+            _reservation_name(typed.job_id, typed.phase, _next_attempt(record))
+        )
+        return released or replacement_released
 
     async def _park_for_pause(
         self,
@@ -2663,12 +2668,16 @@ class GcpBatchRunner:
         if clients.reservations is None or record.reservation:
             return False
         attempt = _next_attempt(record)
-        hold = await self._find_reservation(
+        return await self._release_reservation_if_present(
             _reservation_name(typed.job_id, typed.phase, attempt)
         )
+
+    async def _release_reservation_if_present(self, name: str) -> bool:
+        """Release the exact named hold if Compute still has it."""
+        hold = await self._find_reservation(name)
         if hold is None:
             return False
-        await self._release_reservation(hold.name, zone=hold.zone)
+        await self._release_reservation(name, zone=hold.zone)
         return True
 
     async def _note_consumed(self, typed: GcpBatchHandle) -> GcpBatchHandle:

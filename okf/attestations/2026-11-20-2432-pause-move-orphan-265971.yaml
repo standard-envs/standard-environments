@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Pause reservation cleanup paragraph against the move state, attempt naming, and red-first regression. Other sections were outside this check."
   details: "An unfinished move checks its replacement attempt while the saved handle still names the cancelled predecessor."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/2432-pause-move-orphan"
+  at: "2026-11-20T09:59:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause cleanup paragraph against the two exact attempt lookups and the stored-state predecessor regression. Other sections were outside this check."
+  details: "An unfinished move checks the cancelled attempt and its replacement before the trial parks."
