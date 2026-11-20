@@ -380,6 +380,22 @@ def test_long_base_names_sharing_a_prefix_never_share_a_template() -> None:
     assert all(len(stem) + len("_tpl_") + 12 <= 63 for stem in stems)
 
 
+def test_long_parent_names_differing_past_42_chars_keep_distinct_children() -> None:
+    """Child names keep distinct identities even when parents share a 42+ prefix."""
+    short = "ge_test_short"
+    assert testing.database_prefix(short, len("_mconftest_gw98")) == short
+
+    for padding in (35, 45):
+        first = "ge_test_" + "a" * padding + "_gw1"
+        second = "ge_test_" + "a" * padding + "_gw2"
+        children = {
+            f"{testing.database_prefix(parent, len('_mconftest_gw98'))}_mconftest"
+            for parent in (first, second)
+        }
+        assert len(children) == 2
+        assert all(len(f"{child}_gw98") <= 63 for child in children)
+
+
 def test_a_scratch_create_retries_while_a_sibling_copies_template1() -> None:
     """CodeRabbit: xdist workers build their templates at once, and CREATE DATABASE
     fails with ObjectInUse while a sibling copies template1; it retried only in
@@ -569,7 +585,9 @@ def test_worker_and_cloned_databases_disable_autovacuum_on_app_tables(
 
     base = sa.engine.make_url(migrated_database)
     assert base.database is not None
-    probe_name = f"{base.database[:40]}_avprobe"
+    probe_name = (
+        f"{testing.database_prefix(base.database, len('_avprobe_gw99'))}_avprobe"
+    )
     probe_base = base.set(database=probe_name).render_as_string(hide_password=False)
     worker_url = testing.worker_database_url(probe_base, "gw99")
     worker_name = sa.engine.make_url(worker_url).database
