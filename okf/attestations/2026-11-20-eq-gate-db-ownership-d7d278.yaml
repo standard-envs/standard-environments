@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the wrapper and Zero gate sentences of the clone-lock paragraph (line 312) against scripts/suite_lock.py main and slot_environment and scripts/run_zero_tests.py (it reads GE_API_TEST_DATABASE_URL and appends the lane's gw<n>); did not re-read the rest of the note."
   details: "The suite_lock.py -- wrapper and the Zero gate inside a slot use ge_test_slot_u<euid>, as the lane-slot paragraph above says."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-gate-db-ownership"
+  at: "2026-11-20T09:46:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lane-slot paragraph (lines 299-309) against scripts/suite_lock.py slot_environment and the asyncpg dialect's create_connect_args in the pinned SQLAlchemy 2.0.52; did not re-read the rest of the note."
+  details: "A slot URL keeps the caller's server and query but drops a database key, which the dialect applies over the path; the test connects through the real dialect's connect args."

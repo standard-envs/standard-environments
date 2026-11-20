@@ -299,8 +299,9 @@ up to four. It waits for the first lane's slot of ten
 free at that moment, never waiting for one. Its memory and CPU scope is sized from the
 slots free just before the run starts inside it, since the run takes its slots there.
 A lane's worker id is `gw<n>` and its `GE_API_TEST_DATABASE_URL` is the caller's own
-URL with the database renamed `ge_test_slot_u<euid>` after the lock's owner (the default
-server when the caller set none). Its database is therefore `ge_test_slot_u<euid>_gw<n>`,
+URL with the database renamed `ge_test_slot_u<euid>` after the lock's owner and a
+`database` query key dropped, because the driver applies the query over the path (the
+default server when the caller set none). Its database is therefore `ge_test_slot_u<euid>_gw<n>`,
 a name only the holder of that account's slot `n` uses, so another run does not drop it
 and two accounts on one server never share one. The gate ignores the caller's database name;
 a plain pytest run still uses it. `slot_environment` in `scripts/suite_lock.py` sets

@@ -15,6 +15,7 @@ import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import unquote_plus
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
 _CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
@@ -50,7 +51,13 @@ def slot_environment(
     match = _URL.fullmatch(url or DEFAULT_TEST_URL)
     if match is None:
         raise ValueError("GE_API_TEST_DATABASE_URL is not a database URL")
-    slot = f"{match[1]}/{SLOT_DATABASE}_u{owner}{match[2] or ''}"
+    # asyncpg applies the query after the path, so drop a `database` key from it.
+    pairs = (match[2] or "?")[1:].split("&")
+    kept = [
+        pair for pair in pairs if unquote_plus(pair.partition("=")[0]) != "database"
+    ]
+    query = "&".join(kept)
+    slot = f"{match[1]}/{SLOT_DATABASE}_u{owner}{'?' + query if query else ''}"
     return {"PYTEST_XDIST_WORKER": f"gw{index}", "GE_API_TEST_DATABASE_URL": slot}
 
 

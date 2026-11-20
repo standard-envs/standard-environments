@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
+from sqlalchemy.engine import make_url
 
 from scripts import suite_lock
 from scripts.lanes import bounded_suite
@@ -1326,6 +1327,10 @@ def test_the_wrapper_gives_its_command_the_slot_database(
             "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_x?ssl=disable",
             "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_slot_u501?ssl=disable",
         ),
+        (
+            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x?Database=x&ssl=disable",
+            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot_u501?Database=x&ssl=disable",
+        ),
     ],
 )
 def test_the_slot_database_keeps_everything_but_the_database_name(
@@ -1334,6 +1339,28 @@ def test_the_slot_database_keeps_everything_but_the_database_name(
     """A socket host, a query and an escaped or raw `#`/`?` password all carry over."""
     environment = suite_lock.slot_environment(0, caller, uid=501)
     assert environment["GE_API_TEST_DATABASE_URL"] == slot
+
+
+@pytest.mark.parametrize(
+    ("query", "ssl"),
+    [
+        ("database=ge_test_agent&ssl=disable", "disable"),
+        ("ssl=disable&database=ge_test_agent", "disable"),
+        ("database=ge_test_agent", None),
+        ("%64atabase=ge_test_agent&ssl=disable", "disable"),
+    ],
+)
+def test_a_database_query_key_cannot_move_a_slot_holder_to_another_database(
+    query: str, ssl: str | None
+) -> None:
+    """asyncpg applies the query after the path, so the slot URL carries no `database`
+    key and the dialect still connects to the slot database, with the other keys."""
+    caller = f"postgresql+asyncpg://ge:ge@localhost:5432/ge_test_agent?{query}"
+    slot = suite_lock.slot_environment(0, caller, uid=501)["GE_API_TEST_DATABASE_URL"]
+    url = make_url(slot)
+    options = url.get_dialect()().create_connect_args(url)[1]
+    assert options["database"] == "ge_test_slot_u501"
+    assert options.get("ssl") == ssl
 
 
 def test_two_accounts_on_one_server_get_two_slot_databases() -> None:
