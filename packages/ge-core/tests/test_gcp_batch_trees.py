@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.gcp_batch.handle import GcpBatchHandle, tree_location
+from ge_core.gcp_batch.handle import (
+    HANDLE_SCHEMA_VERSION,
+    GcpBatchHandle,
+    tree_location,
+)
 from ge_core.gcp_batch.manifest import (
     BatchPhase,
     CasLocation,
@@ -123,26 +127,28 @@ async def test_trees_in_the_cas_with_no_cas_client_are_refused_not_misread(
         h.runner._tree_store(clients, typed)  # noqa: SLF001
 
 
-@pytest.mark.parametrize("version", [2, 3, 4, 5])
+@pytest.mark.parametrize("version", [2, 3, 4, 5, 6])
 def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
     version,
 ) -> None:
     """Older schemas retain phase records, trees and existing preparation holds."""
     from uuid import uuid4
 
-    from ge_core.gcp_batch.handle import HANDLE_SCHEMA_VERSION, PhaseRecord
+    from ge_core.gcp_batch.handle import PhaseRecord
 
-    assert HANDLE_SCHEMA_VERSION == 6
+    assert HANDLE_SCHEMA_VERSION == 7
     historical = GcpBatchHandle(
         job_id=uuid4(),
         project=PROJECT,
         region="us-east1",
         bucket="proj-batch",
         agent=PhaseRecord(job_name="ge-x-agent-r9", attempt=2, region="us-west4"),
+        graded_in_place=version >= 6,
         trees=CAS if version >= 3 else None,
     ).model_dump(mode="json")
     historical["schema_version"] = version
-    historical.pop("graded_in_place")
+    if version < 6:
+        historical.pop("graded_in_place")
     if version < 5:
         historical["agent"].pop("runner_preparation_slot_acquired_at")
     if version < 4:
@@ -152,7 +158,9 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
 
     upgraded = GcpBatchHandle.model_validate(historical)
 
-    expected = dict(historical, schema_version=6, graded_in_place=False)
+    expected = dict(
+        historical, schema_version=HANDLE_SCHEMA_VERSION, graded_in_place=version >= 6
+    )
     expected["agent"] = dict(
         historical["agent"], runner_preparation_slot_acquired_at=None
     )
@@ -223,14 +231,14 @@ def test_current_reader_roundtrips_preparation_hold_and_placement_state(phase):
 
     restored = _parse_handle(typed.model_dump_json(), "external_ref")
 
-    assert restored.schema_version == 6
+    assert restored.schema_version == HANDLE_SCHEMA_VERSION
     assert restored.model_dump() == typed.model_dump()
     assert restored.live().runner_preparation_held_at == held_at
     assert restored.trees == CAS
 
 
 def test_v1_handle_upgrades_phase_attempts_and_preserves_placement_start():
-    """Schema 5 preserves the v1 derivation of phase regions and suffix attempts."""
+    """The current schema preserves v1 rules for phase regions and suffix attempts."""
     import json
     from datetime import UTC, datetime
     from uuid import uuid4
@@ -250,7 +258,7 @@ def test_v1_handle_upgrades_phase_attempts_and_preserves_placement_start():
     }
     upgraded = _parse_handle(json.dumps(raw), "legacy handle.json")
 
-    assert upgraded.schema_version == 6
+    assert upgraded.schema_version == HANDLE_SCHEMA_VERSION
     assert (upgraded.agent.attempt, upgraded.agent.region) == (2, "us-east1")
     assert upgraded.grader is not None
     assert (upgraded.grader.attempt, upgraded.grader.region) == (3, "us-east1")

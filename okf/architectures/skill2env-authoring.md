@@ -764,8 +764,10 @@ Their Maven, Gradle, sbt, corepack and Yarn 2+ steps reach the build proxy throu
 private `GE_BUILD_PROXY_<NAME>` build argument.
 A grader recipe built `FROM` the agent/world image repeats that build and gets both build clocks
 added together.
-Both phases reuse one owned reservation and launch attempt. Only the trusted host
-adapter receives the host Docker socket and VM identity. Generated workloads have
+Both phases share a single launch attempt and its reservation when the GCP Batch
+lane reserves capacity. A quota wait can release that reservation before execution
+and take a fresh one when the attempt can launch. Only the trusted host adapter
+receives the host Docker socket and VM identity. Generated workloads have
 no Docker socket, cloud credentials or host namespace.
 
 On root phase hosts, creators run as UID/GID 65532. Private mounts are handed

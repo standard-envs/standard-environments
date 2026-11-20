@@ -19,8 +19,8 @@ from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
 from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
-#: 6 adds `graded_in_place`.
-HANDLE_SCHEMA_VERSION = 6
+#: 6 adds `graded_in_place`. 7 adds the durable quota-release intent.
+HANDLE_SCHEMA_VERSION = 7
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -35,8 +35,12 @@ class AdvanceTarget(BaseModel):
     region: str
     zone: str | None = None
     machine_type: str
-    #: Same candidate again with `goog-batch-skip-quota-check`, hold kept (KTD10).
+    #: Same candidate again with `goog-batch-skip-quota-check` (KTD10).
     skip_quota_check: bool = False
+    #: Release the queued attempt's hold and place its replacement with a fresh one.
+    release_for_quota: bool = False
+    #: Original wait start, kept off the live phase once Batch reports RUNNING.
+    quota_held_before_running: datetime | None = None
     #: Hold acquisition time, persisted before the external create so a
     #: crash-recovery adopt reuses it (fobSz).
     capacity_acquired_at: datetime | None = None
@@ -169,7 +173,7 @@ class GcpBatchHandle(BaseModel):
 
     @model_validator(mode="after")
     def upgrade_older_versions(self) -> GcpBatchHandle:
-        """Upgrade v1 placement and attempts; preserve schemas 2 through 4 records."""
+        """Upgrade v1 placement and attempts; keep records from later schemas."""
         if self.schema_version >= HANDLE_SCHEMA_VERSION:
             return self
         if self.schema_version >= 2:

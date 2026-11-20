@@ -1238,6 +1238,22 @@ class GcpBatchRunner:
         record = typed.live()
         if record.state == RUNNING or record.runner_preparation_held_at is not None:
             return None
+        target = typed.advance_pending
+        quota_release = (
+            target if target is not None and target.release_for_quota else None
+        )
+        consumed = record.reservation_state == "consumed"
+        if record.state in LIVE_STATES and (
+            (consumed and (record.running_at is not None or typed.budget_expired))
+            or (
+                quota_release is not None
+                and (
+                    quota_release.quota_held_before_running is not None
+                    or typed.budget_expired
+                )
+            )
+        ):
+            return None
         looks = []
         if record.quota_held_at is not None:
             ceiling = timedelta(seconds=self._settings.quota_hold_total_seconds)
@@ -1246,7 +1262,12 @@ class GcpBatchRunner:
             ceiling = timedelta(seconds=self._settings.placement_total_seconds)
             looks.append(typed.placement_started_at + ceiling)
         since = record.scheduled_at or record.created_at
-        if record.state == SCHEDULED and since is not None:
+        if (
+            record.state == SCHEDULED
+            and since is not None
+            and quota_release is None
+            and not consumed
+        ):
             timeout = timedelta(seconds=self._settings.placement_timeout_seconds)
             looks.append(since + timeout)
         return min(looks, default=None)
@@ -1669,6 +1690,17 @@ class GcpBatchRunner:
         zero_wave = False
         released: set[str] = set()
 
+        def skip_quota_at(position: _Position) -> bool:
+            """Keep the bypass at the selected retry position."""
+            return (
+                target is not None
+                and target.release_for_quota
+                and target.skip_quota_check
+                and target.candidate_index == position.candidate_index
+                and target.machine_type == position.machine_type
+                and (not reserving or target.zone == position.zone)
+            )
+
         def clear_released_capacity(value: GcpBatchHandle) -> GcpBatchHandle:
             """Confirmed preparation cleanup invalidates the old placement grant."""
             if value.live().reservation:
@@ -1762,7 +1794,11 @@ class GcpBatchRunner:
             preparing=typed.live().runner_preparation_held_at is not None,
         )
         record = typed.live()
-        if target is not None and target.skip_quota_check:
+        if (
+            target is not None
+            and target.skip_quota_check
+            and not target.release_for_quota
+        ):
             kept = (
                 ReservationHold(
                     record.reservation, record.zone, record.machine_type or requested
@@ -1835,6 +1871,7 @@ class GcpBatchRunner:
                             position,
                             attempt,
                             hold=left_behind,
+                            skip_quota_check=skip_quota_at(position),
                             runner_image=runner_image,
                         )
                     else:
@@ -1921,7 +1958,12 @@ class GcpBatchRunner:
                 break
             if position.zone is None:
                 return await self._create(
-                    typed, position, attempt, hold=None, runner_image=runner_image
+                    typed,
+                    position,
+                    attempt,
+                    hold=None,
+                    skip_quota_check=skip_quota_at(position),
+                    runner_image=runner_image,
                 )
             hold, outcome, reason = await self._probe(clients, name, position)
             if outcome in _WAIT_OUTCOMES:
@@ -1994,7 +2036,12 @@ class GcpBatchRunner:
                 machine_type=position.machine_type,
             )
             return await self._create(
-                typed, position, attempt, hold=hold, runner_image=runner_image
+                typed,
+                position,
+                attempt,
+                hold=hold,
+                skip_quota_check=skip_quota_at(position),
+                runner_image=runner_image,
             )
 
         if waiting:
@@ -2089,6 +2136,15 @@ class GcpBatchRunner:
                 if returned
                 else "capacity reads failed everywhere this pass",
             )
+        if (
+            target is not None
+            and target.release_for_quota
+            and binding is not None
+            and binding.quota_blocked
+        ):
+            return await self._wait_for_next_poll(
+                typed, attempt, "quota still blocks placement"
+            )
         hint = f" ({metric})" if metric else ""
         gpus = _gpu_types(typed.gpu_shapes.get(typed.phase.value, []))
         if gpus:
@@ -2110,6 +2166,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, attempt: int, why: str
     ) -> RunHandle:
         """No verdict this pass: stay RUNNING and let the next poll place again."""
+        if typed.live().quota_held_at is not None:
+            typed = self._clear_idle_preparation_slot(typed)
         key = (typed.job_id, typed.phase.value, attempt)
         if key not in self._waiting_logged:
             self._waiting_logged.add(key)
@@ -2295,12 +2353,14 @@ class GcpBatchRunner:
         )
         # Durable intent before the external create: a crash in between must
         # adopt this exact job on the next poll, never create a twin elsewhere.
+        previous = typed.advance_pending
         intent = AdvanceTarget(
             candidate_index=position.candidate_index,
             region=position.region,
             zone=hold.zone if hold else position.zone,
             machine_type=request.machine_type,
             skip_quota_check=skip_quota_check,
+            release_for_quota=previous is not None and previous.release_for_quota,
             capacity_acquired_at=acquired_at,
         )
         await checkpoint_runner_preparation(
@@ -2449,7 +2509,7 @@ class GcpBatchRunner:
             await self._release_reservation(hold.name, zone=hold.zone)
 
     async def _note_consumed(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        """held -> consumed once: the job is RUNNING and the hold is in use (KTD1)."""
+        """Mark the reservation consumed once Compute sees a VM using it."""
         clients = await self._c()
         record = typed.live()
         if (
@@ -3282,6 +3342,11 @@ class GcpBatchRunner:
     ) -> GcpBatchHandle:
         """Step 1: durable target first, then ask Batch to cancel the stalled job."""
         record = typed.live()
+        release_for_quota = reason == "QUOTA_CHECK" and _idle_reservation(record)
+        if reason == "QUOTA_CHECK" and (
+            record.running_at is not None or record.reservation_state == "consumed"
+        ):
+            return typed
         if reason == "QUOTA_CHECK":
             # fpFEK: the persisted decision is a pre-creation snapshot; a
             # routine re-check refreshes it before trusting it to suppress this.
@@ -3294,7 +3359,12 @@ class GcpBatchRunner:
                 record.attempt,
                 phase=typed.phase.value,
             )
-        if reason == "QUOTA_CHECK" and await self._globally_paced_now(typed, observer):
+        globally_paced = reason == "QUOTA_CHECK" and await self._globally_paced_now(
+            typed, observer
+        )
+        if outcome == "quota_wait" and not globally_paced:
+            return typed
+        if globally_paced and not release_for_quota:
             # Moving zones or regions cannot help a global cap; wait for the
             # next wave instead of burning a cancel/re-create cycle (180).
             key = (typed.job_id, typed.phase.value, record.attempt)
@@ -3308,17 +3378,14 @@ class GcpBatchRunner:
                     GLOBAL_CPUS_METRIC,
                 )
             return typed
-        if outcome == "quota_recreate":
-            target = AdvanceTarget(
-                candidate_index=record.candidate_index or 0,
-                region=record.region or self._settings.region or "",
-                zone=record.zone,
-                machine_type=record.machine_type or self._machine_type_of(typed),
-                skip_quota_check=True,
-            )
-        else:
-            found = await self._next_target(typed)
-            if found is None:
+        if release_for_quota:
+            typed = await self._note_consumed(typed)
+            if typed.live().reservation_state == "consumed":
+                return self._apply_quota_hold(typed, False)
+        target = None
+        if not globally_paced and outcome != "quota_recreate":
+            target = await self._next_target(typed)
+            if target is None and not release_for_quota:
                 key = (typed.job_id, typed.phase.value, record.attempt)
                 if key not in self._waiting_logged:
                     self._waiting_logged.add(key)
@@ -3329,29 +3396,45 @@ class GcpBatchRunner:
                         reason,
                     )
                 return typed
-            target = found
             # Only leaving the candidate spends it; another zone is a zone outcome.
-            if target.candidate_index <= (record.candidate_index or 0):
+            if target is not None and target.candidate_index <= (
+                record.candidate_index or 0
+            ):
                 outcome = "stalled_zone"
-        chosen = await _notify_ended(
-            observer,
-            record.candidate_index or 0,
-            record.attempt,
-            outcome,
-            reason,
-            phase=typed.phase.value,
-            # Eligibility can skip candidates: the observer is told the real one.
-            next_candidate_index=target.candidate_index,
+        report_move = target is not None or (
+            not globally_paced and outcome == "quota_recreate"
         )
-        if chosen is not None and (
-            chosen.candidate_index != target.candidate_index
-            or (chosen.machine_type or target.machine_type) != target.machine_type
-        ):
-            # The group sized the move for every sibling: this runner follows it too,
-            # index and machine type alike (Macroscope r6).
-            retargeted = await self._target_from_candidate(typed, chosen)
-            if retargeted is not None:
-                target = retargeted
+        if target is None:
+            target = AdvanceTarget(
+                candidate_index=record.candidate_index or 0,
+                region=record.region or self._settings.region or "",
+                zone=record.zone,
+                machine_type=record.machine_type or self._machine_type_of(typed),
+                skip_quota_check=outcome == "quota_recreate" or record.skip_quota_check,
+            )
+        if report_move:
+            chosen = await _notify_ended(
+                observer,
+                record.candidate_index or 0,
+                record.attempt,
+                outcome,
+                reason,
+                phase=typed.phase.value,
+                # Eligibility can skip candidates: report the actual destination.
+                next_candidate_index=target.candidate_index,
+            )
+            if chosen is not None and (
+                chosen.candidate_index != target.candidate_index
+                or (chosen.machine_type or target.machine_type) != target.machine_type
+            ):
+                # The group sized the move for every sibling: this runner follows
+                # it too, index and machine type alike (Macroscope r6).
+                retargeted = await self._target_from_candidate(typed, chosen)
+                if retargeted is not None:
+                    target = retargeted
+        if release_for_quota:
+            # Apply after retargeting so a new destination still waits on quota.
+            target = target.model_copy(update={"release_for_quota": True})
         typed = typed.model_copy(update={"advance_pending": target})
         await self._write_handle(typed)
         await self._cancel_job(_live_job_name(typed))
@@ -3372,11 +3455,21 @@ class GcpBatchRunner:
         """Step 2: the stalled job is CANCELLED; release, then place the target."""
         target = typed.advance_pending
         assert target is not None
-        if not target.skip_quota_check:
+        if not target.skip_quota_check or target.release_for_quota:
             typed = await self._release(typed, typed.phase)
             await self._write_handle(typed)
             if typed.live().reservation:
                 return self._run_handle(typed, RunStatus.RUNNING)
+            if target.release_for_quota:
+                record = typed.live()
+                typed = _with_record(
+                    typed,
+                    PhaseRecord(
+                        attempt=_next_attempt(record),
+                        quota_held_at=record.quota_held_at,
+                    ),
+                )
+                await self._write_handle(typed)
         return await self._place(typed, observer)
 
     async def _expire_budget(
@@ -3524,24 +3617,71 @@ class GcpBatchRunner:
         # Tracked before the expiry latch (fo2lp): a job paced on this very
         # poll must get the hold before this poll can also decide it's spent.
         stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
-        if record.running_at is None:  # frvNy: a running VM needs no quota sweep
-            typed = await self._track_quota_hold(typed, stall, observer)
-        else:
+        target = typed.advance_pending
+        consumed = record.reservation_state == "consumed"
+        running = view.state == RUNNING or record.running_at is not None or consumed
+        quota_cancel_ran = False
+        if target is not None and target.release_for_quota:
+            if (
+                running
+                and view.state in LIVE_STATES
+                and record.quota_held_at is not None
+            ):
+                target = target.model_copy(
+                    update={"quota_held_before_running": record.quota_held_at}
+                )
+                # Keep the old deadline available if the sent cancel later wins.
+                record = record.model_copy(update={"quota_held_at": None})
+                typed = _with_record(typed, record).model_copy(
+                    update={"advance_pending": target}
+                )
+            quota_cancel_ran = running or target.quota_held_before_running is not None
+            if view.state not in LIVE_STATES and view.state != CANCELLED:
+                typed = self._apply_quota_hold(typed, False)
+                record = typed.live()
+        elif running:
             typed = self._apply_quota_hold(typed, False)  # capacity is in hand
-        if typed.budget_expired:
+        else:
+            typed = await self._track_quota_hold(typed, stall, observer)
+        release_idle = (
+            _idle_reservation(record)
+            and typed.live().quota_held_at is not None
+            and stall is not None
+        )
+        if release_idle and stall is not None and stall[1] != "QUOTA_CHECK":
+            # A cap snapshot alone does not distinguish a stalled job from one
+            # whose fresh reservation is about to be consumed.
+            stall = ("quota_wait", "QUOTA_CHECK")
+        if typed.budget_expired or (
+            target is not None
+            and target.release_for_quota
+            and not quota_cancel_ran
+            and view.state in LIVE_STATES
+            and self._budget_expired(typed)
+        ):
             # The persisted intent outranks every later Batch state (Devin r8).
             return await self._expire_budget(typed, observer)
         if view.state in LIVE_STATES:
-            if typed.advance_pending is not None:
-                # Intent is durable; a cancel that never reached Batch is retried,
-                # even after the stalled job reached RUNNING meanwhile (Macroscope r2).
+            if quota_cancel_ran:
+                # Keep the sent cancel's intent until Batch reports its outcome.
+                if view.state == RUNNING:
+                    typed = await self._note_consumed(typed)
+            elif target is not None:
+                # Retry a cancel that has yet to reach Batch.
                 if view.state != CANCELLATION_IN_PROGRESS:
                     await self._cancel_job(job_name)
-            elif view.state == RUNNING:
-                typed = await self._note_consumed(typed)
-            elif self._budget_expired(typed):
+            elif (
+                view.state != RUNNING
+                and (not consumed or record.running_at is None)
+                and self._budget_expired(typed)
+            ):
                 return await self._expire_budget(typed, observer)
-            elif (moved := await self._group_ahead(typed, observer)) is not None:
+            elif view.state == RUNNING or consumed:
+                typed = await self._note_consumed(typed)
+            elif (
+                not release_idle
+                and (moved := await self._group_ahead(typed, observer)) is not None
+            ):
                 # Created or adopted behind a decision that moved meanwhile: the
                 # queued job is cancelled and follows before it holds a VM.
                 typed = await self._follow_settled(typed, moved, observer)
@@ -3556,9 +3696,16 @@ class GcpBatchRunner:
                         return await self._refuse_placement(typed, exc)
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
-        if view.state == CANCELLED and typed.advance_pending is not None:
+        if view.state == CANCELLED and target is not None:
             if typed.cancel_requested or await _cancel_wanted(observer):
                 return await self._terminal(typed, RunStatus.CANCELLED, None)
+            if target.quota_held_before_running is not None:
+                typed = _with_record(
+                    typed,
+                    record.model_copy(
+                        update={"quota_held_at": target.quota_held_before_running}
+                    ),
+                )
             if self._budget_expired(typed):
                 return await self._expire_budget(typed, observer)
             return await self._complete_advance(typed, observer)
@@ -4443,6 +4590,15 @@ def _live_job_name(typed: GcpBatchHandle) -> str:
             f"gcpbatch {typed.phase.value} phase of {typed.job_id} has no Batch job yet"
         )
     return name
+
+
+def _idle_reservation(record: PhaseRecord) -> bool:
+    """Return whether the phase holds a reservation and has yet to report running."""
+    return (
+        record.reservation is not None
+        and record.reservation_state == "held"
+        and record.running_at is None
+    )
 
 
 def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:

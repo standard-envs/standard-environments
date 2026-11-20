@@ -2997,10 +2997,11 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     second = h.batch.requests[1]
     assert second.labels["goog-batch-skip-quota-check"] == "true"
     assert second.job_id == batch_job_id(spec.job_id, BatchPhase.AGENT, 1)
-    assert second.reservation == first.reservation and second.zone == "us-east1-b"
-    assert h.reservations.released == []  # type: ignore[attr-defined]
+    assert second.reservation is not None and second.reservation != first.reservation
+    assert second.zone == "us-east1-b"
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
     assert typed.agent.skip_quota_check and typed.agent.attempt == 1
-    assert typed.agent.reservation == first.reservation
+    assert typed.agent.reservation == second.reservation
     assert typed.agent.reservation_state == "held" and typed.advance_pending is None
     second_name = h.batch._name(second.job_id)
 
@@ -3013,7 +3014,7 @@ async def test_a_quota_check_stall_recreates_the_same_candidate_with_the_skip_la
     h.batch.set_state(second_name, CANCELLED)
     handle = await h.runner.status(handle, observer=obs)
     typed = _typed(handle)
-    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+    assert h.reservations.released == [first.reservation, second.reservation]  # type: ignore[attr-defined]
     third = h.batch.requests[2]
     assert (
         third.zone == "us-east1-c" and "goog-batch-skip-quota-check" not in third.labels
@@ -3236,8 +3237,7 @@ async def test_a_recovered_global_wait_credits_the_hold_to_the_placement_clock(
 async def test_a_globally_paced_quota_stall_waits_instead_of_moving(
     tmp_path: Path,
 ) -> None:
-    """180: CPUS_ALL_REGIONS caps every candidate alike, so cancelling to
-    recreate elsewhere only burns a cycle; the stall-mover waits instead."""
+    """Without a reservation, the global cap still leaves the Batch job queued."""
     h = _reserving(
         tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
     )
@@ -3254,11 +3254,12 @@ async def test_a_globally_paced_quota_stall_waits_instead_of_moving(
             "group_size": 50,
         },
     )
-    spec = h.spec()
+    spec = h.spec(provisioning_model="SPOT")
     handle = await h.launch(spec, obs)
     h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # live: exhausted
     first = _typed(handle).agent
     assert first.job_name is not None
+    assert first.reservation is None
     quota = (
         "VM in Managed Instance Group meets error: Batch Error: code - "
         "CODE_QUOTA_CHECK_FAILED, description - quota check failed for CPUS"
@@ -3518,6 +3519,7 @@ async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
 ) -> None:
     """180 addendum 2: the grader phase inherits the same quota-paced rule."""
     h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
     obs = RecordingObserver()
     spec = h.spec()
     handle = await h.launch(spec, obs)
@@ -3529,7 +3531,9 @@ async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
     typed = _typed(handle)
     assert typed.phase is BatchPhase.GRADER and typed.grader is not None
     grader = typed.grader
-    assert grader.job_name is not None
+    assert grader.job_name is not None and grader.reservation is not None
+    retained = handle.retained_output_ref
+    assert retained is not None
 
     h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)  # live: exhausted
     obs.current_answer = SettledPlacement(
@@ -3545,12 +3549,34 @@ async def test_a_globally_paced_grader_phase_also_survives_the_base_timeout(
     )
     h.batch.set_state(grader.job_name, SCHEDULED, at=h.now)
     handle = await h.runner.status(handle, observer=obs)
-    assert _typed(handle).grader.quota_held_at == h.now
+    quota_started = h.now
+    assert _typed(handle).grader.quota_held_at == quota_started
+    h.now += timedelta(seconds=h.settings.placement_timeout_seconds)
+    handle = await h.runner.status(handle, observer=obs)
+    assert _typed(handle).grader.quota_held_at == quota_started
+    assert h.batch.cancelled == [grader.job_name]
+    h.batch.set_state(grader.job_name, CANCELLED)
+    handle = await h.runner.status(handle, observer=obs)
+    assert handle.placement_held
+    assert _typed(handle).live().job_name is None
+    assert _typed(handle).live().reservation is None
+    assert handle.retained_output_ref == retained
 
     h.now += timedelta(seconds=h.settings.placement_total_seconds + 60)
     handle = await h.runner.status(handle, observer=obs)
     assert handle.status is RunStatus.RUNNING
     assert _typed(handle).budget_expired is False
+    assert len(h.batch.requests) == 2
+
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 0.0)
+    obs.current_answer = None
+    handle = await h.runner.status(handle, observer=obs)
+    resumed = _typed(handle)
+    assert resumed.phase is BatchPhase.GRADER and resumed.agent == typed.agent
+    assert resumed.live().job_name != grader.job_name
+    assert resumed.live().reservation is not None
+    assert resumed.live().reservation != grader.reservation
+    assert handle.retained_output_ref == retained
 
 
 async def test_runtime_state_is_active_while_an_advance_is_pending(
@@ -4116,8 +4142,7 @@ async def test_the_budget_expiring_after_a_probe_creates_nothing_and_releases(
 async def test_a_quota_recreate_adopted_after_a_crash_keeps_the_prior_hold(
     tmp_path: Path,
 ) -> None:
-    """Macroscope r1: the -r1 job runs under the -r0 hold; adopting it without the
-    hold would leave that reservation billing forever."""
+    """A job created by an older worker can still be using the -r0 hold."""
     h = _reserving(
         tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
     )
@@ -4132,6 +4157,7 @@ async def test_a_quota_recreate_adopted_after_a_crash_keeps_the_prior_hold(
     )
     h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
     handle = await h.runner.status(handle)
+    handle = await _as_legacy_quota_recreate(h, handle)
     before_create = _typed(handle)  # durable skip-quota intent, -r0 hold recorded
     assert before_create.advance_pending is not None
     h.batch.set_state(first.job_name, CANCELLED)
@@ -7351,8 +7377,24 @@ async def test_failed_intended_adoption_preserves_preparation_pause(
     assert not h.runner._budget_expired(typed)
 
 
+async def _as_legacy_quota_recreate(h: Harness, handle: RunHandle) -> RunHandle:
+    """Recreate the payload written before quota cancellation released the hold."""
+    payload = _typed(handle).model_dump(mode="json")
+    target = payload["advance_pending"]
+    assert target["skip_quota_check"]
+    del target["release_for_quota"]
+    del target["quota_held_before_running"]
+    payload["schema_version"] = 6
+    await h.handles.save(handle.job_id, "gcp-batch", json.dumps(payload))
+    legacy = await h.runner.read_handle(handle.job_id)
+    assert legacy is not None
+    return legacy
+
+
+@pytest.mark.parametrize("legacy", [False, True])
 async def test_preparation_wait_releases_a_recorded_quota_recreate_reservation(
     tmp_path,
+    legacy,
 ):
     """An image wait releases the kept reservation and reacquires on resume."""
     from ge_core.runner_images import (
@@ -7373,6 +7415,8 @@ async def test_preparation_wait_releases_a_recorded_quota_recreate_reservation(
     h.batch.set_state(first.job_name, SCHEDULED, at=h.now, description=quota)
     handle = await h.runner.status(handle, observer=observer)
     assert _typed(handle).advance_pending.skip_quota_check
+    if legacy:
+        handle = await _as_legacy_quota_recreate(h, handle)
     h.batch.set_state(first.job_name, CANCELLED)
 
     async def pending():
@@ -7384,7 +7428,7 @@ async def test_preparation_wait_releases_a_recorded_quota_recreate_reservation(
     typed = _typed(held)
     assert typed.live().reservation is None
     assert typed.live().runner_preparation_held_at == h.now
-    assert not typed.advance_pending.skip_quota_check
+    assert typed.advance_pending.skip_quota_check is not legacy
     assert h.reservations.released == [first.reservation]
     assert h.reservations.held == {}
     assert len(h.batch.requests) == 1
@@ -7393,7 +7437,7 @@ async def test_preparation_wait_releases_a_recorded_quota_recreate_reservation(
     assert resumed.status is RunStatus.RUNNING
     second = h.batch.requests[1]
     assert second.reservation and second.reservation != first.reservation
-    assert "goog-batch-skip-quota-check" not in second.labels
+    assert ("goog-batch-skip-quota-check" in second.labels) is not legacy
 
 
 class PreparationDeleteReservations(FakeReservations):
@@ -7418,7 +7462,7 @@ class PreparationDeleteReservations(FakeReservations):
 
 
 async def _preparation_delete_wait(tmp_path, *, completed: bool):
-    """Reach a durable preparation hold through a real cancelled quota recreate."""
+    """Reach a preparation hold with a reservation carried by an older worker."""
     from ge_core.runner_images import (
         RunnerPreparationPending,
         runner_launch_preparation,
@@ -7442,6 +7486,7 @@ async def _preparation_delete_wait(tmp_path, *, completed: bool):
     )
     handle = await h.runner.status(handle)
     assert _typed(handle).advance_pending.skip_quota_check
+    handle = await _as_legacy_quota_recreate(h, handle)
     h.batch.set_state(first.job_name, CANCELLED)
 
     async def pending():
