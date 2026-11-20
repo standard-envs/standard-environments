@@ -38,6 +38,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
+from gateway_route_stubs import GatewayRouteLifecycleStubs
 from harbor_fixtures import job_result, rung_trial, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
@@ -90,8 +91,10 @@ from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
+    GatewayRouteRequest,
     GatewayRuntime,
     GatewayUsage,
+    LoginModelRegistration,
 )
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
@@ -274,22 +277,34 @@ def make_service(
     )
 
 
-class RecordingGatewayRoutes:
+class RecordingGatewayRoutes(GatewayRouteLifecycleStubs):
+    """In-memory `GatewayRouteLifecycle` recording prepares, entries and revokes."""
+
     def __init__(self, *, failed_releases: int = 0) -> None:
-        self.prepared = []
-        self.registered = []
+        """Start with empty call logs and *failed_releases* scripted release errors."""
+        self.prepared: list[GatewayRouteRequest] = []
+        self.registered: list[LoginModelRegistration] = []
         self.forgotten: list[str] = []
         self.released: list[GatewayRoute] = []
         self.failed_releases = failed_releases
+        self.usage_value: GatewayUsage | None = None
 
     @property
     def gateway_id(self) -> str:
+        """This fake gateway's identifier."""
         return "https://gateway.test"
 
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Reachable gateway identifiers for this fake."""
+        return frozenset({self.gateway_id})
+
     def secret_ref(self, job_id: UUID) -> str:
+        """Vault reference naming *job_id*'s minted virtual key."""
         return f"vault:gateway:{job_id}"
 
-    async def prepare(self, request):
+    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+        """Record *request* and return a minted virtual-key route."""
         self.prepared.append(request)
         return GatewayRoute(
             job_id=request.job_id,
@@ -299,7 +314,7 @@ class RecordingGatewayRoutes:
             secret_ref=self.secret_ref(request.job_id),
         )
 
-    async def register_login_model(self, registration) -> None:
+    async def register_login_model(self, registration: LoginModelRegistration) -> None:
         """Record one login entry the worker asked the gateway to hold."""
         self.registered.append(registration)
 
@@ -308,17 +323,20 @@ class RecordingGatewayRoutes:
         self.forgotten.append(alias)
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        """Return the runtime address and key for *route*."""
         assert route.secret_ref == self.secret_ref(route.job_id)
         return GatewayRuntime(key="sk-runtime-only", base_url="https://gateway.test")
 
     async def release(self, route: GatewayRoute) -> None:
+        """Record *route*'s release; raise while *failed_releases* is positive."""
         self.released.append(route)
         if self.failed_releases:
             self.failed_releases -= 1
             raise OSError("proxy unavailable")
 
-    async def usage(self, route):
-        return getattr(self, "usage_value", None)
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
+        """Return the scripted `usage_value`, if any."""
+        return self.usage_value
 
 
 @pytest.fixture
@@ -8261,10 +8279,10 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert row.credential_secret_ref == credential.secret_ref
 
 
-# Review (move the cleanup tests to their own module) does not hold: main held 64
-# gateway release and sweep tests here, on `_own_key_service` and
-# `RecordingGatewayRoutes`; this PR rewrites them in place, and a split moves all 64,
-# which is a refactor PR of its own (one purpose per PR).
+# Review (move rewritten or added cleanup tests out of this module) stands: main held
+# 64 gateway-release tests here sharing `_own_key_service` and `RecordingGatewayRoutes`;
+# keeping new cases beside their family avoids splitting one suite across two files, and
+# CLAUDE.md sets no file-size cap (moving all of them is a standalone refactor PR).
 async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass(
     session, users, bundle_storage, tmp_path, cleanup_asks
 ) -> None:

@@ -95,6 +95,7 @@ from ge_api.services.credentials import (
     TaskSecretMissing,
     collect_orphaned_secrets,
     live_secrets,
+    lock_credential_admission_scope,
     lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_gateway_api_key,
@@ -1024,7 +1025,9 @@ class JobService:
             populate_existing=True,
         )
         if route is None:
-            credential = await session.get(UserCredential, credential_id)
+            credential = await session.get(
+                UserCredential, credential_id, populate_existing=True
+            )
             if credential is None:
                 raise CredentialNotFound("the judge credential no longer exists")
             route = await freeze_judge_route(
@@ -2063,6 +2066,12 @@ class JobService:
             if own_key_judge_row(_judge_selector(job) or "") is not None
             else None
         )
+        if gateway_judge_credential is not None:
+            # Shared admission lock precedes any credential row lock, matching revoke's
+            # order when the agent and own-key judge share one credential.
+            await lock_credential_admission_scope(
+                session, credential_id=gateway_judge_credential, shared=True
+            )
         if bindings and job.submitted_by is None:
             # Every other credential failure in this block nacks with a reason;
             # this one used to fall through an `and` and launch the job
@@ -5245,6 +5254,13 @@ class JobService:
             job.log_redaction_by_pattern = True
             await session.flush()
             return
+        # Lock the job row before the secret registry, matching `revoke_credential` so
+        # `_owned_session`'s commit fence cannot invert the two locks.
+        await session.execute(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.job_id == job.job_id)
+            .with_for_update(key_share=True)
+        )
         await lock_secret_registry(session)
         # Only revocation refuses here, for every role: a token replaced in place after
         # it was read launches the value read, old or new, as an agent key does.
@@ -6674,8 +6690,8 @@ class JobService:
         """Revoke a finished job's key and its judge's; raise while either is live."""
         # Review: not folded into `finish`, which tries the revoke as the job ends; this
         # step is what a refusal retries. With nothing live a try reads the job and its
-        # judge, runs a 0-row UPDATE, the ownership check and a sweep SELECT per alias,
-        # and calls no gateway.
+        # judge, runs a 0-row UPDATE, the ownership check, and asks cleanup if routed,
+        # calling no gateway.
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
@@ -6786,6 +6802,10 @@ class JobService:
         )
         return len(routes)
 
+    # Review (PR 2305, split bulk gateway cleanup out of JobService) stands: main's
+    # `sweep_gateway_routes`, `_sweep_ended_plugin_routes` and `purge_log_contexts`
+    # already lived here beside `_release_gateway_route` and `_revoke_plugin_route`,
+    # and CLAUDE.md sets no file-size limit; moving the release family is its own PR.
     async def run_gateway_cleanup(self) -> int:
         """Release the keys of finished runs, then delete stale login entries and
         revoked log contexts; a refusal raises once the rest is done."""

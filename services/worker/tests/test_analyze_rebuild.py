@@ -32,7 +32,6 @@ from ge_core.config import TemporalSettings
 from ge_worker import analyze_rebuild
 from ge_worker.workflows import analyze_rebuild as rebuild_workflow
 from ge_worker.workflows.analyze_rebuild import (
-    PASSES_PER_EXECUTION,
     AnalyzeBoardRebuildWorkflow,
     AnalyzeRebuildInput,
 )
@@ -375,7 +374,13 @@ async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
 ) -> None:
     """A run that hands over mid-failure keeps its count, so the next wait doubles on
     from where the last run stopped."""
-    monkeypatch.setattr(rebuild_workflow, "PASSES_PER_EXECUTION", 2)
+    monkeypatch.setattr(
+        workflow.Info,
+        "is_continue_as_new_suggested",
+        lambda info: (
+            info.continued_run_id is None and info.get_current_history_length() >= 20
+        ),
+    )
     passes = Passes([STEP_FAILED, STEP_FAILED, STEP_FAILED, False])
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
@@ -492,13 +497,16 @@ async def test_a_hung_board_pass_leaves_its_listing_free_to_start_and_finish(
     assert status == WorkflowExecutionStatus.RUNNING
 
 
-async def test_a_run_that_keeps_finding_marks_continues_as_new() -> None:
-    """After the pass budget the run continues as new instead of growing its history."""
-    passes = Passes([True] * (PASSES_PER_EXECUTION + 1))
-    async with _running(passes) as client:
-        handle = await _start(client, str(uuid4()))
+async def test_a_run_that_keeps_finding_marks_continues_as_new(monkeypatch) -> None:
+    """A run whose passes keep finding marks continues as new when Temporal suggests it,
+    without a fixed pass cap."""
+    monkeypatch.setattr(rebuild_workflow, "REBUILD_GAP", timedelta(seconds=0.01))
+    passes = Passes([True] * 8)
+    async with _suggesting_server(SUGGEST_AT) as env, _worker(env.client, passes):
+        handle = await _start(env.client, str(uuid4()))
         await handle.result(follow_runs=True)
-    assert len(passes.calls) == PASSES_PER_EXECUTION + 2
+    assert len(passes.calls) == 9
+    assert len(set(passes.runs)) >= 2
 
 
 @asynccontextmanager

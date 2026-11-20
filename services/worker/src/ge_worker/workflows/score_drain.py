@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from itertools import count
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, is_cancelled_exception
@@ -11,8 +12,6 @@ from temporalio.exceptions import ActivityError, is_cancelled_exception
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
 
-#: Passes one execution runs before it continues as new, so its history stays short.
-PASSES_PER_EXECUTION = 100
 #: Gates the ask, the failed-pass wait and the suggested hand-over: a run begun before
 #: them replays its old path, and with `/<pass>` adopts them at its next live pass.
 ASKS_AND_FAILED_PASS_WAIT = "score-drain-asks-and-failed-pass-wait"
@@ -57,11 +56,14 @@ class ScoreDrainWorkflow:
             return adopted
 
         failed = request.failed_passes
-        for passes in range(PASSES_PER_EXECUTION):
+        # Review (headless, replay of 100-pass continue-as-new) stands: ContinueAsNew is
+        # terminal and closes its run, so no open workflow history holds one; passes
+        # 0..99 emit identical activity/timer commands, and pass 101 runs live.
+        for passes in count():
             # Asks grow the history without spending passes, so the server's suggestion
-            # hands over too; the next execution opens with a pass that answers them.
+            # hands over; the next execution opens with a pass that answers them.
             if workflow.info().is_continue_as_new_suggested() and adopt(passes):
-                break
+                workflow.continue_as_new(replace(request, failed_passes=failed))
             self.asked = False
             try:
                 again = await workflow.execute_activity(
@@ -85,7 +87,6 @@ class ScoreDrainWorkflow:
             # An ask may arrive after the pass's last read, even as the run closes.
             if not (again or (self.asked and adopt(passes))):
                 return
-        workflow.continue_as_new(replace(request, failed_passes=failed))
 
 
 __all__ = ["ScoreDrainInput", "ScoreDrainWorkflow"]

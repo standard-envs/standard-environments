@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from itertools import count
 
 from temporalio import workflow
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import RESTART_SAFE
 
-#: Passes one execution runs before it continues as new, so its history stays short.
-PASSES_PER_EXECUTION = 100
+#: Patch id prefix; each pass appends its number so open runs adopt hand-over cleanly.
+SUGGESTED_HAND_OVER = "catalog-search-suggested-hand-over"
 #: The wait before each build, so a burst of catalog commits shares one snapshot.
 # polling-allowed: event-batch CatalogSearchIndexWorkflow.run one wait after an ask
 BUILD_GAP = timedelta(seconds=60)
@@ -41,7 +42,14 @@ class CatalogSearchIndexWorkflow:
     @workflow.run
     async def run(self, request: CatalogSearchIndexInput) -> None:
         """Wait out the gap and build, until a build saw no ask."""
-        for _ in range(PASSES_PER_EXECUTION):
+        # Review (headless, replay of 100-pass continue-as-new) stands: ContinueAsNew is
+        # terminal and closes its run, so no open workflow history holds one; passes
+        # 0..99 emit identical sleep/activity commands, and pass 101 runs live.
+        for passes in count():
+            if workflow.info().is_continue_as_new_suggested() and workflow.patched(
+                f"{SUGGESTED_HAND_OVER}/{passes}"
+            ):
+                workflow.continue_as_new(request)
             await workflow.sleep(BUILD_GAP)
             # An ask before this line is served by the snapshot about to be read.
             self.asked = False
@@ -54,7 +62,6 @@ class CatalogSearchIndexWorkflow:
             )
             if not self.asked:
                 return
-        workflow.continue_as_new(request)
 
 
 __all__ = ["CatalogSearchIndexInput", "CatalogSearchIndexWorkflow"]

@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from gateway_route_stubs import GatewayRouteLifecycleStubs
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.exceptions import ApplicationError
 from test_cli_model_listing import SALT, _access_expiry, _codex_auth
@@ -64,6 +65,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoute,
     GatewayRouteRequest,
     GatewayRuntime,
+    GatewayUsage,
     LoginModelRegistration,
 )
 from ge_core.ports.runner import RunStatus
@@ -2443,10 +2445,8 @@ async def test_a_lost_notice_never_fails_a_launch(
     assert launched.execution
 
 
-class FakeGateway:
+class FakeGateway(GatewayRouteLifecycleStubs):
     """The gateway lifecycle as a plugin run uses it: entries, minted keys, revokes."""
-
-    gateway_id = "gateway-test"
 
     def __init__(self) -> None:
         """No entries and no keys yet."""
@@ -2454,6 +2454,16 @@ class FakeGateway:
         self.forgotten: list[str] = []
         self.prepared: list[GatewayRouteRequest] = []
         self.released: list[GatewayRoute] = []
+
+    @property
+    def gateway_id(self) -> str:
+        """This fake gateway's identifier."""
+        return "gateway-test"
+
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Reachable gateway identifiers for this fake."""
+        return frozenset({self.gateway_id})
 
     def secret_ref(self, job_id: UUID) -> str:
         """Where a run's key is kept, as the real lifecycle names it."""
@@ -2486,7 +2496,7 @@ class FakeGateway:
         """Record the revoke."""
         self.released.append(route)
 
-    async def usage(self, route: GatewayRoute) -> None:
+    async def usage(self, route: GatewayRoute) -> GatewayUsage | None:
         """No usage in these tests."""
         return None
 

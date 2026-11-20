@@ -12,7 +12,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
@@ -26,7 +26,6 @@ from ge_worker.activities import JobActivities
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.service import GatewayCleanupRefused, JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.workflows import gateway_cleanup as cleanup_workflow
 from ge_worker.workflows.gateway_cleanup import GatewayCleanupWorkflow
 from ge_worker.workflows.retry import FIRST_FAILURE_WAIT, THREE_ATTEMPTS
 
@@ -209,12 +208,56 @@ async def test_the_refused_passes_in_a_row_survive_a_continue_as_new(
 ) -> None:
     """A run that hands over mid-refusal keeps its count, so the next wait doubles on
     from where the last run stopped."""
-    monkeypatch.setattr(cleanup_workflow, "PASSES_PER_EXECUTION", 2)
+    monkeypatch.setattr(
+        workflow.Info,
+        "is_continue_as_new_suggested",
+        lambda info: (
+            info.continued_run_id is None and info.get_current_history_length() >= 20
+        ),
+    )
     passes = Passes([REFUSED, REFUSED, REFUSED, True])
     async with _running(passes, unsandboxed=True) as client:
         await _result(await _ask(client))
     assert passes.waits() == [30, 60, 120]
     assert len(set(passes.runs)) == 2
+
+
+async def test_asks_arriving_during_passes_end_the_run_on_the_servers_suggestion() -> (
+    None
+):
+    """Repeated asks during cleanup passes hand over when Temporal suggests it."""
+    import test_analyze_rebuild as rebuild_tests
+    from temporalio.worker import Replayer
+
+    passes = Passes([])
+    passes.gate.clear()
+    async with (
+        rebuild_tests._suggesting_server(rebuild_tests.SUGGEST_AT) as env,
+        Worker(
+            env.client,
+            task_queue=SETTINGS.control_task_queue,
+            workflows=[GatewayCleanupWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        run = await _ask(env.client)
+        for opened in range(1, 7):
+            await _passes_reach(passes, opened)
+            for _ in range(15):
+                await _ask(env.client)
+            passes.gate.set()
+            passes.gate.clear()
+        await _passes_reach(passes, 7)
+        runs = list(dict.fromkeys(passes.runs))
+        histories = [
+            await env.client.get_workflow_handle(run.id, run_id=item).fetch_history()
+            for item in runs
+        ]
+        await env.client.get_workflow_handle(run.id).terminate()
+        passes.gate.set()
+    assert len(runs) > 1
+    assert max(len(h.events) for h in histories) < 3 * rebuild_tests.SUGGEST_AT
+    await Replayer(workflows=[GatewayCleanupWorkflow]).replay_workflow(histories[0])
 
 
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:

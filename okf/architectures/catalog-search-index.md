@@ -82,7 +82,8 @@ shared starts no build, which matters because production creates up to 269 priva
 The API starts `CatalogSearchIndexWorkflow` with one ID per deployment and an `ask` signal, so there
 is one builder however many replicas ask, and a stack sharing the Temporal namespace cannot join it. It waits 60 s so a burst shares one snapshot, then the
 `catalog_search_build` activity reads one repeatable-read snapshot and writes the index on the worker.
-An ask during a build causes exactly one more pass.
+An ask during a build causes exactly one more pass, and the run continues as new when Temporal
+suggests it (`is_continue_as_new_suggested`, gated per pass by `catalog-search-suggested-hand-over/<n>`).
 
 On 2026-11-09 the production catalog of 203,095 tasks built in 28.5 s into 54.3 MB.
 
