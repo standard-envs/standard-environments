@@ -23,7 +23,12 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import AsyncAdaptedQueuePool, PoolProxiedConnection
 from sqlalchemy.sql.dml import Delete, Insert, Update
-from sqlalchemy.sql.elements import ColumnClause, TextClause
+from sqlalchemy.sql.elements import (
+    BindParameter,
+    ClauseElement,
+    ColumnClause,
+    TextClause,
+)
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.sql.schema import Table
 from sqlalchemy.sql.selectable import CompoundSelect, ForUpdateArg, Select
@@ -86,16 +91,21 @@ class _StatementTally:
 
 @dataclass
 class _OpenInterval:
-    """One driver call still running for this request.
-    The clause is dropped when that call ends."""
+    """One driver call for this request.
+    The clause stays until that call folds."""
 
     statement: Any
+    finished: bool = False
+    elapsed: float = 0.0
+    started_at: datetime | None = None
+    backend_pid: int | None = None
+    sqlstate: str | None = None
 
 
 @dataclass
 class RequestTimings:
     """Counters shared only by tasks belonging to one HTTP request.
-    A finished call folds into its shape; only a running call keeps its clause."""
+    A finished call stays raw until driver time passes the ledger threshold."""
 
     db_ms: float = 0.0
     db_queries: int = 0
@@ -146,7 +156,7 @@ def measure_stage(name: Literal["auth_ms", "queue_ms"]) -> Iterator[None]:
 def _start_query(
     conn: Any, cursor: Any, statement: Any, parameters: Any, context: Any, many: Any
 ) -> None:
-    """Mark one running driver call and hold its clause until it ends."""
+    """Mark one running driver call and hold its clause while the ledger is open."""
     timings = _timings.get()
     if timings is None:
         return
@@ -181,7 +191,7 @@ def _failed_query(context: Any) -> None:
 def _record_query(
     context: Any, connection: Any = None, sqlstate: str | None = None
 ) -> None:
-    """Fold one finished call into its shape and drop its clause.
+    """Keep one finished call raw until driver time passes the ledger threshold.
     A closed ledger still adds driver time and skips the shape."""
     started = getattr(context, "_ge_query_started", None)
     timings = _timings.get()
@@ -195,17 +205,46 @@ def _record_query(
     context._ge_query_wall = None
     interval = getattr(context, "_ge_open_interval", None)
     context._ge_open_interval = None
-    if interval is not None:
-        timings.intervals = [item for item in timings.intervals if item is not interval]
     if timings.ledger_closed or timings.ledger_rows is not None:
+        if interval is not None:
+            timings.intervals = [
+                item for item in timings.intervals if item is not interval
+            ]
         return
-    statement = (
-        interval.statement if interval is not None else _compiled_statement(context)
-    )
-    backend_pid = _backend_pid(connection) if connection is not None else None
-    _note_statement(
-        timings, _shape(statement), elapsed, started_at, backend_pid, sqlstate
-    )
+    if interval is None:
+        interval = _OpenInterval(statement=_compiled_statement(context))
+        timings.intervals.append(interval)
+    interval.finished = True
+    interval.elapsed = elapsed
+    interval.started_at = started_at
+    interval.backend_pid = _backend_pid(connection) if connection is not None else None
+    interval.sqlstate = sqlstate
+    # Review finding shown invalid: no count cap, because this buffer is the request,
+    # it clears at close and folds once db_ms reaches STATEMENT_LEDGER_DB_MS.
+    # A held clause is the compiled cache's one statement for that shape, so each
+    # interval is one small record, counted by that threshold over the per-query floor.
+    if timings.db_ms >= STATEMENT_LEDGER_DB_MS:
+        _fold_finished(timings)
+
+
+def _fold_finished(timings: RequestTimings) -> None:
+    """Project each finished call once driver time passed the threshold.
+    A call still running keeps its clause."""
+    kept: list[_OpenInterval] = []
+    for interval in timings.intervals:
+        if not interval.finished:
+            kept.append(interval)
+            continue
+        _note_statement(
+            timings,
+            _shape(interval.statement),
+            interval.elapsed,
+            interval.started_at,
+            interval.backend_pid,
+            interval.sqlstate,
+        )
+        interval.statement = None
+    timings.intervals = kept
 
 
 def _lock_sqlstate(context: Any) -> str | None:
@@ -296,11 +335,27 @@ def _lock_features(clause: ForUpdateArg) -> set[str]:
     return features
 
 
+def _multi_row_hides_expression(statement: Insert) -> bool:
+    """True when a multi-row insert value is SQL rather than a bind.
+    iterate does not visit those cells, so the check reads them itself."""
+    for batch in statement._multi_values:
+        for row in batch:
+            cells = row.values() if isinstance(row, dict) else row
+            for value in cells:
+                if isinstance(value, ClauseElement) and not isinstance(
+                    value, BindParameter
+                ):
+                    return True
+    return False
+
+
 def _project(statement: Any) -> str:
     """Verb, known tables, and recognized features; unclassified on any raw SQL.
     An ORM annotated table matches the schema table it copies."""
     verb = _verb(statement)
     if verb is None:
+        return "unclassified"
+    if isinstance(statement, Insert) and _multi_row_hides_expression(statement):
         return "unclassified"
     tables: set[str] = set()
     features: set[str] = set()
@@ -406,7 +461,7 @@ def _statement_rows(timings: RequestTimings) -> list[dict[str, Any]]:
 
 def _freeze_ledger(timings: RequestTimings) -> None:
     """Freeze this response's threshold and rows so later SQL cannot join.
-    Rows come from tallies folded as each call ended."""
+    Rows come from tallies folded once driver time passed the threshold."""
     if timings.ledger_closed or timings.ledger_rows is not None:
         return
     timings.ledger_closed = True
