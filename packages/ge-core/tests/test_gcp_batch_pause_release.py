@@ -15,10 +15,12 @@ from test_gcp_batch_runner import (
 )
 
 from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
+from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
 from ge_core.gcp_batch.testing import FakeReservations
 from ge_core.ports.runner import RunStatus
+from ge_core.runner_images import runner_launch_preparation
 
 
 class PauseObserver(RecordingObserver):
@@ -106,6 +108,85 @@ async def test_resume_coalesced_with_pause_keeps_the_continuous_park_clock(
     )
 
 
+async def test_delayed_pause_wake_keeps_the_placement_budget_at_the_committed_pause(
+    tmp_path: Path,
+) -> None:
+    """A delayed worker still credits the interval after the group commits Pause."""
+    h = _quota_bound(tmp_path)
+    observer = PauseObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle)
+    assert first.agent.job_name and first.placement_started_at
+    h.batch.set_state(first.agent.job_name, SCHEDULED, at=h.now)
+    limit = h.settings.placement_total_seconds
+    observer.pause_at = h.now + timedelta(seconds=limit - 60)
+    observer.paused = True
+    h.now += timedelta(seconds=limit + 60)
+    handle = await h.runner.status(handle, observer=observer)
+    handle = await h.runner.status(handle, observer=observer)
+    assert handle.parked_for_pause
+
+    observer.paused = False
+    resumed = await h.runner.status(handle, observer=observer)
+    assert resumed.status is RunStatus.RUNNING and resumed.failure_reason is None
+    assert resumed.job_id == handle.job_id and len(h.batch.requests) == 2
+    assert _typed(resumed).placement_started_at == (
+        first.placement_started_at + (h.now - observer.pause_at)
+    )
+
+
+async def test_pause_suspends_an_existing_quota_hold_clock(tmp_path: Path) -> None:
+    """A previously quota-held trial survives a Pause longer than the quota ceiling."""
+    h = _quota_bound(tmp_path)
+    assert h.capacity is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)
+    observer = PauseObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    held_at = _typed(handle).agent.quota_held_at
+    assert held_at is not None
+    h.now += timedelta(seconds=30)
+    observer.pause_at = h.now
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert handle.parked_for_pause
+
+    parked_for = timedelta(seconds=h.settings.quota_hold_total_seconds + 60)
+    h.now += parked_for
+    observer.paused = False
+    resumed = await h.runner.status(handle, observer=observer)
+    assert resumed.job_id == handle.job_id and resumed.status is RunStatus.RUNNING
+    assert _typed(resumed).agent.quota_held_at == held_at + parked_for
+    assert resumed.placement_held and h.batch.requests == []
+
+
+async def test_pause_during_image_preparation_credits_the_overlap_once(
+    tmp_path: Path,
+) -> None:
+    """Image preparation and Pause share one continuous stop of the budget."""
+    h = _quota_bound(tmp_path)
+    observer = PauseObserver()
+    handle = await h.runner.submit(h.spec())
+    first = _typed(handle).placement_started_at
+    assert first is not None
+    h.now += timedelta(minutes=5)
+    preparing_at = h.now
+
+    async def finish_interrupted_preparation() -> None:
+        """Commit Pause midway through waiting for the runner image."""
+        observer.pause_at = h.now + timedelta(minutes=1)
+        observer.paused = True
+        h.now += timedelta(minutes=2)
+
+    with runner_launch_preparation(finish_interrupted_preparation):
+        handle = await h.runner.status(handle, observer=observer)
+    assert handle.parked_for_pause and h.batch.requests == []
+    observer.paused = False
+    h.now += timedelta(minutes=3)
+    resumed = await h.runner.status(handle, observer=observer)
+    assert _typed(resumed).placement_started_at == first + (h.now - preparing_at)
+    assert len(h.batch.requests) == 1
+
+
 async def test_a_pause_during_reservation_insert_stops_the_batch_create(
     tmp_path: Path,
 ) -> None:
@@ -125,6 +206,67 @@ async def test_a_pause_during_reservation_insert_stops_the_batch_create(
     assert h.reservations.held == {}
     assert handle.next_look_at is None and not handle.placement_held
     assert _typed(handle).user_paused_at is not None
+
+
+async def test_pause_after_create_intent_prevents_the_provider_request(
+    tmp_path: Path,
+) -> None:
+    """Use the final Pause check after the replacement intent is already durable."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = PauseObserver()
+
+    async def ready() -> None:
+        """Allow the runner image checkpoint to proceed."""
+
+    async def pause_on_intent(payload: str, preparing: bool) -> None:
+        """Commit Pause between the durable intent write and Batch create."""
+        typed = GcpBatchHandle.model_validate_json(payload)
+        if typed.advance_pending is not None:
+            assert not preparing and h.reservations.held
+            observer.paused = True
+
+    with runner_launch_preparation(ready, checkpoint=pause_on_intent):
+        handle = await h.launch(h.spec(), observer=observer)
+    assert observer.paused and handle.parked_for_pause
+    assert h.batch.requests == [] and h.reservations.held == {}
+    assert len(h.reservations.released) == 1
+
+
+async def test_pause_adopts_a_batch_create_whose_response_was_lost(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recover the accepted create and keep its hold until cancellation settles."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    h.batch.async_cancel = True
+    observer = PauseObserver()
+    spec = h.spec()
+    create = h.batch.create_job
+
+    async def lose_response(request):
+        """Accept the Batch create and lose the worker's response."""
+        await create(request)
+        raise RuntimeError("create response lost")
+
+    with monkeypatch.context() as lost:
+        lost.setattr(h.batch, "create_job", lose_response)
+        with pytest.raises(RuntimeError, match="create response lost"):
+            await h.launch(spec, observer=observer)
+    handle = await h.runner.read_handle(spec.job_id)
+    assert handle is not None and _typed(handle).advance_pending is not None
+    [name] = h.batch.jobs
+    [hold] = h.reservations.held
+
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert _typed(handle).agent.job_name == name
+    assert h.batch.cancelled == [name] and len(h.batch.requests) == 1
+    assert hold in h.reservations.held and not handle.parked_for_pause
+    h.batch.set_state(name, CANCELLED)
+    parked = await h.runner.status(handle, observer=observer)
+    assert parked.parked_for_pause and h.reservations.held == {}
 
 
 @pytest.mark.parametrize("running_before_pause", [True, False])
@@ -234,6 +376,30 @@ async def test_pause_retains_an_unconfirmed_delete_until_resume_can_reacquire(
     await h.runner.status(handle, observer=observer)
     assert first.reservation not in h.reservations.held
     assert len(h.batch.requests) == 2
+
+
+async def test_missing_batch_job_after_pause_cancel_parks_the_same_trial(
+    tmp_path: Path,
+) -> None:
+    """A provider 404 after the cancel intent settles Pause without a failure."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    h.batch.async_cancel = True
+    observer = PauseObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [first.job_name]
+    assert _typed(handle).pause_cancel_requested_at is not None
+
+    del h.batch.jobs[first.job_name]
+    parked = await h.runner.status(handle, observer=observer)
+    assert parked.parked_for_pause and parked.status is RunStatus.RUNNING
+    assert parked.failure_reason is None and parked.failure_retryable is None
+    assert parked.job_id == handle.job_id and h.reservations.held == {}
+    assert len(h.batch.requests) == 1
 
 
 async def test_pause_retries_after_an_idle_reservation_can_be_inspected(

@@ -1689,12 +1689,14 @@ class GcpBatchRunner:
                 # A Resume coalesced with another Pause did no placement work.
                 # Keep the original clock until a pass observes Resume.
                 return self._run_handle(typed, RunStatus.RUNNING)
-            elapsed = self._clock() - typed.user_paused_at
+            parked_at, resumed_at = typed.user_paused_at, self._clock()
             typed = typed.model_copy(
                 update={
                     "user_paused_at": None,
                     "placement_started_at": (
-                        typed.placement_started_at + elapsed
+                        _resume_placement_clock(
+                            typed.placement_started_at, parked_at, resumed_at
+                        )
                         if typed.placement_started_at
                         else None
                     ),
@@ -1704,7 +1706,11 @@ class GcpBatchRunner:
                 typed = _with_record(
                     typed,
                     record.model_copy(
-                        update={"quota_held_at": record.quota_held_at + elapsed}
+                        update={
+                            "quota_held_at": _resume_placement_clock(
+                                record.quota_held_at, parked_at, resumed_at
+                            )
+                        }
                     ),
                 )
             record = typed.live()
@@ -1726,7 +1732,7 @@ class GcpBatchRunner:
                         _parse_handle(adopted.external_ref, "adopted handle"), observer
                     )
             return self._run_handle(
-                await self._park_for_pause(typed), RunStatus.RUNNING
+                await self._park_for_pause(typed, paused), RunStatus.RUNNING
             )
         if self._budget_expired(typed):
             await self._release_left_behind(typed)
@@ -1839,6 +1845,10 @@ class GcpBatchRunner:
                         )
                     }
                 ),
+            )
+        if (pause_at := await _group_pause_at(typed, observer)) is not None:
+            return self._run_handle(
+                await self._park_for_pause(typed, pause_at), RunStatus.RUNNING
             )
         typed = self._apply_preparation_hold(typed, False)
         await self._write_handle(typed)
@@ -2011,9 +2021,9 @@ class GcpBatchRunner:
                 # create from this stale position on that answer.
                 zero_wave = True
                 break
-            if await _group_pause_at(typed, observer):
+            if (pause_at := await _group_pause_at(typed, observer)) is not None:
                 return self._run_handle(
-                    await self._park_for_pause(typed), RunStatus.RUNNING
+                    await self._park_for_pause(typed, pause_at), RunStatus.RUNNING
                 )
             if position.zone is None:
                 return await self._create(
@@ -2284,11 +2294,15 @@ class GcpBatchRunner:
     async def _park_for_pause(
         self,
         typed: GcpBatchHandle,
+        pause_at: datetime,
         *,
         hold: ReservationHold | None = None,
     ) -> GcpBatchHandle:
         """Release an allocation after Batch stops or before a create has begun."""
         record = typed.live()
+        parked_at = min(
+            pause_at, record.runner_preparation_held_at or pause_at, self._clock()
+        )
         released = record.reservation_state == "released"
         if record.reservation is not None:
             typed = await self._release(typed, typed.phase)
@@ -2303,7 +2317,6 @@ class GcpBatchRunner:
             released = True
         elif hold is None and record.reservation is None:
             released = await self._release_left_behind(typed) or released
-        typed = self._apply_preparation_hold(typed, False)
         record = typed.live()
         if record.job_name is not None:
             # The meter closes the old job from its last recorded Batch times.
@@ -2322,7 +2335,7 @@ class GcpBatchRunner:
             update={
                 "advance_pending": None,
                 "pause_cancel_requested_at": None,
-                "user_paused_at": typed.pause_cancel_requested_at or self._clock(),
+                "user_paused_at": parked_at,
             }
         )
         await self._write_handle(typed)
@@ -2340,9 +2353,10 @@ class GcpBatchRunner:
             if hold is not None:
                 await self._release_reservation(hold.name, zone=hold.zone)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
-        if await _group_pause_at(typed, observer):
+        if (pause_at := await _group_pause_at(typed, observer)) is not None:
             return self._run_handle(
-                await self._park_for_pause(typed, hold=hold), RunStatus.RUNNING
+                await self._park_for_pause(typed, pause_at, hold=hold),
+                RunStatus.RUNNING,
             )
         if self._budget_expired(typed):
             if hold is not None:
@@ -2487,9 +2501,10 @@ class GcpBatchRunner:
             typed.model_dump_json(),
             preparing=typed.live().runner_preparation_held_at is not None,
         )
-        if await _group_pause_at(typed, observer):
+        if (pause_at := await _group_pause_at(typed, observer)) is not None:
             return self._run_handle(
-                await self._park_for_pause(typed, hold=hold), RunStatus.RUNNING
+                await self._park_for_pause(typed, pause_at, hold=hold),
+                RunStatus.RUNNING,
             )
         if self._meter is not None:
             await self._meter.launched(_launch_record(typed, request, attempt))
@@ -3713,7 +3728,9 @@ class GcpBatchRunner:
         """Owner cancellation takes priority over parking the trial for Resume."""
         if typed.cancel_requested or await _cancel_wanted(observer):
             return await self._terminal(typed, RunStatus.CANCELLED, None)
-        parked = await self._park_for_pause(typed)
+        cancel_at = typed.pause_cancel_requested_at or self._clock()
+        pause_at = min(typed.observed_group_pause_at or cancel_at, cancel_at)
+        parked = await self._park_for_pause(typed, pause_at)
         # Batch reported CANCELLED or missing, and parking confirmed hold release.
         # Resume can place a replacement only after both checks, even if it woke
         # the workflow before Batch finished cancelling.
@@ -4628,6 +4645,13 @@ def _phase_started(record: PhaseRecord) -> bool:
         or record.running_at is not None
         or record.reservation_state == "consumed"
     )
+
+
+def _resume_placement_clock(
+    started_at: datetime, parked_at: datetime, resumed_at: datetime
+) -> datetime:
+    """Credit only the part of a park during which this clock existed."""
+    return started_at + max(timedelta(), resumed_at - max(started_at, parked_at))
 
 
 async def _group_pause_at(

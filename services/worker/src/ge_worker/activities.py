@@ -20,6 +20,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.db.batch_handle_sql import batch_handle_parked
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.gateway_cleanup import start_gateway_cleanup
@@ -436,7 +437,7 @@ class JobActivities:
         handle = sa.cast(sa.case((batch, JobSubmission.external_ref)), JSONB)
         agent = handle["agent"]
         paused_at = current_group_pause_at()
-        parked = handle["user_paused_at"].astext.is_not(None)
+        parked = batch_handle_parked(handle)
         observed = sa.cast(
             handle["observed_group_pause_at"].astext, sa.DateTime(timezone=True)
         )

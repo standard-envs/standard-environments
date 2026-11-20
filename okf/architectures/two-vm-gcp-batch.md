@@ -921,10 +921,10 @@ prevents further pause cancellation requests and the agent can finish and grade.
 Batch cancellation has no state precondition. If a cancel sent for an idle job lands after
 RUNNING, it ends only that Batch attempt. The worker records no trial failure or retry-budget
 charge and keeps the same job for Resume. A parked trial has no placement deadline and
-holds no worker VM slot. Resume excludes cancellation drain and parked time from the
-placement clocks. A trial that released its reservation stays in **acquiring capacity**
-when regional or project quota blocks Resume, and reacquires a reservation for the
-same job when quota returns.
+holds no worker VM slot. Resume keeps the placement and quota time remaining at the
+committed group Pause. After releasing a reservation, a trial stays in **acquiring capacity**
+while regional or project quota blocks Resume and reacquires a reservation for the same
+job when quota returns.
 
 Resume reuses the private payload from submit. Platform gateway keys last 16 days from
 issuance (`VIRTUAL_KEY_DAYS` in `litellm_proxy.py`). The job's route stores no key expiry,

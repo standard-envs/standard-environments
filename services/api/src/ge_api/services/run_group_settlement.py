@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
+from ge_api.db.batch_handle_sql import batch_handle_parked
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -65,9 +66,7 @@ def parked_batch_trial() -> sa.ColumnElement[bool]:
             JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
             sa.and_(
                 JobSubmission.terminal_status.is_(None),
-                sa.cast(JobSubmission.external_ref, JSONB)[
-                    "user_paused_at"
-                ].astext.is_not(None),
+                batch_handle_parked(sa.cast(JobSubmission.external_ref, JSONB)),
             ),
         ),
         else_=sa.false(),

@@ -146,7 +146,7 @@ class GcpBatchHandle(BaseModel):
     cancel_requested: bool = False
     #: Pause cancel intent. Suspend placement clocks until Batch settles it.
     pause_cancel_requested_at: datetime | None = None
-    #: The start of a confirmed pause, with no allocation or placement deadline.
+    #: The clock stop for a confirmed park, with no allocation or placement deadline.
     user_paused_at: datetime | None = None
     #: The group pause seen by the last placement decision.
     observed_group_pause_at: datetime | None = None

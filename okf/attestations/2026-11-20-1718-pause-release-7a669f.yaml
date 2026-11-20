@@ -84,3 +84,10 @@
   status: pass
   method: "Read the Pause placement and handle-version sections against _place, _park_for_pause and _parse_handle. Checked the schema-7 parser and capacity guard on the two schema-8 Pause states. Other sections were outside this check."
   details: "Resume uses the existing quota wait after a confirmed reservation release. The schema guard protects Pause cancellation and parking, with the worker rollback boundary documented."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T08:07:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause, Resume and placement clock section against the group observer, Batch park and Resume paths, and the delayed-wake and preparation-overlap tests. Other sections were outside this check."
+  details: "The committed Pause timestamp preserves the remaining placement and quota budgets when a workflow sees the update late."

@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.batch_handle_sql import batch_handle_parked
 from ge_api.db.tables import (
     Campaign,
     GcpZoneStockout,
@@ -612,7 +613,7 @@ async def quota_waiting_count(
             sa.or_(
                 held,
                 live["runner_preparation_held_at"].astext.is_not(None),
-                handle["user_paused_at"].astext.is_not(None),
+                batch_handle_parked(handle),
             ),
         )
     conditions = [
