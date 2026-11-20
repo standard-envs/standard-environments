@@ -7100,6 +7100,7 @@ async def test_submit_saves_the_duration_it_preflights(
         submitted_by=users["contributor"],
         task_continuation=continuation,
         credential_preflight=preflight,
+        may_spend_owner_keys=False,
     )
     assert job.harbor_job_config["credential_run_seconds"] > 28800 + 600
     assert job.harbor_job_config["credential_run_seconds"] == preflight.seconds
