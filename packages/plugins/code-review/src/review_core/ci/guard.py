@@ -125,19 +125,30 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
     """Whether the needle is pieces of the texts run together in any order, each place read one way
     and used once, each escaped word read one way (as sent or as shown) for all its places."""
     every, words = places
-    relevant = [kind for kind in every if any(way in needle for way in kind[0])]
-    readings: dict[int, set[int]] = {}
-    for _, _, group in relevant:
-        if group:
-            readings.setdefault(group[0], set()).add(group[1])
+    # Readings the needle lacks are dropped first, so places and groups left alike share a counter.
     plain: Counter[tuple[str, ...]] = Counter()
-    kinds: list[_Kind] = []
-    for ways, n, group in relevant:
-        if group and len(readings[group[0]]) == 2:
-            kinds.append((ways, n, group))
-        else:  # a group whose other reading holds nothing of the needle is its words read this way
-            plain[ways] += n * (words[group[0]] if group else 1)
-    kinds = [(ways, n, None) for ways, n in plain.items()] + kinds
+    readings: dict[int, tuple[Counter[tuple[str, ...]], ...]] = {}
+    for ways, n, group in every:
+        if not (kept := tuple(way for way in ways if way in needle)):
+            continue
+        if group is None:
+            plain[kept] += n
+        else:
+            readings.setdefault(group[0], (Counter(), Counter()))[group[1] - 1][kept] += n
+    alike: Counter[tuple[tuple, tuple]] = Counter()
+    for g, (sent, shown) in readings.items():
+        if (
+            sent <= shown or shown <= sent
+        ):  # one reading gives all the other does: each word takes it
+            for ways, n in (shown if sent <= shown else sent).items():
+                plain[ways] += n * words[g]
+        else:
+            alike[(tuple(sorted(sent.items())), tuple(sorted(shown.items())))] += words[g]
+    kinds: list[_Kind] = [(ways, n, None) for ways, n in plain.items()]
+    for g, both in enumerate(alike):
+        for r, found in enumerate(both, start=1):
+            kinds += [(ways, n, (g, r)) for ways, n in found]
+    words = list(alike.values())
     held = [frozenset(ways) for ways, _, _ in kinds]
     of_group: dict[tuple[int, int], list[int]] = {}
     for i, (_, _, group) in enumerate(kinds):

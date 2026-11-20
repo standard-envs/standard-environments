@@ -308,6 +308,20 @@ def test_escaped_words_alike_are_one_group_however_many():
     _check([" ".join([r"ab\.", r"a\b"] * 200)], ["ab." * 100 + "q"])
 
 
+@pytest.mark.timeout(20)
+def test_words_alike_but_for_what_the_credential_lacks_share_a_count():
+    """Words that differ only in pieces the credential lacks count together, as words or as escaped
+    groups; kept apart, each review below searched every split of its pieces among them."""
+    from review_core.ci.guard import _check
+
+    _check(["_" * i + "ab" + "_" * i for i in range(1, 19)], ["ab" * 18 + "_q"])
+    _check([r"ab\.#" + "a" * k for k in range(2, 27)], ["ab." * 25 + "q"])
+    words = [r"ghp_\Ab12Cd-34\Ef56Gh-78\Ij90Kl12-" + "q" * k for k in range(2, 20)]
+    _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12q"])
+    with pytest.raises(CredentialInOutput):
+        _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12"])
+
+
 def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
     """The search keeps its own stack, so 1500 pieces spelling a 3000-character token are refused
     by the guard; a recursive search raised RecursionError there and the post failed unexplained."""
