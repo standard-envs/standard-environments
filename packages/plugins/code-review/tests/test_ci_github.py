@@ -318,9 +318,11 @@ def test_words_alike_but_for_what_the_credential_lacks_share_a_count():
     _check(["_" * i + "ab" + "_" * i for i in range(1, 19)], ["ab" * 18 + "_q"])
     _check([r"ab\.#" + "a" * k for k in range(2, 27)], ["ab." * 25 + "q"])
     words = [r"ghp_\Ab12Cd-34\Ef56Gh-78\Ij90Kl12-" + "q" * k for k in range(2, 20)]
-    _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12q"])
-    with pytest.raises(CredentialInOutput):
-        _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12"])
+    # No word holds an `x`, so only the search of every split can rule this one out.
+    _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12xq"])
+    for whole in ("ghp_Ab12Cd34Ef56Gh78Ij90Kl12", "ghp_Ab12Cd34Ef56Gh78Ij90Kl12q"):
+        with pytest.raises(CredentialInOutput):
+            _check(words, [whole])
 
 
 def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
@@ -392,6 +394,24 @@ def test_one_character_words_never_spell_a_credential(same_lines):
     github = _publish_pieces(same_lines, [" ".join("0123456789abcdef")])
 
     assert len(github.reviews) == 1
+
+
+@pytest.mark.parametrize("mark", ["/", "-", "|", ", ", "`.`"])
+def test_a_credential_with_a_mark_between_each_character_is_never_posted(same_lines, mark):
+    """Each character alone is no piece, but with the marks removed the token is whole again
+    (harbor-workspace PR 59, 2026-11-20: `s/e/c/r/e/t` passed every check)."""
+    github = GitHub()
+    with pytest.raises(CredentialInOutput):
+        _publish_pieces(same_lines, [mark.join(SECRET)], github)
+    assert github.calls == []
+
+
+def test_a_short_value_spelled_out_across_marks_is_posted():
+    """Under the 16-character floor, joined words would match by chance once marks are removed,
+    so `a/b/c/d` is posted although the run holds `abcd`."""
+    from review_core.ci.guard import _check
+
+    _check(["Steps a/b/c/d."], ["abcd"])
 
 
 def test_every_name_keep_traces_imports_is_in_the_module_it_names():

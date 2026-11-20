@@ -67,6 +67,11 @@ def _forms(text: str) -> tuple[str, str]:
     return text, re.sub(r"\s+", "", text.replace("\\", ""))
 
 
+def _bare(text: str) -> str:
+    """The text with everything but ASCII letters and digits removed (`g/h/p` gives `ghp`)."""
+    return re.sub(r"[^A-Za-z0-9]+", "", text)
+
+
 def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
     """The secret as a misled reviewer might copy it (as is, reversed, hex, its own base64) and the
     base64 run, at least `floor` long, that only it produces at each of the three byte offsets."""
@@ -209,13 +214,17 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
 
 
 def _check(texts: list[str], secrets: list[str]) -> None:
-    """Raise CredentialInOutput when any text, as sent or as shown, holds a form of a secret,
-    or the words of all the texts together spell one out."""
+    """Raise CredentialInOutput when any text, as sent, as shown or bare of marks, holds a form of
+    a secret, or the words of all the texts together spell one out."""
     needles = [n for secret in secrets for n in _encodings(secret)]
+    # A mark between each character leaves no piece of two; shorter forms match joined words.
+    bare = [b for needle in needles if len(b := _bare(needle)) >= MIN_CREDENTIAL]
     for text in texts:
         for form in _forms(text):
             if any(needle in form for needle in needles):
                 raise CredentialInOutput("the review output holds a credential of this run")
+        if any(b in _bare(text) for b in bare):
+            raise CredentialInOutput("the review output holds a credential of this run")
     by_alphabet = {}
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)
