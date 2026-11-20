@@ -157,6 +157,10 @@ async def refresh_platform_catalogs(
             continue
         # The database clock stamps when the fetch is sent, so every writer orders by
         # one clock whatever its own process clock says.
+        # Review (stamp after the gateway's DNS and slot wait) does not hold: that
+        # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s
+        # older and the next write replaces it; a stamp inside the gateway would
+        # put a database read in ge_core.
         async with sessions() as session:
             sent_at = await session.scalar(sa.select(sa.func.clock_timestamp()))
         live = await catalogs.catalog(
