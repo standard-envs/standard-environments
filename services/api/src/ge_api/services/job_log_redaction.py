@@ -18,7 +18,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import lock_secret_registry
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 MAX_CONTEXT_BYTES = 1024 * 1024
 MAX_CONTEXTS = 128
@@ -32,6 +32,10 @@ class JobLogRedactionUnavailable(ValueError):
 
 class JobLogRedactionUncertified(JobLogRedactionUnavailable):
     """Uncertified diagnostics stay hidden while execution may continue."""
+
+
+class JobLogRedactionMissing(JobLogRedactionUnavailable):
+    """A recorded capture's blob is gone from the vault, so no retry reads it."""
 
 
 def _encode_materials(materials: Sequence[str]) -> str:
@@ -180,6 +184,10 @@ async def load_job_log_redaction_materials(
                 raise ValueError("invalid redaction context")
         except JobLogRedactionUncertified:
             raise
+        except SecretNotFound:
+            raise JobLogRedactionMissing(
+                "recorded log redaction context is unavailable"
+            ) from None
         except Exception:
             raise JobLogRedactionUnavailable(
                 "recorded log redaction context is unavailable"

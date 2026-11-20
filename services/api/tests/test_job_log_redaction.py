@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from ge_api.db.tables import JobLogRedactionContext, JobSubmission
 from ge_api.services.credentials import collect_orphaned_secrets
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionMissing,
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_materials,
@@ -103,6 +104,8 @@ async def test_missing_or_corrupt_capture_never_returns_partial_context(
             session, context_store, context_job.job_id
         )
     assert "do-not-echo" not in str(exc.value)
+    # Only a blob the vault no longer holds is told apart: no retry brings it back.
+    assert isinstance(exc.value, JobLogRedactionMissing) is (corrupt_payload is None)
 
 
 async def test_gc_keeps_captures_until_job_deletion(

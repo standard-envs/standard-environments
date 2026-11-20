@@ -27,6 +27,8 @@ class TrialRecord(Base):
             postgresql_where=sa.text("complete"),
         ),
         sa.Index("ix_trial_records_trial_id", "trial_id"),
+        # Readers pick a copy by `complete` alone, so a refused one is never complete.
+        sa.CheckConstraint("NOT (complete AND refused)", name="refused_not_complete"),
     )
 
     record_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
@@ -38,6 +40,10 @@ class TrialRecord(Base):
     #: Rows are scrubbed once, so a copy under older rules is not a current one.
     scrub_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     complete: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    #: A copy the run's stored rows refused: never read, not retried at its revision.
+    refused: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
     created_at: Mapped[datetime] = mapped_column(

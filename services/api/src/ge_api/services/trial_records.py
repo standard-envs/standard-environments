@@ -25,7 +25,7 @@ from ge_api.db.tables import (
     TrialStep,
 )
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
-from ge_api.services.job_logs import run_scrubber
+from ge_api.services.job_logs import ScrubberRefused, build_run_scrubber
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_metrics import (
     authorized_trial,
@@ -420,7 +420,19 @@ async def save_trial_records(
     if loaded is None:
         await _drop(session, record_id)
         return None
-    scrubber = await run_scrubber(session, secrets, loaded[0].job_id)
+    try:
+        scrubber = await build_run_scrubber(session, secrets, loaded[0].job_id)
+    except ScrubberRefused:
+        # Kept as a mark the listings skip; a direct call for this trial tries again.
+        # Review, shown invalid (log each mark): `build_run_scrubber` already warns per
+        # attempt with the run and the refusing error, and the row holds the mark.
+        await session.execute(
+            sa.update(TrialRecord)
+            .where(TrialRecord.record_id == record_id)
+            .values(refused=True)
+        )
+        await session.commit()
+        return {"state": "withheld"}
     if scrubber is None:
         return {"state": "unavailable"}
     resolved = await locate_trial_artifacts(
@@ -642,8 +654,8 @@ async def trials_missing_records(
     limit: int | None = None,
     stored_only: bool = False,
 ) -> list[UUID]:
-    """Finished harbor-run trials with no current record, newest first, of *task_ids*
-    when given; with `stored_only`, only trials some copy has already started."""
+    """Finished harbor-run trials with no current record or refusal, newest first, of
+    *task_ids* when given; with `stored_only`, only trials some copy has started."""
     return await stale_trial_ids(
         session,
         TrialRecord,
@@ -651,7 +663,7 @@ async def trials_missing_records(
             "extractor_version": RECORD_VERSION,
             "scrub_version": file_scrub.SCRUB_VERSION,
         },
-        current=TrialRecord.complete,
+        current=sa.or_(TrialRecord.complete, TrialRecord.refused),
         task_ids=task_ids,
         limit=limit,
         stored_only=stored_only,

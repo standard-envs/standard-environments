@@ -3100,7 +3100,15 @@ Before, they were masked by token patterns only, so a key with no known prefix w
 as written. When that scrubber cannot be built (the cases above that withhold a log) those
 routes answer 503 rather than serve pattern-only text. Trial records are copied under it
 too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale; a copy whose
-scrubber cannot be built keeps its incomplete record, so the next refresh retries it. A
+scrubber an outage stops (the vault or database unreachable) keeps its incomplete record, so
+the next refresh retries it. A copy the run's stored rows refuse (a revoked or erased key, a
+revoked or uncertified capture, more than 128 captures or 16 MiB of them for one job, a
+binding that no longer holds, a blob gone from the vault) is marked
+`trial_records.refused` instead (`build_run_scrubber` raises `ScrubberRefused`): the save
+answers `withheld`, the older copy's rows stay, no reader uses either, and the refresh and
+`trial-records-backfill` skip the trial until a regrade or a new version moves it. Until
+2026-11-20 both cases kept the same record, and every worker start retried 4,950 refused
+copies, each reading the vault. A
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
 limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its

@@ -824,8 +824,8 @@ async def stale_trial_ids(
     limit: int | None = None,
     stored_only: bool = False,
 ) -> list[UUID]:
-    """Finished harbor-run trials, newest first, whose *stored* row (narrowed by
-    *current*) is absent, off *versions*, or on a revision the trial left behind."""
+    """Finished harbor-run trials, newest first, none of whose *stored* rows (narrowed
+    by *current*) is on *versions* and on the revision the trial has now."""
     from ge_api.services.run_visibility import HARBOR_RUN_KIND
 
     joined = stored.trial_id == Trial.trial_id
@@ -853,24 +853,34 @@ async def stale_trial_ids(
                 else []
             ),
         )
-        .order_by(Trial.finished_at.desc())
+        .order_by(Trial.finished_at.desc(), Trial.trial_id)
         .execution_options(yield_per=500)
     )
     missing: list[UUID] = []
+    reading: UUID | None = None
+    # The trial being read while none of its rows is current; its rows arrive together.
+    stale: UUID | None = None
     async for row in await session.stream(query):
-        if any(
-            getattr(row, name) != version for name, version in versions.items()
-        ) or row.source_revision != (
-            revision_of(
+        if row.trial_id != reading:
+            if stale is not None:
+                missing.append(stale)
+            if limit is not None and len(missing) >= limit:
+                return missing
+            reading = stale = row.trial_id
+        if (
+            stale is not None
+            and all(getattr(row, name) == version for name, version in versions.items())
+            and row.source_revision
+            == revision_of(
                 row.artifacts_digest,
                 row.output_dir,
                 row.finished_at,
                 row.harbor_payload,
             )
         ):
-            missing.append(row.trial_id)
-            if limit is not None and len(missing) >= limit:
-                break
+            stale = None
+    if stale is not None:
+        missing.append(stale)
     return missing
 
 

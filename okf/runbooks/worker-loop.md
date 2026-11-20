@@ -1617,6 +1617,10 @@ uses (8 at a time); each rewrite's commit projects its own lineage. It also runs
 `refresh_stale_records` pass per start, finishing trial record copies left unfinished and
 redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
 a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).
+A copy the run's stored rows refuse is marked `refused` and counted `withheld` in the pass's
+`trial records refresh {...}` line once; later starts skip it until its revision or a version
+moves, and a count under `unavailable` that repeats from start to start means an outage or a
+refusal the saver does not yet recognise (`okf/architectures/run-submission.md`).
 A deploy that bumps either version re-copies every recorded trial on the next start, and
 readers use the files until each copy is done. It also runs one `ask_unsourced_listings`
 pass per start, asking a pass of each public listing missing a part's digest or stored
