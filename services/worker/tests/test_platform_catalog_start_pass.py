@@ -241,6 +241,24 @@ async def test_a_start_retry_asks_again_for_only_the_provider_that_failed(
     assert sorted(proxy.asked) == ["cheaperinference", "cheaperinference", "deepseek"]
 
 
+async def test_a_start_pass_with_no_gateway_stores_the_public_list_and_ends(
+    session, tmp_path
+) -> None:
+    """36 review: a deployment with no LiteLLM gateway has no listing to store, so the
+    pass over every provider stores the public row and ends with no backoff."""
+    services = _services(tmp_path, _Gateway(_live()))
+    service = JobService(worker_sessions(session), services, WorkerSettings())
+
+    async def wait(seconds: float) -> None:
+        """Fail the test: this pass must never wait out a backoff."""
+        raise AssertionError(f"asked again after {seconds} s")
+
+    await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
+
+    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    assert set(rows) == {"openrouter"}
+
+
 async def test_an_empty_gateway_listing_at_start_is_logged_and_asked_again(
     session, tmp_path, caplog
 ) -> None:

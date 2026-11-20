@@ -279,6 +279,9 @@ async def refresh_platform_catalogs(
         if providers is not None and pid not in providers:
             continue
         if proxy is None:
+            # Review (an all-catalog refresh succeeds with no gateway) does not hold:
+            # with no LiteLLM there is no listing to refresh, and failing would back
+            # the start pass off forever; a named gateway provider still fails.
             if providers is not None:
                 failures[pid] = "no LiteLLM gateway is configured"
             continue
