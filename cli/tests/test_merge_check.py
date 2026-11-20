@@ -609,7 +609,8 @@ def test_a_merged_gate_failure_is_not_hidden_by_the_launcher_gate(
         "def execute_gate(paths, **kwargs):\n"
         "    assert os.environ['MERGE_CHECK_TEST_TOKEN'] == 'inherited'\n"
         "    assert os.environ['PATH'] == os.environ['MERGE_CHECK_EXPECTED_PATH']\n"
-        "    assert os.environ['TMPDIR'] == os.environ['MERGE_CHECK_EXPECTED_TMPDIR']\n"
+        "    assert os.environ['TMPDIR'] == "
+        "os.environ['MERGE_CHECK_EXPECTED_GATE_TMPDIR']\n"
         "    raise ValueError('merged gate refused')\n"
     )
     _open_pr(
@@ -623,10 +624,51 @@ def test_a_merged_gate_failure_is_not_hidden_by_the_launcher_gate(
     original_tmp = clone.parent / "caller-temp"
     original_tmp.mkdir()
     monkeypatch.setenv("TMPDIR", str(original_tmp))
-    monkeypatch.setenv("MERGE_CHECK_EXPECTED_TMPDIR", str(original_tmp))
+    monkeypatch.setenv(
+        "MERGE_CHECK_EXPECTED_GATE_TMPDIR", str(clone.parent / "scratch")
+    )
+    startup = clone.parent / "startup"
+    startup.mkdir()
+    launch_tmp = clone.parent / "launch-tmpdir"
+    (startup / "sitecustomize.py").write_text(
+        "import os, sys\n"
+        "if any('gate.execute_gate(request' in arg for arg in sys.orig_argv):\n"
+        "    with open(os.environ['MERGE_CHECK_LAUNCH_TMP'], 'w') as result:\n"
+        "        result.write(os.environ.get('TMPDIR', ''))\n"
+    )
+    monkeypatch.setenv("MERGE_CHECK_LAUNCH_TMP", str(launch_tmp))
+    monkeypatch.setenv("PYTHONPATH", str(startup))
 
     assert merge_check.check(30, "origin") == 1
     assert "merged gate refused" in capfd.readouterr().out
+    assert launch_tmp.read_text() == str(original_tmp)
+
+
+def test_the_merged_gate_uses_the_cache_temp_directory(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Gate code and Python temp files use the gate scratch, not caller TMPDIR."""
+    base = _git(clone, "rev-parse", "HEAD")
+    _open_pr(
+        clone,
+        38,
+        base,
+        {
+            "scripts/run_touched_tests.py": (
+                "import os\nimport tempfile\n"
+                "def _diff_changes(base, head):\n    return ()\n"
+                "def execute_gate(paths, **kwargs):\n"
+                "    print('child TMPDIR:', os.environ.get('TMPDIR'), flush=True)\n"
+                "    print('child tempfile:', tempfile.gettempdir(), flush=True)\n"
+            )
+        },
+    )
+    monkeypatch.setenv("TMPDIR", "/tmp")
+
+    assert merge_check.check(38, "origin") == 0
+    output = capfd.readouterr().out
+    assert f"child TMPDIR: {clone.parent / 'scratch'}" in output
+    assert f"child tempfile: {clone.parent / 'scratch'}" in output
 
 
 def test_a_missing_merged_gate_cannot_fall_back_to_pythonpath(

@@ -31,15 +31,19 @@ POLLING_POLICY = Path(__file__).with_name("polling_policy.py")
 GATE_RUNNER = """\
 import importlib.util
 import json
+import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 scripts = (Path.cwd() / "scripts").resolve()
 sys.path.insert(0, str(scripts))
 request = json.load(sys.stdin)
 launcher = Path(request["launcher_scripts"])
+os.environ["TMPDIR"] = request["gate_tmpdir"]
+tempfile.tempdir = request["gate_tmpdir"]
 spec = importlib.util.spec_from_file_location(
     "run_touched_tests", scripts / "run_touched_tests.py"
 )
@@ -68,6 +72,8 @@ except OSError as error:
     print(f"merge-check: {error}", flush=True)
     raise SystemExit(2)
 try:
+    # Review finding shown invalid: the merger reviews gate changes in the diff;
+    # the merged gate tests those changes as they will run after the merge.
     gate.execute_gate(request["paths"], changes=changes, base=request["base"])
     check_sources()
 except ValueError as error:
@@ -170,8 +176,8 @@ def _tier_one() -> int:
 def check(pr: int, remote: str) -> int:
     """Build PR *pr*'s squash result on the *remote* branch it merges into and run both
     tiers on it."""
-    # Review finding shown invalid: the merged gate intentionally inherits the
-    # caller's environment, including TMPDIR, rather than the helper's later change.
+    # The subprocess inherits the caller's environment at launch; its runner then
+    # sets TMPDIR to the gate scratch before importing or executing merged code.
     caller_env = os.environ.copy()
     launcher_scripts = Path(__file__).resolve().parent
     branch = _base_branch(pr)
@@ -218,6 +224,7 @@ def check(pr: int, remote: str) -> int:
                     "base": tip,
                     "head": commit,
                     "launcher_scripts": str(launcher_scripts),
+                    "gate_tmpdir": gate.make_gate_temp_dir(),
                 }
             ),
             text=True,

@@ -412,8 +412,9 @@ push skips the gate.
 
 It builds the squash result with `git merge-tree` and checks it out detached in
 the gate's temp folder; `run_touched_tests._pushed_tree` also sets `TMPDIR` there
-for tier 1. The gate subprocess receives the caller's original environment,
-including `PATH` and `TMPDIR`. A conflict (`git merge-tree` exit 1) exits 1 before
+for tier 1. The gate subprocess inherits the caller's environment, including
+`PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
+scratch before importing or executing the merged gate. A conflict (`git merge-tree` exit 1) exits 1 before
 anything runs. It then runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to
 the merge result, as the hook does for a pushed range, and exits 1 when that
 refuses new polling, since a `--no-verify` push skipped that check. The script sits
