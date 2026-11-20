@@ -3714,7 +3714,9 @@ class GcpBatchRunner:
         if typed.cancel_requested or await _cancel_wanted(observer):
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         parked = await self._park_for_pause(typed)
-        # A Resume wake may already have passed while the cancel was in flight.
+        # Batch reported CANCELLED or missing, and parking confirmed hold release.
+        # Resume can place a replacement only after both checks, even if it woke
+        # the workflow before Batch finished cancelling.
         return await self._place(parked, observer)
 
     async def status(
