@@ -3,54 +3,54 @@
   at: "2026-11-20T17:08:30Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub: none describes _composite_events or Scrubber.composite_span/composite_lengths, which are the only code this change touches. The notes' other sections were not read."
-  details: "trial_artifacts._composite_events now reads each JSON event once; its masked output is unchanged."
+  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub; none describes the streamed matcher. Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py, plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "The composite matcher indexes candidate ranges and preserves the masked JSON output."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:08:30Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub: none describes _composite_events or Scrubber.composite_span/composite_lengths, which are the only code this change touches. The notes' other sections were not read."
-  details: "trial_artifacts._composite_events now reads each JSON event once; its masked output is unchanged."
+  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub; none describes the streamed matcher. Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py, plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "The composite matcher indexes candidate ranges and preserves the masked JSON output."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:08:30Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub: none describes _composite_events or Scrubber.composite_span/composite_lengths, which are the only code this change touches. The notes' other sections were not read."
-  details: "trial_artifacts._composite_events now reads each JSON event once; its masked output is unchanged."
+  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub; none describes the streamed matcher. Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py, plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "The composite matcher indexes candidate ranges and preserves the masked JSON output."
 - note: "okf/architectures/campaigns.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:09:09Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and 'streamed trajectory': none describes the streamed JSON-login matcher (worker-loop's 'composite' hits are composite runner identity and attestation history). The notes' other sections were not read."
-  details: "run-submission.md now says the streamed trajectory matcher reads each event once and names Scrubber.composite_lengths in place of composite_span."
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:09:09Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and 'streamed trajectory': none describes the streamed JSON-login matcher (worker-loop's 'composite' hits are composite runner identity and attestation history). The notes' other sections were not read."
-  details: "run-submission.md now says the streamed trajectory matcher reads each event once and names Scrubber.composite_lengths in place of composite_span."
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
 - note: "okf/architectures/task-qa.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:09:09Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and 'streamed trajectory': none describes the streamed JSON-login matcher (worker-loop's 'composite' hits are composite runner identity and attestation history). The notes' other sections were not read."
-  details: "run-submission.md now says the streamed trajectory matcher reads each event once and names Scrubber.composite_lengths in place of composite_span."
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:09:09Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and 'streamed trajectory': none describes the streamed JSON-login matcher (worker-loop's 'composite' hits are composite runner identity and attestation history). The notes' other sections were not read."
-  details: "run-submission.md now says the streamed trajectory matcher reads each event once and names Scrubber.composite_lengths in place of composite_span."
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
 - note: "okf/runbooks/worker-loop.md"
   by: "claude/fix/composite-single-pass"
   at: "2026-11-20T17:09:09Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and 'streamed trajectory': none describes the streamed JSON-login matcher (worker-loop's 'composite' hits are composite runner identity and attestation history). The notes' other sections were not read."
-  details: "run-submission.md now says the streamed trajectory matcher reads each event once and names Scrubber.composite_lengths in place of composite_span."
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
