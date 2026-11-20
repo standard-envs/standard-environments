@@ -907,21 +907,27 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
 - RewardKit's own runner (`rewardkit.runner._run_all`, with `shared_llm_call` in `reward.py`) also
   groups parts that share a judge: one batched request, every part's rubric in each individual
   request, the shared usage recorded on the first part, and a guarded judge grouped only when each
-  part's guard reads the same files. No GE path calls that runner (`ge_criteria` imports only its
-  layout helpers), so none of this grouping reaches a platform grade.
+  part's guard reads the same files. Guards can read different files only in individual mode,
+  because RewardKit refuses per-criterion `files` in batched mode. No GE path calls that runner
+  (`ge_criteria` imports only its layout helpers), so none of this grouping reaches a platform
+  grade.
 - The saving on platform grades is unmeasured, and scores were not replayed on the new layout
   (principal, 2026-11-19), so grade parity with the old pin is unverified.
-- `test_the_pin_grades_parts_that_share_a_judge_in_one_request` and
-  `test_the_pin_sends_individual_criteria_one_cached_prefix` in
-  `packages/ge-core/tests/test_harbor_pin_judge_cache.py` run RewardKit's `run` on two parts of
-  two criteria on one Claude judge against a fake model. They fail on `64d7feea`, which sends two
-  batched requests and four individual requests with four different prefixes, and pass on
-  `ac78d9da`.
+- `packages/ge-core/tests/test_harbor_pin_judge_cache.py` runs RewardKit's `run` on two parts of
+  two criteria on one Claude judge against a fake model:
+  - `test_the_pin_grades_parts_that_share_a_judge_in_one_request` expects one batched request.
+  - `test_the_pin_sends_individual_criteria_one_cached_prefix` expects four individual requests
+    whose prefix is byte-identical and names all four criteria.
+  - `test_the_pin_groups_guarded_parts_only_when_their_guards_read_the_same_files` runs a guarded
+    judge in individual mode. Parts whose guards read the same files share one rubric, and parts
+    whose criteria read files of their own keep a rubric each.
+  - All of them fail on `64d7feea`, which sends two batched requests and gives each individual
+    request a rubric naming only its own criterion, and pass on `ac78d9da`.
 - `packages/ge-criteria/tests/test_platform_judge_cache.py` grades the same two parts through
   `ge_criteria.verifier.run`. In batched mode each part sends its own request on both pins. In
-  individual mode each part's requests share one prefix through the evidence, and the part's first
-  request ends before the rest start. That case fails on `64d7feea` (two prefixes per part) and
-  passes on `ac78d9da`.
+  individual mode each part's requests share one prefix through the evidence that names both of the
+  part's criteria, and the part's first request ends before the rest start. That case fails on
+  `64d7feea`, where each request's rubric names only its own criterion, and passes on `ac78d9da`.
 - At this pin, criteria that share one score format get the name-free schema, which does not grow
   with the criteria, so the grammar limit no longer refuses them. Every individual request now ends
   in a user turn, the closing block. `test_harbor_pin_refusals.py` follows:

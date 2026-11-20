@@ -125,7 +125,10 @@ def test_the_platform_verifier_sends_a_parts_individual_criteria_one_cached_pref
         prefixes = set()
         for r in mine:
             last = max((i for i, b in enumerate(r) if "cache_control" in b), default=-1)
-            prefixes.add(json.dumps(r[: last + 1], sort_keys=True))
+            prefix = r[: last + 1]
+            rubric = re.findall(r"^- '([^']+)':", prefix[0]["text"], re.MULTILINE)
+            assert sorted(rubric) == [lead, *rest]
+            prefixes.add(json.dumps(prefix, sort_keys=True))
         assert len(prefixes) == 1
         assert "ANSWER-5d1c" in prefixes.pop()
         lead_end = events.index(("end", lead))

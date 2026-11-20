@@ -98,3 +98,10 @@
   status: pass
   method: "Read the Grading guide sentence against docs_seed/grading.json block grading-judged-criteria-p-4, ge_criteria/verifier.py (each reward run alone through reward.arun), RewardKit ac78d9da judges.py _arun_llm_individual, _marks_cache and _scores_as_array, and runner.py _load_directory_tomls (one reward per judge TOML file); the rest of the note was not re-read."
   details: "The Grading guide paragraph now says each rubric file is graded on its own, so files sharing a judge never share a request; it describes the per-file individual prefix and the batched array answer instead of files graded together."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-judge-evidence-cache"
+  at: "2026-11-20T01:30:46Z"
+  kind: reread
+  status: pass
+  method: "Read the runner and platform test bullets of the 2026-11-19 judge-cache section against the edited test_harbor_pin_judge_cache.py and test_platform_judge_cache.py, RewardKit ac78d9da reward.py shared_llm_call 513-529 and _guard_files 532-534 (guard files must match) and reward.py:238 (per-criterion files refused in batched mode); ran both files green on ac78d9da (6 passed) and on the exported 64d7feea source (5 failed; the platform batched case passes on both pins), and the guard case against a mutant whose _guard_files returns a constant (only own-guard-files failed). The rest of the section and earlier pin sections were not re-read."
+  details: "PR 2401 second review round: the tests bullet adds the guarded-judge case (same guard files share a rubric, own files keep a rubric each) and the rubric-in-prefix assertions; the runner bullet says guards differ only in individual mode."
