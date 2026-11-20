@@ -162,9 +162,8 @@ def _checked(
 def _context_windows_pending(
     row: ModelProvider, held: UserCliModels, kind: str, version: str
 ) -> bool:
-    """Whether `held`'s good `version` list predates the `context_windows` field
-    (its models carry no `context_windows` key) and was not re-tried at `version`
-    since: the one-time relist trigger, left off by a failed relist's backoff."""
+    """Whether `held`'s good `version` list predates `context_windows` (models carry
+    no key) and was not re-tried there since: the one-time relist trigger."""
     if not any(field == "context_windows" for _, field in row.catalog_option_bindings):
         return False
     for listed, entry in group_entries(held.versions, kind).items():

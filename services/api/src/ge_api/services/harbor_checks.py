@@ -257,10 +257,8 @@ async def _check_pick(
 async def _check_catalog_bound_options(
     session: AsyncSession, pick: PluginPick, credential: UserCredential | None
 ) -> None:
-    """Refuse a saved pick naming an off-catalog value for a catalog-bound option:
-    the press re-admits a saved pick without the catalog (rule 5), so the save must
-    hold the picked model's listed value. The refusal names the option and its
-    allowed values; a pick with no fresh list is not re-refused here."""
+    """Refuse an off-catalog value for a catalog-bound option at save, naming the
+    option and its allowed values; a pick with no fresh list is let through."""
     if (
         pick.agent is None
         or not pick.agent_options

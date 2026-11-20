@@ -29,7 +29,7 @@
   at: "2026-11-20T15:42:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: run-setup and settings-credentials guide prose gained the removed context-window choice and the one-time grok relist; the docs authoring process this note describes is unchanged."
+  method: "Dependency-only: run-setup, settings-credentials and settings-plugins guide prose gained the removed context-window choice, the one-time grok relist and the Harbor checks save refusal; the docs authoring process this note describes is unchanged."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "agy/2425-grok-legacy-relist"
   at: "2026-11-20T15:42:05Z"
@@ -42,3 +42,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: test_jobs_api.py gained launch-option admission-mode assertions; this runbook's setup steps are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor checks pick sentence against harbor_checks._check_catalog_bound_options; the rest of the note was not re-read."
+  details: "Added that a save naming an off-catalog catalog-bound option (codex or agy reasoning_effort) is refused, naming the option and its allowed values, and a press re-admits the saved pick without the catalog."

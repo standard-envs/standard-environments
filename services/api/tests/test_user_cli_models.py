@@ -743,9 +743,8 @@ async def test_start_pass_queues_a_migrated_refusal_only_with_a_live_untried_sig
 
 
 async def test_a_grok_list_predating_context_windows_relists_once(session) -> None:
-    """A grok-build `*` list stored before `context_windows` existed (its models
-    carry no key) is relisted once; a relist that stores the key (even `[]`) stops
-    the next start pass from re-queuing it."""
+    """A grok-build `*` list stored before `context_windows` existed is relisted once;
+    a relist that stores the key (even `[]`) stops the next start pass re-queuing it."""
     user_id = await _user(session)
     session.add(
         UserCredential(
@@ -786,7 +785,13 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
     queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
     assert queued == 1
 
-    # The relist stores the key even when the model lists no sizes.
+    # The sweep claims the request and records the relist, which stores the key even
+    # when the model lists no sizes; the queued request drops with its claim.
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    held.requested = [
+        pending for pending in held.requested if pending.get("kind") != SUB.value
+    ]
+    await session.flush()
     await record_listing(
         session,
         user_id=user_id,
