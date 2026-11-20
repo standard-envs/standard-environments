@@ -19,8 +19,8 @@ from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
 from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
-#: 6 adds `graded_in_place`. 7 adds the durable quota-release intent.
-HANDLE_SCHEMA_VERSION = 7
+#: 6 adds `graded_in_place`; 7 adds quota release; 8 adds group pause.
+HANDLE_SCHEMA_VERSION = 8
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -144,6 +144,10 @@ class GcpBatchHandle(BaseModel):
     secret_id: str | None = None
     secret_deleted: bool = False
     cancel_requested: bool = False
+    #: Pause cancel intent. Suspend placement clocks until Batch settles it.
+    pause_cancel_requested_at: datetime | None = None
+    #: The start of a confirmed pause, with no allocation or placement deadline.
+    user_paused_at: datetime | None = None
     #: v1 only: a stalled phase whose cancel is in flight, to be recreated on the
     #: fallback machine type. Consumed by the upgrade the runner completes.
     fallback_pending: bool = False

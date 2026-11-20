@@ -6,6 +6,7 @@ from __future__ import annotations
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
@@ -16,6 +17,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
 )
+from ge_core.config import RunnerEnvironment
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
@@ -56,6 +58,25 @@ def awaiting_automatic_retry() -> sa.ColumnElement[bool]:
     )
 
 
+def _started_when_paused() -> sa.ColumnElement[bool]:
+    """Only an agent that started or has a VM can keep paused Batch results open."""
+    handle = sa.cast(JobSubmission.external_ref, JSONB)
+    agent = handle["agent"]
+    return sa.case(
+        (
+            JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
+            sa.or_(
+                JobSubmission.terminal_status.is_not(None),
+                handle["phase"].astext == "grader",
+                agent["running_at"].astext.is_not(None),
+                agent["state"].astext == "RUNNING",
+                agent["reservation_state"].astext == "consumed",
+            ),
+        ),
+        else_=sa.true(),
+    )
+
+
 def _unsettled(
     of: sa.ColumnElement[bool], *, paused: bool = True
 ) -> sa.Select[tuple[bool]]:
@@ -65,11 +86,9 @@ def _unsettled(
     # The status alone: the runner's terminal status lands before results are ingested.
     going: sa.ColumnElement[bool] = JobSubmission.status.not_in(_FINAL)
     if not paused:
-        # A pause holds the queue with no deadline, so a paused group's queued jobs are
-        # not awaited; the jobs admission already claimed still run to their end.
         going = sa.or_(
             sa.and_(RunGroup.paused_at.is_(None), going),
-            JobSubmission.status == RunStatus.RUNNING,
+            sa.and_(JobSubmission.status == RunStatus.RUNNING, _started_when_paused()),
         )
     # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
     # trial and runs no agent, so a rerun neither repeats its work nor replaces it.

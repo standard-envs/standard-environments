@@ -175,9 +175,11 @@ class SettledPlacement(NamedTuple):
 
 @runtime_checkable
 class PlacementObserver(Protocol):
-    """Cancel intent in, placement attempt events out (164 KTD6); optional."""
+    """Operator intent in, placement attempt events out."""
 
     async def cancel_requested(self) -> bool: ...
+
+    async def pause_requested(self) -> bool: ...
 
     async def attempt_started(
         self,

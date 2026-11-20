@@ -601,6 +601,33 @@ async def test_a_paused_runs_running_job_holds_the_statistics_until_it_ends(
     assert whole.computed_at > held.computed_at
 
 
+@pytest.mark.parametrize("started", [False, True])
+async def test_pause_keeps_results_open_only_for_started_batch_trials(
+    session, users, started
+):
+    """A Batch job waiting to start does not hold Analyze while its group is paused."""
+    from ge_api.services.run_group_settlement import unsettled
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+
+    _, _, run, job = await _paused_run(session, running=True)
+    job.environment = "gcpbatch"
+    job.external_ref = GcpBatchHandle(
+        job_id=job.job_id,
+        project="project",
+        region="us-east1",
+        bucket="bucket",
+        agent=PhaseRecord(
+            job_name="agent",
+            state="RUNNING" if started else "SCHEDULED",
+        ),
+    ).model_dump_json()
+    await session.flush()
+    assert await unsettled(session, [run.group_id], paused=False)
+
+    await _pause(session, run)
+    assert await unsettled(session, [run.group_id], paused=False) is started
+
+
 async def test_cancelling_group_after_group_locks_every_job_before_a_mark(
     session, users, monkeypatch
 ):

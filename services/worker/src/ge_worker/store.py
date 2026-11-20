@@ -573,7 +573,7 @@ async def quota_waiting_count(
     include_runner_preparation: bool = False,
     job_ids: Sequence[UUID] | None = None,
 ) -> int:
-    """Count no-VM quota waits, optionally including runner preparation holds."""
+    """Count no-VM quota waits and optionally preparation and user pause holds."""
     handle = sa.cast(JobSubmission.external_ref, JSONB)
     # fsSLK: the live phase's record carries the wait -- grader after the agent.
     live = sa.type_coerce(
@@ -592,7 +592,11 @@ async def quota_waiting_count(
                 live["reservation_state"].astext.is_(None),
                 live["reservation_state"].astext == "released",
             ),
-            sa.or_(held, live["runner_preparation_held_at"].astext.is_not(None)),
+            sa.or_(
+                held,
+                live["runner_preparation_held_at"].astext.is_not(None),
+                handle["user_paused_at"].astext.is_not(None),
+            ),
         )
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,

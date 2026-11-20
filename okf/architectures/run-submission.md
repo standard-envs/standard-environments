@@ -1349,14 +1349,21 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 - **A run-group pause holds the queue** (principal, 2026-11-03, waiting out a
   subscription's five-hour limit). `POST /run-groups/{id}/pause` sets
   `run_groups.paused_at` (revision `7c4e2a91b5d3`); `claim_readiness_conditions` then
-  claims none of the group's jobs on any lane, so queued trials and retries wait while
-  launched ones finish and grade; a claim made just before the pause returns to the
-  queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
-  after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
-  dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
+  claims none of the group's jobs on any lane. A claim made just before the pause returns
+  to the queue at `_stopped_before_launch`, which checks operator intent before submit.
+  Local Docker trials already submitted finish and grade. GCP Batch can also hold an
+  unstarted trial after submit. Pause and Resume stamp its owned job's `look_at` and
+  signal the dispatcher on commit. An unused Batch reservation is released before the
+  trial parks. The same job and trial continue with fresh capacity on Resume, and quota
+  waits show **acquiring capacity**. A running agent and its grader finish during Pause.
+  A cancellation sent before RUNNING can land after Batch starts the agent. That ends
+  only the Batch attempt and keeps the same trial for Resume without a failure or retry
+  charge. For a run whose platform gateway key expired 16 days after issuance, cancel
+  and use **Run again** to get a fresh key.
+  `POST /run-groups/{id}/resume` clears `paused_at` and also wakes queued admission. Both authorize like cancel; a cancelled group cannot be paused, and there
   is no timed resume. Since a pause has no deadline, a paused group's queued jobs no longer
-  count as going for Analyze boards and the public listing (2026-11-17), so only a job it
-  launched keeps it going. The pause locks the group's current jobs after its row, as a
+  count as going for Analyze boards and the public listing (2026-11-17). Batch jobs
+  already running, grading, ingesting, or using a reserved VM still keep it going. The pause locks the group's current jobs after its row, as a
   cancel does. When a job was still open and nothing it launched is still going, the
   pause's commit builds what the boards held for the run and asks each listed benchmark's
   listing pass. Otherwise one later event asks once, as a run's end does: the last launched

@@ -710,6 +710,11 @@ happen while still globally paced is recorded as
 `capacity_unavailable_quota_paced` and stays retryable, the one exception to
 `_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
 
+A paused GCP Batch agent that has confirmed release of its unused reservation frees its
+shared VM slot. The runner stores the parked state in its handle. It stays out of the
+held-head placement queue and has no due time. The Pause and Resume commits use the
+existing `look_at` wake. Resume reacquires a slot through the normal preparation path.
+
 When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
 creates an unbound Batch job to wait SCHEDULED (ticket 183, removing
 `_unbound_position`): a global-quota bind waits for the next wave exactly

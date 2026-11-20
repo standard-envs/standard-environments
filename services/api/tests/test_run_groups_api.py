@@ -2609,6 +2609,64 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     assert wakes == [True]
 
 
+async def test_pause_and_resume_wake_owned_batch_trials(client, session, users) -> None:
+    """Both transitions stamp only the current Batch jobs with a workflow owner."""
+    dataset_id, tasks = await _benchmark(session, count=4)
+    request = _request(dataset_id, tasks, key="pause-batch-wake")
+    request["run"]["n_attempts"] = 1
+    created = await client.post(
+        "/run-groups",
+        json=request,
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+            )
+            .join(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+            )
+            .where(RunGroupAttemptSlot.group_id == group_id)
+        )
+    )
+    assert len({job.job_id for job in jobs}) == 4
+    batch, local, unowned, pending = jobs
+    for job in jobs:
+        job.look_at = None
+        job.status = RunStatus.RUNNING
+        job.workflow_run_id = str(uuid4())
+    for job in (batch, unowned, pending):
+        job.environment = "gcpbatch"
+    unowned.workflow_run_id = None
+    pending.status = RunStatus.PENDING
+    await session.commit()
+    # Staging the owned rows fires the normal job-status wake trigger.
+    for job in jobs:
+        await session.refresh(job)
+        job.look_at = None
+    await session.commit()
+
+    for action in ("pause", "resume"):
+        response = await client.post(
+            f"/run-groups/{group_id}/{action}", headers=as_user(USER)
+        )
+        assert response.status_code == 200, response.text
+        for job in jobs:
+            await session.refresh(job)
+        assert batch.look_at is not None, action
+        assert local.look_at is None
+        assert unowned.look_at is None
+        assert pending.look_at is None
+        batch.look_at = None
+        await session.commit()
+
+
 async def test_a_cancelled_group_cannot_be_paused(client, session, users) -> None:
     """Cancel wins: once a group is cancelled, pause is refused and nothing changes."""
     dataset_id, tasks = await _benchmark(session, count=1)

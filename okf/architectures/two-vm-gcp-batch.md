@@ -912,6 +912,22 @@ Ordinary non-quota advances persist the cancelled phase's recorded reservation u
 
 A queued agent or grader with an unused reservation releases it during a quota wait. The runner records an advance intent before requesting Batch cancellation. When Batch reports RUNNING, the job keeps its reservation and the runner waits for the outcome of the request. Success and failure settle normally unless a budget expiry was already recorded. A recorded expiry still settles as a retryable capacity failure. If the runner's quota-release request ends the attempt as CANCELLED before expiry, the runner releases the reservation and resumes placement. Once Compute confirms deletion, the waiting phase keeps its quota deadline but holds no Batch job, reservation or VM slot. It waits even when different quotas block different candidates. Existing sibling wakes and held-head recovery check eligibility and take a fresh reservation for the next attempt. A same-candidate quota-check retry can still use the bypass label. Recovery can adopt an older retry that was already created against its prior hold.
 
+A group Pause parks an unstarted agent phase. The worker reads the stored group flag before
+reserving capacity and before creating a Batch job. If a Batch job is still queued and its
+reservation is unused, the runner saves a pause cancellation intent before asking Batch
+to stop it. It confirms the job is gone or CANCELLED, then confirms reservation deletion
+before clearing the attempt. An in-use reservation stays with the VM. A RUNNING observation
+prevents further pause cancellation requests and the agent can finish and grade.
+Batch cancellation has no state precondition. If a cancel sent for an idle job lands after
+RUNNING, it ends only that Batch attempt. The worker records no trial failure or retry-budget
+charge and keeps the same job for Resume. A parked trial has no placement deadline and
+holds no worker VM slot. Resume excludes cancellation drain and parked time from the
+placement clocks and uses normal placement.
+
+Resume reuses the private payload from submit. Platform gateway keys last 16 days from
+issuance (`VIRTUAL_KEY_DAYS` in `litellm_proxy.py`). The job's route stores no key expiry,
+so after expiry cancel and use **Run again** to get a fresh key.
+
 When Compute reports a reservation in use before Batch reports RUNNING, the runner skips the short scheduling timeout and keeps the existing total placement deadline. If Batch starts the job before that deadline, the runner clears the placement wake. If the deadline passes first, the runner requests cancellation and waits for a Batch event before settling the retryable capacity failure.
 
 Runner preparation saves its provisional phase hold in the shared HandleStore before a probe or build wait. It saves the cleared hold and resumed placement clock there before publishing the optional checkpoint, then allocates capacity. A replacement host reads the same row without its predecessor's disk; a stale external_ref cannot replace that row. The checkpoint is task-local and optional; stack layer 6 binds it to the owning SQL job row, alongside production preparation, publication verification and permanent-failure settlement. Layer 4 alone does not activate those worker policies.

@@ -141,6 +141,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
@@ -1761,10 +1762,29 @@ async def cancel_run_group(
     return await read_run_group(session, group_id, principal)
 
 
+async def _wake_owned_batch_trials(session: AsyncSession, group_id: UUID) -> None:
+    """Stamp the owned Batch jobs the existing dispatcher can wake."""
+    woken = await session.scalar(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(_current_group_job_ids(group_id)),
+            JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
+            JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.workflow_run_id.is_not(None),
+            JobSubmission.terminal_status.is_(None),
+            JobSubmission.cancel_requested_at.is_(None),
+        )
+        .values(look_at=sa.func.now())
+        .returning(JobSubmission.job_id)
+    )
+    if woken is not None:
+        wake_dispatcher_on_commit(session.sync_session)
+
+
 async def pause_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
-    """Hold the group's queued trials and retries; launched trials finish and grade."""
+    """Hold queued trials and retries. Started trials finish and grade."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
@@ -1784,8 +1804,8 @@ async def pause_run_group(
     if group.paused_at is None:
         _, was_open = await _lock_for_run_end(session, group)
         group.paused_at = datetime.now(UTC)
-        # A pause holds only the queue, so with no launched job unsettled the run has
-        # ended for its boards (`_unsettled`); its commit builds only what they held.
+        await _wake_owned_batch_trials(session, group.group_id)
+        # With no started trial unsettled the run has ended for its boards.
         if was_open:
             # Production's session does not autoflush, and `unsettled` reads the
             # pause's `paused_at` from the database.
@@ -1799,7 +1819,7 @@ async def pause_run_group(
 async def resume_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
-    """Release a paused group's queued trials to the next admission pass."""
+    """Release paused trials to the dispatcher and admission pass."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
@@ -1807,7 +1827,8 @@ async def resume_run_group(
         raise RunGroupNotFound(f"no run group {group_id}")
     if group.paused_at is not None:
         group.paused_at = None
-        # The held jobs wait on admission, so the commit that resumes asks for a pass.
+        await _wake_owned_batch_trials(session, group.group_id)
+        # Also let jobs waiting on admission claim a workflow.
         wake_dispatcher_on_commit(session.sync_session)
     await session.commit()
     return await read_run_group(session, group_id, principal)
@@ -1855,24 +1876,27 @@ async def request_group_cancel(
         ask_at_commit(session, [job.job_id for job in jobs])
 
 
-async def _lock_for_run_end(
-    session: AsyncSession, group: RunGroup
-) -> tuple[tuple[JobSubmission, ...], bool]:
-    """Lock the group's current jobs, after its row and before any board mark, as a
-    job's drain takes its row then the mark; returns them and whether one was open."""
-    current_job_ids = (
+def _current_group_job_ids(group_id: UUID) -> sa.Select[tuple[UUID]]:
+    return (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
         .join(
             RunGroupAttemptSlot,
             RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
         )
-        .where(RunGroupAttemptSlot.group_id == group.group_id)
+        .where(RunGroupAttemptSlot.group_id == group_id)
         .distinct()
     )
+
+
+async def _lock_for_run_end(
+    session: AsyncSession, group: RunGroup
+) -> tuple[tuple[JobSubmission, ...], bool]:
+    """Lock the group's current jobs, after its row and before any board mark, as a
+    job's drain takes its row then the mark; returns them and whether one was open."""
     jobs = tuple(
         await session.scalars(
             sa.select(JobSubmission)
-            .where(JobSubmission.job_id.in_(current_job_ids))
+            .where(JobSubmission.job_id.in_(_current_group_job_ids(group.group_id)))
             .with_for_update(key_share=True)
         )
     )

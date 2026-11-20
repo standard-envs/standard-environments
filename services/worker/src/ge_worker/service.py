@@ -2287,9 +2287,8 @@ class JobService:
             # after it: nothing awaits between this read and the submit.
             if await self._stopped_before_launch(session, job):
                 return job
-            # Review finding shown invalid: a pause committing during `runner.submit`
-            # counts this trial as launched, and a pause never stops a launched trial;
-            # fencing the submit would hold a row lock across it, which this avoids.
+            # Batch can still park an unstarted trial on its next status look.
+            # Local Docker has no reservation and continues once submit begins.
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise

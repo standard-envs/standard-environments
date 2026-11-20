@@ -66,7 +66,7 @@ def _settled(
 
 
 class PlacementDecisionObserver:
-    """The worker's `PlacementObserver`: cancel intent in, group decision out."""
+    """Read operator intent and settle placement for the group."""
 
     def __init__(
         self,
@@ -98,6 +98,10 @@ class PlacementDecisionObserver:
                 )
             )
         return requested is not None
+
+    async def pause_requested(self) -> bool:
+        async with self._sessionmaker() as session:
+            return await store.held_by_a_paused_group(session, self._job_id)
 
     async def attempt_started(
         self,
