@@ -44,12 +44,12 @@ const TIER_LABEL = {
 } as const;
 
 /** Preserve known input and output subtotals when their complete scalar is absent. */
-function formatTokens(value: number | null, label: string, retainedMetrics: Transcript["retainedMetrics"]) {
+function formatTokens(value: number | null | undefined, label: string, retainedMetrics: Transcript["retainedMetrics"]) {
   if (label === "input" || label === "output") {
-    const display = retainedTokenLabel(value, retainedMetrics, label === "input" ? "prompt" : "completion");
+    const display = retainedTokenLabel(value ?? null, retainedMetrics, label === "input" ? "prompt" : "completion");
     return display === "—" ? null : `${display} ${label}`;
   }
-  return value === null ? null : `${value.toLocaleString()} ${label}`;
+  return value == null ? null : `${value.toLocaleString()} ${label}`;
 }
 
 /* ── the marks (principal, 2026-09-16): a wrench for a tool call, a brain for
@@ -709,27 +709,33 @@ function ReasoningRow({
   const name = useRedacted(step.name);
   const dense = config.density === "dense";
   return (
-    <div className={cn("border-b border-border-soft px-3", dense ? "py-1" : "py-1.5")}>
+    <div className="border-b border-border-soft">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={`${instanceId}-${step.id}-payload`}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-baseline gap-2.5 text-left"
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-2.5 px-3 text-left hover:bg-elev",
+          dense ? "py-1" : "py-1.5",
+        )}
       >
         <span className="w-[13px] shrink-0 text-model">
           <BrainIcon />
         </span>
-        <span className="flex min-w-0 flex-1 gap-2 font-mono text-[11.5px] text-faint">
+        <span className="flex min-w-0 flex-1 items-baseline gap-2 font-mono text-[11.5px] text-faint">
           <span>{name}</span>
           <span>· {step.detail.length.toLocaleString()} chars</span>
         </span>
         <Meta step={step} config={config} />
+        <span className="shrink-0 rounded-[var(--radius)] border border-border bg-panel px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
+          {open ? "Hide" : "Show"}
+        </span>
       </button>
       {open ? (
         <div
           id={`${instanceId}-${step.id}-payload`}
-          className="mt-1 max-w-[74ch] border-l-2 border-border pl-2.5 text-[12.5px] text-muted"
+          className="mx-3 mb-2 mt-1 max-w-[74ch] border-l-2 border-border pl-2.5 text-[12.5px] text-muted"
         >
           <ProseText text={step.detail} />
         </div>
@@ -948,6 +954,9 @@ function Meta({
       {config.showTokens && step.tokens ? (
         <span className="shrink-0 font-mono text-[10.5px] text-faint">
           {step.tokens.input}↓ {step.tokens.output}↑
+          {step.tokens.thinking != null && step.tokens.thinking > 0
+            ? ` ${step.tokens.thinking} thinking`
+            : ""}
         </span>
       ) : null}
       {config.showTimings ? (

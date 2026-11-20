@@ -1,0 +1,84 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:06Z"
+  kind: reread
+  status: pass
+  method: "Read section 4 of ui-lab-consoles.md and the Initial guides section of docs-authoring.md against TrialDetail.n_reasoning_tokens, trial_projection.py, lib/atif.ts, hooks.ts, transcript-viewer/module.tsx, layouts.ts, and docs_seed/read-a-trial.json; other sections were not re-read."
+  details: "Added TrialDetail.n_reasoning_tokens from TrialMetricProjection PK, ATIF thinking-token extraction and merge preservation, header and per-step thinking token display (omitted when absent), visibly button-styled Show/Hide on ReasoningRow, trialReviewLayout showThinking=true and showTokens=true, and updated read-a-trial.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:06Z"
+  kind: reread
+  status: pass
+  method: "Read section 4 of ui-lab-consoles.md and the Initial guides section of docs-authoring.md against TrialDetail.n_reasoning_tokens, trial_projection.py, lib/atif.ts, hooks.ts, transcript-viewer/module.tsx, layouts.ts, and docs_seed/read-a-trial.json; other sections were not re-read."
+  details: "Added TrialDetail.n_reasoning_tokens from TrialMetricProjection PK, ATIF thinking-token extraction and merge preservation, header and per-step thinking token display (omitted when absent), visibly button-styled Show/Hide on ReasoningRow, trialReviewLayout showThinking=true and showTokens=true, and updated read-a-trial.json."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/architectures/run-submission.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/architectures/task-qa.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."
+- note: "okf/schemas/agent-roster.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: triggered by shared schemas.py, openapi.json, trial_projection.py, web/src/data/client.ts, and web/src/data/hooks.ts; changes only add optional TrialDetail.n_reasoning_tokens and transcript thinking-token display without altering visibility, redaction, auth, or unrelated endpoints."
+  details: "Shared-file dependency attestation for 2339 PR 3b (thinking tokens and collapsed thinking rows)."

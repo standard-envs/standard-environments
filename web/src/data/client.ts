@@ -245,6 +245,7 @@ export const trialWireSchema = z.object({
   n_input_tokens: z.number().int().nonnegative().nullable().default(null),
   n_cache_tokens: z.number().int().nonnegative().nullable().default(null),
   n_output_tokens: z.number().int().nonnegative().nullable().default(null),
+  n_reasoning_tokens: z.number().int().nonnegative().nullable().optional().default(null),
   cost_measurement_source: z
     .enum(["harbor_context", "atif_final_metrics", "model_gateway_snapshot"])
     .nullable()
@@ -1559,6 +1560,7 @@ export async function fetchTranscript(
       input: trial.n_input_tokens,
       cache: trial.n_cache_tokens,
       output: trial.n_output_tokens,
+      thinking: trial.n_reasoning_tokens ?? null,
     },
     // The trial API currently promotes run metadata and rewards, but not ATIF
     // transcript steps. An empty authoritative timeline is honest; replaying

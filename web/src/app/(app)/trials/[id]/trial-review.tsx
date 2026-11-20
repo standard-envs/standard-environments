@@ -5,8 +5,8 @@
  *
  * The evidence that composition works: this page shares zero rendering code
  * with the workbench and reuses the same modules. The only difference is
- * `trialReviewLayout` — thinking steps hidden, density dense, ground-truth
- * capture on, score animation off, criteria filtered to judge rubrics.
+ * `trialReviewLayout` — collapsed thinking rows and per-step tokens on, density
+ * dense, ground-truth capture on, score animation off, criteria filtered to judge rubrics.
  *
  * **Nothing here wipes the page for missing data** (ticket 137.3). An ungraded
  * trial, an unstarted transcript, and a dropped stream socket each used to

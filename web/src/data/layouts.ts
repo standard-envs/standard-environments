@@ -59,8 +59,8 @@ export const workbenchLayout: LayoutConfig = {
 
 /**
  * Trial review (SPEC §6.4 screen 2). Same modules, different arrangement and
- * config: ground-truth capture is on, thinking steps are hidden, the score
- * animation is off because a reviewer working a queue does not want it.
+ * config: ground-truth capture is on, thinking steps render as collapsed one-line
+ * rows, per-step tokens are on, and score animation is off.
  */
 export const trialReviewLayout: LayoutConfig = {
   id: "trial.review",
@@ -74,7 +74,8 @@ export const trialReviewLayout: LayoutConfig = {
           moduleId: "transcript-viewer",
           config: {
             showTimings: true,
-            showThinking: false,
+            showTokens: true,
+            showThinking: true,
             expandPayloads: false,
             density: "dense",
           },

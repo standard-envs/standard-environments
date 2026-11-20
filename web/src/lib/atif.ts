@@ -18,6 +18,7 @@ import type {
   AtifObservationResult,
   AtifSource,
   AtifStep,
+  AtifStepMetrics,
   AtifToolCall,
   AtifTrajectory,
 } from "@/contracts/atif";
@@ -638,4 +639,71 @@ export function resumeCursor(steps: readonly AtifStep[]): number | null {
     (max, s) => (max === null || s.step_id > max ? s.step_id : max),
     null,
   );
+}
+
+const STEP_THINKING_PATHS: readonly (readonly string[])[] = [
+  ["output_tokens_details", "thinking_tokens"],
+  ["completion_tokens_details", "reasoning_tokens"],
+  ["reasoning_output_tokens"],
+  ["reasoning_tokens"],
+  ["thoughts_tokens"],
+  ["thoughts_token_count"],
+];
+
+const FINAL_THINKING_KEYS: readonly string[] = [
+  "total_reasoning_tokens",
+  "reasoning_output_tokens",
+  "total_thinking_tokens",
+];
+
+/** Accept a non-negative finite token count, rejecting booleans and malformed values. */
+function tokenCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.trunc(value);
+}
+
+/** Extract one step's thinking tokens from harness-specific `metrics.extra` paths. */
+export function extractStepThinkingTokens(
+  metrics: AtifStepMetrics | null | undefined,
+): number | null {
+  const extra = metrics?.extra;
+  if (!extra || typeof extra !== "object") return null;
+  for (const path of STEP_THINKING_PATHS) {
+    let current: unknown = extra;
+    for (const key of path) {
+      if (!current || typeof current !== "object") {
+        current = undefined;
+        break;
+      }
+      current = (current as Record<string, unknown>)[key];
+    }
+    const count = tokenCount(current);
+    if (count !== null) return count;
+  }
+  return null;
+}
+
+/** Extract trajectory-level thinking tokens: sealed final total wins over step sums. */
+export function extractFinalThinkingTokens(
+  trajectory: AtifTrajectory,
+  ordered: readonly AtifStep[],
+): { readonly total: number | null; readonly sealed: boolean } {
+  const extra = trajectory.final_metrics?.extra;
+  if (extra && typeof extra === "object") {
+    for (const key of FINAL_THINKING_KEYS) {
+      const count = tokenCount((extra as Record<string, unknown>)[key]);
+      if (count !== null) return { total: count, sealed: true };
+    }
+  }
+  let sum = 0;
+  let seen = false;
+  for (const step of ordered) {
+    if (step.source !== "agent" || step.is_copied_context) continue;
+    const count = extractStepThinkingTokens(step.metrics);
+    if (count !== null) {
+      sum += count;
+      seen = true;
+    }
+  }
+  return { total: seen ? sum : null, sealed: false };
 }

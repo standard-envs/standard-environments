@@ -5029,3 +5029,116 @@ it("summarizes a huge argument without splitting the whole value into lines", ()
     split.mockRestore();
   }
 });
+
+describe("thinking tokens in transcript projection and merges", () => {
+  it("populates step and total thinking tokens and leaves unreported thinking null", () => {
+    const withThinking = transcriptFromAtif(
+      "t-thinking",
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            reasoning_content: "Plan the edit.",
+            message: "Editing file.",
+            metrics: {
+              prompt_tokens: 300,
+              completion_tokens: 80,
+              extra: { output_tokens_details: { thinking_tokens: 43 } },
+            },
+          },
+          {
+            step_id: 2,
+            source: "agent",
+            message: "Done.",
+            metrics: {
+              prompt_tokens: 400,
+              completion_tokens: 20,
+              extra: { output_tokens_details: { thinking_tokens: 17 } },
+            },
+          },
+        ],
+      },
+      "complete",
+    );
+    expect(withThinking.tokens.thinking).toBe(60);
+    const stepOneMessage = withThinking.steps.find((s) => s.id === "1:message");
+    expect(stepOneMessage?.tokens).toEqual({ input: 300, output: 80, thinking: 43 });
+
+    const withoutThinking = transcriptFromAtif(
+      "t-plain",
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            message: "Plain answer.",
+            tool_calls: [{ tool_call_id: "c1", function_name: "ls", arguments: {} }],
+            metrics: { prompt_tokens: 100, completion_tokens: 20 },
+          },
+        ],
+      },
+      "complete",
+    );
+    expect(withoutThinking.tokens.thinking).toBeNull();
+    expect(withoutThinking.steps[0]?.tokens).toEqual({ input: 100, output: 20 });
+    expect(withoutThinking.steps[0]?.tokens?.thinking).toBeUndefined();
+  });
+
+  it("preserves thinking tokens when retainedMetrics replaces tokens on terminal playback", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(
+      trialDetail(trialId, { finished_at: null, n_reasoning_tokens: null }),
+    );
+    const retainedMetrics = {
+      total_trajectories: 1,
+      observed_trajectories: 1,
+      known_prompt_tokens: 600,
+      prompt_tokens_covered_trajectories: 1,
+      known_cached_tokens: null,
+      cached_tokens_covered_trajectories: 0,
+      known_completion_tokens: 60,
+      completion_tokens_covered_trajectories: 1,
+      known_cost_usd: null,
+      cost_usd_covered_trajectories: 0,
+      estimated_cost_usd: 0.5,
+      estimated_trajectories: 1,
+      pricing_basis: "Frozen catalog token rates",
+    };
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+      ...fixtures.transcript,
+      trialId,
+      status: "running",
+      costUsd: null,
+      retainedMetrics,
+      tokens: { input: 600, cache: null, output: 60, thinking: null },
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "complete",
+        data: {
+          state: "complete",
+          trial_id: trialId,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "codex" },
+            final_metrics: { extra: { reasoning_output_tokens: 215 } },
+            steps: [{ step_id: 1, source: "agent", message: "recorded playback" }],
+          },
+        },
+      });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript?.tokens.thinking).toBe(215),
+    );
+  });
+});

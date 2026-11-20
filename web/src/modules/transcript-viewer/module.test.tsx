@@ -1091,3 +1091,80 @@ describe("long messages", () => {
     }
   });
 });
+
+describe("thinking tokens and thinking row button affordance", () => {
+  it("shows thinking tokens in header when reported and omits them when null", () => {
+    const { rerender } = renderViewer(
+      transcriptWith([step({ id: "1", kind: "think", name: "Agent", detail: "hi" })], {
+        tokens: { input: 1000, cache: 200, output: 150, thinking: 12480 },
+      }),
+    );
+    expect(screen.getByText("12,480 thinking")).toBeInTheDocument();
+
+    rerender(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{
+          transcript: transcriptWith(
+            [step({ id: "1", kind: "think", name: "Agent", detail: "hi" })],
+            { tokens: { input: 1000, cache: 200, output: 150, thinking: null } },
+          ),
+        }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+    );
+    expect(screen.queryByText(/thinking/i)).not.toBeInTheDocument();
+  });
+
+  it("shows per-step thinking tokens when positive and omits them when unreported", () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "s1",
+          kind: "think",
+          name: "Agent",
+          detail: "with thought tokens",
+          tokens: { input: 300, output: 80, thinking: 43 },
+        }),
+        step({
+          id: "s2",
+          kind: "think",
+          name: "Agent",
+          detail: "without thought tokens",
+          tokens: { input: 200, output: 40 },
+        }),
+      ]),
+      { showTokens: true },
+    );
+    expect(screen.getByText(/300↓ 80↑ 43 thinking/)).toBeInTheDocument();
+    expect(screen.getByText("200↓ 40↑")).toBeInTheDocument();
+    expect(screen.queryByText(/0 thinking/)).not.toBeInTheDocument();
+  });
+
+  it("renders a visibly styled button to expand collapsed reasoning rows", async () => {
+    const user = userEvent.setup();
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "r1",
+          kind: "reasoning",
+          name: "thinking",
+          detail: "Verify every column sum before answering.",
+          tokens: { input: 300, output: 80, thinking: 43 },
+        }),
+      ]),
+    );
+    const toggle = screen.getByRole("button", { name: /thinking/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle.className).toContain("cursor-pointer");
+    expect(toggle).toHaveTextContent("Show");
+    expect(screen.queryByText("Verify every column sum before answering.")).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveTextContent("Hide");
+    expect(screen.getByText("Verify every column sum before answering.")).toBeInTheDocument();
+  });
+});

@@ -44,6 +44,8 @@ import type {
 } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import {
+  extractFinalThinkingTokens,
+  extractStepThinkingTokens,
   mergeSteps,
   parseObservation,
   redactArtifact,
@@ -1236,7 +1238,17 @@ export function useWorkspace(
     const trajectory = legacyTrajectory ?? (prepared.isPending ? null : prepared.trajectory);
     if (!recorded || !trajectory) return recorded;
     const projected = transcriptFromAtif(recorded.trialId, trajectory, prepared.hasMore && !legacyTrajectory || recorded.status === "queued" ? "running" : recorded.status, recorded.costUsd);
-    return { ...recorded, steps: projected.steps, ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}) };
+    const completeTrajectory = !prepared.hasMore || Boolean(legacyTrajectory);
+    const sealedThinking = extractFinalThinkingTokens(trajectory, trajectory.steps).sealed;
+    const thinking =
+      recorded.tokens.thinking ??
+      (completeTrajectory || sealedThinking ? projected.tokens.thinking ?? null : null);
+    return {
+      ...recorded,
+      tokens: { ...recorded.tokens, thinking },
+      steps: projected.steps,
+      ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}),
+    };
   }, [transcript.data, legacyTrajectory, prepared.isPending, prepared.trajectory, prepared.hasMore]);
   const transcriptRead: TranscriptReadState = {
     ...prepared.state,
@@ -1502,11 +1514,15 @@ function withRecordedVersion(
   if (!live || !recorded) return live;
   // A finished row's stream is a replay: its "running" previews are history, not the trial's state.
   const replaying = live.status === "running" && (recorded.status === "complete" || recorded.status === "error");
+  const mergedTokens = {
+    ...recorded.tokens,
+    thinking: recorded.tokens.thinking ?? live.tokens.thinking ?? null,
+  };
   return {
     ...live,
     // A replay also takes the row's billed cost: the live estimate would read as final.
-    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
-    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
+    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: mergedTokens } : {}),
+    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: mergedTokens } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
     agentVersionCheck: recorded.agentVersionCheck,
@@ -1997,11 +2013,16 @@ function transcriptFromAtifView(
       });
       return;
     }
+    const stepThinking = extractStepThinkingTokens(step.metrics);
     const tokens =
-      step.metrics && (step.metrics.prompt_tokens != null || step.metrics.completion_tokens != null)
+      step.metrics &&
+      (step.metrics.prompt_tokens != null ||
+        step.metrics.completion_tokens != null ||
+        stepThinking !== null)
         ? {
             input: step.metrics.prompt_tokens ?? 0,
             output: step.metrics.completion_tokens ?? 0,
+            ...(stepThinking !== null ? { thinking: stepThinking } : {}),
           }
         : undefined;
     // One response, one token count and one duration: on its narration, else
@@ -2129,6 +2150,7 @@ function transcriptFromAtifView(
       input: trajectory.final_metrics?.total_prompt_tokens ?? null,
       cache: trajectory.final_metrics?.total_cached_tokens ?? null,
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
+      thinking: extractFinalThinkingTokens(trajectory, ordered).total,
     },
     steps: converted,
     ...(context?.lane !== undefined ? { lane: context.lane } : {}),
