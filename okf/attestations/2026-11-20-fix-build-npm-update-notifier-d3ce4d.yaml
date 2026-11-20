@@ -1,0 +1,34 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T00:16:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tool proxy variable paragraphs against BuildNetwork.tool_proxy_variables; reproduced gossamer's Plane npm install behind a real BuildNetwork on Colima (hang with the update check on, 6 s with it off); other sections not re-read"
+  details: "Adds NPM_CONFIG_UPDATE_NOTIFIER=false to the tool variables every proxied stage and container gets"
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T00:16:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tool proxy variable paragraphs against BuildNetwork.tool_proxy_variables; reproduced gossamer's Plane npm install behind a real BuildNetwork on Colima (hang with the update check on, 6 s with it off); other sections not re-read"
+  details: "Adds NPM_CONFIG_UPDATE_NOTIFIER=false to the tool variables every proxied stage and container gets"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T00:20:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the conversion-phase tool proxy sentence against BuildNetwork.tool_proxy_variables; other sections not re-read"
+  details: "Names npm's update check beside the proxy variables (pre-push review nit)"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T02:02:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tool proxy variable paragraph against the reworded NPM_CONFIG_UPDATE_NOTIFIER comment in BuildNetwork.tool_proxy_variables; other sections not re-read"
+  details: "Comment-only change: the code comment drops one task's incident detail and keeps the lasting reason"
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T02:02:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the source_network.py mapping. Searched the note with rg -i 'npm|notifier|tool_proxy|NPM_CONFIG|JAVA_TOOL|YARN': 3 hits, all pnpm in the polling-guard parser section (lines 153, 154, 751), none on build proxy tool settings; its one source_network.py passage (line 992) is the proxy port check, which this comment-only change does not touch. The rest of the note was not read"

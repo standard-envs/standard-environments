@@ -133,7 +133,10 @@ ignore them, so each recipe is built from a copy whose every stage (heredoc text
 `ARG GE_BUILD_PROXY_<NAME>` and `ARG <NAME>=${<NAME>:-$GE_BUILD_PROXY_<NAME>}`, and the build passes the
 `RUN` proxy only under those private names: `JAVA_TOOL_OPTIONS` as `-Dhttp(s).proxyHost`/`-Dhttp(s).proxyPort`
 plus `-Daether.connector.http.useSystemProperties=true` (Maven 3.9's resolver reads the JVM proxy only with
-it), `NODE_USE_ENV_PROXY=1`, and `YARN_HTTP(S)_PROXY`. A value the recipe gives a name (a stage `ARG` or
+it), `NODE_USE_ENV_PROXY=1`, `YARN_HTTP(S)_PROXY`, and `NPM_CONFIG_UPDATE_NOTIFIER=false`. npm 10's
+update check, racing the first registry fetch, left gossamer's Plane `npm install` (Node 22.11, npm
+10.9.0) waiting forever on one tunnel that never answered: the build hung 2 h, while with the check off
+the same install takes 6 s. npm 11 does not hang. A value the recipe gives a name (a stage `ARG` or
 `ENV`, a global `ARG` a stage redeclares) or a Compose build arg wins by Docker's ARG scoping
 (`BuildNetwork.tool_proxy_variables`, `TaskImageBuilder.tool_proxied`). For `none`, the builder
 also supplies `--network none` to every recipe and image-only import and withholds

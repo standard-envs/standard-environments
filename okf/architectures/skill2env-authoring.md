@@ -761,7 +761,8 @@ disposable phase VMs. The task defines independent agent/world and grader recipe
 those are built on the execution host, rather than pre-published as platform images.
 Their Maven, Gradle, sbt, corepack and Yarn 2+ steps reach the build proxy through the variables
 `BuildNetwork.tool_proxy_variables` names, which every stage of the copy the builder builds defaults to a
-private `GE_BUILD_PROXY_<NAME>` build argument.
+private `GE_BUILD_PROXY_<NAME>` build argument; the same set turns npm's update check off, which hangs
+npm 10 behind the proxy.
 A grader recipe built `FROM` the agent/world image repeats that build and gets both build clocks
 added together.
 Both phases share a single launch attempt and its reservation when the GCP Batch

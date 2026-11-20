@@ -92,12 +92,13 @@ def test_a_value_the_recipe_or_a_build_argument_gives_wins_over_the_stage_defaul
     assert (tmp_path / "out" / "x").read_text() == want
 
 
-#: Proxy variables of tools that ignore HTTP(S)_PROXY (Maven, corepack, Yarn 2+).
+#: Tool variables behind the proxy: Maven, corepack and Yarn 2+ ignore it; npm 10 hangs.
 TOOL_PROXY_NAMES = (
     "JAVA_TOOL_OPTIONS",
     "NODE_USE_ENV_PROXY",
     "YARN_HTTP_PROXY",
     "YARN_HTTPS_PROXY",
+    "NPM_CONFIG_UPDATE_NOTIFIER",
 )
 
 
@@ -142,6 +143,8 @@ async def test_run_steps_get_the_build_proxy_for_tools_that_ignore_it(
             assert f"{TOOL_PROXY_ARG}NODE_USE_ENV_PROXY=1" in call
             assert f"{TOOL_PROXY_ARG}YARN_HTTP_PROXY={url}" in call
             assert f"{TOOL_PROXY_ARG}YARN_HTTPS_PROXY={url}" in call
+            # npm 10's update check can hang `npm install` behind the proxy
+            assert f"{TOOL_PROXY_ARG}NPM_CONFIG_UPDATE_NOTIFIER=false" in call
             # a recipe's or Compose's own value for these names is never overwritten
             assert not any(v.split("=", 1)[0] in TOOL_PROXY_NAMES for v in call)
             for name in TOOL_PROXY_NAMES:
