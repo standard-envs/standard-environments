@@ -77,6 +77,8 @@ resource "google_logging_metric" "undrained_passes" {
   name     = "ge/undrained_passes"
   # The line `refresh_stale` (trace_metrics.py) logs for a start pass that could not list its
   # trials or left some unsaved; a trial's own `refresh failed trial=` line is not counted.
+  # Review asked for a marker in place of the wording: test_repeated_work_alerts.py runs this
+  # regex on the lines `refresh_stale` really logs, so a reworded line fails that test.
   filter = "${local.control_plane_logs} AND jsonPayload.message=~\" refresh ([{].*'(unavailable|failed)': |unavailable type=)\""
   metric_descriptor {
     metric_kind = "DELTA"
@@ -242,6 +244,8 @@ resource "google_monitoring_alert_policy" "missed_events" {
 
 # From 2026-11-15 to 2026-11-20 every worker start logged `trial records refresh {'unavailable':
 # 4950}` and read the vault for each; one outage leaves one such line, a loop leaves two in a day.
+# Review asked to leave out `trace metrics`, which has left one trial unsaved at every start since
+# 2026-11-10: that is the repeat this policy reports, so it opens for that pass when applied.
 resource "google_monitoring_alert_policy" "undrained_passes" {
   for_each              = local.main_vm
   display_name          = "GE start pass left work undone"
@@ -272,6 +276,8 @@ resource "google_monitoring_alert_policy" "undrained_passes" {
 
 # Busiest hour of WARNING lines per logger, 2026-11-13 to 20: ge_api.services.job_logs 4,993 (11-20)
 # and ge_api.db.background 2,074 (11-16), both loops; every other logger stayed at or under 168.
+# Review asked for a higher threshold in case a backfill warns 1,200 times in an hour: no logger
+# outside the two loops passed 168 in that week, so 1,000 stands until a measured burst passes it.
 resource "google_monitoring_alert_policy" "warning_flood" {
   for_each              = local.main_vm
   display_name          = "GE warning flood"
