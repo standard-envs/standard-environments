@@ -37,3 +37,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Checked guide seed structure and existing Runs bindings. Added one paragraph and did not change the seed protocol, bindings, or publishing. Other sections were not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T16:45:31Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel paragraph against the Batch runner create path and the meter-race regression. The rest of the note was not re-read."
+  details: "The last group Cancel read occurs after writing prospective usage and immediately before creating a grader."

@@ -931,7 +931,8 @@ job when quota returns.
 
 Ordinary run-group Cancel stops an unstarted separate grader, including one waiting
 for capacity, and retains the agent output already saved. The existing dispatcher wake
-delivers the committed group control. The runner adopts a grader whose create may have
+delivers the committed group control. The runner checks group Cancel after the usage
+write and immediately before creating the grader. It adopts a grader whose create may have
 succeeded and checks its Batch state and reservation use before sending a cancel. A
 grader observed running or consuming its reservation finishes. A cancel already sent
 may still land after the grader starts. The runner records the exact job before sending,

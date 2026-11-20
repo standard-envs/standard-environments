@@ -88,6 +88,7 @@ from ge_core.gcp_batch.testing import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
+    LaunchRecord,
     RunHandle,
     RunStatus,
     RuntimeState,
@@ -789,9 +790,9 @@ async def test_a_started_batch_grader_finishes_after_group_cancel(
     assert len(h.batch.requests) == 2
 
 
-@pytest.mark.parametrize("cancel_at_create", [False, True])
+@pytest.mark.parametrize("cancel_at", ["handoff", "create-intent", "meter"])
 async def test_group_cancel_at_grader_handoff_keeps_the_agents_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel_at_create: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel_at: str
 ) -> None:
     """A new grader is refused both before reserving and before Batch creates it."""
     h = _quota_bound(tmp_path)
@@ -810,14 +811,23 @@ async def test_group_cancel_at_grader_handoff_keeps_the_agents_output(
         if typed.phase is BatchPhase.GRADER and typed.advance_pending is not None:
             observer.group_cancelled = True
 
-    if cancel_at_create:
+    async def cancel_during_meter_write(record: LaunchRecord) -> None:
+        """Commit group Cancel while writing the prospective grader attempt."""
+        assert record.phase == BatchPhase.GRADER.value
+        observer.group_cancelled = True
+
+    if cancel_at == "create-intent":
         monkeypatch.setattr(h.handles, "save", cancel_on_create_intent)
+    elif cancel_at == "meter":
+        h.runner.use_launch_meter(
+            SimpleNamespace(launched=cancel_during_meter_write, ended=AsyncMock())
+        )
     else:
         observer.group_cancelled = True
     done = await h.runner.status(handle, observer=observer)
     assert done.status is RunStatus.CANCELLED
     assert done.retained_output_ref == f"cas:{agent_done.output_digest}:{spec.job_id}"
-    assert len(h.reservations.attempts) == (2 if cancel_at_create else 1)
+    assert len(h.reservations.attempts) == (1 if cancel_at == "handoff" else 2)
     assert h.reservations.held == {} and len(h.batch.requests) == 1
 
 

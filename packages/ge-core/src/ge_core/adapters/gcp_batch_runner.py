@@ -2566,10 +2566,10 @@ class GcpBatchRunner:
                 await self._park_for_pause(typed, pause_at, hold=hold),
                 RunStatus.RUNNING,
             )
-        if (cancel_at := await _group_grader_cancel_at(typed, observer)) is not None:
-            return await self._finish_group_grader_cancel(typed, cancel_at, hold=hold)
         if self._meter is not None:
             await self._meter.launched(_launch_record(typed, request, attempt))
+        if (cancel_at := await _group_grader_cancel_at(typed, observer)) is not None:
+            return await self._finish_group_grader_cancel(typed, cancel_at, hold=hold)
         try:
             view = await self._create_job(request)
         except BatchJobExists as exc:
