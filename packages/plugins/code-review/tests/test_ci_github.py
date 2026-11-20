@@ -448,12 +448,12 @@ def test_a_short_value_spelled_out_across_marks_is_posted():
 
 
 def test_every_name_keep_traces_imports_is_in_the_module_it_names():
-    """open-code-review/keep-traces.sh runs from the same checkout as this package and imports its
+    """open-code-review/keep_traces.py runs from the same checkout as this package and imports its
     credential helpers by name, so a helper that moves must take the script's import with it."""
     import importlib
 
     script = (
-        Path(__file__).resolve().parents[2] / "open-code-review" / "keep-traces.sh"
+        Path(__file__).resolve().parents[2] / "open-code-review" / "keep_traces.py"
     ).read_text()
     module, names = re.search(r"^from (review_core\.\S+) import (.+)$", script, re.M).groups()
     found = importlib.import_module(module)

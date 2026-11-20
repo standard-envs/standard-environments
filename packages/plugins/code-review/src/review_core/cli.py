@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from review_core.ci.guard import CredentialInOutput, _check, _encodings, credentials
+from review_core.ci.guard import CredentialInOutput, _check, credentials, encodings
 from review_core.launcher.run import run_review
 from review_core.launcher.team import AGENTS_FOLDER
 
@@ -66,7 +66,7 @@ def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5)
     found = _said(run_dir, tail)
     for name in _failed_members(run_dir):
         found += [f"{name}: {line}" for line in _said(run_dir / AGENTS_FOLDER / name, tail)]
-    needles = sorted({n for secret in secrets or [] for n in _encodings(secret)}, key=len)[::-1]
+    needles = sorted({n for secret in secrets or [] for n in encodings(secret)}, key=len)[::-1]
     shown = []
     for line in found:
         for needle in needles:

@@ -1,5 +1,6 @@
-# Context providers. One table per arm of the benchmark; a new provider is a new table plus its
-# functions, not a code edit. Callables are "module:function" strings, loaded when first used.
+# Context providers. One table per arm of the benchmark: an arm already in `ARMS` (contracts/models.py)
+# and the manifest schema's enum gets its provider from a new table plus its functions, with no code
+# edit; a new arm joins both lists too. Callables are "module:function" strings, loaded when first used.
 #   build(spec)                      makes the store at spec.out (see providers.BuildSpec)
 #   search(store_dir, text, settings)    and    related(store_dir, path, settings)
 #   each returns {"items": [{id, title, path, start, end, text}], "degraded": bool, "reason": str|None}

@@ -1,0 +1,14 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/settle-copy-findings"
+  at: "2026-11-20T21:20:44Z"
+  kind: reread
+  status: pass
+  method: "Checked the Other repositories bullet against the five repositories the App is installed on and the copy PRs (macmanage PR 3 adds the fourth copy)"
+  details: "Adds macmanage to the repositories that run their own copy of both plugins."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/settle-copy-findings"
+  at: "2026-11-20T21:20:47Z"
+  kind: reread
+  status: pass
+  method: "Checked the installed-repositories sentence against the App's installations (macmanage installed and SE_API_KEY set 2026-11-20)"
+  details: "Adds macmanage to the repositories the review runners serve."

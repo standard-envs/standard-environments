@@ -535,29 +535,6 @@ def read_json(path: Path | str):
         raise ContractError(f"{path}: not valid JSON ({type(exc).__name__}: {exc})") from exc
 
 
-class TreeReader:
-    """Reads file text from two directory trees: the head tree for side new, the base for old.
-
-    For a caller that exported both trees before anything untrusted ran, so that no git command
-    runs afterwards. A path that leaves its tree, through `..` or a link, reads as missing.
-    """
-
-    def __init__(self, head_root: Path | str, base_root: Path | str) -> None:
-        """Remember the two roots."""
-        self.roots = {"new": Path(head_root).resolve(), "old": Path(base_root).resolve()}
-
-    def read(self, side: str, file: str) -> str | None:
-        """Return the file's text on that side, or None when it is not a readable file there."""
-        root = self.roots[side]
-        path = (root / file).resolve()
-        if not path.is_relative_to(root):
-            return None
-        try:
-            return path.read_text(errors="replace")
-        except OSError:
-            return None
-
-
 def quote_lines(quote: str) -> list[str]:
     """Split quoted code into stripped lines, dropping blank lines at either end."""
     lines = [line.strip() for line in quote.splitlines()]

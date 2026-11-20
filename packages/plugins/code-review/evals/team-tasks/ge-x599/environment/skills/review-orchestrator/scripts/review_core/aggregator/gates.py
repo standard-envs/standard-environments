@@ -21,12 +21,6 @@ from pathlib import Path
 
 from review_core.contracts.models import locate_quote, quote_lines, safe_relpath
 
-
-def quote_in_text(quote: str, text: str) -> bool:
-    """True when the quote occurs in the text, by the shared rule in `locate_quote`."""
-    return bool(locate_quote(text, quote))
-
-
 # Variables that point git at a repository other than the one named with -C.
 REPO_REDIRECTS = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",

@@ -544,7 +544,7 @@ def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(
 
 def test_the_forks_own_session_is_kept_with_a_credential_blanked_in_every_form_the_poster_checks(tmp_path):
     """OCR's own session is copied with a credential blanked also reversed, in hex and in base64 at
-    any offset, as `_encodings` gives them; a git header base64-encodes the job token past a prefix."""
+    any offset, as `encodings` gives them; a git header base64-encodes the job token past a prefix."""
     import base64
     import json
     import re

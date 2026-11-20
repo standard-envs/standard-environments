@@ -10,6 +10,9 @@ import urllib.parse
 from pathlib import Path
 
 from review_core.aggregator.dedup import Place, place_groups
+
+# Review (macmanage PR 3), shown invalid: these are review_core's own names (see its __init__), and
+# the PR comments reuse the report's rendering on purpose, so the two read alike.
 from review_core.aggregator.report import _clean, _description, _summary, _title
 from review_core.contracts.models import (
     REVIEWERS,
@@ -254,6 +257,9 @@ def posted_findings(bodies: list[str]) -> set[tuple[str, str | None]]:
     return found
 
 
+# Review (macmanage PR 3), shown invalid: this skips only the inline comment; the summary table
+# lists every finding at its own place on each run, and a fingerprint leaves out line numbers so a
+# finding that a push moves is not posted again.
 def _posted_before(finding: Finding, posted: set[tuple[str, str | None]]) -> bool:
     """Whether an earlier review posted this reviewer's finding on this quote."""
     return bool({(finding.fingerprint, finding.reviewer), (finding.fingerprint, None)} & posted)

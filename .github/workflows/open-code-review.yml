@@ -88,9 +88,10 @@ jobs:
       - name: Keep the session traces
         id: keep
         if: ${{ always() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}
-        # Review (deep-alert-triage PR 41), shown invalid: this script is the PR's, but so is this
-        # workflow, which pull_request runs from the merge commit too, so a PR that changes the script
-        # gains nothing; it reads the token only to blank it in the traces.
+        # Review (deep-alert-triage PR 41, macmanage PR 3), shown invalid: a PR that changes this script
+        # could change this workflow too, which pull_request runs from the merge commit, and the session
+        # can rewrite it, unsandboxed by the owner's ruling of 2026-11-19 (keep_traces.py says why). The
+        # script reads the token only to blank it in the traces.
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash "$RUNNER_TEMP/review-tool/open-code-review/keep-traces.sh" "$RUNNER_TEMP/open-code-review-traces"

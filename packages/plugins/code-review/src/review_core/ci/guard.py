@@ -62,7 +62,7 @@ def credentials(files: list[Path], names: list[str], env_files: list[Path] = ())
     return sorted(s for s in found if len(s) >= MIN_CREDENTIAL)
 
 
-def _forms(text: str) -> tuple[str, str]:
+def text_forms(text: str) -> tuple[str, str]:
     """The text as sent and as GitHub shows it: Markdown escapes and whitespace removed."""
     return text, re.sub(r"\s+", "", text.replace("\\", ""))
 
@@ -72,7 +72,7 @@ def _forms(text: str) -> tuple[str, str]:
 _NOT_LETTERS = (re.compile(r"[^A-Za-z0-9]+"), re.compile(r"[\W_]+"))
 
 
-def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
+def encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
     """The secret as a misled reviewer might copy it (as is, reversed, hex, its own base64) and the
     base64 run, at least `floor` long, that only it produces at each of the three byte offsets."""
     raw = secret.encode()
@@ -213,7 +213,7 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
     return False
 
 
-def _held_bare(texts: list[str], needles: list[str]) -> bool:
+def held_bare(texts: list[str], needles: list[str]) -> bool:
     """Whether the texts, joined in order and bare of marks, hold a credential form stripped alike
     (the poster's check, and keep-traces.sh's on each trace)."""
     for marks in _NOT_LETTERS:
@@ -229,12 +229,12 @@ def _held_bare(texts: list[str], needles: list[str]) -> bool:
 def _check(texts: list[str], secrets: list[str]) -> None:
     """Raise CredentialInOutput when any text, as sent, as shown or bare of marks, holds a form of
     a secret, or the words of all the texts together spell one out."""
-    needles = [n for secret in secrets for n in _encodings(secret)]
+    needles = [n for secret in secrets for n in encodings(secret)]
     for text in texts:
-        for form in _forms(text):
+        for form in text_forms(text):
             if any(needle in form for needle in needles):
                 raise CredentialInOutput("the review output holds a credential of this run")
-    if _held_bare(texts, needles):
+    if held_bare(texts, needles):
         raise CredentialInOutput("the review output holds a credential of this run")
     by_alphabet = {}
     for needle in needles:

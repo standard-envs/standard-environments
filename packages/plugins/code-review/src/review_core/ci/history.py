@@ -13,8 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from review_core.ci.api import API, BOT, call, pages
 from review_core.ci.comments import _MARKER
-from review_core.ci.github import API, BOT, _pages, _request
 
 MAX_REPLY = 600  # characters of one reply
 MAX_FILE = 40_000  # characters of the whole file
@@ -261,7 +261,7 @@ def render(threads: list[Thread]) -> str:
     return text
 
 
-def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
+def main(argv: list[str] | None = None, *, request: Callable = call) -> int:
     """Write the history file when there is one; a failure never blocks the review (exit 0)."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--repo", required=True, help="OWNER/NAME")
@@ -285,7 +285,7 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
     threads = our_threads(thread_nodes(response), args.bot, can_push)
     try:
         url = f"{API}/repos/{args.repo}/pulls/{args.pr}/reviews"
-        reviews = _pages(request, url, os.environ.get("GITHUB_TOKEN", ""))
+        reviews = pages(request, url, os.environ.get("GITHUB_TOKEN", ""))
     except Exception as exc:  # noqa: BLE001 - the threads are still worth passing on
         print(f"review bodies not read: {exc}", file=sys.stderr)
         reviews = []
