@@ -176,6 +176,29 @@ def test_a_file_most_tests_link_to_is_scaffolding_unless_a_test_is_named_for_it(
     assert _chosen(current, change) == {"services/api/tests/test_settings.py"}
 
 
+def test_a_named_source_stays_in_aim_beside_three_rarer_links() -> None:
+    """`test_leaderboard_model_groups.py` links to one rarer named table and two
+    rarer imports while other tests import its named service."""
+    table = "services/api/src/ge_api/db/tables/leaderboard_model_groups.py"
+    usage = "services/api/src/ge_api/services/leaderboard_usage.py"
+    schemas = "services/api/src/ge_api/leaderboard_model_schemas.py"
+    service = "services/api/src/ge_api/services/leaderboard_model_groups.py"
+    test = "services/api/tests/test_leaderboard_model_groups.py"
+    caller = "services/api/tests/test_leaderboard_model_catalog.py"
+    sources = dict.fromkeys((table, usage, schemas, service), "def page(): ...\n")
+    tests = {
+        test: (
+            "from ge_api.leaderboard_model_schemas import page\n"
+            "from ge_api.services.leaderboard_usage import page\n"
+        ),
+        caller: "from ge_api.services.leaderboard_model_groups import page\n",
+    }
+    current = _map(sources, tests)
+    change = sm.Change(service, frozenset({"page"}), behaves_differently=True)
+    assert current.aimed()[test] == frozenset({table, usage, schemas, service})
+    assert _chosen(current, change) == {test, caller}
+
+
 def test_a_changed_name_used_by_a_route_handler_runs_the_tests_calling_it() -> None:
     """074e827a1's shape: the fix is proven by a test calling the route."""
     router = "services/api/src/ge_api/routers/runs.py"

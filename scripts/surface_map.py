@@ -403,18 +403,25 @@ class SurfaceMap:
         return Counter(source for links in self.links.values() for source in links)
 
     def aimed(self, uses: Counter[str] | None = None) -> dict[str, frozenset[str]]:
-        """Each test's rarest links, scaffolding left out unless named for the test."""
+        """Each test's `AIM` rarest links (scaffolding left out unless named for the
+        test), plus every source the test is named after on top of `AIM`."""
         counts = uses if uses is not None else self.uses()
+        # Named links stay in the `[:AIM]` ranking so a test whose named file is
+        # already among its three rarest links keeps three aimed files, not four;
+        # the union only adds a named file that rarer imports would have displaced.
         return {
             test: frozenset(
-                sorted(
-                    (
-                        source
-                        for source, kind in links.items()
-                        if kind == "named" or counts[source] < SCAFFOLD
-                    ),
-                    key=lambda s: (counts[s], s),
-                )[:AIM]
+                {source for source, kind in links.items() if kind == "named"}
+                | set(
+                    sorted(
+                        (
+                            source
+                            for source, kind in links.items()
+                            if kind == "named" or counts[source] < SCAFFOLD
+                        ),
+                        key=lambda s: (counts[s], s),
+                    )[:AIM]
+                )
             )
             for test, links in self.links.items()
         }
