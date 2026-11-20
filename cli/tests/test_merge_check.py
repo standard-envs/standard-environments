@@ -57,6 +57,7 @@ if _fixture_os.environ.get("MERGE_CHECK_NODE_TEST") == "1":
     NODE_PACKAGE_INPUTS = {}
 
 def execute(paths, *, python_roots=None, **kwargs):
+    '''Record gate paths and run the selected fixture tests.'''
     log = _fixture_os.environ.get("MERGE_CHECK_GATE_LOG")
     if log:
         with open(log, "a") as output:

@@ -50,6 +50,7 @@ sys.modules[spec.name] = gate
 spec.loader.exec_module(gate)
 
 def check_sources():
+    '''Refuse modules loaded from the launching checkout's scripts directory.'''
     for name, module in tuple(sys.modules.items()):
         source = getattr(module, "__file__", None)
         if source and Path(source).resolve().is_relative_to(launcher):
