@@ -551,7 +551,9 @@ async def _require_saved_draft(
     """The fork's draft, refused while it holds edits no version has, since a draft of a
     superseded version never saves."""
     query = sa.select(TaskDraft).where(TaskDraft.base_task_id == fork.task_id)
-    draft = await session.scalar(query.with_for_update() if lock else query)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    draft = await session.scalar(query)
     if draft is None:
         return None
     revision = await session.get(DraftRevision, draft.current_revision_id)

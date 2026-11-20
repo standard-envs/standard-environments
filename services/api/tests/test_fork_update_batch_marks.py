@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     Task,
 )
+from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services.analyze_parts import DATA, DEFINITION, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
@@ -76,17 +77,31 @@ async def _memberships(session, count):
         settings = LeaderboardModelSettings(
             custom_benchmark_id=benchmark.benchmark_id,
             kind="benchmark",
-            definition={"task_ids": [str(old.task_id)], "task_families": {}},
+            definition={
+                "task_ids": [str(old.task_id)],
+                "task_families": {str(old.task_id): [old.org, old.name]},
+                "follows_members": True,
+            },
             dirty=False,
         )
         session.add(settings)
         await session.flush()
+        model = LeaderboardModelGroupDefinition(
+            group_id=uuid4(),
+            name="model",
+            model_provider="openai",
+            model_name="model-a",
+            reasoning_effort="high",
+            task_version_from=1,
+            task_version_to=1,
+            harness_versions={"codex": ["1.0.0"]},
+        )
         session.add(
             LeaderboardModelGroup(
                 settings_id=settings.id,
-                group_id=uuid4(),
+                group_id=model.group_id,
                 position=0,
-                definition={"name": "model"},
+                definition=model.model_dump(mode="json"),
             )
         )
         session.add(

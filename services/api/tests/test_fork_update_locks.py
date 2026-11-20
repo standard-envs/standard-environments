@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     ForkCatchup,
     Task,
+    TaskDraft,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
@@ -297,8 +298,9 @@ async def test_stale_preparation_releases_its_locks_without_losing_caller_writes
         await updater.rollback()
 
 
+@pytest.mark.parametrize("existing_draft", [False, True])
 async def test_a_draft_edited_during_preparation_is_not_overwritten(
-    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch, existing_draft: bool
 ) -> None:
     """An unsaved draft committed during preparation refuses the update."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -314,6 +316,13 @@ async def test_a_draft_edited_during_preparation_is_not_overwritten(
 
     monkeypatch.setattr(fork_updates, "_prepare", paused_prepare)
     async with factory() as updater, factory() as author:
+        if existing_draft:
+            await create_or_resume_draft(author, bundle_storage, editor, fork_id)
+            await author.commit()
+            retained_draft = await updater.scalar(
+                sa.select(TaskDraft).where(TaskDraft.base_task_id == fork_id)
+            )
+            assert retained_draft is not None
         pending = asyncio.create_task(
             apply_update(updater, bundle_storage, editor, fork_id, to_version=2)
         )
