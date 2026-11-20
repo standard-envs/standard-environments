@@ -762,7 +762,9 @@ async def test_a_started_batch_grader_finishes_after_group_cancel(
     tmp_path: Path, batch_running: bool
 ) -> None:
     """Either Batch RUNNING or a consumed hold keeps the original grader running."""
-    h = _quota_bound(tmp_path)
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
     assert isinstance(h.reservations, FakeReservations)
     observer = GroupCancelObserver()
     spec = h.spec()
@@ -778,10 +780,19 @@ async def test_a_started_batch_grader_finishes_after_group_cancel(
     if not batch_running:
         h.reservations.consumed[grader.reservation] = 1
 
+    h.now += timedelta(seconds=h.settings.placement_timeout_seconds + 1)
     observer.group_cancelled = True
     handle = await h.runner.status(handle, observer=observer)
     assert h.batch.cancelled == [] and grader.reservation in h.reservations.held
     assert handle.status is RunStatus.RUNNING
+    current = _typed(handle)
+    assert current.advance_pending is None
+    if not batch_running:
+        assert current.live().reservation_state == "consumed"
+        assert current.placement_started_at is not None
+        assert handle.next_look_at == current.placement_started_at + timedelta(
+            seconds=h.settings.placement_total_seconds
+        )
 
     await h.ship_done(spec.job_id, BatchPhase.GRADER)
     h.batch.set_state(grader.job_name, SUCCEEDED)

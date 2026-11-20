@@ -44,3 +44,10 @@
   status: pass
   method: "Read the group Cancel paragraph against the Batch runner create path and the meter-race regression. The rest of the note was not re-read."
   details: "The last group Cancel read occurs after writing prospective usage and immediately before creating a grader."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:38:25Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and placement-deadline paragraphs against the current record passed from _cancel_unstarted_grader to _status and the consumed grader regression. The rest of the note was not re-read."
+  details: "The first confirmed Compute use bypasses relocation on the short scheduling deadline during group Cancel. The Batch total placement deadline still governs a job without a RUNNING report."

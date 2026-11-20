@@ -3950,6 +3950,7 @@ class GcpBatchRunner:
                 )
                 if waiting is not None:
                     return waiting
+                record = typed.live()
             if grader_cancel_pending:
                 typed = typed.model_copy(
                     update={
@@ -4086,6 +4087,8 @@ class GcpBatchRunner:
                 and (not consumed or record.running_at is None)
                 and self._budget_expired(typed)
             ):
+                # Compute use skips the short stall timeout. The total deadline
+                # still applies until Batch reports the phase running.
                 return await self._expire_budget(typed, observer)
             elif view.state == RUNNING or consumed:
                 typed = await self._note_consumed(typed)

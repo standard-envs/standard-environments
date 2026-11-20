@@ -933,8 +933,9 @@ Ordinary run-group Cancel stops an unstarted separate grader, including one wait
 for capacity, and retains the agent output already saved. The existing dispatcher wake
 delivers the committed group control. The runner checks group Cancel after the usage
 write and immediately before creating the grader. It adopts a grader whose create may have
-succeeded and checks its Batch state and reservation use before sending a cancel. A
-grader observed running or consuming its reservation finishes. A cancel already sent
+succeeded and checks its Batch state and reservation use before sending a cancel.
+Group Cancel leaves a grader running once Batch reports RUNNING or Compute confirms
+reservation use. A cancel already sent
 may still land after the grader starts. The runner records the exact job before sending,
 waits on its existing Batch status events, and releases the hold after Batch confirms
 shutdown. Retrying the group can reopen it while that stop drains. The recorded stop
