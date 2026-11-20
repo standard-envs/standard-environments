@@ -64,7 +64,7 @@ The rules are in `CLAUDE.md`:
 7. The control plane only launches and watches a lane: Harbor runs on a machine the lane
    starts, which ships each phase's files to GCS (`CLAUDE.md` Production rule 2; the
    [lane contract](../architectures/lane-contract.md) says what a new lane must do).
-8. Dependencies are exactly pinned and normally at least 14 days old; a principal-approved Aikido security fix may use an exact version or fixed release cutoff with recorded advisories.
+8. Dependencies are exactly pinned and normally at least 14 days old; a principal-approved Aikido security fix may use an exact version or fixed release cutoff with recorded advisories, and the Harbor fork's commit pin is outside this age rule, as recorded beside the pin in `packages/ge-core/pyproject.toml`.
    No runtime, image or library pin is older than the main project's own version of it, so every Node pin is `.nvmrc`'s release (`CLAUDE.md` Dependencies rule 4).
 9. A rule that hides, refuses or relabels a result a user expects to see is stated in the note
    for the page or API that enforces it, naming the lanes it affects (`CLAUDE.md` OKF rule 3).
