@@ -3,7 +3,7 @@
   at: "2026-11-20T18:55:00Z"
   kind: reread
   status: pass
-  method: "Read the start-pass queueing paragraph against user_cli_models.bound_catalog_fields, record_listing and _context_windows_pending; the rest of the note was not re-read."
+  method: "Read the start-pass queueing paragraph against user_cli_models.bound_catalog_fields, record_listing and _catalog_fields_pending; the rest of the note was not re-read."
   details: "The backfill now keys on a bound catalog field the good list lacks and that no recorded tried_catalog_fields covers, so a pre-feature failed relist no longer blocks it and one attempt covers every bound field."
 - note: "okf/architectures/ui-lab-consoles.md"
   by: "agy/2454-2444-followup"

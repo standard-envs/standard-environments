@@ -181,7 +181,7 @@ def bound_catalog_fields(harness: str) -> tuple[str, ...]:
     )
 
 
-def _context_windows_pending(
+def _catalog_fields_pending(
     row: ModelProvider, held: UserCliModels, kind: str, version: str
 ) -> bool:
     """Whether `held`'s good `version` list lacks a bound catalog field its models
@@ -480,7 +480,7 @@ async def request_unlisted_groups(
                 if (
                     held is not None
                     and _tried(held.versions, kind.value, version, live)
-                    and not _context_windows_pending(row, held, kind.value, version)
+                    and not _catalog_fields_pending(row, held, kind.value, version)
                 ):
                     continue
                 # Review (2026-11-18), shown invalid: the read above takes no lock,
@@ -700,12 +700,13 @@ async def claim_listings(
                 )
                 claimed_row = True
         versions = dict(row.versions)
+        tried = bound_catalog_fields(row.harness)
         for request in failed:
             group = request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:
                 refused = unusable_sign_ins(versions, group)
-                checked = _checked(last[1], now, request["version"], refused)
+                checked = _checked(last[1], now, request["version"], refused, tried)
                 versions = _with_entry(versions, last[0], group, checked)
                 continue
             timed_out = _entry(
