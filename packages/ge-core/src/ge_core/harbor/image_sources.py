@@ -35,8 +35,8 @@ _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
 _HEREDOC_WORD = re.compile(r"^\d*<<(-?)([^<]+)$")
 _DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.+?)\s*$", re.I)
 
-# 2026-11-20: Multi-step SWE's arquillian-java6-to-25 measured 214,304 units (2.2 s),
-# its 14 recipes' long RUN checks counted once by inspection and once by approval.
+# Code rule 12 incident, 2026-11-20: Multi-step SWE's arquillian-java6-to-25 needs
+# 214,304 units (2.2 s), its long RUN checks counted by both inspection and approval.
 MAX_IMAGE_WORK = 262_144
 MAX_IMAGE_REFS = 2_048
 MAX_IMAGE_REF_BYTES = 8 * 1024

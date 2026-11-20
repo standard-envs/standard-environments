@@ -10,7 +10,8 @@ from typing import Any
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.harbor.image_sources import MAX_IMAGE_REF_BYTES, ImageWorkBudget
 
-# 2026-11-20: a full 51-task Multi-step SWE group measured 350,269 units (22.9 s).
+# Code rule 12 incident, 2026-11-20: a full 51-task Multi-step SWE group needs
+# 350,269 units (22.9 s of analysis).
 MAX_GROUP_IMAGE_WORK = 1_048_576
 MAX_GROUP_IMAGE_REFS = 32_768
 MAX_GROUP_IMAGE_BYTES = 32 * 1024 * 1024
