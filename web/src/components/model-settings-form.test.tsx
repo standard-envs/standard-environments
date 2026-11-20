@@ -96,7 +96,7 @@ describe("Save settings", () => {
       onLoad={vi.fn().mockResolvedValue({...idleStatus("failed"), error: "requested 128000, actual 4096"})}
       onUnload={vi.fn()} onLoadProgress={vi.fn()} onLoaded={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Context length"), {target: {value: "128000"}});
-    expect(await save!()).toBe(false);
+    await act(async () => { expect(await save!()).toBe(false); });
     await waitFor(() => expect(screen.getByLabelText("Context length")).toHaveValue(128000));
     expect(screen.getAllByText(/requested 128000, actual 4096/).length).toBeGreaterThan(0);
   });
