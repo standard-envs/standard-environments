@@ -19,7 +19,7 @@ from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
 from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
-#: 6 adds `graded_in_place`; 7 adds quota release; 8 adds group pause.
+#: 6 adds `graded_in_place`. 7 adds quota release. 8 adds group pause.
 HANDLE_SCHEMA_VERSION = 8
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.

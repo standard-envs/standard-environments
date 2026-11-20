@@ -1362,8 +1362,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   and use **Run again** to get a fresh key.
   `POST /run-groups/{id}/resume` clears `paused_at` and also wakes queued admission. Both authorize like cancel; a cancelled group cannot be paused, and there
   is no timed resume. Since a pause has no deadline, a paused group's queued jobs no longer
-  count as going for Analyze boards and the public listing (2026-11-17). Batch jobs
-  already running, grading, ingesting, or using a reserved VM still keep it going. The pause locks the group's current jobs after its row, as a
+  count as going for Analyze boards and the public listing (2026-11-17). An owned Batch
+  job keeps the run open until the worker confirms that it parked or finished. The pause locks the group's current jobs after its row, as a
   cancel does. When a job was still open and nothing it launched is still going, the
   pause's commit builds what the boards held for the run and asks each listed benchmark's
   listing pass. Otherwise one later event asks once, as a run's end does: the last launched

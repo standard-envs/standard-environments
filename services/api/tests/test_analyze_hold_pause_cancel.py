@@ -601,31 +601,51 @@ async def test_a_paused_runs_running_job_holds_the_statistics_until_it_ends(
     assert whole.computed_at > held.computed_at
 
 
-@pytest.mark.parametrize("started", [False, True])
-async def test_pause_keeps_results_open_only_for_started_batch_trials(
-    session, users, started
+@pytest.mark.parametrize("provider_state", ["parked", "running"])
+async def test_pause_keeps_results_open_until_batch_confirms_the_trial_is_parked(
+    session,
+    users,
+    monkeypatch,
+    provider_state,
 ):
-    """A Batch job waiting to start does not hold Analyze while its group is paused."""
+    """A stored SCHEDULED view can be stale when the owner pauses."""
     from ge_api.services.run_group_settlement import unsettled
+    from ge_api.services.score_projection import queue_parked_batch_trial
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 
-    _, _, run, job = await _paused_run(session, running=True)
+    benchmark, _, run, job = await _paused_run(session, running=True)
     job.environment = "gcpbatch"
-    job.external_ref = GcpBatchHandle(
+    typed = GcpBatchHandle(
         job_id=job.job_id,
         project="project",
         region="us-east1",
         bucket="bucket",
-        agent=PhaseRecord(
-            job_name="agent",
-            state="RUNNING" if started else "SCHEDULED",
-        ),
-    ).model_dump_json()
+        agent=PhaseRecord(job_name="agent", state="SCHEDULED"),
+    )
+    job.external_ref = typed.model_dump_json()
     await session.flush()
-    assert await unsettled(session, [run.group_id], paused=False)
+    started = _starts(monkeypatch)
 
     await _pause(session, run)
-    assert await unsettled(session, [run.group_id], paused=False) is started
+    assert started == []
+    assert await unsettled(session, [run.group_id], paused=False)
+
+    if provider_state == "parked":
+        typed.agent = PhaseRecord()
+        typed.user_paused_at = FINISHED
+        job.external_ref = typed.model_dump_json()
+        await queue_parked_batch_trial(session, job.job_id)
+        expected_status = RunStatus.RUNNING
+    else:
+        typed.agent.state = "RUNNING"
+        job.external_ref = typed.model_dump_json()
+        await session.flush()
+        assert await unsettled(session, [run.group_id], paused=False)
+        job.status = RunStatus.SUCCEEDED
+        expected_status = RunStatus.SUCCEEDED
+    owner = ("benchmark", benchmark.benchmark_id)
+    assert await _drained(session) == ({owner}, {owner})
+    assert job.status is expected_status
 
 
 async def test_cancelling_group_after_group_locks_every_job_before_a_mark(

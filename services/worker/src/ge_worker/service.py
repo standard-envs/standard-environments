@@ -163,6 +163,7 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
+from ge_api.services.score_projection import queue_parked_batch_trial
 from ge_api.services.se_key_access import wake_for_waiting_syncs
 from ge_api.services.skill_refinement import (
     collect_finished,
@@ -5692,6 +5693,8 @@ class JobService:
         if current.external_ref and current.external_ref != job.external_ref:
             job.external_ref = current.external_ref
             await self._record_provider_metadata(job)
+            if current.parked_for_pause:
+                await queue_parked_batch_trial(session, job.job_id)
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
             # A moved placement handle is durable before the next look.
             await session.flush()

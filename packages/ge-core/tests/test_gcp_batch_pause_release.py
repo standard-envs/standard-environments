@@ -51,6 +51,7 @@ async def test_pausing_an_unstarted_batch_trial_releases_its_idle_reservation(
     _restart_preparation_runner(h, tmp_path / "replacement-host")
     handle = await h.runner.status(handle, observer=observer)
     assert handle.status is RunStatus.RUNNING
+    assert handle.parked_for_pause
     assert not handle.placement_held
     assert handle.next_look_at is None
     assert h.reservations.held == {}
@@ -61,6 +62,7 @@ async def test_pausing_an_unstarted_batch_trial_releases_its_idle_reservation(
     observer.paused = False
     resumed = await h.runner.status(handle, observer=observer)
     assert resumed.job_id == handle.job_id
+    assert not resumed.parked_for_pause
     assert len(h.batch.requests) == 2
     second = _typed(resumed).agent
     assert second.attempt == first.attempt + 1

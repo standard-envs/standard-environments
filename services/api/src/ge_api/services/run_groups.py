@@ -1805,7 +1805,7 @@ async def pause_run_group(
         _, was_open = await _lock_for_run_end(session, group)
         group.paused_at = datetime.now(UTC)
         await _wake_owned_batch_trials(session, group.group_id)
-        # With no started trial unsettled the run has ended for its boards.
+        # The run ends for its boards once its admitted jobs settle or park.
         if was_open:
             # Production's session does not autoflush, and `unsettled` reads the
             # pause's `paused_at` from the database.

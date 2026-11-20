@@ -1227,6 +1227,7 @@ class GcpBatchRunner:
             # Review note: it also keeps its VM slot, so capacity counts stay as they
             # are and its next launch claims none. It can wait behind an older held
             # sibling; a stall needs every slot held by such hops with no live VM.
+            parked_for_pause=running and typed.user_paused_at is not None,
             placement_held=running
             and typed.user_paused_at is None
             and (

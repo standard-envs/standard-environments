@@ -84,6 +84,8 @@ class RunHandle(BaseModel):
     next_look_at: datetime | None = None
     #: Running but holding no provider job: it waits for capacity or a runner image.
     placement_held: bool = False
+    #: Confirmed paused with no provider job or reservation.
+    parked_for_pause: bool = False
 
 
 class JobSpec(BaseModel):

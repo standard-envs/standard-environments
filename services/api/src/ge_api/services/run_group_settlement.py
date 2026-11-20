@@ -58,22 +58,19 @@ def awaiting_automatic_retry() -> sa.ColumnElement[bool]:
     )
 
 
-def _started_when_paused() -> sa.ColumnElement[bool]:
-    """Only an agent that started or has a VM can keep paused Batch results open."""
-    handle = sa.cast(JobSubmission.external_ref, JSONB)
-    agent = handle["agent"]
+def parked_batch_trial() -> sa.ColumnElement[bool]:
+    """The Batch handle confirms the trial is parked and its hold is gone."""
     return sa.case(
         (
             JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
-            sa.or_(
-                JobSubmission.terminal_status.is_not(None),
-                handle["phase"].astext == "grader",
-                agent["running_at"].astext.is_not(None),
-                agent["state"].astext == "RUNNING",
-                agent["reservation_state"].astext == "consumed",
+            sa.and_(
+                JobSubmission.terminal_status.is_(None),
+                sa.cast(JobSubmission.external_ref, JSONB)[
+                    "user_paused_at"
+                ].astext.is_not(None),
             ),
         ),
-        else_=sa.true(),
+        else_=sa.false(),
     )
 
 
@@ -88,7 +85,7 @@ def _unsettled(
     if not paused:
         going = sa.or_(
             sa.and_(RunGroup.paused_at.is_(None), going),
-            sa.and_(JobSubmission.status == RunStatus.RUNNING, _started_when_paused()),
+            sa.and_(JobSubmission.status == RunStatus.RUNNING, ~parked_batch_trial()),
         )
     # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
     # trial and runs no agent, so a rerun neither repeats its work nor replaces it.

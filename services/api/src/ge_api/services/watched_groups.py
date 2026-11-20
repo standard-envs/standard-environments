@@ -58,7 +58,7 @@ from ge_api.services.plugin_runs import (
     plugin_launch,
 )
 from ge_api.services.run_group_retries import owner_principal
-from ge_api.services.run_group_settlement import unsettled
+from ge_api.services.run_group_settlement import parked_batch_trial, unsettled
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -115,7 +115,10 @@ async def _closed_runs(
                     # into a run with nothing launched asks one more pass, by design.
                     sa.and_(
                         RunGroup.paused_at.is_not(None),
-                        JobSubmission.status == RunStatus.PENDING,
+                        sa.or_(
+                            JobSubmission.status == RunStatus.PENDING,
+                            parked_batch_trial(),
+                        ),
                     ),
                 ),
             )

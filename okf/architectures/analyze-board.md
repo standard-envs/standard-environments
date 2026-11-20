@@ -1057,10 +1057,11 @@ scores would stay off the board's stored page as long. `_unsettled` therefore sk
 paused group's queued jobs in the two checks the boards use: `runs_ended` (through
 `watched_groups._closed_runs`) and `run_going_on`, which decides whether the statistics and
 the public listing's `analysis` and `measures` parts wait. A paused run stays going while a
-claimed Local Docker job runs, a Batch trial is running, grading, ingesting, or using a
-reserved VM, or a failed job awaits its automatic retry decision. A Batch trial still
-waiting to start is treated as queued during Pause. The event that settles the last of
-the started trials or decides the last retry asks once, as a run's
+claimed job runs or a failed job awaits its automatic retry decision. An owned Batch job
+stays open until the worker records it as parked after confirming the reservation release.
+That worker commit queues the existing score refresh. The queue drain recognizes a
+parked trial the same way it recognizes a job returned to the queue during Pause.
+The event that settles the last job or decides the last retry asks once, as a run's
 end does: a running job's end or return to the queue, or a failed one's retry decision.
 Until this follow-up to PR 2149, each launched job's end counted as the run's end: it
 marked `data` every board of the run and asked past the gap, so two jobs running at a
@@ -1073,7 +1074,7 @@ finished one. A replacement queued into a paused run with nothing launched count
 same way. An automatic retry's replacement is queued in the commit that records its
 decision, which asks anyway, so the two asks start one pass; an operator's retry into such
 a run asks one more pass. `pause_run_group` locks the group's current jobs after its row,
-as a cancel does. When work was open and no started trial is still going
+as a cancel does. When work was open and no claimed job is still going
 (`unsettled(paused=False)`, read after a flush because production's session does not
 autoflush), it names the run to its commit (`db.session.release_at_commit`). A pause of a
 settled run, or of one with a launched job still going, asks nothing. The commit (`watched_groups.release_paused`) builds only what the
