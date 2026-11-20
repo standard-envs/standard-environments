@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { ESLint } from "eslint";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const eslint = new ESLint({ cwd: process.cwd() });
 
@@ -13,6 +13,9 @@ async function pollingFindings(code: string): Promise<string[]> {
 }
 
 describe("the no-polling guard (CLAUDE.md Code rule 10)", () => {
+  beforeAll(/** Load the shared ESLint configuration before timing individual cases. */ async () => {
+    await pollingFindings("export const ready = true;");
+  });
   it.each([
     ["a refetchInterval", "export const query = { queryKey: ['x'], refetchInterval: 5_000 };"],
     ["a refetchInterval callback", "export const query = { queryKey: ['x'], refetchInterval: () => 1_000 };"],

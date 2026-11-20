@@ -1004,6 +1004,8 @@ run; failures preserve them. Selection enforces the server's 200-run deletion an
 1,000-trial sharing limits. Sharing pages load on demand beyond the initial 50 and
 offset 1,000, preserve selection, deduplicate IDs and expose retry. Trial views use
 the task name and a copyable trial ID with a neutral fallback.
+The sharing picker uses one selection helper for its limit and toggle; its checkbox
+test covers replacement at 1,000, and the UI test selects across pages.
 
 ## My Tasks creation tool
 
