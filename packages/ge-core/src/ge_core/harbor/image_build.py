@@ -57,7 +57,7 @@ BUILDKIT_IMAGE = (
     "moby/buildkit@sha256:"
     "28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8"
 )
-#: Prefix of the build arguments carrying tool proxy values, never a name a recipe uses.
+#: Prefix of the build arguments carrying tool settings, never a recipe's own name.
 TOOL_PROXY_ARG = "GE_BUILD_PROXY_"
 
 
@@ -403,8 +403,8 @@ class TaskImageBuilder:
         return platform
 
     def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
-        """The recipe and its proxy arguments for tools ignoring HTTP(S)_PROXY: a copy
-        whose stages default each to its TOOL_PROXY_ARG argument; none offline."""
+        """The recipe and its `tool_proxy_variables` arguments: a copy whose stages
+        default each to its TOOL_PROXY_ARG argument; none offline."""
         # Synchronous on purpose: a few-KB recipe read and copy, beside the synchronous
         # save() and record() build_recipe makes before a build that runs for minutes.
         variables = {} if self.offline_runs else self.network.tool_proxy_variables()

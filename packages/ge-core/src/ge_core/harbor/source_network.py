@@ -372,8 +372,8 @@ class BuildNetwork:
             "NODE_USE_ENV_PROXY": "1",
             "YARN_HTTP_PROXY": url,
             "YARN_HTTPS_PROXY": url,
-            # npm 10's update check, racing the first fetch, stalls behind the proxy for
-            # good (gossamer's Plane `npm install` hung 2 h); npm 11's does not.
+            # npm 10's update check hung gossamer's `npm install` here for 2 h; it only
+            # prints an upgrade notice, so no build or container needs it on.
             "NPM_CONFIG_UPDATE_NOTIFIER": "false",
         }
 

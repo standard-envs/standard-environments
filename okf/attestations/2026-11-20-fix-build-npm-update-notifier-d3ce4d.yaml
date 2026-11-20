@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the tool proxy variable paragraphs against BuildNetwork.tool_proxy_variables; reproduced gossamer's Plane npm install behind a real BuildNetwork on Colima (hang with the update check on, 6 s with it off); other sections not re-read"
   details: "Adds NPM_CONFIG_UPDATE_NOTIFIER=false to the tool variables every proxied stage and container gets"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T00:20:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the conversion-phase tool proxy sentence against BuildNetwork.tool_proxy_variables; other sections not re-read"
+  details: "Names npm's update check beside the proxy variables (pre-push review nit)"
