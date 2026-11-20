@@ -899,6 +899,8 @@ it("shows no thinking total in Traces while the prepared trajectory has pages le
   expect(screen.queryByText("43 thinking")).not.toBeInTheDocument();
 });
 
+// Review: jsdom has no layout and this repo has no browser test harness; this
+// class check failed before the fix, and the 390 px walk is in the PR body.
 it("allows trace filenames to wrap without overlapping their labels", () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
