@@ -181,7 +181,9 @@ class PlacementObserver(Protocol):
 
     async def cancel_requested(self) -> bool: ...
 
-    async def group_paused_at(self) -> datetime | None: ...
+    async def group_paused_at(self) -> datetime | None:
+        """Return the group's pause timestamp if it is paused."""
+        ...
 
     async def attempt_started(
         self,

@@ -4314,6 +4314,7 @@ class _SizedSiblingObserver:
         return await self._inner.cancel_requested()
 
     async def group_paused_at(self) -> datetime | None:
+        """Read the group pause time from the wrapped observer."""
         return await self._inner.group_paused_at()
 
     async def attempt_started(
@@ -4608,6 +4609,7 @@ async def _cancel_wanted(observer: PlacementObserver | None) -> bool:
 
 
 def _phase_started(record: PhaseRecord) -> bool:
+    """Treat a consumed reservation or a RUNNING observation as a start."""
     return (
         record.state == RUNNING
         or record.running_at is not None
@@ -4618,6 +4620,7 @@ def _phase_started(record: PhaseRecord) -> bool:
 async def _group_pause_at(
     typed: GcpBatchHandle, observer: PlacementObserver | None
 ) -> datetime | None:
+    """Read group pause intent through the agent phase's observer."""
     if typed.phase is BatchPhase.AGENT and observer is not None:
         return await observer.group_paused_at()
     return None

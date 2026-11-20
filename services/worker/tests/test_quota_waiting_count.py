@@ -80,6 +80,7 @@ async def test_parked_batch_trials_free_and_reclaim_the_shared_vm_slot(session) 
     await session.flush()
 
     async def idle_count() -> int:
+        """Count idle Batch jobs through the shared waiting query."""
         return await store.quota_waiting_count(
             session,
             environments=["gcpbatch"],

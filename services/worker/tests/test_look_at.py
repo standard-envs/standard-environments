@@ -281,6 +281,7 @@ async def test_group_control_is_recovered_by_a_dispatcher_wake(
         )
 
     async def no_admissions() -> list[UUID]:
+        """Give the dispatcher pass no new jobs to admit."""
         return []
 
     client = _Client()

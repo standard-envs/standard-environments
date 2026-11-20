@@ -26,6 +26,7 @@ class PauseObserver(RecordingObserver):
     paused = False
 
     async def group_paused_at(self) -> datetime | None:
+        """Return the fixed timestamp while the fake group is paused."""
         return datetime(2026, 11, 20, tzinfo=UTC) if self.paused else None
 
 
@@ -79,6 +80,7 @@ async def test_a_pause_during_reservation_insert_stops_the_batch_create(
     observer = PauseObserver()
 
     def pause_during_insert() -> None:
+        """Pause the group from inside the reservation insert."""
         observer.paused = True
 
     h.reservations.tick = pause_during_insert

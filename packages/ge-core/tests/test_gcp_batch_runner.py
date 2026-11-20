@@ -169,6 +169,7 @@ class RecordingObserver:
         self.zero_wave_answer: SettledPlacement | None = None
 
     async def group_paused_at(self) -> datetime | None:
+        """Keep the test group unpaused."""
         return None
 
     async def cancel_requested(self) -> bool:

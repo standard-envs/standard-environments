@@ -224,6 +224,7 @@ class _GroupAt:
         self.decision = SettledPlacement(0, machine_type, None)
 
     async def group_paused_at(self) -> None:
+        """Keep the placement test group unpaused."""
         return None
 
     async def cancel_requested(self) -> bool:
