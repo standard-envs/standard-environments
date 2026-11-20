@@ -68,3 +68,10 @@
   status: pass
   method: "Read the expiry-deadline passages in task-qa.md (TaskQaWorkflow paragraph), temporal-orchestration.md (task_qa_poll wake paragraph) and live-events.md (item 14) against ge_worker/task_qa.py poll and _wake_expiring_sessions_once, credentials.py preflight_lead and SUBSCRIPTION_REFRESH, ge_core credential.py health_of, and plugin_session.py SESSION_LIFETIME_SECONDS and idle_seconds."
   details: "Ruling (b): the deadline arms only for a credential that is never refreshed; a SUBSCRIPTION_REFRESH sign-in (Codex, Grok) arms none, and task-qa.md names the Codex window (1 h preflight lead, 6,600 s lifetime, 600 s idle)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-35b-expiry-deadline"
+  at: "2026-11-20T23:28:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section of docs-authoring.md against services/api/src/ge_api/docs_seed/settings-credentials.json (the new settings-credentials-expiry-stops-conversations paragraph beside settings-credentials-refresh-sign-ins) and ge_worker/task_qa.py _refreshable_sign_in."
+  details: "The Credentials guide adds a paragraph saying a conversation on a never-refreshed key or sign-in stops at its expiry and a Codex or Grok sign-in sets no such stop; the note's Initial guides section now records it."
