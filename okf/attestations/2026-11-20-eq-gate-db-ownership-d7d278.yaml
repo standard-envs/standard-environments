@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the lane-slot paragraphs and Merge-result check of pre-push-reviews.md and the slot sentence of agent-and-review.md against scripts/suite_lock.py (SLOT_DATABASE, slot_environment with its uid keyword, main), scripts/lanes/bounded_suite.py run() and cli/tests/test_bounded_suite_lock.py; did not re-read the rest of either note."
   details: "A slot holder runs on ge_test_slot_u<euid>, the lock owner's database on the caller's server, so its database is ge_test_slot_u<euid>_gw<n> and two accounts on one server never share one; the gate ignores the caller's database name."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-gate-db-ownership"
+  at: "2026-11-20T09:37:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the wrapper and Zero gate sentences of the clone-lock paragraph (line 312) against scripts/suite_lock.py main and slot_environment and scripts/run_zero_tests.py (it reads GE_API_TEST_DATABASE_URL and appends the lane's gw<n>); did not re-read the rest of the note."
+  details: "The suite_lock.py -- wrapper and the Zero gate inside a slot use ge_test_slot_u<euid>, as the lane-slot paragraph above says."
