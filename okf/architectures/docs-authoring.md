@@ -132,7 +132,9 @@ that protocol's own block, that each `curl` keeps its protocol's headers (the An
 status the gateway source sends it with, that the host note and the rule that an OpenRouter model id
 starts with its vendor (said once) come before the first example, that the no-lines paragraph names
 the installation without a gateway, and that the section keeps calls as records only while recording
-is on. The Credentials lines open the section
+is on. Its "Prompt caching on Claude calls" part (`settings-api-keys-call-models-cache`,
+2026-11-20) lists the conditions `fill_end_marker` applies; no test holds that text to the
+hook. The Credentials lines open the section
 through the `ui.openGuide` action.
 The API keys page opens the guide from its top with `?docs=settings-api-keys`
 (`guideHref` in `web/src/lib/guide-links.ts`).

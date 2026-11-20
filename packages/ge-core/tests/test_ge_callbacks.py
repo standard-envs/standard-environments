@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -18,8 +19,10 @@ import litellm
 import pytest
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
+from litellm.integrations.anthropic_cache_control_hook import AnthropicCacheControlHook
+from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 from litellm.proxy._types import UserAPIKeyAuth
-from litellm.types.utils import CredentialItem
+from litellm.types.utils import CallTypes, CredentialItem
 
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS, ProviderUpstream
@@ -728,3 +731,325 @@ def test_the_gateway_serves_one_keyless_catch_all_per_saved_key_provider() -> No
 
     assert {name: params["model"] for name, params in catch_alls.items()} == wanted
     assert {params["api_key"] for params in catch_alls.values()} == {"ge-no-key"}
+
+
+MARK = {"type": "ephemeral"}
+HOUR = {"type": "ephemeral", "ttl": "1h"}
+SYSTEM_AND_END: list[dict] = [
+    {"location": "message", "role": "system"},
+    {"location": "message", "index": -1},
+]
+
+
+def _text(text: str, *, marked: bool = False) -> dict:
+    """One text block, carrying the cache marker when *marked*."""
+    return {"type": "text", "text": text, **({"cache_control": MARK} if marked else {})}
+
+
+def _msg(role: str, *, marked: bool = False) -> dict:
+    """One chat message holding a single text block."""
+    return {"role": role, "content": [_text("x", marked=marked)]}
+
+
+def _chat(*messages: dict, points: list[dict] = SYSTEM_AND_END, **fields) -> dict:
+    """The kwargs the router hands the deployment hook for a chat call it marks."""
+    return {
+        "model": "claude-haiku-5-5",
+        "messages": list(messages),
+        "cache_control_injection_points": copy.deepcopy(points),
+        **fields,
+    }
+
+
+def _short_of_its_end() -> dict:
+    """A conversation whose client marked only its system prompt."""
+    return _chat(
+        _msg("system", marked=True), _msg("user"), _msg("assistant"), _msg("user")
+    )
+
+
+async def _filled(kwargs: dict, call_type: object = "acompletion") -> dict:
+    """What the router's deployment hook returns for *kwargs*."""
+    hook = _callbacks().proxy_handler_instance
+    return await hook.async_pre_call_deployment_hook(kwargs, call_type)
+
+
+def _markers_in(node: object) -> int:
+    """Cache markers anywhere inside *node*, blocks nested in a tool result included."""
+    if isinstance(node, dict):
+        own = node.get("cache_control") is not None
+        return own + sum(_markers_in(value) for value in node.values())
+    if isinstance(node, list):
+        return sum(_markers_in(value) for value in node)
+    return 0
+
+
+def _sent_markers(kwargs: dict) -> int:
+    """Markers in the Anthropic request LiteLLM's own chat pass and transform build
+    from a copy of *kwargs* (the transform edits the list it is given), no network."""
+    model, messages = kwargs["model"], copy.deepcopy(kwargs["messages"])
+    params = {
+        "cache_control_injection_points": copy.deepcopy(
+            kwargs["cache_control_injection_points"]
+        )
+    }
+    AnthropicCacheControlHook.maybe_seed_default_injection_points(
+        params, messages, model, "anthropic", kwargs.get("tools")
+    )
+    _, messages, _ = AnthropicCacheControlHook().get_chat_completion_prompt(
+        model, messages, params, None, None, {}
+    )
+    body = AnthropicConfig().transform_request(
+        model, messages, {"max_tokens": 16}, {}, {}
+    )
+    return _markers_in([body.get("system"), body["messages"]])
+
+
+async def test_a_call_marked_short_of_its_end_gets_the_end_marker() -> None:
+    """LiteLLM stands its end marker down for a client-marked system prompt, so the hook
+    adds it: Anthropic then gets the system marker and the end marker."""
+    kwargs = _short_of_its_end()
+    assert _sent_markers(kwargs) == 1
+
+    sent = await _filled(kwargs)
+
+    assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
+    assert _sent_markers(sent) == 2
+
+
+@pytest.mark.parametrize("call_type", ["acompletion", CallTypes.acompletion])
+async def test_the_call_type_may_be_a_string_or_litellms_enum(call_type) -> None:
+    """LiteLLM's wrapper hands the hook a `CallTypes` member, which is a `str` Enum."""
+    sent = await _filled(_short_of_its_end(), call_type)
+
+    assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
+
+
+async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> None:
+    """On /v1/messages the system prompt is a top level field, and LiteLLM's own pass
+    stands down once the end carries a marker."""
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "done"}
+    kwargs = {
+        "model": "claude-haiku-5-5",
+        "system": [_text("rules", marked=True)],
+        "messages": [
+            {"role": "user", "content": [_text("go")]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1"}]},
+            {"role": "user", "content": [result]},
+        ],
+        "cache_control_injection_points": copy.deepcopy(SYSTEM_AND_END),
+    }
+
+    sent = await _filled(kwargs, "anthropic_messages")
+
+    assert sent["messages"][-1]["content"][-1] == {**result, "cache_control": MARK}
+    options = dict(sent)
+    messages, system = AnthropicCacheControlHook.maybe_inject_cache_control(
+        sent["messages"], sent["system"], options, "claude-haiku-5-5", "anthropic"
+    )
+    assert (
+        AnthropicCacheControlHook.count_request_cache_breakpoints(messages, system) == 2
+    )
+    assert "cache_control_injection_points" not in options
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param(
+            _chat(
+                _msg("system", marked=True),
+                _msg("user"),
+                _msg("assistant"),
+                {"role": "user", "content": [{**_text("x"), "cache_control": HOUR}]},
+            ),
+            id="the end block is already marked, as the client chose",
+        ),
+        pytest.param(
+            _chat(
+                _msg("system", marked=True),
+                _msg("user"),
+                _msg("assistant"),
+                {"role": "user", "content": "x", "cache_control": HOUR},
+            ),
+            id="the end message is marked itself",
+        ),
+        pytest.param(
+            _chat(
+                _msg("system", marked=True),
+                _msg("user", marked=True),
+                _msg("assistant", marked=True),
+                _msg("user"),
+                tools=[{"name": "f", "cache_control": MARK}],
+            ),
+            id="four markers, a tool among them",
+        ),
+        pytest.param(
+            _chat(
+                _msg("system", marked=True),
+                _msg("user", marked=True),
+                _msg("assistant", marked=True),
+                _msg("user"),
+                tools=[{"type": "function", "function": {"cache_control": MARK}}],
+            ),
+            id="four markers, a tool marked under function",
+        ),
+        pytest.param(
+            _chat(_msg("system"), _msg("user"), _msg("assistant"), _msg("user")),
+            id="the client marked nothing",
+        ),
+        pytest.param(
+            _chat(
+                _msg("system", marked=True),
+                _msg("user"),
+                _msg("assistant"),
+                _msg("user"),
+                points=[{"location": "message", "role": "system"}],
+            ),
+            id="the deployment marks the system prompt only",
+        ),
+        pytest.param(
+            _chat(
+                _msg("system", marked=True),
+                _msg("user"),
+                _msg("assistant"),
+                _msg("user"),
+                points=[],
+            ),
+            id="the deployment names no points",
+        ),
+        pytest.param(
+            _chat(_msg("system", marked=True), _msg("user")),
+            id="a one-shot request holds no assistant turn",
+        ),
+        pytest.param(
+            _chat(_msg("system", marked=True), _msg("user"), _msg("assistant")),
+            id="the only assistant turn is the end, a prefill",
+        ),
+    ],
+)
+async def test_a_call_the_rule_does_not_reach_goes_as_the_client_sent_it(
+    kwargs: dict,
+) -> None:
+    """The fill needs one to three client markers, an unmarked end, an assistant turn
+    and the deployment's own last-message point; any other call is not touched."""
+    before = copy.deepcopy(kwargs)
+
+    sent = await _filled(kwargs)
+
+    assert sent == before
+
+
+async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
+    """Anthropic counts a marker nested in a tool result's content; so does the fill."""
+    nested = {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": [_text("o", marked=True)],
+    }
+    kwargs = _chat(
+        _msg("user", marked=True),
+        _msg("assistant", marked=True),
+        {"role": "user", "content": [nested]},
+        _msg("assistant"),
+        _msg("user"),
+        system=[_text("rules", marked=True)],
+    )
+    before = copy.deepcopy(kwargs)
+
+    sent = await _filled(kwargs, "anthropic_messages")
+
+    assert sent == before
+
+
+async def test_a_call_with_no_client_marker_is_left_to_litellms_own_markers() -> None:
+    """LiteLLM adds its system and end markers itself when the client sent none."""
+    kwargs = _chat(_msg("system"), _msg("user"), _msg("assistant"), _msg("user"))
+
+    sent = await _filled(kwargs)
+
+    assert _sent_markers(sent) == 2
+
+
+@pytest.mark.parametrize("call_type", ["aresponses", "aembedding"])
+async def test_a_call_type_the_fill_does_not_cover_is_left_alone(call_type) -> None:
+    """LiteLLM 1.100.4 marks the last Responses item whatever the client marked (probe
+    2026-11-20), so the fill adds nothing there."""
+    kwargs = _short_of_its_end()
+    before = copy.deepcopy(kwargs)
+
+    assert await _filled(kwargs, call_type) == before
+
+
+async def test_a_responses_input_is_left_as_the_client_sent_it() -> None:
+    """A Responses call carries `input`, and nothing in it is marked by the hook."""
+    item = {"type": "message", "role": "user", "content": [_text("b")]}
+    kwargs = {
+        "model": "claude-haiku-5-5",
+        "input": [{**item, "content": [_text("a", marked=True)]}, item],
+        "cache_control_injection_points": copy.deepcopy(SYSTEM_AND_END),
+    }
+    before = copy.deepcopy(kwargs)
+
+    assert await _filled(kwargs, "aresponses") == before
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        {"name": "f", "cache_control": MARK},
+        {"type": "function", "function": {"name": "f", "cache_control": MARK}},
+    ],
+)
+async def test_a_marked_tool_is_the_clients_only_marker(tool: dict) -> None:
+    """LiteLLM stands down for a marked tool, so a request marking only a tool gets
+    the end marker too."""
+    kwargs = _chat(
+        _msg("system"), _msg("user"), _msg("assistant"), _msg("user"), tools=[tool]
+    )
+
+    sent = await _filled(kwargs)
+
+    assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        {"role": "user", "content": "second"},
+        {"role": "tool", "tool_call_id": "c1", "content": "second"},
+    ],
+    ids=["user", "tool"],
+)
+async def test_an_end_holding_a_string_becomes_one_marked_text_part(last: dict) -> None:
+    """A string has nowhere to carry the marker, so it becomes one text block that does,
+    and Anthropic receives it."""
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "f", "arguments": "{}"},
+    }
+    kwargs = _chat(
+        _msg("system", marked=True),
+        _msg("user"),
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        last,
+    )
+
+    sent = await _filled(kwargs)
+
+    assert sent["messages"][-1]["content"] == [_text("second", marked=True)]
+    assert _sent_markers(sent) == 2
+
+
+async def test_the_clients_request_is_not_edited_in_place() -> None:
+    """The call record reads the client's body, so the hook builds new messages."""
+    kwargs = _short_of_its_end()
+    before = copy.deepcopy(kwargs)
+    messages = kwargs["messages"]
+
+    sent = await _filled(kwargs)
+
+    assert sent["messages"] is not messages
+    assert kwargs == before
+    assert messages == before["messages"]

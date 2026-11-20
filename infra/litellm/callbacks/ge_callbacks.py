@@ -13,6 +13,10 @@ import httpx
 import litellm
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
+from litellm.integrations.anthropic_cache_control_hook import (
+    CACHE_BREAKPOINT_KEYS,
+    MAX_CACHE_CONTROL_BLOCKS,
+)
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
 
@@ -38,6 +42,11 @@ REWRITTEN_FIELDS = ("model", *_OWN_REASONING_FIELDS, "output_config", INJECTION_
 #: Call types whose request LiteLLM marks from injection points; on any other, the
 #: field reached the provider as sent (embeddings, wire check 2026-11-11).
 MARKED_CALL_TYPES = frozenset({"acompletion", "anthropic_messages", "aresponses"})
+#: Call types the fill marks; LiteLLM's Responses layer never stands its points down
+#: (probe 2026-11-20, LiteLLM 1.100.4), so `aresponses` already gets an end marker.
+FILLED_CALL_TYPES = MARKED_CALL_TYPES - {"aresponses"}
+#: The marker LiteLLM's own last-message point adds; the gateway sets no TTL override.
+END_MARKER = {"type": "ephemeral"}
 #: ge-core's cache marker rule per provider API origin, the `api_base` a saved key's
 #: credential holds; `scripts/gateway_cache_rules.py` writes the file from the registry.
 # No catalog vendor reaches this hook, as an own-key login passes none.
@@ -86,8 +95,8 @@ class ServingProviderStamp(CustomLogger):
         return data
 
     async def async_pre_call_deployment_hook(self, kwargs, call_type):
-        """Refuse a call whose named credential holds no key: LiteLLM would otherwise
-        fall back to this gateway's own provider key (proof 2026-11-08, finding 2)."""
+        """Refuse a call whose named credential holds no key (LiteLLM would use the
+        gateway's own key; proof 2026-11-08, finding 2), then fill its end marker."""
         name = kwargs.get("litellm_credential_name")
         if name and not CredentialAccessor.get_credential_values(name).get("api_key"):
             raise AuthenticationError(
@@ -95,7 +104,7 @@ class ServingProviderStamp(CustomLogger):
                 llm_provider="ge-gateway",
                 model=str(kwargs.get("model")),
             )
-        return kwargs
+        return fill_end_marker(kwargs, call_type)
 
 
 def saved_key_credential_name(user_id: str, name: str) -> str:
@@ -176,6 +185,70 @@ def cache_points(rule: dict | None, model: str) -> list[dict] | None:
         if fnmatchcase(model, glob):
             return [dict(point) for point in points]
     return [dict(point) for point in rule["default"]]
+
+
+def _marked(item: object) -> bool:
+    """Whether a message, block or tool holds a cache marker, as LiteLLM counts one."""
+    return isinstance(item, dict) and any(
+        item.get(key) is not None for key in CACHE_BREAKPOINT_KEYS
+    )
+
+
+def _markers_in(node: object) -> int:
+    """Cache markers anywhere inside *node*, as Anthropic counts them for its limit."""
+    if isinstance(node, dict):
+        return _marked(node) + sum(_markers_in(value) for value in node.values())
+    if isinstance(node, list):
+        return sum(_markers_in(item) for item in node)
+    return 0
+
+
+def _marked_end(message: object) -> object:
+    """*message* with a marker on its end block, as a new dict; the same object when
+    its end is marked or has no block to carry one."""
+    if not isinstance(message, dict) or _marked(message):
+        return message
+    content = message.get("content")
+    if isinstance(content, str):
+        end = {"type": "text", "text": content, "cache_control": dict(END_MARKER)}
+        return {**message, "content": [end]}
+    if isinstance(content, list) and content:
+        last = content[-1]
+        if isinstance(last, dict) and not _marked(last):
+            end = {**last, "cache_control": dict(END_MARKER)}
+            return {**message, "content": [*content[:-1], end]}
+    return message
+
+
+def fill_end_marker(kwargs: dict, call_type: object) -> dict:
+    """Put an end marker on a chat or /v1/messages call with an assistant turn, 1 to 3
+    client markers and none at its end; any other call goes as sent."""
+    messages = kwargs.get("messages")
+    if (
+        call_type not in FILLED_CALL_TYPES
+        or not isinstance(messages, list)
+        or not messages
+    ):
+        return kwargs
+    points = kwargs.get(INJECTION_POINTS) or []
+    if not any(
+        isinstance(point, dict)
+        and point.get("location") == "message"
+        and point.get("index") == -1
+        for point in points
+    ):
+        return kwargs
+    if not any(
+        isinstance(m, dict) and m.get("role") == "assistant" for m in messages[:-1]
+    ):
+        return kwargs
+    held = _markers_in([messages, kwargs.get("system"), kwargs.get("tools")])
+    if not 0 < held < MAX_CACHE_CONTROL_BLOCKS:
+        return kwargs
+    end = _marked_end(messages[-1])
+    if end is messages[-1]:
+        return kwargs
+    return {**kwargs, "messages": [*messages[:-1], end]}
 
 
 async def _serve_from_saved_key(
