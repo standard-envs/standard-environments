@@ -247,6 +247,37 @@ it("shows a metadata line under a target for whatever the launch snapshot resolv
   expect(screen.getByText("openrouter/acme/other")).toBeInTheDocument();
 });
 
+it("hides a BYOK route prefix from target judge metadata", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          targets: [
+            {
+              harness: "codex",
+              model_name: "gpt-5.4",
+              reasoning_effort: null,
+              model_provider: null,
+              credential_source: null,
+              judge: {
+                backend: "openai/byok/anthropic/claude-haiku-5-5",
+                model: "task_default",
+                effort: "medium",
+              },
+            },
+          ],
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(
+    await screen.findByText("judge anthropic/claude-haiku-5-5 · task_default"),
+  ).toBeInTheDocument();
+});
+
 it("labels a pinned target harness@version and leaves an unpinned one bare", async () => {
   vi.stubGlobal(
     "fetch",

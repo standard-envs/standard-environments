@@ -1,0 +1,91 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:28:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
+  details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:28:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
+  details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:28:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new or changed display-label passages against displayModelName, the analysis model renders and their tests, Run Groups targetMetaLine and the transcript judge header and their tests, and judgeName/judgeIdentityKey and judgeMeans with the raw identity regression test. The rest of each note was not re-read."
+  details: "T66 Part 1: hide the openai/byok/ prefix in display labels while keeping stored judge routes and aggregation identity intact."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T19:36:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for displayModelName, openai/byok/, BYOK judge, analysis model label, judge label and Run Groups target metadata; no passage describes this display change. Did not re-read the rest of the notes."
+  details: "T66 Part 1 updates dependency notes only when they describe the changed label behavior; none of these six do."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T20:48:56Z"
+  kind: reread
+  status: pass
+  method: "Read the updated BYOK page paragraph against self-hosted.ts, leaderboard-format.ts and the four named judgesText consumers; read the judge export paragraph against judgeIdentityKey, judgeMeans, the CSV columns and the raw-route regression. The rest of each note was not re-read."
+  details: "PR 2380 follow-up documents every shared label view and preserves raw judge identity in the CSV."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T20:48:56Z"
+  kind: reread
+  status: pass
+  method: "Read the updated BYOK page paragraph against self-hosted.ts, leaderboard-format.ts and the four named judgesText consumers; read the judge export paragraph against judgeIdentityKey, judgeMeans, the CSV columns and the raw-route regression. The rest of each note was not re-read."
+  details: "PR 2380 follow-up documents every shared label view and preserves raw judge identity in the CSV."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T20:48:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for openai/byok, BYOK judge, judge label, displayModelName, Analyze guide, Read a trial, docs_seed and source_refs; no passage describes these label changes or the exported judge identity. Did not re-read the note."
+  details: "The changed seed guide files retain their source_refs and now explain the recorded route; docs authoring mechanics are unchanged."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/2359-run-target-labels"
+  at: "2026-11-19T21:08:59Z"
+  kind: reread
+  status: pass
+  method: "Read the revised judge-means CSV passage against recordedJudge, judgeMeans, the explicit judge_backend/model/effort columns, the same-label regression and the empty-cell assertion. The rest of the note was not re-read."
+  details: "PR 2380 follow-up: the export keeps raw judge fields separate from the shortened label."

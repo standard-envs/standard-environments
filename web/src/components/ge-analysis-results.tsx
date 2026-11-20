@@ -12,6 +12,7 @@ import { useIdentity } from "@/lib/identity";
 import { Markdown } from "@/components/ui/markdown";
 import { CHART_COLORS } from "@/data/observability-labels";
 import { ANALYZE_NAME } from "@/lib/site";
+import { displayModelName } from "@/lib/self-hosted";
 
 const recommendationsSchema = z.object({
   suggestions: z.array(z.object({ id: z.string(), task: z.string(), configuration: z.string().optional(), where: z.string(), change: z.string(), expect: z.string() })),
@@ -195,7 +196,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
       <div className="min-w-0">
         {place && place.total > 1 ? <p className="mb-1 text-xs font-semibold text-accent">Viewing analysis {place.index} of {place.total}</p> : null}
         <h4 className="text-base font-semibold text-text">Analysis from {new Date(detail.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</h4>
-        <p className="mt-1 text-sm text-muted">{detail.producer}{detail.model ? ` · ${detail.model}` : ""}{detail.stale ? <span className="text-warn"> · reads an older revision of its source</span> : null}</p>
+        <p className="mt-1 text-sm text-muted">{detail.producer}{detail.model ? ` · ${displayModelName(detail.model)}` : ""}{detail.stale ? <span className="text-warn"> · reads an older revision of its source</span> : null}</p>
       </div>
       <Link href={reportHref} className="text-sm text-accent underline-offset-4 hover:underline">Open complete {ANALYZE_NAME} report</Link>
     </header>

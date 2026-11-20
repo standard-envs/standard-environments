@@ -213,6 +213,23 @@ describe("header", () => {
     renderViewer(transcriptWith(fixtures.transcript.steps, { judge: null }));
     expect(screen.queryByText(/^judge:/)).not.toBeInTheDocument();
   });
+
+  it("hides a BYOK route prefix from the transcript judge label", () => {
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        judge: {
+          backend: "openai/byok/anthropic/claude-haiku-5-5",
+          model: "task_default",
+          effort: "medium",
+        },
+      }),
+    );
+    const label = screen.getByTitle("Judge backend, model, and effort");
+    expect(label).toHaveTextContent(
+      "judge: anthropic/claude-haiku-5-5 · task_default · medium",
+    );
+    expect(label).not.toHaveTextContent("openai/byok/");
+  });
 });
 
 /**

@@ -10,6 +10,21 @@ vi.mock("@/data/analyses-client", () => ({
 }));
 afterEach(cleanup);
 
+it("hides a BYOK route prefix from the report model label", async () => {
+  const { fetchAnalysis } = await import("@/data/analyses-client");
+  vi.mocked(fetchAnalysis).mockResolvedValueOnce({
+    entryFile: "SUMMARY.md",
+    files: [{ path: "SUMMARY.md" }, { path: "results.csv" }],
+    producer: "run-analysis@0.3.0",
+    model: "openai/byok/anthropic/claude-haiku-5-5",
+    createdAt: "2026-10-12T12:00:00Z",
+  } as never);
+  render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
+  const label = await screen.findByText(/run-analysis@0\.3\.0/);
+  expect(label).toHaveTextContent("anthropic/claude-haiku-5-5");
+  expect(label).not.toHaveTextContent("openai/byok/");
+});
+
 it("reuses existing report findings without counting missing classifications as errors or passes", async () => {
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
   expect(await screen.findByText("1/2")).toBeInTheDocument();

@@ -138,6 +138,37 @@ it("compares two judges and a judge against itself, and names the run groups tha
   expect(screen.getByText(new RegExp(`${v.m.label[a]} \\(9\\)`))).toBeTruthy();
 });
 
+/** Hides the BYOK route in each judge table without changing the raw judge identities. */
+function showsByokJudgeNamesWithoutRoutePrefix() {
+  const v = view();
+  const raw = "openai/byok/anthropic/claude-haiku-5-5 task_default medium";
+  const shown = "anthropic/claude-haiku-5-5 task_default medium";
+  const other = "codex gpt-6-luna";
+  const judging = {
+    judges: [{ judge: raw, grades: 2, runs: 1 }],
+    pairs: [
+      { a: raw, b: other, runs: 1, mean_diff: 0.1, mae: 0.1, r: 0.5, rho: 0.5 },
+    ],
+    retest: [{ judge: raw, runs: 1, grades: 2, sd: 0.1, same: 0.5, r: 0.5, rho: 0.5 }],
+    fleiss: null,
+    groups: [],
+  };
+  render(<JudgesCompared v={view({ stats: { ...v.m.d.stats, judging } })} />);
+  const [judges, pairs, retests] = screen.getAllByRole("table");
+
+  expect(within(judges).getByText(shown)).toBeTruthy();
+  expect(within(pairs).getByText(`${shown} · ${other}`)).toBeTruthy();
+  expect(within(retests).getByText(shown)).toBeTruthy();
+  expect(screen.queryByText(raw)).toBeNull();
+  expect([
+    judging.judges[0].judge,
+    judging.pairs[0].a,
+    judging.retest[0].judge,
+  ]).toEqual([raw, raw, raw]);
+}
+
+it("hides the OpenAI BYOK route in all judge tables", showsByokJudgeNamesWithoutRoutePrefix);
+
 it("prints a rare-event rate as a percent", () => {
   expect(fmt("percent", 0.014)).toBe("1.4%");
   expect(fmt("percent", 0.25)).toBe("25%");

@@ -4411,3 +4411,11 @@ Removing these polls needs a supported host-to-sandbox producer notification hoo
 or a separately reviewed transport that preserves the filesystem capability and
 epoch boundary. This change retains the mailbox transport, its 120-second tool
 and 125-second response deadlines, and its existing authorization checks.
+
+## BYOK judge labels (T66)
+
+Across all run lanes, Run Groups target metadata, the transcript viewer, benchmark index,
+custom benchmark rounds, leaderboard tables and round-completion views display judge backend
+and model through `displayModelName` or `judgesText`. A `REWARDKIT_JUDGE` value shaped as
+`openai/byok/<provider>/<model>` loses only that prefix in the label; the stored judge
+snapshot and transcript retain the original fields.

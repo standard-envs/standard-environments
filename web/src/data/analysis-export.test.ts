@@ -294,7 +294,7 @@ it("another judge's grading is its own executions.csv row and feeds judge_means.
     detail: { ...original.detail!, graded_trial_of: TRIAL, grading_purpose: "additional" as const } };
   const files = buildExport([{ ...report, gradings: [grading] }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
   /** The named CSV file's rows, keyed by its header. */
-  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  const table = (name: string, source = files) => { const [head, ...rows] = parse(source.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
   const rows = table("executions.csv");
   expect(rows.map((r) => [r.trial_id, r.grading_kind, r.grading_purpose, r.graded_trial_of])).toEqual([
     ["", "", "", ""], [TRIAL, "original", "", ""], ["other-judge", "regrade", "additional", TRIAL]]);
@@ -305,6 +305,17 @@ it("another judge's grading is its own executions.csv row and feeds judge_means.
   expect(table("summary_configurations.csv")).toEqual(configurations);
   expect(table("judge_means.csv").map((r) => [r.judge, r.gradings, r.mean_reward])).toEqual([["claude-code · claude-haiku-5-5", "1", "0.2222"], ["codex · gpt-5.4", "1", "1"]]);
   expect(table("judge_consistency.csv")[0]).toMatchObject({ examples: "1", judgings: "2", verdict_flip_rate: "1" });
+
+  const matchingLabel = "anthropic/claude-haiku-5-5 · task_default · medium";
+  /** Create a grading fixture with the supplied recorded judge route. */
+  const makeGrading = (id: string, backend: string) => ({ ...grading, execution_id: id, trial_id: id, configuration: { ...grading.configuration, judge: { backend, model: "task_default", effort: "medium" } } });
+  const sameLabelFiles = buildExport([{ ...report, gradings: [
+    makeGrading("byok-route", "openai/byok/anthropic/claude-haiku-5-5"), makeGrading("direct-route", "anthropic/claude-haiku-5-5"),
+  ] }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  expect(table("judge_means.csv", sameLabelFiles).filter((r) => r.judge === matchingLabel).map((r) => [r.judge_backend, r.judge_model, r.judge_effort, r.gradings, r.mean_reward])).toEqual([
+    ["openai/byok/anthropic/claude-haiku-5-5", "task_default", "medium", "1", "1"],
+    ["anthropic/claude-haiku-5-5", "task_default", "medium", "1", "1"],
+  ]);
 });
 
 it("manifest.json lists the runs, filters, column version and per-file columns and row counts", async () => {

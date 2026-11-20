@@ -268,6 +268,28 @@ it("picks among a target's ready analyses, newest first, when it shows reports i
   expect(onView).toHaveBeenCalledTimes(1);
 });
 
+it("hides a BYOK route prefix from analysis history labels", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    analysis({ model: "openai/byok/anthropic/claude-haiku-5-5", agent: "codex" }),
+    analysis({ analysisId: "a54bc2f5-1ef9-40e1-a624-c28103fb2c87", model: "gpt-6-luna", agent: "codex" }),
+  ]);
+  renderWith(
+    <AnalyzeControl
+      target={{ kind: "run_group", groupId: GROUP_ID }}
+      onView={vi.fn()}
+      onPick={vi.fn()}
+    />,
+  );
+
+  const picker = await screen.findByRole("combobox", { name: "Analysis to view" });
+  const option = screen.getAllByRole("option").find((entry) =>
+    entry.textContent?.includes("claude-haiku-5-5"),
+  )!;
+  expect(option).toHaveTextContent("anthropic/claude-haiku-5-5");
+  expect(option).not.toHaveTextContent("openai/byok/");
+  expect(picker).toBeInTheDocument();
+});
+
 it("links an uploaded-only report to its page instead of offering to show it in place", async () => {
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis({ producer: "upload@1" })]);
   const onView = vi.fn();

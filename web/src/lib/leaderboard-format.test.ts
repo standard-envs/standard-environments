@@ -17,4 +17,16 @@ describe("shared leaderboard formatting", () => {
     expect(optionsText({})).toBe("default");
     expect(judgesText([])).toBe("");
   });
+
+  it("hides a BYOK route prefix from judge labels", () => {
+    const judge = {
+      backend: "openai/byok/anthropic/claude-haiku-5-5",
+      model: "task_default",
+      effort: "medium",
+      trialCount: 3,
+    } as Parameters<typeof judgesText>[0][number];
+    expect(judgesText([judge])).toBe(
+      "anthropic/claude-haiku-5-5/task_default · medium (3)",
+    );
+  });
 });

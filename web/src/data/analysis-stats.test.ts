@@ -264,6 +264,45 @@ describe("other judges", () => {
     expect(judgeName(undefined)).toBe("task default judge");
   });
 
+  it("hides a BYOK route prefix from recorded judge labels", () => {
+    expect(judgeName({
+      backend: "openai/byok/anthropic/claude-haiku-5-5",
+      model: "task_default",
+      effort: "medium",
+    })).toBe("anthropic/claude-haiku-5-5 · task_default · medium");
+  });
+
+  it("keeps distinct recorded judge routes separate when their display labels match", () => {
+    const byok = {
+      ...runs[0],
+      configuration: {
+        ...runs[0].configuration,
+        judge: {
+          backend: "openai/byok/anthropic/claude-haiku-5-5",
+          model: "task_default",
+          effort: "medium",
+        },
+      },
+    };
+    const direct = {
+      ...byok,
+      execution_id: "direct-judge",
+      trial_id: "direct-judge",
+      configuration: {
+        ...byok.configuration,
+        judge: {
+          backend: "anthropic/claude-haiku-5-5",
+          model: "task_default",
+          effort: "medium",
+        },
+      },
+    };
+    expect(judgeMeans([byok, direct]).map(({ judge, gradings }) => [judge, gradings])).toEqual([
+      ["anthropic/claude-haiku-5-5 · task_default · medium", 1],
+      ["anthropic/claude-haiku-5-5 · task_default · medium", 1],
+    ]);
+  });
+
   it("keeps the launch judge's grade of an output an operator Regrade re-judged", () => {
     // The Regrade took the slot (the original is no longer current) but judged the same output.
     const original = { ...runs[0], lineage: { ...runs[0].lineage!, is_current: false } };

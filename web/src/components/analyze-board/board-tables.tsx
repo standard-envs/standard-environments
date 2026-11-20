@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { displayModelName } from "@/lib/self-hosted";
 import { logScale, type View } from "./board-charts";
 import { bad, fmt, meta, say, setName, signed } from "./board-model";
 import { chip, Swatch, Table, TD, TH } from "./board-ui";
@@ -148,16 +149,31 @@ export function JudgesCompared({ v }: { v: View }) {
   const r2 = (x: number | null | undefined) => (bad(x) ? "–" : x.toFixed(2));
   const groups = j.groups.map((g) => `${v.m.label[g.config] ?? g.config} (${g.runs})`);
   return <div className="space-y-4 text-sm">
-    <Plain head={["Judge", "Grades", "Runs graded"]} rows={j.judges.map((x) => [x.judge, x.grades, x.runs])} />
+    <Plain head={["Judge", "Grades", "Runs graded"]}
+      rows={j.judges.map((x) => [displayModelName(x.judge), x.grades, x.runs])} />
     {j.pairs.length ? <div className="space-y-1"><h4 className="font-medium">Two judges on the same runs</h4>
       <p className="text-muted">Each run&apos;s grades by one judge are averaged first. Difference is the second judge less the first.</p>
       <Plain head={["Judges", "Runs", "Mean difference", "Mean absolute difference", "Pearson r", "Spearman ρ"]}
-        rows={j.pairs.map((p) => [`${p.a} · ${p.b}`, p.runs, signed(p.mean_diff), r2(p.mae), r2(p.r), r2(p.rho)])} /></div>
+        rows={j.pairs.map((p) => [
+          `${displayModelName(p.a)} · ${displayModelName(p.b)}`,
+          p.runs,
+          signed(p.mean_diff),
+          r2(p.mae),
+          r2(p.r),
+          r2(p.rho),
+        ])} /></div>
       : <p className="text-muted">No run here was graded by two judges.</p>}
     {j.retest.length ? <div className="space-y-1"><h4 className="font-medium">A judge against itself</h4>
       <p className="text-muted">Runs one judge graded more than once: how far its repeat grades spread, how often they matched exactly, and its first grade against its second.</p>
       <Plain head={["Judge", "Runs", "Grades", "Within-run SD", "Exact repeats", "First vs second r"]}
-        rows={j.retest.map((x) => [x.judge, x.runs, x.grades, r2(x.sd), `${Math.round(x.same * 100)}%`, r2(x.r)])} /></div>
+        rows={j.retest.map((x) => [
+          displayModelName(x.judge),
+          x.runs,
+          x.grades,
+          r2(x.sd),
+          `${Math.round(x.same * 100)}%`,
+          r2(x.r),
+        ])} /></div>
       : <p className="text-muted">No judge graded a run here twice.</p>}
     <p>{j.fleiss ? `Fleiss' κ over ${j.fleiss.runs} runs with ${j.fleiss.judges} judges each, a grade of ${j.fleiss.line} or more read as a pass: ${r2(j.fleiss.kappa)}.`
       : <span className="text-muted">Fleiss&apos; κ needs three or more judges on one run; no run here has three.</span>}</p>

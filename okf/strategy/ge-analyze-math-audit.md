@@ -111,9 +111,12 @@ panel. Formulas:
   judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
   more judging of it here and nowhere else; it never enters a rate, mean or count.
 - A judge is named by `judgeName` as "backend · model · effort", the same name the trial
-  page shows, so two efforts of one model are two judges in every table below. A judge that sent no effort
-  (`provider_default`) reads `default effort`, one name for one setting, so no table prints the raw
-  word (2026-11-09).
+  page shows, so two efforts of one model are two judges in every table below. It passes
+  backend and model text through `displayModelName`, which hides `openai/byok/` in the
+  displayed label. `judgeMeans` groups on the recorded backend, model and effort, so this
+  display rule does not change aggregation identity. A judge that sent no effort
+  (`provider_default`) reads `default effort`, one name for one setting, so no table prints
+  the raw word (2026-11-09).
 - A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
   a job whose slots span several targets names no target (`additionalGradingRows`). A slot
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade
@@ -132,8 +135,10 @@ panel. Formulas:
 - By judge drops a replaced attempt but keeps the launch judge's grade of an output a
   current operator Regrade re-judged (`judgedRows`).
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
-  configuration's runs. Self-preference (`selfPreference`) was deleted on 2026-10-27 with the
-  per-run Metrics view that showed it.
+  configuration's runs. `judge_means.csv` exports the shortened label beside the recorded
+  `judge_backend`, `judge_model` and `judge_effort` fields, so routes with identical labels
+  remain distinguishable. Self-preference (`selfPreference`) was deleted on 2026-10-27 with
+  the per-run Metrics view that showed it.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 

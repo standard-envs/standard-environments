@@ -22,6 +22,9 @@ export function isSelfHostedAlias(providerModelId: string): boolean {
 /** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes` (the provider name). */
 const SELF_HOSTED_PROVIDER = "self-hosted";
 const SELF_HOSTED_MODEL_PREFIX = `${SELF_HOSTED_PROVIDER}/`;
+/** The `openai/byok/` prefix of OWN_KEY_JUDGE_ROUTE_PATTERN in
+ * ge_core.models.model_shapes. */
+const BYOK_MODEL_ROUTE = /^openai\/byok\//;
 
 /** The last path segment of a self-hosted server's model id (`unsloth/<model>` → `<model>`). */
 function bareModel(id: string): string {
@@ -32,15 +35,15 @@ function bareModel(id: string): string {
  * codex and other OpenAI-protocol harnesses carry in front of a self-hosted name. */
 const SELF_HOSTED_ROUTE = new RegExp(`^openai/(?=${SELF_HOSTED_MODEL_PREFIX})`);
 
-/** A run's model name for display: `self-hosted/<server model id>`, routed or not, shows as the
- * model alone; every other id is returned unchanged. Display only, never a key. */
+/** A run's model name for display: hide BYOK routing and self-hosted server prefixes.
+ * Display only, never a key. */
 export function displayModelName<T>(name: T): T extends string ? string : T {
   type Label = T extends string ? string : T;
   // Review (PR 1127): a routed name shows bare like an unrouted one; bare self-hosted names are
   // the 2026-10-14 display choice, and stored values and leaderboard keys keep the full name.
   if (typeof name !== "string") return name as Label;
-  const unrouted = name.replace(SELF_HOSTED_ROUTE, "");
-  if (!unrouted.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name as Label;
+  const unrouted = name.replace(BYOK_MODEL_ROUTE, "").replace(SELF_HOSTED_ROUTE, "");
+  if (!unrouted.startsWith(SELF_HOSTED_MODEL_PREFIX)) return unrouted as Label;
   return bareModel(unrouted.slice(SELF_HOSTED_MODEL_PREFIX.length)) as Label;
 }
 

@@ -277,6 +277,12 @@ describe("displayModelName", () => {
     expect(displayModelName("openrouter/self-hosted/foo")).toBe("openrouter/self-hosted/foo");
   });
 
+  it("hides the OpenAI BYOK route prefix", () => {
+    expect(
+      displayModelName("openai/byok/anthropic/claude-haiku-5-5"),
+    ).toBe("anthropic/claude-haiku-5-5");
+  });
+
   it("keeps a single-segment name whole", () => {
     expect(displayModelName("self-hosted/gpt-oss:20b")).toBe("gpt-oss:20b");
   });

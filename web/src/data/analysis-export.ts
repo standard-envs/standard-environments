@@ -222,6 +222,7 @@ export const JUDGE_COLUMNS: Column<JudgeConsistency>[] = [
 /** Mean reward per configuration and judge, over the launch judge's and every other judge's grades. */
 export const JUDGE_MEAN_COLUMNS: Column<JudgeMean>[] = [
   { name: "configuration", read: (j) => j.configuration }, { name: "judge", read: (j) => j.judge },
+  { name: "judge_backend", read: (j) => asCell(j.judgeBackend) }, { name: "judge_model", read: (j) => asCell(j.judgeModel) }, { name: "judge_effort", read: (j) => asCell(j.judgeEffort) },
   { name: "gradings", read: (j) => j.gradings }, { name: "mean_reward", read: (j) => j.meanReward },
 ];
 

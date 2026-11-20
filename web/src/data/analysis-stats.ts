@@ -1,6 +1,7 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
 import { passes as verdict } from "./runs-client";
 import { effortLabel } from "@/lib/effort-label";
+import { displayModelName } from "@/lib/self-hosted";
 
 /** The default pass line: full marks, or the task's recorded pass verdict (`passed`); partial credit
  *  still counts in the mean reward. */
@@ -240,15 +241,29 @@ function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradin
   return groupBy(gradings, gradedConfiguration(executions));
 }
 
+/** A recorded judge's backend, model, and effort selectors. */
+type RecordedJudge = { backend?: unknown; model?: unknown; effort?: unknown };
+
 /** A recorded judge as "backend · model · effort", leaving out what it did not name; the one name every page shows. */
-export function judgeName(judge: { backend?: unknown; model?: unknown; effort?: unknown } | null | undefined): string {
+export function judgeName(judge: RecordedJudge | null | undefined): string {
   if (typeof judge?.backend !== "string") return "task default judge";
-  return [judge.backend, judge.model, typeof judge.effort === "string" ? effortLabel({ reasoningEffort: judge.effort }) : judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
+  return [displayModelName(judge.backend), displayModelName(judge.model), typeof judge.effort === "string" ? effortLabel({ reasoningEffort: judge.effort }) : judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
 }
 
 /** The judge a grading recorded, named by `judgeName`. */
 export function judgeLabel(e: ExecutionMetrics): string {
-  return judgeName(e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined);
+  return judgeName(recordedJudge(e));
+}
+
+/** The judge fields recorded for this execution. */
+function recordedJudge(e: ExecutionMetrics): RecordedJudge {
+  return (e.configuration?.judge as RecordedJudge | undefined) ?? {};
+}
+
+/** The aggregation key uses the recorded judge fields, not their display labels. */
+function judgeIdentityKey(e: ExecutionMetrics): string {
+  const judge = recordedJudge(e);
+  return JSON.stringify([judge.backend, judge.model, judge.effort]);
 }
 
 /** Every grading with a score: current slot trials and their regrades, and other judges' gradings. */
@@ -260,13 +275,20 @@ function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly 
 }
 
 /** One configuration's mean reward under one judge, over every output that judge scored. */
-export interface JudgeMean { configuration: string; judge: string; gradings: number; meanReward: number | null }
+export interface JudgeMean {
+  configuration: string; judge: string;
+  judgeBackend: unknown; judgeModel: unknown; judgeEffort: unknown;
+  gradings: number; meanReward: number | null;
+}
 
 /** Mean reward per configuration and judge: the launch judge's grades and every other judge's grades of the same runs. */
 export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[] = [], labels: ReadonlyMap<string, string> = new Map()): JudgeMean[] {
   const keyOf = gradedConfiguration(executions);
-  const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeLabel(e)}`);
-  return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));
+  const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeIdentityKey(e)}`);
+  return [...rows.values()].map((own) => {
+    const judge = recordedJudge(own[0]);
+    return { configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), judgeBackend: judge.backend, judgeModel: judge.model, judgeEffort: judge.effort, gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) };
+  });
 }
 
 /** One configuration's judge consistency over agent outputs judged two or more times (an original, its regrades, other judges' gradings). */
