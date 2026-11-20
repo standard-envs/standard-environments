@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:13:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new Muse Code section against model_providers.py (muse row), credential.py (CredentialProvider.META, env_for) and adapters/model_catalogs.py (SHAPE_ADMITTED skip); the rest of the note was not re-read."
+  details: "Added Muse Code: Meta API-key credential, native base URL only, no catalog, gateway route still blocked."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:13:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Selection and delivery paragraph against credential.py (CredentialProvider.META, env_for); other sections were not re-read."
+  details: "Added the Meta API-key path: META_API_KEY, native endpoint, no base-URL override."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:14:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for settings-credentials, Meta, Muse, credential-provider and sign-in table; it states the guide structure and checks, not which providers the credentials guide lists. The body was not re-read."
+  details: "Dependency-only: settings-credentials.json gained a Muse Code API-key row and Meta in the API-key sentence; docs-authoring.md states no provider list."
