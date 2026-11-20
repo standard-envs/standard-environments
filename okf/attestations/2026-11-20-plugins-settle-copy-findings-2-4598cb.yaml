@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/settle-copy-findings-2"
+  at: "2026-11-20T22:46:59Z"
+  kind: reread
+  status: pass
+  method: "Read the aggregator and run-review bullets against models._finding (category must equal reviewer) and run-review.sh's EXIT trap, which now removes the fetched order folder; test_aggregator and test_run_review_sh hold both"
+  details: "Records that a mismatched category drops the finding and that the order folder does not outlive run-review.sh."

@@ -62,7 +62,7 @@ These are judgment-heavy checks: require the repeated or misplaced shape to be v
 - **P1** — clear structural regression: file crosses 1k lines, feature logic scattered into shared paths, complexity clearly increased with no payoff, duplicate canonical helper, type hole bypassing a real invariant.
 - **P2** — meaningful maintainability trap with a concrete fix path (extract module, collapse branches, reuse helper, tighten type boundary).
 - **P3** — low-signal style or discretionary improvements with minimal practical impact.
-Structural findings need a **concrete reframe** in `suggested_fix` when possible (what to delete, split, or move — not "consider refactoring").
+Structural findings need a **concrete reframe** in `description` when possible (what to delete, split, or move — not "consider refactoring").
 ## What you don't flag
 - **Complexity that mirrors domain complexity** — many branches when the business rules genuinely require them.
 - **Justified abstractions with multiple real consumers** — the abstraction is earning its keep.

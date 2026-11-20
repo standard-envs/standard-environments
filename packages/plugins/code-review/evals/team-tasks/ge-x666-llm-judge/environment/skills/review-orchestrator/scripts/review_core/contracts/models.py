@@ -174,6 +174,10 @@ def _finding(doc, where: str, *, need_fingerprint: bool) -> Finding:
     if not quote.strip():
         raise ContractError(f"{where}.quote: must not be blank")
     fingerprint = _str(d, "fingerprint", where, nullable=not need_fingerprint)
+    # The report files a finding under its category, and each reviewer files under its own name.
+    reviewer = _enum(d, "reviewer", where, REVIEWERS)
+    if (category := _enum(d, "category", where, REVIEWERS)) != reviewer:
+        raise ContractError(f"{where}.category: {category!r} is not the reviewer {reviewer!r}")
     return Finding(
         file=_str(d, "file", where, nonblank=True),
         line_start=line_start,
@@ -184,8 +188,8 @@ def _finding(doc, where: str, *, need_fingerprint: bool) -> Finding:
         description=_str(d, "description", where),
         severity=_enum(d, "severity", where, SEVERITIES),
         confidence=_enum(d, "confidence", where, CONFIDENCES),
-        category=_enum(d, "category", where, REVIEWERS),
-        reviewer=_enum(d, "reviewer", where, REVIEWERS),
+        category=category,
+        reviewer=reviewer,
         scope=_enum(d, "scope", where, SCOPES),
         fingerprint=fingerprint,
         also_raised_by=tuple(merged),

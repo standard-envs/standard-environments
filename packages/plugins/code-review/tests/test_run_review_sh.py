@@ -226,3 +226,14 @@ def test_a_git_that_cannot_read_the_skip_marks_fails_the_run(tmp_path: Path) -> 
     assert done.returncode == 2
     assert paths is None
     assert "could not read the skip marks" in done.stderr
+
+
+def test_the_order_it_fetches_does_not_outlive_the_script(tmp_path: Path) -> None:
+    """The order folder holds a login copy, so it goes on exit, here when the fetch fails."""
+    env = _pull_request(tmp_path) | {"SE_API_KEY": "k" * 20, "CR_API_URL": "http://127.0.0.1:9/"}
+
+    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+
+    assert done.returncode != 0
+    assert (tmp_path / "temp" / "code-review" / "tool").is_dir()
+    assert not (tmp_path / "temp" / "code-review" / "order").exists()

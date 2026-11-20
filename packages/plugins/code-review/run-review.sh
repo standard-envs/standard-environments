@@ -54,6 +54,9 @@ if [ -n "${CR_REGISTRY:-}" ]; then registry=(--registry "$CR_REGISTRY"); fi
 # The plugin's card in Settings, Plugins says which CLI, model and credential review this pull
 # request. The SE key is the admin's who saved the card. CR_ORDER names a prepared order (tests).
 order=${CR_ORDER:-$work/order}
+# No login copy outlives this script: not the order it fetches (on a laptop, under ~/.cache), nor
+# an agent's home, so `keep-run` uploads the run folder without one.
+trap 'rm -rf "$work/order"; find "$work/runs" -type d -name home -prune -exec rm -rf {} + 2>/dev/null || true' EXIT
 if [ -z "${CR_ORDER:-}" ]; then
   : "${SE_API_KEY:?set the SE_API_KEY secret to the SE key of the admin who saved the card}"
   mkdir -p "$order/home"
@@ -75,9 +78,6 @@ install=$(fact install)
 if [ -n "$install" ] && [ -z "${CR_SKIP_INSTALL:-}" ]; then
   (cd "$work" && env -u GITHUB_TOKEN -u SE_API_KEY bash -ec "$install")
 fi
-# Each agent's home holds its copy of a login; none outlives this script, so `keep-run` uploads
-# the run folder without one.
-trap 'find "$work/runs" -type d -name home -prune -exec rm -rf {} + 2>/dev/null || true' EXIT
 
 # The agents may write only inside the checkout, so the findings go there.
 out="$repo/.code-review-out"
