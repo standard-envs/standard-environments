@@ -22,7 +22,8 @@ export function isSelfHostedAlias(providerModelId: string): boolean {
 /** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes` (the provider name). */
 const SELF_HOSTED_PROVIDER = "self-hosted";
 const SELF_HOSTED_MODEL_PREFIX = `${SELF_HOSTED_PROVIDER}/`;
-/** Mirrors OWN_KEY_JUDGE_ROUTE_PATTERN in ge_core.models.model_shapes: openai/byok/<provider>/<model>. */
+/** The `openai/byok/` prefix of OWN_KEY_JUDGE_ROUTE_PATTERN in
+ * ge_core.models.model_shapes. */
 const BYOK_MODEL_ROUTE = /^openai\/byok\//;
 
 /** The last path segment of a self-hosted server's model id (`unsloth/<model>` → `<model>`). */
