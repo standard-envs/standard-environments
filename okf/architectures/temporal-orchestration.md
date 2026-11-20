@@ -557,7 +557,8 @@ keeps, and every other row's line is unchanged.
   jobs and also counts one that ended or is gone, then `publish_ms`, `lane_rows_ms`,
   `lane_reconcile_ms` (each lane's own `reconcile`, which for GCP Batch still lists every
   managed job), `batch_rows_ms`, `batch_list_ms`, `batch_marks_ms`, `cloud_run_ms` and
-  `refinements_ms`.
+  `refinements_ms`. Since 2026-11-19 each lane's two reads commit before its `reconcile`
+  runs, so no database connection idles in an open transaction during its provider calls.
 
 The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
 that raises still shows its time, and the counts show what was counted before the raise.

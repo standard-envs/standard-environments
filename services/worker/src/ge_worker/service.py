@@ -1262,7 +1262,8 @@ class JobService:
         return [name for name in self._services.runners if name != local]
 
     async def _maybe_reconcile_remote_lanes(self, session: AsyncSession) -> None:
-        """Sweep every registered remote lane on its interval (121); `0` disables."""
+        """Sweep every registered remote lane on its interval (121); `0` disables.
+        Commits `session` after each lane's reads, before that lane's provider calls."""
         if self._settings.reconcile_interval_seconds <= 0 or not (
             self._services.runners or self._services.kind_runners
         ):
@@ -1316,6 +1317,10 @@ class JobService:
                         )
                     )
                 )
+            # Commit the reads so no pool connection idles through the provider calls.
+            # Review (2026-11-19), shown invalid: a failed commit stops the pass as a
+            # failed read above does; its time falls in the row's untimed remainder.
+            await session.commit()
             pass_count("lanes")
             pass_count("active", len(active))
             pass_count("known", len(known))

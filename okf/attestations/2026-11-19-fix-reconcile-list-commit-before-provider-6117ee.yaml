@@ -1,0 +1,6 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/agent1-reconcile-list-commit"
+  at: "2026-11-19T19:52:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, which it depends on, changed (one sentence: each lane's reads commit before its reconcile). Searched capacity-model.md for reconcile, transaction, pool and connection: it states no claim about the reconcile pass; its connection figures (lines 140-196) count connections per activity, per cancel waiter and per poll, which this change does not touch. Did not re-read the rest of the note."
