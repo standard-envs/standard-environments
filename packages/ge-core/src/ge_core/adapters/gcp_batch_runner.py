@@ -2309,7 +2309,14 @@ class GcpBatchRunner:
             return await self._release_left_behind(typed)
         if clients.release_pause_reservation is None:
             raise ConnectionError("cannot check for an unrecorded Pause reservation")
-        name = _reservation_name(typed.job_id, typed.phase, typed.live().attempt)
+        record = typed.live()
+        # An unfinished move still names its cancelled predecessor.
+        attempt = (
+            _next_attempt(record)
+            if typed.advance_pending is not None
+            else record.attempt
+        )
+        name = _reservation_name(typed.job_id, typed.phase, attempt)
         return await clients.release_pause_reservation(name)
 
     async def _park_for_pause(

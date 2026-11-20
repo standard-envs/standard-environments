@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/2432-pause-move-orphan"
+  at: "2026-11-20T09:55:02Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause reservation cleanup paragraph against the move state, attempt naming, and red-first regression. Other sections were outside this check."
+  details: "An unfinished move checks its replacement attempt while the saved handle still names the cancelled predecessor."
