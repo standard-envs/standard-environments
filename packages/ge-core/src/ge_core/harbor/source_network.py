@@ -12,8 +12,8 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from ge_core.gcp_batch.egress import sidecar_local_name
-from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, REVIEWED_HOSTS
 from ge_core.harbor.host_companions import with_companions, with_platform_hosts
+from ge_core.harbor.reviewed_hosts import INSTALLER_HOSTS, REVIEWED_HOSTS
 from ge_core.task_tree import TaskPath
 
 _PORT = 3128

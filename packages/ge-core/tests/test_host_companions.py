@@ -252,6 +252,14 @@ async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
     assert with_companions([installer]) == (installer,)
 
 
+def test_the_runner_recipe_takes_the_installer_rule():
+    """The runner image imports `source_network`, so the registry it reads stays plain
+    data: the runner contract refuses a code loader anywhere in that import closure."""
+    from ge_core import runner_contract
+
+    assert runner_contract.recipe_ingredient()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("installer", "download"), _INSTALLER_DOWNLOADS)
 async def test_an_installer_download_stays_out_of_other_build_networks(

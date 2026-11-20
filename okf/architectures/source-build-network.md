@@ -82,6 +82,8 @@ harness's `installers` field in `REVIEWED_HOSTS` names its install script's host
 image build (`platform_hosts`, never Skill2Env generation) that lists one also reaches that
 harness's setup hosts, minus the shared installer hosts and `storage.googleapis.com`
 (`_with_installer_hosts` in `source_network.py`), so a new CLI needs only its registry row.
+The rows live in `reviewed_hosts.py`, which imports nothing that loads code: the batch runner
+image imports `source_network`, and `runner_contract` refuses a code loader in that closure.
 `antigravity.google`, `claude.ai` and `cursor.com` are listed today, adding one host each:
 the agy installer's manifest on the
 `antigravity-cli-auto-updater-974169037036.us-central1.run.app` updater (refused in job
