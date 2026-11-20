@@ -656,8 +656,10 @@ async def _refused_regrades(
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for trial, task, graded_in_place, root, source_id in found:
-        if root is not None:
-            source_trial = root_trials.get(root)
+        if root is not None or (
+            trial is not None and task is not None and source_id is None
+        ):
+            source_trial = root_trials.get(root) if root is not None else trial
             source_key = source_id or (source_trial.job_id if source_trial else None)
             source = sources.get(source_key) if source_key is not None else None
             if (
@@ -672,17 +674,6 @@ async def _refused_regrades(
                 continue
         if trial is None or task is None:
             continue  # A retained CAS tree can be regraded without a trial row.
-        if root is None and source_id is None:
-            source = sources.get(trial.job_id) if trial.job_id is not None else None
-            if (
-                source is None
-                or source.purged_at is not None
-                or not agent_outputs_recorded(trial.harbor_payload)
-                or source_agent_refusal(trial.harbor_payload) is not None
-                or grading_evidence_refusal(source, trial) is not None
-            ):
-                refused += 1
-                continue
         regrades = refusals.get(root or trial.trial_id, [])
         # A slot regrades its trial's own version; one not graded in place ran that
         # version's steps, so only Harbor's recorded verdict can refuse it (no read).

@@ -89,3 +89,17 @@
   status: unknown
   method: "Dependency-only: Searched for regrade, retry grading, source agent and round completion; these notes were not re-read against the change. The Analyze hits concern displayed regrade results."
   details: "Dependencies of the amended task QA and benchmark notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T11:37:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for regrade, checkpoint, rollback and capacity lock; read the worker poll-order body and the durability test diff. Skill2Env was not otherwise reread."
+  details: "The added grading-replacement restart test changes neither Skill2Env behavior nor the rollback and capacity-lock fixtures."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T11:37:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for regrade, checkpoint, rollback and capacity lock; read the worker poll-order body and the durability test diff. Skill2Env was not otherwise reread."
+  details: "The added grading-replacement restart test changes neither Skill2Env behavior nor the rollback and capacity-lock fixtures."

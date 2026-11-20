@@ -1039,8 +1039,9 @@ since in production they were mostly quotas that reset hours later.
   says agent, using its source-trial or source-agent lineage. For trial-backed
   replacements its count checks the root's recorded results and retained, unpurged
   source; submit rechecks the evidence and the existing task and Harbor rules.
-  A root with the platform's recorded agent failure is refused on the trial and group
-  actions and is rerun by round completion; another grade cannot repair its agent.
+  On Docker, GKE and GCP Batch, a root with the platform's recorded agent failure is
+  refused on trial and group actions and rerun by round completion; another grade
+  cannot repair its agent.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one

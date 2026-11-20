@@ -6726,7 +6726,11 @@ async def test_grading_replacement_runner_failure_stays_grader(
         failure_retryable=True,
     )
     await service._record_terminal_failure(session, job, current)
-    assert job.failure_stage == "grader"
+    assert (job.failure_stage, job.failure_reason, job.failure_retryable) == (
+        "grader",
+        "runner_transport",
+        False,
+    )
 
 
 async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
