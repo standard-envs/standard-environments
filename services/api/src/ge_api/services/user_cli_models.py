@@ -446,13 +446,14 @@ async def request_unlisted_groups(
                 held = await read_listing(session, user_id=user_id, harness=harness)
                 # A migrated refusal can cover only some live sign-ins. The claim
                 # folds legacy per-sign-in requests into the group's request.
-                if (
-                    held is not None
-                    and (
-                        _tried(held.versions, kind.value, version, live)
-                        or any(r.get("kind") == kind.value for r in held.requested)
-                    )
-                    and not _context_windows_pending(row, held, kind.value, version)
+                if held is not None and any(
+                    r.get("kind") == kind.value for r in held.requested
+                ):
+                    continue
+                if held is not None and _tried(
+                    held.versions, kind.value, version, live
+                ) and not _context_windows_pending(
+                    row, held, kind.value, version
                 ):
                     continue
                 # Review (2026-11-18), shown invalid: the read above takes no lock,

@@ -803,6 +803,66 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
     assert queued_again == 0
 
 
+async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
+    session,
+) -> None:
+    """A legacy grok list already has a claimed relist request; the one-time trigger
+    must not append a second request behind the active one."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=[
+            {
+                "id": "grok-4.7",
+                "harbor_model_name": "xai/grok-4.7",
+                "display_name": "Grok 4.7",
+                "efforts": [],
+                "default_effort": None,
+            }
+        ],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    row = await read_listing(session, user_id=user_id, harness="grok-build")
+    row.requested = [
+        {
+            "kind": SUB.value,
+            "asked": [str(A)],
+            "version": "*",
+            "requested_at": datetime.now(UTC).isoformat(),
+            "claimed_until": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            "attempts": 0,
+        }
+    ]
+    await session.flush()
+
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+
+    row = await read_listing(session, user_id=user_id, harness="grok-build")
+    assert queued == 0
+    assert len(row.requested) == 1
+
+
 async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(
     session,
 ) -> None:

@@ -120,7 +120,18 @@ function LaunchOptionControl({
   const choices =
     option.kind === "bool" ? ["true", "false"] : launchOptionChoices(option, model);
   const required = launchOptionRequired(option, model);
-  if ((option.kind === "int" || option.kind === "str") && choices.length === 0) {
+  /** A catalog-bound value the refresh removed; kept so it can be seen and cleared. */
+  const removed =
+    option.catalogField !== undefined &&
+    value !== undefined &&
+    !choices.includes(String(value))
+      ? String(value)
+      : null;
+  if (
+    (option.kind === "int" || option.kind === "str") &&
+    choices.length === 0 &&
+    removed === null
+  ) {
     const isInt = option.kind === "int";
     return (
       <label className={classes.label}>
@@ -159,9 +170,9 @@ function LaunchOptionControl({
       >
         {required ? <option value="" disabled>{`select ${label}`}</option> : <option value="">{defaultText}</option>}
         {/* A pick a catalog refresh removed stays shown, so the refusal names what is seen. */}
-        {value !== undefined && !choices.includes(String(value)) ? (
-          <option value={String(value)} disabled>
-            {selectOptionLabel(option, String(value))} (no longer offered)
+        {removed !== null ? (
+          <option value={removed} disabled>
+            {selectOptionLabel(option, removed)} (no longer offered)
           </option>
         ) : null}
         {choices.map((choice) => (
