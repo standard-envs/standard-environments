@@ -3120,8 +3120,8 @@ def launch_option_kwargs(
 ) -> dict[str, str | int | bool]:
     """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
     options; ``model_effort`` aliases the row's effort kwarg for one release."""
-    if admission is LaunchOptionAdmission.SAVED_PICK and catalog_models:
-        raise ValueError("a saved pick carries no catalog_models")
+    if admission is not LaunchOptionAdmission.CURRENT and catalog_models:
+        raise ValueError("only the current-catalog admission carries catalog_models")
     options: dict[str, Any] = dict(agent_options)
     if model_effort is not None:
         if row is None or row.effort_agent_kwarg is None:
@@ -4186,7 +4186,7 @@ async def submit_task_job(
             gateway_provider=gateway_provider,
             admission=(
                 LaunchOptionAdmission.EXACT_TARGET
-                if normalized_targets
+                if normalized_targets and gateway_model is None
                 else LaunchOptionAdmission.CURRENT
             ),
         )

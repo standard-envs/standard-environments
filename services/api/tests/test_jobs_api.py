@@ -7775,7 +7775,7 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
         admission=LaunchOptionAdmission.SAVED_PICK,
     ) == {"context_window": 256_000}
     # Only the current-catalog admission carries catalog rows.
-    with pytest.raises(ValueError, match="a saved pick carries no catalog_models"):
+    with pytest.raises(ValueError, match="only the current-catalog admission"):
         kwargs(
             grok,
             "grok-build",
@@ -7783,14 +7783,14 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
             admission=LaunchOptionAdmission.SAVED_PICK,
             catalog_models=[grok_47],
         )
-    # An exact gateway target still supplies catalog rows: admit against them.
-    assert kwargs(
-        grok,
-        "grok-build",
-        {"context_window": 256_000},
-        admission=LaunchOptionAdmission.EXACT_TARGET,
-        catalog_models=[grok_47],
-    ) == {"context_window": 256_000}
+    with pytest.raises(ValueError, match="only the current-catalog admission"):
+        kwargs(
+            grok,
+            "grok-build",
+            {"context_window": 256_000},
+            admission=LaunchOptionAdmission.EXACT_TARGET,
+            catalog_models=[grok_47],
+        )
 
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(

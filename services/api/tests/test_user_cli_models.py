@@ -868,6 +868,69 @@ async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
     assert len(row.requested) == 1
 
 
+async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
+    """A failed relist over a legacy grok list stamps `checked_version`, so the next
+    start pass queues nothing (the failure-only backoff)."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    legacy = [
+        {
+            "id": "grok-4.7",
+            "harbor_model_name": "xai/grok-4.7",
+            "display_name": "Grok 4.7",
+            "efforts": [],
+            "default_effort": None,
+        }
+    ]
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued == 1
+
+    # The sweep's relist fails: the good list is kept and stamped checked_version.
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason="listing_timed_out",
+        reported_version=None,
+    )
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    held.requested = [
+        pending for pending in held.requested if pending.get("kind") != SUB.value
+    ]
+    await session.flush()
+
+    queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued_again == 0
+
+
 async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(
     session,
 ) -> None:

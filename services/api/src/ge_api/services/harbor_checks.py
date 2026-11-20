@@ -81,6 +81,7 @@ from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
     LaunchOptionRefused,
+    spelled_scalar,
     user_facing_launch_options,
 )
 from ge_core.harbor.pin import HARBOR_PINNED_VERSION
@@ -295,7 +296,7 @@ async def _check_catalog_bound_options(
             if option.catalog_field == CATALOG_EFFORTS
             else picked.context_windows
         )
-        if pick.agent_options[option.name] not in allowed:
+        if spelled_scalar(pick.agent_options[option.name]) not in allowed:
             raise HarborChecksRefused(
                 f"{option.name} is not offered for the picked model; "
                 f"choose {', '.join(map(str, allowed)) or 'none'}"
