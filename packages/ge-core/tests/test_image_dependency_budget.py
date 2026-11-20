@@ -266,12 +266,13 @@ def test_long_recipe_checks_fit_one_task_budget(tmp_path):
     from ge_core.harbor.source_approval import approved_source_images
 
     root = source_task(tmp_path)
-    checks = "grep -q '^ok=1$' /tests/level.txt; " * 25_000
+    checks = "grep -q '^ok=1$' /tests/level.txt; " * 27_000
     with (root / "tests/Dockerfile").open("a") as stream:
         stream.write(f"RUN set -eux; {checks}true\n")
     with sources.image_work_budget() as budget:
         approved_source_images(root, sources.inspect_image_sources(root))
-    assert budget.work > 200_000
+    # Above the 214,304 units arquillian-java6-to-25 measured across both passes.
+    assert budget.work > 214_304
 
 
 def test_recipe_checks_past_the_task_budget_are_refused():

@@ -645,14 +645,37 @@ async def test_on_demand_source_budget_refused_before_mapping(
     publisher.assert_not_awaited()
 
 
-def test_group_budget_holds_a_full_measured_group():
-    """A full measured on-demand group fits; work past the group bound is refused."""
+async def test_group_budget_holds_on_demand_tasks_with_long_recipe_checks(tmp_path):
+    """Admitted on-demand tasks charge real work to one group past the old bound."""
     from ge_api.services import sandbox
     from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.models.review import ReviewState
 
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[metadata.ge.build_network]\nmode="none"\n'
+        "[metadata.ge.source_images]\n"
+        '"alpine:3.22"="docker.io/library/alpine@sha256:' + "a" * 64 + '"\n'
+        "[environment]\n"
+    )
+    checks = "grep -q '^ok=1$' /tests/level.txt; " * 10_000
+    (root / "environment/Dockerfile").write_text(
+        f"FROM alpine:3.22\nRUN set -eux; {checks}true\n"
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(
+        task_id=None, org="example", archive_digest=digest, state=ReviewState.ACCEPTED
+    )
+    facts = await sandbox._group_facts(task, storage)
+    assert facts.image_work > 65_536
     budget = sandbox._GroupImageBudget()
-    budget.charge(214_304, ["arquillian"])
-    budget.charge(135_965, ["other-50-tasks"])
-    assert budget.work == 350_269
+    for _ in range(3):
+        budget.charge_candidates(facts.image_bytes)
+        budget.charge(facts.image_work, facts.source_refs)
     with pytest.raises(JobSubmissionRefused, match="analysis work budget"):
-        budget.charge(700_000, ["past-the-bound"])
+        for _ in range(20):
+            budget.charge(facts.image_work, facts.source_refs)

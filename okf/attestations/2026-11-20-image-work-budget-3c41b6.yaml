@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: searched each body for work item, work budget, dependency work, 16,384, 65,536 and image analysis; none states the work bounds (dataset-image-readiness names image analysis checks without figures). Not re-read otherwise."
   details: "No text change: only the two work bound constants moved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:25:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image-analysis bounds paragraph against MAX_IMAGE_WORK, MAX_GROUP_IMAGE_WORK and the measured Multi-step SWE run; the rest of the note was not re-read."
+  details: "Adds the measured analysis time of the largest group (51 Multi-step SWE tasks, about 23 s)."

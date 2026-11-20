@@ -1817,6 +1817,8 @@ depending on Python's recursion depth. Docker and GCP groups share a 1,048,576-w
 32,768-distinct-reference and 32 MiB candidate-plus-retained-reference budget;
 GCP inspects and drains batches of at most 16 tasks before retaining another batch.
 These limits apply to ordinary and on-demand images and do not truncate a launch.
+The largest group measured against them, all 51 Multi-step SWE tasks (2026-11-20),
+takes about 23 s of analysis in one process, most of it per-task file reading.
 Stored-image inventory reports analysis and metadata-view size refusals as named,
 non-retryable activity errors for ordinary and on-demand tasks. Submit paths keep
 their early `JobSubmissionRefused` before mapping or publication.
