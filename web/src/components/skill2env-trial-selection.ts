@@ -1,3 +1,4 @@
+// Mirrors SharingRequest.selected_trial_ids max_length in services/api/src/ge_api/routers/skill2env.py.
 export const MAX_SELECTED_TRIALS = 1000;
 
 /** Keep selected trials enabled so they can be removed at the limit. */
