@@ -877,7 +877,7 @@ async def stale_trial_ids(
             if not listed:
                 missing.append(row.trial_id)
             continue
-        # A trial's rows arrive together; one current row settles it past older copies.
+        # The order keeps a trial's rows together; one current row settles its others.
         settled = row.trial_id
         if listed:
             missing.pop()

@@ -594,21 +594,29 @@ async def test_a_pattern_scrubbed_run_withholds_its_log_once_its_key_is_revoked(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("revoked", "holder", "by_pattern", "vault_error", "refused"),
+    ("revoked", "holder", "by_pattern", "vault_error", "capture", "refused"),
     [
-        pytest.param(True, "owner", True, None, True, id="revoked-key"),
-        pytest.param(False, "another", True, None, True, id="binding-gone"),
-        pytest.param(False, "owner", False, "missing", True, id="blob-gone"),
-        pytest.param(False, "owner", True, "outage", False, id="vault-outage"),
+        pytest.param(True, "owner", True, None, None, True, id="revoked-key"),
+        pytest.param(False, "another", True, None, None, True, id="binding-gone"),
+        pytest.param(False, "owner", False, "missing", None, True, id="blob-gone"),
+        pytest.param(False, "owner", True, "outage", None, False, id="vault-outage"),
+        pytest.param(False, "owner", True, None, "missing", True, id="capture-gone"),
+        pytest.param(False, "owner", True, None, "outage", False, id="capture-outage"),
     ],
 )
 async def test_a_scrubber_the_stored_rows_rule_out_is_refused_and_an_outage_is_not(
-    monkeypatch, revoked, holder, by_pattern, vault_error, refused
+    monkeypatch, revoked, holder, by_pattern, vault_error, capture, refused
 ):
     """Only an outage is worth a retry; the record saver marks a refusal instead."""
     from ge_api.db.tables import JobSubmission
-    from ge_api.services import job_logs
+    from ge_api.services import job_log_redaction, job_logs
     from ge_core.ports.secrets import SecretNotFound
+
+    captures = {
+        None: None,
+        "missing": job_log_redaction.JobLogRedactionMissing("gone"),
+        "outage": job_log_redaction.JobLogRedactionUnavailable("unreadable"),
+    }
 
     job_id, credential_id = uuid4(), uuid4()
     credential = SimpleNamespace(
@@ -637,7 +645,9 @@ async def test_a_scrubber_the_stored_rows_rule_out_is_refused_and_an_outage_is_n
     session = SimpleNamespace(get=get)
     store = SimpleNamespace(get=vault)
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+        job_logs,
+        "load_job_log_redaction_materials",
+        AsyncMock(return_value=None, side_effect=captures[capture]),
     )
 
     if refused:

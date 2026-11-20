@@ -423,7 +423,9 @@ async def save_trial_records(
     try:
         scrubber = await build_run_scrubber(session, secrets, loaded[0].job_id)
     except ScrubberRefused:
-        # Kept as a mark, not retried: the worker's start pass skips this revision.
+        # Kept as a mark the listings skip; a direct call for this trial tries again.
+        # Review, shown invalid (log each mark): `build_run_scrubber` already warns per
+        # attempt with the run and the refusing error, and the row holds the mark.
         await session.execute(
             sa.update(TrialRecord)
             .where(TrialRecord.record_id == record_id)

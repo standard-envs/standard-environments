@@ -23,6 +23,7 @@ from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionMissing,
     JobLogRedactionUncertified,
     load_job_log_redaction_materials,
 )
@@ -160,10 +161,14 @@ async def credential_scrubber(
 
 #: What the stored rows decide, as against an outage: a revoked or erased key, a
 #: capture marked revoked, a binding that no longer holds, a blob the vault lost.
+# Review, shown invalid: `SecretNotFound` is no transient error to refuse on. The vault
+# raises it only for an object it does not hold, `live_secrets` skips it, and so it
+# reaches here only from the run's own key or route blob (`_vault_material`).
 _REFUSALS = (
     ScrubberRefused,
     LogPreviewWithheld,
     JobLogRedactionUncertified,
+    JobLogRedactionMissing,
     SecretNotFound,
 )
 
