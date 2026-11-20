@@ -8,40 +8,8 @@ from pathlib import Path
 from typing import Any
 
 
-async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
-    tmp_path: Path,
-) -> None:
-    """A regrade plans the verifier phase of each shared step it replays in the agent
-    environment, and no agent phase (harbor-patches#104, GE#2361)."""
-    import contextlib
-    from unittest.mock import AsyncMock, MagicMock, patch
-
-    from dirhash import dirhash
-    from harbor.environments.base import ExecResult
-    from harbor.models.agent.context import AgentContext
-    from harbor.models.environment_type import EnvironmentType
-    from harbor.models.task.config import NetworkMode
-    from harbor.models.task.id import LocalTaskId
-    from harbor.models.trial.config import (
-        AgentConfig,
-        EnvironmentConfig,
-        SourceTrialConfig,
-        TrialConfig,
-        VerifierConfig,
-    )
-    from harbor.models.trial.config import TaskConfig as TrialTaskConfig
-    from harbor.models.trial.paths import TrialPaths
-    from harbor.models.trial.result import (
-        AgentInfo,
-        ModelInfo,
-        StepResult,
-        TimingInfo,
-        TrialResult,
-    )
-    from harbor.models.verifier.result import VerifierResult
-    from harbor.trial.trial import Trial
-
-    # One separate step and one shared step, on an allowlist environment.
+def _allowlist_task(tmp_path: Path) -> Path:
+    """A task with a separate step and a shared step, on an allowlist environment."""
     task_dir = tmp_path / "task"
     task_dir.mkdir()
     (task_dir / "task.toml").write_text(
@@ -67,8 +35,26 @@ async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
     for step in ("build", "grade"):
         (task_dir / "steps" / step).mkdir(parents=True)
         (task_dir / "steps" / step / "instruction.md").write_text(f"Do {step}.\n")
+    return task_dir
 
-    # The recorded source trial the regrade replays.
+
+def _recorded_source_trial(tmp_path: Path, task_dir: Path) -> Path:
+    """The recorded trial of *task_dir* a regrade replays: both steps scored."""
+    from dirhash import dirhash
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.task.id import LocalTaskId
+    from harbor.models.trial.config import AgentConfig, TrialConfig
+    from harbor.models.trial.config import TaskConfig as TrialTaskConfig
+    from harbor.models.trial.paths import TrialPaths
+    from harbor.models.trial.result import (
+        AgentInfo,
+        ModelInfo,
+        StepResult,
+        TimingInfo,
+        TrialResult,
+    )
+    from harbor.models.verifier.result import VerifierResult
+
     source_dir = tmp_path / "source-trial"
     paths = TrialPaths(trial_dir=source_dir)
     paths.mkdir()
@@ -125,7 +111,32 @@ async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
         ).model_dump_json(indent=2)
     )
     paths.cleanup_empty_mount_dirs()
+    return source_dir
 
+
+async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
+    tmp_path: Path,
+) -> None:
+    """A regrade plans the verifier phase of each shared step it replays in the agent
+    environment, and no agent phase (harbor-patches#104, GE#2361)."""
+    import contextlib
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from harbor.environments.base import ExecResult
+    from harbor.models.environment_type import EnvironmentType
+    from harbor.models.task.config import NetworkMode
+    from harbor.models.trial.config import (
+        AgentConfig,
+        EnvironmentConfig,
+        SourceTrialConfig,
+        TrialConfig,
+        VerifierConfig,
+    )
+    from harbor.models.trial.config import TaskConfig as TrialTaskConfig
+    from harbor.trial.trial import Trial
+
+    task_dir = _allowlist_task(tmp_path)
+    source_dir = _recorded_source_trial(tmp_path, task_dir)
     env = AsyncMock()
     env.default_user = None
     env.capabilities.mounted = True
@@ -167,10 +178,8 @@ async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
     baseline = agent_environment["network_policy"]
     assert baseline.network_mode == NetworkMode.ALLOWLIST
     assert baseline.allowed_hosts == ["pypi.org"]
-    # Exactly the shared step's verifier phase: the separate step and the agent phase
-    # a regrade never runs plan nothing.
-    # A normal run plans this same verifier phase, so a regrade reaches nothing the
-    # original did not.
+    # Only the shared step's verifier phase, the same one a normal run plans: the
+    # separate step and the agent phase a regrade never runs plan nothing.
     assert [
         phase.allowed_hosts for phase in agent_environment["phase_network_policies"]
     ] == [["pypi.org", "judge.example"]]
