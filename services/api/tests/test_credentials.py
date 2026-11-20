@@ -3976,6 +3976,36 @@ async def test_a_meta_key_materializes_for_a_run(
     }
 
 
+async def test_a_muse_code_launch_admits_a_shape_admitted_model(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """muse-code's free-text model is admitted by shape, not a catalog (2390)."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_key",
+            "secret": "meta_" + "Ab3" * 12,
+        },
+        headers=headers,
+    )
+    assert registered.status_code == 201, registered.text
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 202, launch.text
+
+
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:

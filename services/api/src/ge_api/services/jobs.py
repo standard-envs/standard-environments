@@ -2901,6 +2901,17 @@ async def validate_models_for_selected_credential(
         unavailable: list[str] = []
         for row in rows:
             assert service is not None
+            if row.catalog_source is CatalogSource.SHAPE_ADMITTED:
+                # Free-text model: admit by the row's reviewed shape, not a catalog.
+                for model_name in models or ():
+                    slug = (
+                        model_name[len(row.harbor_model_prefix) + 1 :]
+                        if model_name.startswith(f"{row.harbor_model_prefix}/")
+                        else model_name
+                    )
+                    if row.admits_model(slug):
+                        allowed.add(model_name)
+                continue
             if row.catalog_source is CatalogSource.USER_LISTED:
                 served_cache[row.id] = await _listed_for_admission(
                     session,
