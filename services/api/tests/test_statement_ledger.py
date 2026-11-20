@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 from starlette.responses import Response
 
-from ge_api import performance
 from ge_api.db.tables import Task, User
 from ge_api.performance import RequestTimingMiddleware, _timings
 from ge_core.models.review import ReviewState
@@ -311,27 +310,21 @@ async def test_an_ordinary_request_omits_the_statement_ledger(engine, caplog):
     _assert_timing_header(messages)
 
 
-async def test_an_ordinary_request_builds_no_statement_shape(
-    engine, caplog, monkeypatch
-):
-    """An ordinary request records driver time and builds no statement shape."""
+async def test_an_ordinary_request_folds_one_shape_and_omits_the_ledger(engine, caplog):
+    """A fast request folds its one shape and still omits the ledger."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
-    calls = {"n": 0}
-    real = performance._shape
-
-    def counting(*args, **kwargs):
-        """Count each shape build and keep the real projection."""
-        calls["n"] += 1
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(performance, "_shape", counting)
+    held: dict = {}
 
     async def app(scope, receive, send):
-        """Read one user and answer."""
+        """Read one user, record the held shapes, and answer."""
         async with AsyncSession(engine) as session:
             await session.execute(
                 sa.select(User.user_id).where(User.user_id == "ordinary-shape")
             )
+            timings = _timings.get()
+            assert timings is not None
+            held["open"] = len(timings.intervals)
+            held["names"] = set(timings.statements)
         await _ok(send)
 
     await _one_request(app)
@@ -340,7 +333,37 @@ async def test_an_ordinary_request_builds_no_statement_shape(
     assert line["db_ms"] < 1000
     assert "db_statements" not in line
     assert "db_statements" not in record.message
-    assert calls["n"] == 0
+    assert held["open"] == 0
+    assert held["names"] == {_users_shape()}
+
+
+async def test_many_queries_hold_one_tally_per_shape(engine):
+    """Many finished calls leave one tally per shape and no finished interval."""
+    held: dict = {}
+
+    async def app(scope, receive, send):
+        """Repeat two shapes, then record what the request still holds."""
+        async with AsyncSession(engine) as session:
+            for _ in range(6):
+                await session.execute(
+                    sa.select(User.user_id).where(User.user_id == "held-shape")
+                )
+            for _ in range(4):
+                await session.execute(sa.text("SELECT 1"))
+            timings = _timings.get()
+            assert timings is not None
+            held["queries"] = timings.db_queries
+            held["open"] = len(timings.intervals)
+            held["shapes"] = len(timings.statements)
+            held["names"] = set(timings.statements)
+        await _ok(send)
+
+    await _one_request(app)
+    assert held["queries"] == 10
+    assert held["queries"] > held["shapes"]
+    assert held["shapes"] == 2
+    assert held["names"] == {_users_shape(), "unclassified"}
+    assert held["open"] == 0
 
 
 async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, caplog):
@@ -409,6 +432,39 @@ async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, cap
         _assert_ledger_row(row)
     assert digest not in record.message
     assert author not in record.message
+    assert "SELECT" not in record.message
+
+
+async def test_a_union_of_mapped_selects_names_both_tables(engine, caplog):
+    """A UNION of two mapped selects is named by both tables."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    union = " ".join(
+        ("union", *sorted((Task.__table__.fullname, User.__table__.fullname)))
+    )
+
+    async def app(scope, receive, send):
+        """Union a user id with a contributor id, then cross the threshold."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.union(
+                    sa.select(User.user_id).where(User.user_id == "union-user"),
+                    sa.select(Task.contributor_id).where(
+                        Task.contributor_id == "union-user"
+                    ),
+                )
+            )
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+        await _ok(send)
+
+    await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 2
+    assert line["db_ms"] >= 1000
+    counts = {row["shape"]: row["count"] for row in line["db_statements"]}
+    assert counts == {union: 1, "unclassified": 1}
+    for row in line["db_statements"]:
+        _assert_ledger_row(row)
+    assert "union-user" not in record.message
     assert "SELECT" not in record.message
 
 
