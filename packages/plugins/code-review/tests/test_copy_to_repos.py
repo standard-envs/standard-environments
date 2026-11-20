@@ -1,6 +1,8 @@
 """`scripts/copy-review-plugins.sh`, which puts this checkout's two review plugins and their
 workflows into other repositories' clones."""
 
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -31,9 +33,29 @@ def _clone(path: Path, files: dict[str, str]) -> Path:
     return path
 
 
-def _copy(*dirs: Path) -> subprocess.CompletedProcess:
-    """Run the script on `dirs`."""
-    return subprocess.run(["bash", str(SCRIPT), *map(str, dirs)], capture_output=True, text=True)
+def _copy(
+    *dirs: Path, script: Path = SCRIPT, env: dict | None = None
+) -> subprocess.CompletedProcess:
+    """Run the script (this checkout's unless `script` names another copy) on `dirs`."""
+    return subprocess.run(
+        ["bash", str(script), *map(str, dirs)], capture_output=True, text=True, env=env
+    )
+
+
+def _source(path: Path, open_review: str | None = None) -> Path:
+    """A repository shaped like this one: the script, a file in each plugin, the two workflows."""
+    workflows = SCRIPT.parents[1] / ".github/workflows"
+    return _clone(
+        path,
+        {
+            "scripts/copy-review-plugins.sh": SCRIPT.read_text(),
+            "packages/plugins/code-review/run-review.sh": "v1\n",
+            "packages/plugins/open-code-review/read-card.sh": "v1\n",
+            ".github/workflows/code-review.yml": (workflows / "code-review.yml").read_text(),
+            ".github/workflows/open-code-review.yml": open_review
+            or (workflows / "open-code-review.yml").read_text(),
+        },
+    )
 
 
 def test_a_copy_is_the_plugins_at_head_without_their_tests_and_names_that_commit(tmp_path: Path):
@@ -160,3 +182,64 @@ def test_another_worktree_of_this_repository_is_refused(tmp_path: Path):
 
     assert done.returncode == 1 and "is a checkout of this repository" in done.stderr
     assert not (tmp_path / "sibling" / "plugins").exists()
+
+
+def test_a_clone_whose_status_git_cannot_read_is_left_untouched(tmp_path: Path):
+    """A corrupt index makes `git status` fail and print nothing, which read as a clean clone;
+    the copy stops before it removes anything."""
+    clone = _clone(tmp_path / "other", {"plugins/code-review/kept.py": "mine\n"})
+    (clone / ".git/index").write_bytes(b"not an index")
+
+    done = _copy(clone)
+
+    assert done.returncode == 1
+    assert "cannot read the status" in done.stderr
+    assert (clone / "plugins/code-review/kept.py").read_text() == "mine\n"
+
+
+def test_a_commit_landing_mid_copy_changes_neither_the_files_nor_the_commit_named(tmp_path: Path):
+    """Every read of the source is of the commit resolved first: a commit made just before the
+    archive, ahead of both workflow reads, changes none of the files or the commit named."""
+    src = _source(tmp_path / "src")
+    first = _git(src, "rev-parse", "--short=9", "HEAD")
+    real, moved, shim = shutil.which("git"), tmp_path / "moved", tmp_path / "bin" / "git"
+    shim.parent.mkdir()
+    shim.write_text(
+        "#!/bin/bash\n"
+        f'if [ "$3" = archive ] && [ ! -e "{moved}" ]; then\n'
+        f'  touch "{moved}"\n'
+        '  echo v2 >"$2/packages/plugins/code-review/run-review.sh"\n'
+        "  for w in code-review open-code-review; do\n"
+        '    echo "# moved" >>"$2/.github/workflows/$w.yml"\n'
+        "  done\n"
+        f'  "{real}" -C "$2" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false'
+        " commit -qam moved\n"
+        "fi\n"
+        f'exec "{real}" "$@"\n'
+    )
+    shim.chmod(0o755)
+    clone = _clone(tmp_path / "other", {})
+
+    path = f"{shim.parent}:{os.environ['PATH']}"
+    done = _copy(clone, script=src / "scripts" / SCRIPT.name, env={**os.environ, "PATH": path})
+
+    assert done.returncode == 0, done.stderr
+    assert moved.exists() and _git(src, "rev-parse", "--short=9", "HEAD") != first
+    assert (clone / "plugins/code-review/run-review.sh").read_text() == "v1\n"
+    for workflow in ("code-review.yml", "open-code-review.yml"):
+        assert "# moved" not in (clone / ".github/workflows" / workflow).read_text()
+    assert f"`packages/plugins/` at {first} " in (clone / "plugins/README.md").read_text()
+
+
+def test_a_workflow_line_the_rewrite_missed_stops_the_copy_however_long_the_file(tmp_path: Path):
+    """A `workflow_call` near the top of a long workflow is refused: `grep -q` stopped there, the
+    first grep then died of SIGPIPE, and under pipefail the failed pipe read as no match."""
+    filler = "".join(f"# line {n}\n" for n in range(20000))
+    src = _source(tmp_path / "src", open_review="on:\n  workflow_call:\n" + filler)
+    clone = _clone(tmp_path / "other", {})
+
+    done = _copy(clone, script=src / "scripts" / SCRIPT.name)
+
+    assert done.returncode == 1
+    assert "open-code-review.yml still names packages/plugins or workflow_call" in done.stderr
+    assert not (clone / "plugins").exists()

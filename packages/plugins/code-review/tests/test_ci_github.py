@@ -263,6 +263,129 @@ def test_a_piece_repeated_inside_one_word_counts_each_time():
         _check(["-".join(["ab"] * 8)], ["ab" * 8])
 
 
+def test_a_word_read_whole_or_bare_of_marks_is_one_piece():
+    """`abcdefgh!` read whole and bare of its mark is one place, so it cannot give both halves of
+    `abcdefgh!abcdefgh`; with `abcdefgh` printed as well, it can."""
+    from review_core.ci.guard import _check
+
+    _check(["abcdefgh!"], ["abcdefgh!abcdefgh"])
+    with pytest.raises(CredentialInOutput):
+        _check(["abcdefgh!", "abcdefgh"], ["abcdefgh!abcdefgh"])
+
+
+def test_an_escaped_word_is_one_place_as_sent_and_as_shown():
+    """`abcdefgh\\!` reads as `abcdefgh` as sent and as `abcdefgh!` or `abcdefgh` as shown; each
+    reading is searched alone, so the one word never gives a piece twice. Two such words do."""
+    from review_core.ci.guard import _check
+
+    _check(["abcdefgh\\!"], ["abcdefgh!abcdefgh"])
+    _check(["\\abcdefgh!"], ["abcdefgh!abcdefgh!"])
+    _check(["abcdefgh\\!", "XYZ!"], ["abcdefghabcdefghXYZ!"])
+    with pytest.raises(CredentialInOutput):
+        _check(["abcdefgh\\!", "abcdefgh\\!"], ["abcdefgh!abcdefgh"])
+
+
+def test_each_escaped_word_takes_its_own_reading():
+    """A credential needing one word as sent and another as shown is refused, as on main: each
+    escaped word picks its reading, so the readings need not be the same across words."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput):
+        _check([r"abcd\efgh", r"ijkl\!mnop"], [r"abcd\efghijkl!mnop"])
+    with pytest.raises(CredentialInOutput):
+        _check(
+            [r"ghp_Ab12Cd\AA", r"3\4\E\f\5\6\G\h\7\8", "Ij90Kl12"],
+            ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12"],
+        )
+
+
+@pytest.mark.timeout(20)
+def test_escaped_words_alike_are_one_group_however_many():
+    """200 copies of `ab\\.` are one group counted together; a reading kept per word made a review
+    of many alike escapes a search over which words to use, which ran for minutes."""
+    from review_core.ci.guard import _check, _pieces
+
+    assert _pieces([r"ab\."] * 200, "ab.q")[1] == [200]
+    _check([" ".join([r"ab\.", r"a\b"] * 200)], ["ab." * 100 + "q"])
+
+
+@pytest.mark.timeout(20)
+def test_words_alike_but_for_what_the_credential_lacks_share_a_count():
+    """Words that differ only in pieces the credential lacks count together, as words or as escaped
+    groups; kept apart, each review below searched every split of its pieces among them."""
+    from review_core.ci.guard import _check
+
+    _check(["_" * i + "ab" + "_" * i for i in range(1, 19)], ["ab" * 18 + "_q"])
+    _check([r"ab\.#" + "a" * k for k in range(2, 27)], ["ab." * 25 + "q"])
+    words = [r"ghp_\Ab12Cd-34\Ef56Gh-78\Ij90Kl12-" + "q" * k for k in range(2, 20)]
+    _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12q"])
+    with pytest.raises(CredentialInOutput):
+        _check(words, ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12"])
+
+
+def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
+    """The search keeps its own stack, so 1500 pieces spelling a 3000-character token are refused
+    by the guard; a recursive search raised RecursionError there and the post failed unexplained."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput, match="in pieces"):
+        _check(["ab"] * 1500, ["ab" * 1500])
+
+
+def test_an_env_file_value_in_quotes_is_checked_with_and_without_them(tmp_path):
+    """`KEY="value"` reaches the agent as written from one reader and as `value` from another, so
+    both are checked: a review printing the bare value is refused."""
+    from review_core.ci.guard import _check, credentials
+
+    env = tmp_path / "order.env"
+    env.write_text("A=\"abcdefghijklmnopqrstuvwx\"\nB='zyxwvutsrqponmlkjihgfedc'\n")
+    found = credentials([], [], [env])
+
+    assert found == [
+        '"abcdefghijklmnopqrstuvwx"',
+        "'zyxwvutsrqponmlkjihgfedc'",
+        "abcdefghijklmnopqrstuvwx",
+        "zyxwvutsrqponmlkjihgfedc",
+    ]
+    with pytest.raises(CredentialInOutput):
+        _check(["it is abcdefghijklmnopqrstuvwx"], found)
+
+
+def test_a_file_whose_name_git_quotes_keeps_its_commentable_lines(tmp_path):
+    """git writes a name with bytes outside ASCII quoted and escaped; its lines stay commentable
+    under the plain name a finding gives, so its findings are not moved to the review body."""
+    from code_review_fixtures import git
+
+    from review_core.ci.comments import commentable_lines
+
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "café.py").write_text("x\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "base")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "café.py").write_text("x\ny\n")
+    git(tmp_path, "commit", "-qam", "head")
+    diff = pr_diff(tmp_path, base, git(tmp_path, "rev-parse", "HEAD"))
+
+    assert '+++ "b/caf\\303\\251.py"' in diff
+    assert commentable_lines(diff) == {"café.py": {1, 2}}
+
+
+def test_a_quoted_name_that_is_not_utf8_leaves_the_other_files_commentable():
+    """A Latin-1 name (`caf\\351.py`, written as git prints it on Linux) has no inline place, not
+    even as `caf\ufffd.py`, a real file here that keeps only its own lines."""
+    from review_core.ci.comments import commentable_lines
+
+    diff = (
+        'diff --git "a/caf\\351.py" "b/caf\\351.py"\nnew file mode 100644\n--- /dev/null\n'
+        '+++ "b/caf\\351.py"\n@@ -0,0 +5 @@\n+x\n'
+        'diff --git "a/caf\\357\\277\\275.py" "b/caf\\357\\277\\275.py"\n'
+        '--- "a/caf\\357\\277\\275.py"\n+++ "b/caf\\357\\277\\275.py"\n@@ -1 +1,2 @@\n x\n+y\n'
+    )
+
+    assert commentable_lines(diff) == {"caf\ufffd.py": {1, 2}}
+
+
 def test_one_character_words_never_spell_a_credential(same_lines):
     """A review naming every hex digit as a word of its own is posted: those words would spell
     the hex form of any secret, so a single character is never taken as a piece."""
