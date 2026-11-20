@@ -5,3 +5,17 @@
   status: pass
   method: "Read the parser setup and pre-push selection sections against setup.sh, the parser README and the setup tests; unrelated review and gate behavior was not reverified."
   details: "The setup checks the pnpm version in the parser package context used for installation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/t90-pnpm-parser-setup"
+  at: "2026-11-20T00:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the polling parser section against setup.sh, parser package metadata and ensure_parser_installed; unrelated live-event and polling implementations were not reverified."
+  details: "Parser setup invokes pnpm from its package so shims select the pin."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/t90-pnpm-parser-setup"
+  at: "2026-11-20T00:05:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for polling guard, pnpm, parser setup and package manager; found no match and did not reread the unrelated in-app documentation architecture."
+  details: "The changed live-events note is a dependency; parser package selection does not change in-app documentation."

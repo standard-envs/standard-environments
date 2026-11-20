@@ -753,6 +753,7 @@ is missing, has an unreadable manifest or is not at its pinned version, or
 once before its test lanes, the tests through the `parser_setup` fixture
 (`cli/tests/parser_install.py`). The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
+Setup checks and runs pnpm from the parser package so package-manager shims select its pin.
 
 `scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
 analysis and recognizes candidate intervals, direct recursive timeouts, loop waits
