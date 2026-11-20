@@ -173,3 +173,64 @@ async def test_a_released_savepoint_carries_the_run_end_flag_to_the_outer_commit
         await session.commit()
     await background.drain_beside()
     assert started == [(*owner, True)]
+
+
+async def test_a_savepoint_released_inside_a_savepoint_asks_at_the_outer_commit(
+    isolated_engine, monkeypatch
+):
+    """An ask released by a savepoint inside a savepoint merges through both frames, so
+    it starts past the gap only once the outermost commit succeeds."""
+    started: list[tuple[str, object, bool]] = []
+
+    async def start(kind, owner, run_finished):
+        """Record the start instead of calling Temporal."""
+        started.append((kind, owner, run_finished))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = ("benchmark", uuid4())
+    async with factory() as session:
+        async with session.begin_nested():
+            async with session.begin_nested():
+                request_rebuilds(session, [owner], run_finished=True)
+            assert analyze_rebuild.rebuild_causes(session) == {}
+        assert analyze_rebuild.root_rebuild_frame(
+            session.sync_session
+        ).run_finished == {owner}
+        await background.drain_beside()
+        assert started == []
+        await session.commit()
+    await background.drain_beside()
+    assert started == [(*owner, True)]
+
+
+async def test_a_nested_savepoints_ask_is_dropped_when_the_transaction_rolls_back(
+    isolated_engine, monkeypatch
+):
+    """An ask merged up through two savepoints starts nothing when the outermost
+    transaction rolls back, and leaves no frame behind for a later commit."""
+    started: list[tuple[str, object, bool]] = []
+
+    async def start(kind, owner, run_finished):
+        """Record the start instead of calling Temporal."""
+        started.append((kind, owner, run_finished))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = ("benchmark", uuid4())
+    async with factory() as session:
+        async with session.begin_nested(), session.begin_nested():
+            request_rebuilds(session, [owner], run_finished=True)
+        assert analyze_rebuild.root_rebuild_frame(
+            session.sync_session
+        ).run_finished == {owner}
+        await session.rollback()
+        assert analyze_rebuild.rebuild_causes(session) == {}
+        assert not (
+            {REBUILD_KEY, RUN_FINISHED_KEY, analyze_rebuild._FRAMES_KEY}
+            & session.sync_session.info.keys()
+        )
+        await session.execute(sa.select(1))
+        await session.commit()
+    await background.drain_beside()
+    assert started == []
