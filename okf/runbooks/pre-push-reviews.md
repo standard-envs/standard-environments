@@ -402,15 +402,20 @@ from a checkout of this repository, which tests the PR on the branch it will lan
 on. The hook tests a branch head against that branch's own merge base, so two PRs
 that each pass can still break main once both are squashed onto it (#2272 and
 #2273, 2026-11-19). The check asks `gh pr view` for the PR's base branch, which is
-main for all but stacked PRs, and fetches that branch and the PR's
-`refs/pull/<pr>/head`. It reads both commits from `FETCH_HEAD`, so a clone whose
-fetch refspec names only main can still check a stacked PR. A head that already
-contains the branch is checked too, because a `--no-verify` push skips the gate.
+main for all but stacked PRs, and resolves that branch and the PR's
+`refs/pull/<pr>/head` with `git ls-remote`. It fetches each advertised commit by
+SHA with `--no-write-fetch-head`, so concurrent checks cannot exchange results
+through `FETCH_HEAD`, and a clone whose fetch refspec names only main can still
+check a stacked PR. A missing ref or a server that refuses the SHA exits 2. A
+head that already contains the branch is checked too, because a `--no-verify`
+push skips the gate.
 
 It builds the squash result with `git merge-tree` and checks it out detached in
-the gate's temp folder, which `run_touched_tests._pushed_tree` also makes every
-command's `TMPDIR`, as in the hook. A conflict (`git merge-tree` exit 1) exits 1 before anything runs. It then
-runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to
+the gate's temp folder; `run_touched_tests._pushed_tree` also sets `TMPDIR` there
+for tier 1. The gate subprocess inherits the caller's environment, including
+`PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
+scratch before importing or executing the merged gate. A conflict (`git merge-tree` exit 1) exits 1 before
+anything runs. It then runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to
 the merge result, as the hook does for a pushed range, and exits 1 when that
 refuses new polling, since a `--no-verify` push skipped that check. The script sits
 beside `merge_check.py`, and a missing one fails the check rather than skipping it.
@@ -424,13 +429,16 @@ image packs its whole `src/<package>` folder, so the same modules load, and the
 wheels themselves are built and checked by Build images. It then runs
 `pytest --collect-only` on each `testpaths` suite in its own run, because the api
 and worker suites both hold a `test_human_reviews.py` and one run cannot collect
-both. Collection needs no
-database and no `GE_` setting. Tier 2 takes the files where the merge result
+both. A configured testpath that is not a directory fails tier 1 and is named in
+the output. Collection needs no database and no `GE_` setting. Tier 2 takes the files where the merge result
 differs from the branch tip, which is the PR's effect on that branch. An edit that
 `git merge-tree` moved into a file the branch renamed counts at the new path, and
-a deleted file still counts. It runs the hook's own gate over those files
-(`run_touched_tests.execute_gate`, compared against the tip), so the merge result
-gets the same selection, make targets, lint and static checks a push gets, and
+a deleted file still counts. Paths are carried losslessly, including whitespace.
+It runs the merge result's own `scripts/run_touched_tests.py` and sibling modules
+in a fresh subprocess rooted in that tree. A missing gate fails the check, as does
+any module loaded from the launching checkout's scripts directory. It runs
+`run_touched_tests.execute_gate` over those files, compared against the tip, so
+the merge result gets the same selection, make targets, lint and static checks a push gets, and
 exits 1 on anything the push would refuse. That includes a code file no test
 imports or reads, which the gate refuses as unmapped code. It passes the gate git's
 rename records for the same range (`run_touched_tests._diff_changes`, renames only),
