@@ -114,6 +114,25 @@ def test_markerless_agent_without_model_calls_is_refused() -> None:
     )
 
 
+def test_verifier_marker_does_not_hide_zero_call_agent() -> None:
+    """A verifier exception cannot establish that an agent made model calls."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+        "exception_info": {"exception_type": "VerifierTimeoutError"},
+        "_ge_attempt_failure": {"phase": "verifier", "code": "grader_exception"},
+    }
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
 # The code-review team task as published before 2026-10-15: reviewer steps inherit
 # the task-level shared verifier, only the validator grades in its own container.
 _SHARED_REVIEWERS = """

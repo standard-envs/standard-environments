@@ -179,9 +179,10 @@ def classify_agent_phase(
     gateway_requests_scope: Literal["agent", "job"] = "agent",
     trajectory_model_calls: int | None = None,
     graded_error: bool = False,
+    include_steps: bool = False,
 ) -> AttemptFailure | None:
-    """Prefer gateway/ATIF calls over usage across the completed execution records.
-    Unknown usage, or a recorded cost, cannot establish an agent failure."""
+    """Prefer gateway/ATIF calls over usage; include_steps checks each agent step.
+    Unknown usage or a recorded cost cannot establish an agent failure."""
     info = trial_result.get("exception_info")
     if info and not (
         graded_error
@@ -192,7 +193,7 @@ def classify_agent_phase(
     steps = trial_result.get("step_results")
     records = (
         steps_with_agent(steps)
-        if graded_error and isinstance(steps, list) and steps
+        if (graded_error or include_steps) and isinstance(steps, list) and steps
         else [trial_result]
     )
     if not records:  # No agent started, so no usage can name an agent failure.

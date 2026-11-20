@@ -2015,8 +2015,8 @@ async def retry_grading_job(
             raise JobSubmissionRefused(refusal)
     if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
-    # Review (PR 2428): a CAS-only replacement's agent marker can be a legacy
-    # grader error or a genuine source failure; without provenance it stays refused.
+    # A CAS-only replacement's agent marker can be a legacy grader error or a genuine
+    # source failure; without provenance it stays refused.
     if refusal := source_agent_refusal(trial.harbor_payload):
         raise JobSubmissionRefused(refusal)
     choices = await regrade_task_choices(

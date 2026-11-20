@@ -10023,6 +10023,7 @@ async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
         ("gcpbatch", "markerless", "source-only"),
         ("gcpbatch", "unknown", "source-only"),
         ("gcpbatch", "unknown-empty", "source-only"),
+        ("gcpbatch", "zero-multi", "source-only"),
         ("gcpbatch", "exception", "trial"),
         ("gcpbatch", "zero-calls", "trial"),
         ("gcpbatch", "step", "trial"),
@@ -10074,7 +10075,7 @@ async def test_regrade_never_counts_a_failed_source_agent(
     job.environment = environment
     job.retry_of_trial_id = root.trial_id if lineage == "trial" else None
     job.source_agent_job_id = source.job_id
-    if source_case.startswith("unknown"):
+    if source_case.startswith("unknown") or source_case == "zero-multi":
         await session.delete(root)
     await session.flush()
     agent_record = None
@@ -10096,6 +10097,20 @@ async def test_regrade_never_counts_a_failed_source_agent(
                 "n_output_tokens": 0,
             },
             "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+        }
+    elif source_case == "zero-multi":
+        agent_record = {
+            "step_results": [
+                {
+                    "step_name": "reviewer",
+                    "agent_result": {
+                        "n_input_tokens": 0,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+                }
+            ]
         }
     elif source_case == "step":
         agent_record = {
@@ -10160,7 +10175,9 @@ async def test_regrade_never_counts_a_failed_source_agent(
     assert job.failure_stage == "grader"
 
 
-@pytest.mark.parametrize("source_kind", ["trial", "agent-record"])
+@pytest.mark.parametrize(
+    "source_kind", ["trial", "agent-record", "multi-step-record", "multi-step-trusted"]
+)
 async def test_source_only_regrade_counts_a_verified_agent(
     session, users, ingested_task, bundle_storage, tmp_path, source_kind
 ) -> None:
@@ -10184,6 +10201,25 @@ async def test_source_only_regrade_counts_a_verified_agent(
     trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
     job.source_agent_job_id = source.job_id
     await session.flush()
+    agent_record = None
+    if source_kind == "agent-record":
+        agent_record = {"agent_result": {"n_input_tokens": 10}}
+    elif source_kind in ("multi-step-record", "multi-step-trusted"):
+        agent_record = {
+            "step_results": [
+                {
+                    "step_name": "reviewer",
+                    "agent_result": {
+                        "n_input_tokens": 0
+                        if source_kind == "multi-step-trusted"
+                        else 10,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+                }
+            ]
+        }
     await ingest_trial_result(
         session,
         {
@@ -10198,9 +10234,9 @@ async def test_source_only_regrade_counts_a_verified_agent(
         job_id=job.job_id,
         submitted_by="dev-contributor",
         _evidence=_TrialEvidence(
-            agent_record={"agent_result": {"n_input_tokens": 10}}
-            if source_kind == "agent-record"
-            else None
+            agent_record=agent_record,
+            agent_model_calls=1 if source_kind == "multi-step-trusted" else None,
+            agent_model_calls_trusted=source_kind == "multi-step-trusted",
         ),
     )
     reward = await session.scalar(

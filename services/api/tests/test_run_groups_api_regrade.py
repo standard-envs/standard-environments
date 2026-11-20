@@ -1628,6 +1628,64 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
     assert refused.json()["skipped_details"] == {expected: 1}
 
 
+@pytest.mark.parametrize(("tokens", "offered"), [(0, 0), (10, 1)])
+async def test_verifier_failure_does_not_regrade_a_zero_call_source(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, tokens, offered
+) -> None:
+    """A verifier failure cannot hide a multi-step agent that made no calls."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="verifier-zero-call", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(trial.trial_id),
+            "trial_name": trial.trial_name,
+            "task_name": tasks[0].name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": None,
+            "step_results": [
+                {
+                    "step_name": "reviewer",
+                    "agent_result": {
+                        "n_input_tokens": tokens,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-20T06:00:30Z"},
+                    "exception_info": {"exception_type": "VerifierTimeoutError"},
+                }
+            ],
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=jobs[0].job_id,
+        submitted_by=USER,
+        _task_id_override=tasks[0].task_id,
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    await session.refresh(trial)
+    assert trial.harbor_payload["_ge_attempt_failure"]["phase"] == "verifier"
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    assert reward is not None and reward.status == "errored"
+    assert (await _state(client, group_id))["regradable_count"] == offered
+    if offered:
+        return
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "retained source agent outcome is unavailable"
+
+
 async def test_trial_regrade_refuses_a_source_only_replacement_without_source(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:

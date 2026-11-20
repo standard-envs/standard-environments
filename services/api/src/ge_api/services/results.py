@@ -1856,6 +1856,7 @@ async def ingest_trial_result(
                 else None
             ),
             graded_error=scored_error,
+            include_steps=True,
             trajectory_model_calls=trusted_calls,
         )
         if grading_only and evidence.agent_record is not None

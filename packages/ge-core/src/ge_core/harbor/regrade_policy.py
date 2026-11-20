@@ -43,6 +43,10 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
             not isinstance(marker, Mapping) or marker.get("phase") != "verifier"
         ):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+        if marker is not None and classify_agent_phase(
+            {**payload, "exception_info": None}, include_steps=True
+        ):
+            return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         if marker is None:
             if (
                 payload.get(ATTEMPT_OUTCOME_KEY) != "failed"
@@ -63,7 +67,7 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
                 )
                 # Review (PR 2440): stored payloads omit gateway call evidence;
                 # #2436 will use source-specific proof for zero-counter agents.
-                or classify_agent_phase(payload) is not None
+                or classify_agent_phase(payload, include_steps=True) is not None
             ):
                 return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         return None
