@@ -18,9 +18,8 @@ from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
 from ge_core.gcp_batch.usage import PhaseUsage
 
-#: Schema 4 adds preparation holds, 5 VM-slot ownership, and 6 graded_in_place.
-#: Schema 7 guards quota cancellation. Schema 8 guards Pause cancellation and parking.
-#: Schema 9 prevents an older worker from replacing a grader whose stop is pending.
+#: Schemas 4-6 add preparation holds, VM-slot ownership and graded_in_place.
+#: Schemas 7-9 guard quota cancellation, Pause and pending grader stops.
 HANDLE_SCHEMA_VERSION = 9
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.

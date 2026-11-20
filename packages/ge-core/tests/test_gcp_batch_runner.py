@@ -41,6 +41,7 @@ from ge_core.gcp_batch.client import (
     RUNNING,
     SCHEDULED,
     SUCCEEDED,
+    BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
     GoogleSecretClient,
@@ -755,6 +756,68 @@ async def test_group_cancel_stops_an_unstarted_batch_grader_and_releases_its_hol
     assert settled.group_cancelled_at == observer.requested_at
     assert h.reservations.held == {}
     assert len(h.batch.requests) == 2
+
+
+async def test_group_cancel_waits_if_grader_reservation_cannot_be_inspected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the scheduled grader and its hold when Compute inspection is unavailable."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    handle = await h.runner.status(handle, observer=observer)
+    grader = _typed(handle).grader
+    assert grader is not None and grader.job_name and grader.reservation
+    h.batch.set_state(grader.job_name, SCHEDULED)
+    clients = await h.runner.client_channels()
+    monkeypatch.setattr(h.runner, "_clients", replace(clients, reservations=None))
+    observer.group_cancelled = True
+
+    with pytest.raises(ConnectionError, match="cannot confirm the grader reservation"):
+        await h.runner.status(handle, observer=observer)
+    assert h.batch.cancel_attempts == 0
+    assert grader.reservation in h.reservations.held
+    assert len(h.batch.requests) == 2
+
+
+@pytest.mark.parametrize("missing_at", ["status", "cancel"])
+async def test_group_cancel_settles_a_missing_batch_grader(
+    tmp_path: Path, missing_at: str
+) -> None:
+    """A vanished grader stops once and leaves its saved agent output available."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    h.batch.async_cancel = True
+    observer = GroupCancelObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    handle = await h.runner.status(handle, observer=observer)
+    grader = _typed(handle).grader
+    retained = handle.retained_output_ref
+    assert grader is not None and grader.job_name and grader.reservation and retained
+    observer.group_cancelled = True
+    if missing_at == "status":
+        handle = await h.runner.status(handle, observer=observer)
+        assert (
+            h.batch.cancel_attempts == 1 and grader.reservation in h.reservations.held
+        )
+        del h.batch.jobs[grader.job_name]
+        observer.group_cancelled = False
+    else:
+        h.batch.cancel_error = BatchJobMissing(grader.job_name)
+
+    settled = await h.runner.status(handle, observer=observer)
+    assert settled.status is RunStatus.CANCELLED and settled.failure_reason is None
+    assert settled.retained_output_ref == retained
+    assert settled.group_cancelled_at == observer.requested_at
+    assert h.batch.cancel_attempts == 1 and len(h.batch.requests) == 2
+    assert h.reservations.held == {}
 
 
 @pytest.mark.parametrize("batch_running", [True, False], ids=["batch", "compute"])

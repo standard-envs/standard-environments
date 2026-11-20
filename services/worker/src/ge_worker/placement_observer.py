@@ -100,7 +100,7 @@ class PlacementDecisionObserver:
         return requested is not None
 
     async def group_cancelled_at(self) -> datetime | None:
-        """Read the current group's cancel without stamping the job."""
+        """Read the grader-only group Cancel stored on this job."""
         async with self._sessionmaker() as session:
             return await session.scalar(
                 sa.select(store.current_group_cancel_at())

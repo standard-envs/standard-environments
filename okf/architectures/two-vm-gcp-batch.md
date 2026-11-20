@@ -935,11 +935,11 @@ delivers the committed group control. The runner checks group Cancel after the u
 write and immediately before creating the grader. It adopts a grader whose create may have
 succeeded and checks its Batch state and reservation use before sending a cancel.
 Group Cancel leaves a grader running once Batch reports RUNNING or Compute confirms
-reservation use. A cancel already sent
-may still land after the grader starts. The runner records the exact job before sending,
-waits on its existing Batch status events, and releases the hold after Batch confirms
-shutdown. Retrying the group can reopen it while that stop drains. The recorded stop
-still settles the same job, preserving its retained output.
+reservation use. A cancel already sent may still land after the grader starts.
+The runner records the exact job before sending, waits on Batch status events, and
+releases the hold after Batch confirms shutdown. Retrying a different slot can reopen
+the group before the worker sees the original job's grader-only request. The worker
+still honors that stored request and preserves the stopped slot's agent output.
 
 Resume reuses the private payload from submit. Platform gateway keys last 16 days from
 issuance (`VIRTUAL_KEY_DAYS` in `litellm_proxy.py`). The job's route stores no key expiry,

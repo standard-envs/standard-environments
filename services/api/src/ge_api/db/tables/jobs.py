@@ -550,6 +550,8 @@ class JobSubmission(Base):
     #: RUNNING until the worker proves shutdown and destroys credential files,
     #: but no restart or new workflow may turn this request back into spend.
     cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: A group Cancel for the Batch grader, kept if a Retry reopens the group.
+    batch_grader_cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Cancellation has begun, so the dispatcher stops waking the row to deliver it.
     cancellation_started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Durable proof that Harbor itself is done. The public status remains

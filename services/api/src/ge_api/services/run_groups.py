@@ -1833,9 +1833,9 @@ async def request_group_cancel(
     # Read before the stamps below, which settle a failed job awaiting its retry.
     jobs, was_open = await _lock_for_run_end(session, group)
     requested_at = datetime.now(UTC)
-    if group.cancel_requested_at is None and not include_running:
-        wake_dispatcher_on_commit(session.sync_session)
-    group.cancel_requested_at = group.cancel_requested_at or requested_at
+    wake_grader = group.cancel_requested_at is None and not include_running
+    group_cancel_at = group.cancel_requested_at or requested_at
+    group.cancel_requested_at = group_cancel_at
     unstarted = {
         job.job_id
         for job in jobs
@@ -1869,6 +1869,18 @@ async def request_group_cancel(
             or (include_running and job.status not in _TERMINAL)
         ):
             job.cancel_requested_at = job.cancel_requested_at or requested_at
+        elif (
+            not include_running
+            and job.environment == RunnerEnvironment.GCPBATCH.value
+            and job.status not in _TERMINAL
+            and job.terminal_status is None
+            and job.cancel_requested_at is None
+            and job.batch_grader_cancel_requested_at is None
+        ):
+            job.batch_grader_cancel_requested_at = group_cancel_at
+            wake_grader = True
+    if wake_grader:
+        wake_dispatcher_on_commit(session.sync_session)
     if was_open:
         # A run whose last open job awaited its retry ends here with no status change,
         # so no drain sees it end; its commit asks, after every row its caller locks.

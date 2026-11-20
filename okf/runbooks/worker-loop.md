@@ -1269,10 +1269,11 @@ and launches only its own job.
 Ordinary run-group Cancel wakes the dispatcher after commit. The full dispatch pass
 signals current owned Batch graders that may still be unstarted. It checks the
 durable phase first, since a worker can save the grader handle before publishing it
-to the job row. Started graders and requests already sent need no repeat signal. The worker resolves the stored
-group intent through the placement observer and uses the existing Batch events
-to finish an issued cancel. The terminal checkpoint saves the original request
-time and any retained agent output.
+to the job row. Started graders and requests already sent need no repeat signal.
+The dispatcher and placement observer read the same grader-only intent on the job,
+so reopening the group leaves earlier requests deliverable. A replacement job starts
+with no request. The worker settles an issued cancel on a Batch event, then saves
+the original request time and any retained agent output in its terminal checkpoint.
 
 ## GPU run groups (2026-10-02)
 
