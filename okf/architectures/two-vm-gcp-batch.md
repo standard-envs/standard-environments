@@ -913,12 +913,16 @@ Ordinary non-quota advances persist the cancelled phase's recorded reservation u
 A queued agent or grader with an unused reservation releases it during a quota wait. The runner records an advance intent before requesting Batch cancellation. When Batch reports RUNNING, the job keeps its reservation and the runner waits for the outcome of the request. Success and failure settle normally unless a budget expiry was already recorded. A recorded expiry still settles as a retryable capacity failure. If the runner's quota-release request ends the attempt as CANCELLED before expiry, the runner releases the reservation and resumes placement. Once Compute confirms deletion, the waiting phase keeps its quota deadline but holds no Batch job, reservation or VM slot. It waits even when different quotas block different candidates. Existing sibling wakes and held-head recovery check eligibility and take a fresh reservation for the next attempt. A same-candidate quota-check retry can still use the bypass label. Recovery can adopt an older retry that was already created against its prior hold.
 
 A group Pause parks an unstarted agent phase. The worker reads the stored group flag before
-reserving capacity and before creating a Batch job. If a Batch job is still queued and its
+reserving capacity, before creating a Batch job, and before refusing a final no-capacity
+pass. If a Batch job is still queued and its
 reservation is unused, the runner saves a pause cancellation intent before asking Batch
 to stop it. It confirms the job is gone or CANCELLED, then confirms reservation deletion
 before clearing the attempt. Pause checks for the attempt's exact unrecorded reservation
 even when the replacement worker has reserve-first disabled. When the handle names a
 Batch job, Pause checks both its exact reservation name and the next attempt's name.
+If the predecessor's delete times out and Resume arrives before the park is saved, the
+reserve-first move releases the stopped predecessor's exact unrecorded hold before
+reusing or acquiring the next attempt's hold.
 An in-use reservation stays with the VM. A RUNNING observation prevents further pause
 cancellation requests and the agent can finish and grade.
 Batch cancellation has no state precondition. If a cancel sent for an idle job lands after

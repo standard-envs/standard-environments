@@ -1809,6 +1809,20 @@ class GcpBatchRunner:
             return value
 
         if target is not None:
+            if (
+                reserving
+                and typed.phase is BatchPhase.AGENT
+                and record.state == CANCELLED
+                and attempt != record.attempt
+                and not target.skip_quota_check
+                and record.reservation is None
+                and record.reservation_state != "released"
+            ):
+                # A Pause delete can fail before parking. The next attempt may
+                # reuse its own hold, leaving this stopped predecessor's behind.
+                await self._release_reservation_if_present(
+                    _reservation_name(typed.job_id, typed.phase, record.attempt)
+                )
             adopted = await self._adopt_intended(
                 clients,
                 self._apply_preparation_hold(typed, False),
@@ -2242,6 +2256,10 @@ class GcpBatchRunner:
                 return await self._wait_for_next_poll(
                     typed, attempt, "quota still blocks placement"
                 )
+        if (pause_at := await _group_pause_at(typed, observer)) is not None:
+            return self._run_handle(
+                await self._park_for_pause(typed, pause_at), RunStatus.RUNNING
+            )
         hint = f" ({metric})" if metric else ""
         gpus = _gpu_types(typed.gpu_shapes.get(typed.phase.value, []))
         if gpus:
@@ -3962,6 +3980,7 @@ class GcpBatchRunner:
 
         # Pause shares this phase's Batch view and durable cancel decision.
         # Its park waits for the same terminal event as placement cancellation.
+        # The phase keeps ownership of its reservation until that event.
         pause_at = (
             await _group_pause_at(typed, observer)
             if view.state in LIVE_STATES

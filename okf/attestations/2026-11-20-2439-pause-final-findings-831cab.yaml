@@ -1,0 +1,20 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:35:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause and Resume section against the final capacity refusal and reserve-first move in GcpBatchRunner and the exact-name Pause tests. The rest of the note was not re-read."
+  details: "The runner reads committed Pause before terminal capacity refusal and releases a stopped predecessor hold before reserve-first placement can reuse the next hold."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:35:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause and Resume dispatcher paragraph against _wake_group_controls, _signal and the multi-page worker regression. The rest of the note was not re-read."
+  details: "The dispatcher uses the existing job-ID page size and closes each read session before waking workflows."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:12:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted Batch phase, shared provider client and phase ownership passages. The factory test exercises only the Harbor trial Pause callback; the converted Skill2Env job path is outside it. Other sections were not re-read."

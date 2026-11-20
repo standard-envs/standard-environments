@@ -716,7 +716,9 @@ A paused GCP Batch agent that has confirmed release of its unused reservation fr
 shared VM slot. The runner stores the parked state in its handle. It stays out of the
 held-head placement queue and has no due time. The Pause and Resume commits signal
 the dispatcher. Its full pass compares the stored Batch handle with the group's
-pause state. The worker records the pause timestamp it acted on, and a successful
+pause state in job-ID pages. Each page's read closes before signaling, and a
+failed signal leaves later pages eligible for that pass. The worker records the
+pause timestamp it acted on, and a successful
 Resume clears the park. The deployment reconcile's existing dispatcher wake recovers
 a missed signal. Resume reacquires a slot through the normal preparation path.
 
@@ -1272,8 +1274,8 @@ and launches only its own job.
 
 Explicit Cancel on a run group outside a campaign wakes the dispatcher after commit.
 The full dispatch pass signals current owned Batch graders that may still be
-unstarted. It checks the
-durable phase first, since a worker can save the grader handle before publishing it
+unstarted in the same job-ID pages as Pause and Resume. It checks the durable phase
+first, since a worker can save the grader handle before publishing it
 to the job row. Started graders and requests already sent need no repeat signal.
 The dispatcher and placement observer read the same grader-only intent on the job,
 so reopening the group leaves earlier requests deliverable. A replacement job starts

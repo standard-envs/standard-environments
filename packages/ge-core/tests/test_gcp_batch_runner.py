@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -1916,6 +1916,71 @@ async def test_copied_adapters_discard_the_shared_bundle_once(
     assert h.built == 2 and h.closed == ["stale"]
     await h.runner.close()
     assert h.closed == ["stale", "fresh"]
+
+
+@pytest.mark.parametrize("outcome", ["released", "absent", "timeout"])
+async def test_factory_pause_fallback_closes_the_exact_reservation_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """The factory gives Pause a temporary, worker-scoped exact-name client."""
+    from ge_core.adapters import factory as factory_module
+    from ge_core.gcp_batch import client as client_module
+    from ge_core.gcp_batch import objects as objects_module
+    from ge_core.gcp_batch import placement as placement_module
+
+    worker = object()
+    name, zone = "ge-trial-agent-r0-res", "us-east1-b"
+    hold = ReservationHold(name, zone, "e2-standard-4")
+    compute = SimpleNamespace(
+        find=AsyncMock(return_value=None if outcome == "absent" else hold),
+        release=AsyncMock(
+            side_effect=TimeoutError("delete unconfirmed")
+            if outcome == "timeout"
+            else None
+        ),
+        close=AsyncMock(),
+    )
+    open_compute = Mock(return_value=compute)
+    idle = SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr(
+        factory_module, "gcp_worker_credentials", AsyncMock(return_value=worker)
+    )
+    monkeypatch.setattr(factory_module, "gcs_client", Mock(return_value=object()))
+    monkeypatch.setattr(client_module, "GoogleBatchClient", Mock(return_value=idle))
+    monkeypatch.setattr(client_module, "GoogleSecretClient", Mock(return_value=idle))
+    monkeypatch.setattr(client_module, "GoogleReservationClient", open_compute)
+    monkeypatch.setattr(objects_module, "GcsNamedObjectStore", Mock(return_value=idle))
+    monkeypatch.setattr(
+        placement_module, "GoogleCapacityClient", Mock(return_value=idle)
+    )
+    runner = build_gcp_batch_runner(
+        Settings(
+            data_dir=tmp_path,
+            storage=StorageSettings(backend=StorageBackend.LOCAL),
+            gcpbatch=batch_settings(reserve_first=False),
+        )
+    )
+    assert runner is not None
+    try:
+        clients = await runner.client_channels()
+        assert clients.reservations is None
+        open_compute.assert_not_called()
+        cleanup = clients.release_pause_reservation
+        assert cleanup is not None
+        if outcome == "timeout":
+            with pytest.raises(TimeoutError, match="delete unconfirmed"):
+                await cleanup(name)
+        else:
+            assert await cleanup(name) is (outcome == "released")
+        open_compute.assert_called_once_with(project=PROJECT, credentials=worker)
+        compute.find.assert_awaited_once_with(name)
+        if outcome == "absent":
+            compute.release.assert_not_awaited()
+        else:
+            compute.release.assert_awaited_once_with(name, zone=zone)
+        compute.close.assert_awaited_once()
+    finally:
+        await runner.close()
 
 
 @pytest.mark.parametrize("pool_size", [100, 1000])
