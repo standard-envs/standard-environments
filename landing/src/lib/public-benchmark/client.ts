@@ -12,6 +12,24 @@ declare module "@rocicorp/zero" {
 /** How long a visitor waits before the page says results are unavailable; Zero's own default is a minute. */
 const DISCONNECT_MS = 10_000;
 
+/** *measure*'s stored per-task part among *rows*: its `bytask:<measure>:<n>` chunks joined, or the single
+ *  unchunked `bytask:<measure>` row when no chunk exists (chunks win when both, so no task is read twice); null when none. */
+function joinByTask(rows: readonly StoredPart[], measure: string): PublicByTaskPart | null {
+  const chunks = rows.filter(row => row.part.startsWith(`bytask:${measure}:`)).map(row => row.content as PublicByTaskPart);
+  if (chunks.length) {
+    /** Code-point order, as the writer's Python sort compares: UTF-16 units would put a supplementary name before a private-use one. */
+    const order = (a: string, b: string): number => {
+      const ap = Array.from(a, char => char.codePointAt(0)!);
+      const bp = Array.from(b, char => char.codePointAt(0)!);
+      const n = Math.min(ap.length, bp.length);
+      for (let i = 0; i < n; i++) if (ap[i] !== bp[i]) return ap[i] - bp[i];
+      return ap.length - bp.length;
+    };
+    return { groups: chunks[0].groups, tasks: chunks.flatMap(part => part.tasks).sort((a, b) => order(a.org, b.org) || order(a.name, b.name)) };
+  }
+  return (rows.find(row => row.part === `bytask:${measure}`)?.content as PublicByTaskPart | undefined) ?? null;
+}
+
 /** A materialized query, as far as this page uses one. */
 interface View { addListener(listener: (rows: readonly unknown[], result: string) => void): unknown; destroy(): void; }
 
@@ -37,16 +55,15 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
   }
   const runViews = new Map<number, View>();
   let byTask: { measure: string; view: View } | null = null;
-  /** Show *measure*'s `bytask` part, dropping the last measure's view: By task reads one measure at a time. */
+  /** Show *measure*'s per-task rows as one part once their result is complete, dropping the last measure's view: By task
+   *  reads one measure at a time, and a partial result may lack a chunk. */
   const showByTask = (measure: string) => {
     if (byTask?.measure === measure) return;
     byTask?.view.destroy();
     const view = zero.materialize(publicQueries.publicBenchmark.bytask({ listing, measure })) as View;
     byTask = { measure, view };
     view.addListener((rows, result) => {
-      const [part] = rows as StoredPart[];
-      if (part) page.setByTask(measure, part.content as PublicByTaskPart);
-      else if (result === "complete") page.setByTask(measure, null);
+      if (result === "complete") page.setByTask(measure, joinByTask(rows as StoredPart[], measure));
     });
   };
   // The page result decides where By task reads from, so no release order is needed: an old Zero's page query returns
@@ -54,14 +71,14 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
   let pageRows: StoredPart[] = [];
   let pageComplete = false;
   let wanted: string | null = null;
-  /** Hand By task *measure*'s part from the page's own rows, else ask the `bytask` query once a complete page shows the
-   *  server knows it; a partial page or one with no `measures` part decides nothing. */
+  /** Hand By task *measure*'s per-task rows from a complete page's own rows, else ask the `bytask` query once a complete
+   *  page shows the server knows it; a partial page or one with no `measures` part decides nothing. */
   const askByTask = (measure: string) => {
     wanted = measure;
+    if (!pageComplete) return;
     if (pageRows.some(row => row.part.startsWith("bytask:"))) {
-      const part = pageRows.find(row => row.part === `bytask:${measure}`);
-      if (part || pageComplete) page.setByTask(measure, (part?.content ?? null) as PublicByTaskPart | null);
-    } else if (pageComplete && pageRows.some(row => row.part === "measures")) {
+      page.setByTask(measure, joinByTask(pageRows, measure));
+    } else if (pageRows.some(row => row.part === "measures")) {
       showByTask(measure);
     }
   };

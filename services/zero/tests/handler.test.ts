@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
@@ -709,11 +710,50 @@ test('a signed-out request reads one listing\'s page and no runs', async () => {
   requireScalar(ast, 'part', 'NOT LIKE', 'bytask:%');
 });
 
-test('a signed-out request reads one measure\'s per-task part of one listing', async () => {
+test('a signed-out request reads one measure\'s per-task part and its chunks of one listing', async () => {
   const ast = await publicAst('publicBenchmark.bytask', {listing, measure: 'cost_usd'});
   assert.equal(ast.table, 'public_benchmark_parts');
   requireScalar(ast, 'listing_id', '=', listing);
-  requireScalar(ast, 'part', '=', 'bytask:cost_usd');
+  const or = conjuncts(ast.where).find(condition => condition.type === 'or');
+  assert.ok(or);
+  assert.equal(or.conditions?.length, 2);
+  const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: or.conditions}};
+  requireScalar(detached, 'part', '=', 'bytask:cost_usd');
+  requireScalar(detached, 'part', 'LIKE', String.raw`bytask:cost\_usd:%`);
+});
+
+/** The exact-name and chunk-name literals the per-task query compares `part` against for *measure*. */
+async function bytaskLiterals(measure: string): Promise<{exact: string; like: string}> {
+  const ast = await publicAst('publicBenchmark.bytask', {listing, measure});
+  const or = conjuncts(ast.where).find(each => each.type === 'or');
+  assert.ok(or?.conditions);
+  const branches = or.conditions.map(/** The literal each branch compares. */ each => {
+    assert.ok(each.type === 'simple' && each.left?.type === 'column' && each.left.name === 'part' && each.right?.type === 'literal');
+    return {op: each.op!, value: each.right!.value as string};
+  });
+  const exact = branches.find(each => each.op === '=')?.value;
+  const like = branches.find(each => each.op === 'LIKE')?.value;
+  assert.ok(exact && like, 'the query compares the unchunked name and its chunks');
+  return {exact: exact!, like: like!};
+}
+
+/** Whether *part* matches the per-task query's pattern for *measure*, as the query server's SQLite replica runs it. */
+async function bytaskMatches(measure: string, part: string): Promise<boolean> {
+  const {exact, like} = await bytaskLiterals(measure);
+  if (part === exact) return true;
+  // The query server's SQL for a LIKE condition: `zqlite`'s query builder adds this ESCAPE clause.
+  const row = new DatabaseSync(':memory:').prepare(String.raw`SELECT ? LIKE ? ESCAPE '\' AS hit`).get(part, like);
+  return row?.hit === 1;
+}
+
+test('a measure\'s per-task pattern matches its own name and chunks and nothing else, its underscores literal', async () => {
+  for (const part of ['bytask:cost_usd', 'bytask:cost_usd:0', 'bytask:cost_usd:12']) assert.equal(await bytaskMatches('cost_usd', part), true, part);
+  for (const part of ['bytask:costXusd:0', 'bytask:cost_usd_x:0', 'bytask:cost:0', 'tasks:0', 'runs:0', 'measures']) {
+    assert.equal(await bytaskMatches('cost_usd', part), false, part);
+  }
+  assert.equal(await bytaskMatches('_', 'bytask:a:0'), false, 'an underscore measure is no wildcard');
+  assert.equal(await bytaskMatches('_', 'bytask:_:0'), true);
+  assert.equal(await bytaskMatches('_', 'bytask:_'), true, 'the unchunked underscore name');
 });
 
 test('a per-task measure outside the expected shape is refused', async () => {

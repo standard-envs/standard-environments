@@ -730,7 +730,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.equal(runs.destroyed, true);
 });
 
-test("By task's measure is read through one bytask view at a time, asked once per measure", /** Fails if a switch keeps the last view, a measure is asked twice, or an empty result hands over nothing. */ async () => {
+test("By task's measure is read through one bytask view at a time, asked once per measure, its chunks handed as one part once complete", /** Fails if a switch keeps the last view, a measure is asked twice, a partial result is handed, or the chunks are not joined. */ async () => {
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
@@ -758,9 +758,12 @@ test("By task's measure is read through one bytask view at a time, asked once pe
   assert.deepEqual(first.query.args, { listing: LISTING, measure: "input_tokens" });
   held.ask("input_tokens");
   assert.equal(zero.views.at(-1), first, "the same measure is not asked again");
-  const part = { groups: ["g0"], tasks: [{ org: "acme", name: "wide", means: [1], n: [1] }] };
-  first.fire([{ listingId: LISTING, part: "bytask:input_tokens", digest: "b", content: part }], "complete");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part });
+  const chunks = [byTaskRow("input_tokens", 1, [task("acme", "late")]), byTaskRow("input_tokens", 0, [task("zeta", "a"), task("acme", "early")])];
+  first.fire(chunks.slice(0, 1), "unknown");
+  assert.equal(held.sets.some(isInputTokens), false, "a partial result decides nothing");
+  first.fire(chunks, "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "early"), task("acme", "late"), task("zeta", "a")] } },
+    "every chunk's tasks, in the writer's org-then-name order");
   held.ask("output_tokens");
   assert.equal(first.destroyed, true, "the last measure's view goes");
   const second = zero.views.at(-1);
@@ -771,8 +774,12 @@ test("By task's measure is read through one bytask view at a time, asked once pe
 
 /** A `measures` part with no rows, as a writer that knows measures stores it. */
 const MEASURES = { listingId: LISTING, part: "measures", digest: "m", content: { rows: [] } };
-/** A `bytask` part for *measure* holding one task. */
-const byTaskRow = measure => ({ listingId: LISTING, part: `bytask:${measure}`, digest: "b", content: { groups: ["g0"], tasks: [{ org: "acme", name: "wide", means: [1], n: [1] }] } });
+/** A `bytask` task of *org* named *name*, with one group's mean. */
+const task = (org, name) => ({ org, name, means: [1], n: [1] });
+/** Chunk *chunk* of *measure*'s `bytask` part, holding *tasks*. */
+const byTaskRow = (measure, chunk = 0, tasks = [task("acme", "wide")]) => ({ listingId: LISTING, part: `bytask:${measure}:${chunk}`, digest: "b", content: { groups: ["g0"], tasks } });
+/** Whether *set* is Input tokens. */
+const isInputTokens = set => set?.measure === "input_tokens";
 
 /** A results page whose page query first returns *rows* as *result*, with See more open; it keeps every `bytask` part
  *  the page hands By task and the ask See more was given. */
@@ -803,12 +810,35 @@ async function byTaskPage(rows, result = "complete") {
   return { zero, held, page, asked };
 }
 
-test("an old Zero, whose page query returns the bytask parts, feeds By task from them and is never sent the bytask query", /** Fails if the client asks a server that does not know the query. */ async () => {
-  const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens"), byTaskRow("output_tokens")]);
+test("an old Zero, whose page query returns the bytask parts, feeds By task from the measure's own chunks or its unchunked row and is never sent the bytask query", /** Fails if the client asks a server that does not know the query, or joins another measure's rows or misses the unchunked name. */ async () => {
+  const unchunked = { ...byTaskRow("reasoning_tokens"), part: "bytask:reasoning_tokens" };
+  const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens", 0, [task("acme", "a")]), byTaskRow("input_tokens", 1, [task("acme", "b")]),
+    byTaskRow("input_tokens_x", 0, [task("acme", "other")]), byTaskRow("output_tokens"), unchunked]);
   held.ask("input_tokens");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content });
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] } });
   held.ask("output_tokens");
   assert.deepEqual(held.sets.at(-1), { measure: "output_tokens", part: byTaskRow("output_tokens").content });
+  held.ask("reasoning_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "reasoning_tokens", part: unchunked.content }, "the unchunked name is read");
+  assert.equal(asked().length, 0);
+});
+
+test("when a page holds a measure's unchunked row and its chunks, the chunks win and no task is read twice", /** Fails if both forms merge into duplicate tasks. */ async () => {
+  const unchunked = { ...byTaskRow("input_tokens", 0, [task("acme", "stale")]), part: "bytask:input_tokens" };
+  const { held, asked } = await byTaskPage([MEASURES, unchunked, byTaskRow("input_tokens", 0, [task("acme", "a")]), byTaskRow("input_tokens", 1, [task("acme", "b")])]);
+  held.ask("input_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [task("acme", "a"), task("acme", "b")] } },
+    "the chunks, not the stale unchunked row");
+  assert.equal(asked().length, 0);
+});
+
+test("a measure's chunks sort their tasks by code point, so a private-use name precedes a supplementary one as the writer sorts", /** Fails if the page's UTF-16 order puts the supplementary name first. */ async () => {
+  const supplementary = task("acme", "😀");
+  const privateUse = task("acme", "\uE000");
+  const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens", 0, [supplementary]), byTaskRow("input_tokens", 1, [privateUse])]);
+  held.ask("input_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: { groups: ["g0"], tasks: [privateUse, supplementary] } },
+    "code point order, not UTF-16 code units");
   assert.equal(asked().length, 0);
 });
 
@@ -836,13 +866,15 @@ test("a partial page decides nothing: the query waits for the complete result, a
   assert.deepEqual(asked().map(view => view.query.args.measure), ["input_tokens"]);
 });
 
-test("a partial old-Zero page holding another measure's bytask part waits, then hands the measure's part or none, and never sends the query", /** Fails if partial rows are read as the measure's absence, or the client asks a server that does not know the query. */ async () => {
+test("a partial old-Zero page waits even when it holds the measure's chunks, then hands them or none once complete, and never sends the query", /** Fails if partial rows are read as the measure's part or its absence, or the client asks a server that does not know the query. */ async () => {
   const { zero, held, page, asked } = await byTaskPage([MEASURES, byTaskRow("output_tokens")], "unknown");
   held.ask("input_tokens");
-  assert.equal(held.sets.some(/** Whether *set* is Input tokens'. */ set => set?.measure === "input_tokens"), false, "a partial page decides nothing");
+  assert.equal(held.sets.some(isInputTokens), false, "a partial page decides nothing");
   zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens"), byTaskRow("input_tokens")], "unknown");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content }, "the part, once a page holds it");
+  assert.equal(held.sets.some(isInputTokens), false, "a partial page may lack a chunk");
+  zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens"), byTaskRow("input_tokens")], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content }, "the chunks, once the page is complete");
   zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens")], "complete");
-  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: null }, "none, only once the page is complete without it");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: null }, "none once the complete page lacks them");
   assert.equal(asked().length, 0);
 });
