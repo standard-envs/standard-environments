@@ -716,7 +716,8 @@ def test_a_short_sign_in_variable_is_blanked_as_order_py_masks_it(tmp_path):
 
 def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
     """As the review poster checks each text with backslashes and whitespace removed, then bare of
-    marks, a file holding a credential spaced out, split by backslashes or marked is left out."""
+    marks, a file holding a credential spaced out, split by backslashes or marked is left out, also
+    when JSON writes the mark as an escape: a line break as `\\n`, `<` as Go's `\\u003c`."""
     import json
 
     key = "ge-sk-" + "a1B2c3D4" * 4
@@ -725,6 +726,10 @@ def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
     (claude / "spaced.jsonl").write_text(json.dumps({"out": " ".join(key)}) + "\n")
     (claude / "split.jsonl").write_text("\\".join(key) + "\n")
     (claude / "marked.jsonl").write_text(json.dumps({"out": "/".join(key)}) + "\n")
+    (claude / "lines.jsonl").write_text(json.dumps({"out": "\n".join(key)}) + "\n")
+    (claude / "go.jsonl").write_text('{"out": "' + "\\u003c".join(key) + '"}\n')
+    nested = json.dumps({"tool": json.dumps({"out": "\n".join(key)})})
+    (claude / "nested.jsonl").write_text(nested + "\n")
     (claude / "clean.jsonl").write_text(json.dumps({"out": key}) + "\n")
     env = {"ANTHROPIC_API_KEY": key}
 
@@ -734,7 +739,7 @@ def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
     kept = out / "claude-code/.claude/projects/-ws"
     assert [p.name for p in kept.iterdir()] == ["clean.jsonl"]
     assert key not in (kept / "clean.jsonl").read_text()
-    for name in ("spaced", "split", "marked"):
+    for name in ("spaced", "split", "marked", "lines", "go", "nested"):
         assert f"claude-code file .claude/projects/-ws/{name}.jsonl not kept: it holds a credential" in done.stdout
     assert "traces kept: claude-code 1 file(s)" in done.stdout
 

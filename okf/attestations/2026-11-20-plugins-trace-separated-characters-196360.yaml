@@ -5,3 +5,17 @@
   status: pass
   method: "Re-read the Its traces bullet's check sentence against keep-traces.sh and review_core/ci/guard.py _held_bare; the rest of the note was not re-read."
   details: "keep-traces.sh also leaves out a trace that holds a credential bare of marks, as the poster refuses such text."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T18:41:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's check sentence and the helper list against keep-traces.sh holds_credential and read_escapes, and review_core/ci/guard.py _held_bare; the rest of the note was not re-read."
+  details: "keep-traces.sh reads a trace's JSON escapes, nested ones too, before the poster's checks, so a mark written as an escape cannot hide a credential."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T18:45:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Plugins guide sentence on the traces artifact against settings-plugins.json's settings-plugins-external-li-12 and keep-traces.sh holds_credential; the rest of the note was not re-read."
+  details: "The Plugins guide says a trace is left out when a credential still shows once marks are removed, JSON escapes read first."

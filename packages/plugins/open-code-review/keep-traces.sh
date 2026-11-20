@@ -35,6 +35,9 @@ SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
 BLANK = b"[credential removed]"
 # Go's json.Marshal, which the fork's session writer uses, escapes these three; Python's does not.
 GO_ESCAPES = str.maketrans({"&": "\\u0026", "<": "\\u003c", ">": "\\u003e"})
+# A JSON string escape, which the check reads back: `<` as Go writes `<`, `\n` a line break.
+JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
+SHORT_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
 
 def warn(text):
@@ -93,6 +96,25 @@ def holds_secret(run):
     return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
 
 
+def read_escapes(text):
+    """`text` with its JSON string escapes read, a nested string's too, until none is left."""
+    while True:
+        read = JSON_ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else SHORT_ESCAPES.get(m[2], m[2]), text)
+        if read == text:
+            return text
+        text = read
+
+
+def holds_credential(text):
+    """Whether `text`, as written or with its JSON escapes read, holds a credential as the poster
+    checks it: with backslashes and whitespace removed, then bare of marks. Only credentials of its
+    16-character floor count, as shorter runs match by chance once the text is joined."""
+    for view in {text, read_escapes(text)}:
+        if any(e in form for form in _forms(view) for e in checked) or _held_bare([view], checked):
+            return True
+    return False
+
+
 # Review (PR 2287), shown not to apply: forms beyond the poster's and the JSON ones (percent
 # encoding, upper-case hex) need a session that re-encodes a credential on purpose, and it has
 # the network anyway (the principal's 2026-11-19 ruling: sessions run with no sandbox).
@@ -116,11 +138,8 @@ for label, patterns in sources.items():
             # A short credential base64-encoded with its neighbours (`Basic` + `user:pw`) gives no
             # run of its own, so a run that decodes to text holding one goes whole.
             data = B64_RUN.sub(lambda m: b"\0" if holds_secret(m.group()) else m.group(), data)
-            # As the poster: with backslashes and whitespace removed, then bare of marks, for
-            # credentials of its 16-character floor only, as shorter runs match by chance joined.
             text = data.replace(b"\0", b"").decode("utf-8", errors="replace")
-            forms = _forms(text)
-            if any(e in form for form in forms for e in checked) or _held_bare([text], checked):
+            if holds_credential(text):
                 warn(f"{label} file {rel} not kept: it holds a credential")
                 continue
             target = out / label / rel
