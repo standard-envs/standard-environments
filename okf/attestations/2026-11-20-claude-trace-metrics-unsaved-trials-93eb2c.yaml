@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the start-pass paragraph against _project_metrics' three exits that store nothing (resolve None, no document without a stored refusal, a document that is partial or from an unfinished trial) and the unsaved callback in refresh_stale_metrics; the rest of the runbook was not re-read."
   details: "After pre-push review: the unsaved line now also names a re-read that found only part of a trace (counted available, not stored), and the tree labels say which tree was read rather than what was in it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trace-metrics-unsaved-trials"
+  at: "2026-11-20T16:54:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-pass paragraph against every return of _project_metrics after the read begins (resolve None, the revision-moved pending return, no document without a stored refusal, a document not stored) and the unsaved callback in refresh_stale_metrics; the rest of the runbook was not re-read."
+  details: "After a review finding on PR 2447: the unsaved line now also names a re-read during which a regrade moved the trial's revision (counted pending, nothing stored)."

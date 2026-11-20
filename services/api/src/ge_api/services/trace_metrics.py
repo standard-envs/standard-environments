@@ -981,6 +981,7 @@ async def _project_metrics(
     if current is None:
         return None
     if revision != source_revision(*current):
+        stored_nothing(resolved)
         return {"state": "pending", "revision": source_revision(*current)}
     # Missing and unfinished traces retry; completed terminal refusals are stable.
     if document is None:

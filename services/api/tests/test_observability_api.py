@@ -821,6 +821,52 @@ async def test_the_start_pass_names_a_saved_trace_whose_re_read_is_partial(
     ) in caplog.text
 
 
+async def test_the_start_pass_names_a_saved_trace_regraded_during_its_re_read(
+    session, users, tmp_path, monkeypatch, caplog
+):
+    """A regrade that lands while the pass reads the trace leaves it unsaved and
+    counted as pending, so the pass names it the same way."""
+    from test_score_projection import _sessions
+
+    from ge_api.services import trace_metrics
+
+    task = await _task(session, name="moved-read", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await trace_metrics.save_trial_metrics(session, trial.trial_id)
+    saved = await session.get(TrialMetricProjection, trial.trial_id)
+    saved_revision = saved.source_revision
+    job = await session.get(JobSubmission, trial.job_id)
+    # One regrade moved the row before the start, and a second lands mid-read.
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    extract_async = trace_metrics.extract_async
+
+    async def extract(*args):
+        """Read the real trace, then move the trial's revision as a regrade would."""
+        extracted = await extract_async(*args)
+        trial.harbor_payload = {"changed": True}
+        await session.flush()
+        return extracted
+
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
+        outcomes = await trace_metrics.refresh_stale_metrics(
+            _sessions(session), storage=None, lane_output_storage=None
+        )
+
+    assert outcomes == {"pending": 1}
+    await session.refresh(saved)
+    assert saved.source_revision == saved_revision
+    assert (
+        f"trace metrics refresh unsaved trial={trial.trial_id} run={job.job_id} "
+        "tree=local"
+    ) in caplog.text
+
+
 async def test_snapshot_jobs_carry_failure_class_and_regrade_lineage(
     client, session, users, tmp_path
 ):
