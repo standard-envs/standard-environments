@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tarfile
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -22,6 +23,7 @@ from run_groups_api_support import (
 from ge_api.db.tables import (
     Job,
     JobGatewayRoute,
+    JobProviderPhase,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -140,6 +142,61 @@ async def _state(client, group_id: str) -> dict:
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+@pytest.mark.parametrize("code", ["agent_environment_error", "agent_no_model_calls"])
+async def test_regrade_refuses_a_source_whose_agent_failed(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, replacement, code
+) -> None:
+    """A failed source agent is not offered even when it recorded an output."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key=f"failed-source-{replacement}-{code}",
+        archive=stored_bundle,
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    await session.flush()
+    if replacement:
+        first = await _regrade(client, group_id, f"failed-source-first-{code}")
+        assert first.status_code == 202 and first.json()["created_count"] == 2
+        for job_id in first.json()["replacement_job_ids"]:
+            job = await session.get(JobSubmission, UUID(job_id))
+            _fail(job, stage="agent", reason="agent_environment_error")
+    roots[0].harbor_payload = {
+        "agent_result": {"completed": True},
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "agent",
+            "code": code,
+            "message": "source agent failed",
+            "retryable": code == "agent_no_model_calls",
+        },
+    }
+    await session.flush()
+    assert (await _state(client, group_id))["regradable_count"] == 1
+    response = await _regrade(
+        client, group_id, f"failed-source-again-{replacement}-{code}"
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    queued = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert queued.retry_of_trial_id == roots[1].trial_id
+    detail = await client.get(f"/trials/{roots[0].trial_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert "agent" in detail.json()["grading_retry_reason"].lower()
+    direct = await client.post(
+        f"/trials/{roots[0].trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert direct.status_code == 409, direct.text
+    assert "agent" in direct.text.lower()
 
 
 async def test_regrade_grades_the_retained_trials_and_leaves_other_failures(
@@ -1229,3 +1286,381 @@ async def test_group_retains_trial_evidence_without_job_summary(
     assert retained["known_cost_usd"] == 0.7
     assert retained["recorded_cost_scope"] == "job"
     assert retained["missing_trajectory_inventory"] is missing_receipt
+
+
+async def _keep_multistep_trial(
+    session,
+    job: JobSubmission,
+    task,
+    root: Path,
+    storage,
+    *,
+    agent_result: bool = True,
+    steps: tuple[str, ...] = (),
+) -> Trial:
+    """Give a failed job the trial folder and row a finished agent leaves behind,
+    shipped as the worker ships it (457): a regrade reads only that tree."""
+    name = f"{task.name.replace('/', '-')}__grader-failed"
+    trial_dir = local_trial_dir(root / "runs", job, name)
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    for step_name in steps:
+        unit = trial_dir / "steps" / step_name
+        (unit / "agent").mkdir(parents=True)
+        (unit / "artifacts").mkdir()
+        (unit / "artifacts" / "manifest.json").write_text("[]")
+    await ship_local_run(session, job, storage)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="GraderTransportError",
+        harbor_payload={"agent_result": {"completed": True}} if agent_result else {},
+    )
+    session.add(trial)
+    return trial
+
+
+@pytest.mark.parametrize("count", [1, 6])
+async def test_regrade_retries_failed_grading_replacements_with_agent_stage(
+    client, session, users, tmp_path, bundle_storage, count
+) -> None:
+    """The six #2419 replacements kept their roots despite an agent-stage step error."""
+    bundle = write_bundle(tmp_path / "multi-step-bundle")
+    toml = bundle / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        + "".join(
+            f'\n[[steps]]\nname = "shared-{index}"\n'
+            '[steps.verifier]\nenvironment_mode = "shared"\n'
+            for index in range(7)
+        )
+        + '\n[[steps]]\nname = "validator"\n'
+    )
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, bundle)).task
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=count,
+        key=f"regrade-agent-stage-{count}",
+        archive=stored.archive_digest or "",
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        root = await _keep_multistep_trial(
+            session,
+            job,
+            task,
+            tmp_path,
+            bundle_storage,
+            steps=(*(f"shared-{index}" for index in range(7)), "validator"),
+        )
+        root.harbor_payload = {
+            "agent_result": None,
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "verifier",
+                "code": "verifier_not_scored",
+                "message": "validator timed out",
+                "retryable": False,
+            },
+            "step_results": [
+                {"step_name": f"shared-{index}", "agent_result": {"completed": True}}
+                for index in range(7)
+            ]
+            + [{"step_name": "validator", "agent_result": {"completed": True}}],
+        }
+        roots.append(root)
+    await session.flush()
+    first = await _regrade(client, group_id, f"regrade-agent-stage-{count}-first")
+    assert first.status_code == 202, first.text
+    assert first.json()["created_count"] == count
+    by_task = {task.task_id: task for task in tasks}
+    for index, job_id in enumerate(first.json()["replacement_job_ids"]):
+        replacement = await session.get(JobSubmission, UUID(job_id))
+        task = by_task[replacement.task_id]
+        _fail(replacement, stage="agent", reason="agent_environment_error")
+        trial = await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
+        trial.exception_type = "RegradeError"
+        trial.harbor_payload = {
+            HARBOR_COMMIT_KEY: "d74ee938" + "0" * 32,
+            "agent_result": {"completed": True},
+            "exception_info": {
+                "exception_type": "RegradeError",
+                "exception_message": "old Harbor refusal",
+            },
+            "step_results": [
+                {
+                    "step_name": f"shared-{step}",
+                    "exception_info": {
+                        "exception_type": "ValueError",
+                        "exception_message": "network_mode='allowlist'",
+                    },
+                }
+                for step in range(7)
+            ]
+            + [
+                {
+                    "step_name": "validator",
+                    "exception_info": {"exception_type": "VerifierTimeoutError"}
+                    if index < 3
+                    else None,
+                }
+            ],
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_environment_error",
+                "message": "network_mode='allowlist'",
+                "retryable": False,
+            },
+        }
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (count, count)
+    response = await _regrade(client, group_id, f"regrade-agent-stage-{count}-again")
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == count, response.text
+    replacements = [
+        await session.get(JobSubmission, UUID(job_id))
+        for job_id in response.json()["replacement_job_ids"]
+    ]
+    assert {job.retry_of_trial_id for job in replacements} == {
+        trial.trial_id for trial in roots
+    }
+    assert all(
+        job.harbor_job_config["source_jobs"][0]["action"] == "regrade"
+        for job in replacements
+    )
+
+
+@pytest.mark.parametrize(
+    "unavailable", ["no-result", "purged", "no-shipped-tree", "same-pin"]
+)
+async def test_regrade_counts_only_replacements_whose_root_is_retained(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, unavailable
+) -> None:
+    """A valid replacement remains offered while a missing root output is refused."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key=f"regrade-root-{unavailable}",
+        archive=stored_bundle,
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    await session.flush()
+    first = await _regrade(client, group_id, f"regrade-root-{unavailable}-first")
+    assert first.status_code == 202, first.text
+    assert first.json()["created_count"] == 2
+    replacements = []
+    for job_id in first.json()["replacement_job_ids"]:
+        job = await session.get(JobSubmission, UUID(job_id))
+        _fail(job, stage="agent", reason="agent_environment_error")
+        replacements.append(job)
+    if unavailable == "no-result":
+        roots[0].harbor_payload = {}
+    elif unavailable == "purged":
+        jobs[0].purged_at = datetime.now(UTC)
+    elif unavailable == "no-shipped-tree":
+        for phase in await session.scalars(
+            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == jobs[0].job_id)
+        ):
+            phase.output_digest = None
+    else:
+        failed = next(
+            job for job in replacements if job.retry_of_trial_id == roots[0].trial_id
+        )
+        refusal = await _keep_trial(session, failed, tasks[0], tmp_path, bundle_storage)
+        refusal.exception_type = "RegradeError"
+        refusal.harbor_payload = {
+            HARBOR_COMMIT_KEY: running_harbor_commit(),
+            "exception_info": {
+                "exception_type": "RegradeError",
+                "exception_message": "missing artifact",
+            },
+        }
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
+    response = await _regrade(client, group_id, f"regrade-root-{unavailable}-again")
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    replacement = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert replacement.retry_of_trial_id == roots[1].trial_id
+
+
+async def test_regrade_retries_cas_replacement_only_while_source_is_retained(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """A verified CAS source regrades again until its source is purged."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-cas-again"
+    )
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, "regrade-cas-again-1")
+    assert first.status_code == 202, first.text
+    assert first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    _fail(replacement, stage="agent", reason="agent_environment_error")
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
+    again = await _regrade(client, group_id, "regrade-cas-again-2")
+    assert again.status_code == 202, again.text
+    assert again.json()["created_count"] == 1, again.text
+    successor = await session.get(
+        JobSubmission, UUID(again.json()["replacement_job_ids"][0])
+    )
+    assert successor.source_agent_job_id == jobs[0].job_id
+    assert (
+        successor.harbor_job_config["source_jobs"][0]["path"]
+        == jobs[0].retained_output_ref
+    )
+    _fail(successor, stage="agent", reason="agent_environment_error")
+    jobs[0].purged_at = datetime.now(UTC)
+    await session.flush()
+    assert (await _state(client, group_id))["regradable_count"] == 0
+    refused = await _regrade(client, group_id, "regrade-cas-again-3")
+    assert refused.status_code == 202, refused.text
+    assert refused.json()["created_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "source_case",
+    ["failed", "markerless", "missing", "missing-with-trial", "ambiguous"],
+)
+async def test_cas_regrade_withholds_an_unverified_source_agent(
+    client, session, users, tmp_path, bundle_storage, source_case
+) -> None:
+    """A source-only replacement cannot regrade a failed or unknown source agent."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key=f"cas-source-{source_case}"
+    )
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, f"cas-source-{source_case}-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    _fail(replacement, stage="agent", reason="agent_environment_error")
+    replacement_trial = None
+    if source_case == "missing-with-trial":
+        replacement_trial = await _keep_trial(
+            session, replacement, tasks[0], tmp_path, bundle_storage
+        )
+    if source_case in ("failed", "markerless", "ambiguous"):
+        source_trial = await _keep_trial(
+            session, jobs[0], tasks[0], tmp_path, bundle_storage
+        )
+        if source_case == "failed":
+            source_trial.harbor_payload = {
+                "agent_result": {"completed": True},
+                "_ge_attempt_failure": {
+                    "phase": "agent",
+                    "code": "agent_environment_error",
+                    "message": "source failed",
+                    "retryable": False,
+                },
+            }
+        elif source_case == "markerless":
+            source_trial.harbor_payload = {
+                "agent_result": {"completed": True},
+                "exception_info": {"exception_type": "AgentAuthenticationError"},
+            }
+        else:
+            session.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=jobs[0].job_id,
+                    trial_name="another-source",
+                    task_id=tasks[0].task_id,
+                    task_name=tasks[0].name,
+                    agent_name="nop",
+                    submitted_by=USER,
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={"agent_result": {"completed": True}},
+                )
+            )
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 0
+    if replacement_trial is not None:
+        detail = await client.get(
+            f"/trials/{replacement_trial.trial_id}", headers=as_user(USER)
+        )
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["grading_retry_reason"] == (
+            "retained source agent outcome is unavailable"
+        )
+    refused = await _regrade(client, group_id, f"cas-source-{source_case}-again")
+    assert refused.status_code == 202 and refused.json()["created_count"] == 0
+    expected = (
+        "source agent failed; rerun the agent"
+        if source_case == "failed"
+        else "retained source agent outcome is unavailable"
+    )
+    assert refused.json()["skipped_details"] == {expected: 1}
+
+
+async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
+    client, session, users
+) -> None:
+    """An automatic grader retry cannot bypass the source-outcome refusal."""
+    from ge_api.services.run_groups import RunGroupRefused
+
+    group_id, _, jobs = await _group(client, session, count=1, key="cas-auto-source")
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, "cas-auto-source-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    _fail(replacement, stage="grader", reason="capacity_unavailable")
+    replacement.failure_retryable = True
+    group = await session.get(RunGroup, UUID(group_id))
+    group.retry_max_retries = 3
+    group.retry_spend_ceiling_usd = Decimal("5.00")
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot).where(
+            RunGroupAttemptSlot.group_id == UUID(group_id)
+        )
+    )
+    with pytest.raises(
+        RunGroupRefused, match="retained source agent outcome is unavailable"
+    ):
+        await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            idempotency_key="cas-auto-source-again",
+            policy=_retry_policy(3, "5.00"),
+            now=datetime.now(UTC),
+        )

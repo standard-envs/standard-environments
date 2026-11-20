@@ -20,8 +20,11 @@ from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.bundle import read_bundle_files
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
+    SOURCE_AGENT_OUTCOME_UNAVAILABLE,
+    agent_outputs_recorded,
     harbor_regrade_refusal,
     recorded_regrade_refusal,
+    source_agent_refusal,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -30,6 +33,33 @@ from ge_core.retry_policy import REGRADE_ERROR
 
 class RegradeEligibilityUnavailable(RuntimeError):
     """Stored task eligibility could not be determined right now."""
+
+
+async def source_agent_trial_payloads(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, list[Mapping[str, Any]]]:
+    """Read source-trial evidence once per source job, including ambiguity."""
+    if not job_ids:
+        return {}
+    records: dict[UUID, list[Mapping[str, Any]]] = {}
+    rows = await session.execute(
+        sa.select(Trial.job_id, Trial.harbor_payload).where(Trial.job_id.in_(job_ids))
+    )
+    for job_id, payload in rows:
+        if job_id is not None:
+            records.setdefault(job_id, []).append(payload)
+    return records
+
+
+def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
+    """Refuse an unknown, ambiguous or failed source agent before regrading."""
+    if len(payloads) != 1:
+        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+    if refusal := source_agent_refusal(payloads[0]):
+        return refusal
+    if not agent_outputs_recorded(payloads[0]):
+        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+    return None
 
 
 def config_regrade_reasons(config: Mapping[str, Any]) -> list[str]:

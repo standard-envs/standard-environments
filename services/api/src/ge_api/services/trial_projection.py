@@ -75,6 +75,8 @@ from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     latest_regrade_choice,
     regrade_task_choices,
+    source_agent_trial_payloads,
+    source_agent_trial_refusal,
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -96,7 +98,7 @@ from ge_core.harbor.attempt_outcome import (
     REFUSAL,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
 from ge_core.harbor.trajectory_metrics import metric_number
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -351,12 +353,24 @@ async def load_trial_detail(
                 .order_by(Trial.trial_id.desc())
                 .limit(1)
             )
+        if (
+            detail.grading_retry_reason is None
+            and source_job is not None
+            and source_job.retry_of_trial_id is None
+            and source_job.source_agent_job_id is not None
+        ):
+            source_rows = await source_agent_trial_payloads(
+                session, {source_job.source_agent_job_id}
+            )
+            detail.grading_retry_reason = source_agent_trial_refusal(
+                source_rows.get(source_job.source_agent_job_id, [])
+            )
         if detail.grading_retry_reason is None:
-            # Any retained trial is regradable (principal, 2026-09-15); what
-            # went wrong last time is on `attempt_failure`, not a gate here.
             if not agent_outputs_recorded(root.harbor_payload):
                 detail.grading_retry_reason = "agent execution did not complete"
-            elif (refusal := grading_evidence_refusal(root_job, root)) is not None:
+            elif refusal := source_agent_refusal(
+                root.harbor_payload
+            ) or grading_evidence_refusal(root_job, root):
                 detail.grading_retry_reason = refusal
             else:
                 try:

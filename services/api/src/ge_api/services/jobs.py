@@ -113,7 +113,12 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
-from ge_api.services.regrade import latest_regrade_choice, regrade_task_choices
+from ge_api.services.regrade import (
+    latest_regrade_choice,
+    regrade_task_choices,
+    source_agent_trial_payloads,
+    source_agent_trial_refusal,
+)
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -162,6 +167,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
+    source_agent_refusal,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -1999,8 +2005,20 @@ async def retry_grading_job(
         )
         if replacement is not None and grading_replacement_is_active(replacement):
             return replacement
+    if grading.retry_of_trial_id is None and grading.source_agent_job_id is not None:
+        source_rows = await source_agent_trial_payloads(
+            session, {grading.source_agent_job_id}
+        )
+        if refusal := source_agent_trial_refusal(
+            source_rows.get(grading.source_agent_job_id, [])
+        ):
+            raise JobSubmissionRefused(refusal)
     if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
+    # Review (PR 2428): a CAS-only replacement's agent marker can be a legacy
+    # grader error or a genuine source failure; without provenance it stays refused.
+    if refusal := source_agent_refusal(trial.harbor_payload):
+        raise JobSubmissionRefused(refusal)
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )

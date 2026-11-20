@@ -101,6 +101,10 @@ from ge_api.services.evaluation_config_lineage import (
     source_agent_quantization,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.regrade import (
+    source_agent_trial_payloads,
+    source_agent_trial_refusal,
+)
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
 )
@@ -204,6 +208,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_error,
+    recorded_agent_failure,
     refusal_scored_zero,
     ungraded_agent_error,
     zero_reward_view,
@@ -234,7 +239,12 @@ from ge_core.harbor.harness_releases import (
     pinned_version,
 )
 from ge_core.harbor.pin import running_harbor_commit
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
+from ge_core.harbor.regrade_policy import (
+    HARBOR_COMMIT_KEY,
+    SOURCE_AGENT_OUTCOME_UNKNOWN,
+    agent_outputs_recorded,
+    source_agent_refusal,
+)
 from ge_core.harbor.reward_details import (
     CriterionResult,
     InvalidRewardDetails,
@@ -1747,10 +1757,26 @@ async def ingest_trial_result(
             else None
         }
 
-    # 166: an agent phase that finished without one model call failed before
-    # scoring; its verifier output is recorded, never counted as a score.
-    # On a regrade, scrubbed_trial is the grader result, not the source agent
-    # execution, so classify_agent_phase reads the agent record when present.
+    lineage = (
+        (
+            await session.execute(
+                sa.select(
+                    JobSubmission.retry_of_trial_id,
+                    JobSubmission.source_agent_job_id,
+                    Trial.harbor_payload.label("source_payload"),
+                )
+                .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
+                .where(JobSubmission.job_id == job_id)
+            )
+        ).one_or_none()
+        if job_id is not None
+        else None
+    )
+    grading_only = lineage is not None and (
+        lineage.retry_of_trial_id is not None or lineage.source_agent_job_id is not None
+    )
+    # A regrade's grader record must not replace a failed source agent with a score.
+    # Its agent evidence is the retained source, never the new grader's usage.
     error_evidence = timeout_grade_evidence(evidence.authority)
     trusted_calls = (
         evidence.agent_model_calls if evidence.agent_model_calls_trusted else None
@@ -1765,26 +1791,107 @@ async def ingest_trial_result(
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
-    attempt_failure = (
-        (None if scored_error else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(
-            scrubbed_trial,
+    source_failure = (
+        recorded_agent_failure(lineage.source_payload or {})
+        if grading_only and lineage is not None
+        else None
+    )
+    if (
+        source_failure is None
+        and grading_only
+        and lineage is not None
+        and lineage.source_payload is not None
+        and source_agent_refusal(lineage.source_payload)
+    ):
+        source_failure = AttemptFailure(
+            "agent",
+            SOURCE_AGENT_OUTCOME_UNKNOWN,
+            "retained source agent outcome is unavailable; grade withheld",
+            False,
+        )
+    if (
+        grading_only
+        and lineage is not None
+        and lineage.retry_of_trial_id is None
+        and lineage.source_agent_job_id is not None
+    ):
+        source_rows = await source_agent_trial_payloads(
+            session, {lineage.source_agent_job_id}
+        )
+        payloads = source_rows.get(lineage.source_agent_job_id, [])
+        refusal = source_agent_trial_refusal(payloads)
+        if len(payloads) == 1:
+            source_failure = recorded_agent_failure(payloads[0])
+        if (
+            source_failure is None
+            and refusal
+            and (
+                len(payloads) == 1
+                or evidence.agent_record is None
+                or not agent_outputs_recorded(evidence.agent_record)
+            )
+        ):
+            source_failure = AttemptFailure(
+                "agent",
+                SOURCE_AGENT_OUTCOME_UNKNOWN,
+                "retained source agent outcome is unavailable; grade withheld",
+                False,
+            )
+    # Review (PR 2428): ignoring a failed source agent step could count its answer.
+    # Keep agent failures; only earlier verifier failures yield to the new grader.
+    source_step_failure = (
+        classify_step_failures(
+            {**scrubbed_trial, "step_results": []},
             agent_record=evidence.agent_record,
             reward_errors=reward_errors,
         )
-        or classify_agent_phase(
-            evidence.agent_record
-            if evidence.agent_record is not None
-            else scrubbed_trial,
+        if grading_only and evidence.agent_record is not None
+        else None
+    )
+    if source_step_failure is not None and source_step_failure.phase != "agent":
+        source_step_failure = None
+    source_no_calls = (
+        classify_agent_phase(
+            evidence.agent_record,
             final_message=(
                 scrub(evidence.agent_final_message)
                 if evidence.agent_final_message
                 else None
             ),
-            gateway_requests=_successful_gateway_requests(_gateway_usage),
-            gateway_requests_scope="job",
             graded_error=scored_error,
             trajectory_model_calls=trusted_calls,
+        )
+        if grading_only and evidence.agent_record is not None
+        else None
+    )
+    attempt_failure = (
+        source_failure
+        or source_step_failure
+        or (None if scored_error else classify_agent_record(evidence.agent_record))
+        or source_no_calls
+        or classify_step_failures(
+            scrubbed_trial,
+            agent_record=evidence.agent_record,
+            reward_errors=reward_errors,
+            grading_only=grading_only,
+        )
+        or (
+            None
+            if grading_only
+            else classify_agent_phase(
+                evidence.agent_record
+                if evidence.agent_record is not None
+                else scrubbed_trial,
+                final_message=(
+                    scrub(evidence.agent_final_message)
+                    if evidence.agent_final_message
+                    else None
+                ),
+                gateway_requests=_successful_gateway_requests(_gateway_usage),
+                gateway_requests_scope="job",
+                graded_error=scored_error,
+                trajectory_model_calls=trusted_calls,
+            )
         )
         or classify_verifier_phase(
             scrubbed_trial,
@@ -2009,14 +2116,6 @@ async def ingest_trial_result(
     model_parameters: ModelParameters | None = None
     compaction_settings: FrozenCompaction | None = None
     if job_id is not None:
-        lineage = (
-            await session.execute(
-                sa.select(
-                    JobSubmission.retry_of_trial_id,
-                    JobSubmission.source_agent_job_id,
-                ).where(JobSubmission.job_id == job_id)
-            )
-        ).one_or_none()
         if lineage is not None:
             source_agent_job_id = lineage.source_agent_job_id
         if lineage is not None and lineage.retry_of_trial_id is not None:
@@ -2738,7 +2837,11 @@ async def _ingest_rewards(
                 **row,
                 "value": None,
                 "status": RewardStatus.ERRORED.value,
-                "error": attempt_failure.code,
+                "error": (
+                    attempt_failure.message
+                    if attempt_failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
+                    else attempt_failure.code
+                ),
                 "kind": "agent_failed",
             }
         raw_dimension = str(dimension)

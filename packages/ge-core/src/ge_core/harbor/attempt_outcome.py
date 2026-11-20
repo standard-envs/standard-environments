@@ -103,6 +103,21 @@ class AttemptFailure(NamedTuple):
         }
 
 
+def recorded_agent_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
+    """The platform's stored agent failure, if any."""
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    if not isinstance(failure, Mapping) or failure.get("phase") != "agent":
+        return None
+    code = failure.get("code")
+    message = failure.get("message")
+    return AttemptFailure(
+        "agent",
+        code if isinstance(code, str) and code else AGENT_ENVIRONMENT_ERROR,
+        message if isinstance(message, str) else None,
+        failure.get("retryable") is True,
+    )
+
+
 def bounded_message(text: str) -> str:
     """*text* within `MAX_MESSAGE_CHARS`: a cut keeps its start, which names the
     failure, and its end, where Harbor appends the failed command's stderr."""
@@ -517,6 +532,7 @@ def classify_step_failures(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    grading_only: bool = False,
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than a counted
     agent error or a cancellation; a split run's agent steps are in its agent record."""
@@ -525,11 +541,12 @@ def classify_step_failures(
     graded = _successful_grade(trial_result, reward_errors)
     failed = [
         (step.get("step_name") or "unnamed", failure)
-        for record in (agent_record, trial_result)
+        for record in (None if grading_only else agent_record, trial_result)
         if record is not None and isinstance(record.get("step_results"), list)
         for step in record["step_results"]
         if isinstance(step, Mapping)
-        and (failure := _step_failure(step, graded=graded)) is not None
+        and (failure := _step_failure(step, graded=graded, grading_only=grading_only))
+        is not None
     ]
     if not failed:
         return None
@@ -555,7 +572,9 @@ def _cancelled(info: object) -> bool:
     return isinstance(kind, str) and "cancel" in kind.lower()
 
 
-def _step_failure(step: Mapping[str, Any], *, graded: bool) -> AttemptFailure | None:
+def _step_failure(
+    step: Mapping[str, Any], *, graded: bool, grading_only: bool
+) -> AttemptFailure | None:
     """One step's failure: a verifier exception, an unbuilt grader image or the agent
     mapping; None when clean or Harbor counts it beside a *graded* trial's reward."""
     info = step.get("exception_info")
@@ -567,6 +586,14 @@ def _step_failure(step: Mapping[str, Any], *, graded: bool) -> AttemptFailure | 
     if _cancelled(info):
         return None
     image = classify_verifier_phase(step, None)  # grader images are named by path
+    if grading_only:
+        name = str(kind or "error")
+        return image or AttemptFailure(
+            "verifier",
+            grading_exception_reason(name),
+            exception_detail(name, info),
+            retry_can_help(name),
+        )
     if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
         return image or classify_agent_record(step)
     if kind in GRADER_EXCEPTION_TYPES:

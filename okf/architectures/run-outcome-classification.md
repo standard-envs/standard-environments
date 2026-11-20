@@ -276,6 +276,15 @@ applies on every lane and harness that runs multi-step tasks, at live ingest, in
 grade admission (`cli_run_artifacts.py`), in CLI run imports (`cli_run_import.py`, whose
 status is `failed`) and in `attempt-outcome-backfill`, which reclassifies stored trials.
 
+For a grading-only replacement, identified by its source trial or source agent job,
+live ingest classifies the replacement's step exceptions as verifier failures: it did
+not run a new agent. A recorded agent failure on the source trial, or a failure proven by
+the retained source agent record, still fails the replacement and leaves its rewards
+uncounted. Source grader-step failures do not override the new grader's result.
+Harbor's named grader exceptions keep their reasons; an unrecognized exception is
+`grader_exception`, with its original step and message. This applies to docker, gke and
+gcpbatch. Ordinary attempts retain their agent classification.
+
 ## Stored Claude Code soft refusals (2026-11-16)
 
 A soft refusal is a Claude Code run where the requested model refused and the CLI went on

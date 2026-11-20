@@ -632,7 +632,8 @@ model that differ only in those values would otherwise read alike.
 **Complete this round (2026-10-01).** `GET /datasets/{id}/leaderboard/completion?config_digest=&incomplete_offset=`
 (signed-in only) returns the run-group requests that run every task the round at that
 panel position still misses with its exact configuration
-(`services/round_completion.py`). `config_digest` is the digest the panel showed, and a
+(`services/round_completion.py`). A source trial with a recorded agent failure is rerun,
+not regraded, even if it retained an output. `config_digest` is the digest the panel showed, and a
 mismatch is refused as a moved round. It replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
 env, gateway, lane); it prefers a job graded by a judge the round shows (when the caller keeps
