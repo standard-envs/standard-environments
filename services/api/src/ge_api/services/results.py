@@ -1660,7 +1660,7 @@ async def _regrade_source_failure(
         )
     if failure is not None or agent_record is None:
         return failure
-    # Review (PR 2428): ignoring a failed source agent step could count its answer.
+    # Ignoring a failed source agent step could count its answer.
     # Keep agent failures; only earlier verifier failures yield to the new grader.
     step_failure = classify_step_failures(
         {**trial_result, "step_results": []},

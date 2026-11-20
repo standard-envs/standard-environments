@@ -71,13 +71,16 @@ def source_agent_trial_failure(
     payloads: Sequence[Mapping[str, Any]],
     *,
     agent_record: Mapping[str, Any] | None = None,
+    require_output: bool = True,
 ) -> AttemptFailure | None:
     """Resolve a source failure, allowing ingest's retained record as fallback."""
     if len(payloads) == 1:
         payload = payloads[0]
         if failure := recorded_agent_failure(payload):
             return failure
-        if not source_agent_refusal(payload) and agent_outputs_recorded(payload):
+        if not source_agent_refusal(payload) and (
+            not require_output or agent_outputs_recorded(payload)
+        ):
             return None
     elif agent_record is not None and agent_outputs_recorded(agent_record):
         return None
@@ -176,6 +179,10 @@ async def resolve_regrade_roots(
                 failure = source_agent_trial_failure(
                     payloads.get(root.source_agent_job_id, []), agent_record=record
                 )
+                if failure is None:
+                    failure = source_agent_trial_failure(
+                        [root.trial.harbor_payload], require_output=False
+                    )
                 resolved[start_id] = RegradeRoot(
                     root.trial, root.source_agent_job_id, failure
                 )

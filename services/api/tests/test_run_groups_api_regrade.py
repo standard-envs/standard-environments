@@ -1714,6 +1714,69 @@ async def test_trial_regrade_refuses_a_source_only_replacement_without_source(
     assert response.json()["detail"] == "retained source agent outcome is unavailable"
 
 
+@pytest.mark.parametrize(
+    "source_case",
+    ["original-failed", "replacement-failed", "missing-output", "verified"],
+)
+async def test_retained_cas_trial_matches_group_regrade_count(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, source_case
+) -> None:
+    """A retained CAS trial is offered only when its source and own record pass."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key=f"retained-cas-{source_case}",
+        archive=stored_bundle,
+    )
+    source = jobs[0]
+    _fail(source, stage="grader", reason="batch_job_failed")
+    source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source.job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, f"retained-cas-{source_case}-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    assert replacement.retry_of_trial_id is None
+    assert replacement.source_agent_job_id == source.job_id
+    _fail(replacement, stage="grader", reason="grader_transport")
+    source_trial = await _keep_trial(
+        session, source, tasks[0], tmp_path, bundle_storage
+    )
+    trial = await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
+    if source_case == "original-failed":
+        source_trial.harbor_payload = {
+            "agent_result": {"completed": True},
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_environment_error",
+            },
+        }
+    elif source_case == "replacement-failed":
+        trial.harbor_payload = {
+            "agent_result": {"completed": True},
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_environment_error",
+            },
+        }
+    elif source_case == "missing-output":
+        trial.harbor_payload = {}
+    await session.flush()
+
+    state = await _state(client, group_id)
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    direct = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    if source_case == "verified":
+        assert (state["regradable_count"], direct.status_code) == (1, 202), direct.text
+    else:
+        assert (state["regradable_count"], direct.status_code) == (0, 409), direct.text
+
+
 @pytest.mark.parametrize("source_case", ["failed", "missing", "verified"])
 async def test_nested_cas_regrade_checks_the_original_source(
     client, session, users, tmp_path, stored_bundle, bundle_storage, source_case

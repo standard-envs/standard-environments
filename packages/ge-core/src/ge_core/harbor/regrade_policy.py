@@ -26,7 +26,7 @@ SOURCE_AGENT_OUTCOME_UNAVAILABLE = "retained source agent outcome is unavailable
 
 def _unclassified_exception(info: Any) -> bool:
     """An exception other than Harbor's explicitly grading-only refusal."""
-    # Review: a grader exception alone does not prove the retained agent succeeded.
+    # A grader exception alone does not prove the retained agent succeeded.
     # Markerless sources stay withheld until source-specific proof exists (#2436).
     if not info:
         return False
@@ -65,7 +65,7 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
                         for step in steps
                     )
                 )
-                # Review (PR 2440): stored payloads omit gateway call evidence;
+                # Stored payloads omit gateway call evidence;
                 # #2436 will use source-specific proof for zero-counter agents.
                 or classify_agent_phase(payload, include_steps=True) is not None
             ):

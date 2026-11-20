@@ -190,6 +190,8 @@ def classify_agent_phase(
         and info.get("exception_type") in GRADED_AGENT_ERROR_TYPES
     ):
         return None
+    # Retained-source checks need step usage even without a graded exception;
+    # graded_error separately controls exception and job-wide gateway evidence.
     steps = trial_result.get("step_results")
     records = (
         steps_with_agent(steps)

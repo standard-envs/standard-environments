@@ -619,11 +619,10 @@ async def _refused_regrades(
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
     found = list(rows.tuples())
-    source_only_ids = {
-        source_id
-        for _, _, _, root, source_id in found
-        if root is None and source_id is not None
-    }
+    source_only_ids: set[UUID] = set()
+    for trial, _, _, root, source_id in found:
+        if root is None and source_id is not None and trial is None:
+            source_only_ids.add(source_id)
     source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
     # The press regrades the record of the lineage root, the trial a regrade job graded.
     root_ids = {root for _, _, _, root, _ in found if root is not None}
@@ -637,16 +636,24 @@ async def _refused_regrades(
         if root_ids
         else {}
     )
-    resolved_roots = await resolve_regrade_roots(session, list(root_trials.values()))
-    root_trials = {trial_id: root.trial for trial_id, root in resolved_roots.items()}
+    candidates = dict(root_trials)
+    candidates.update(
+        {
+            trial.trial_id: trial
+            for trial, _, _, root, source_id in found
+            if root is None and source_id is not None and trial is not None
+        }
+    )
+    resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
+    root_trials = {trial_id: resolved_roots[trial_id].trial for trial_id in root_trials}
     source_ids = {
         source_id or root_trials[root].job_id
         for _, _, _, root, source_id in found
         if root is not None and root in root_trials
     } | {
-        trial.job_id
+        source_id or trial.job_id
         for trial, _, _, root, source_id in found
-        if root is None and source_id is None and trial is not None
+        if root is None and trial is not None
     }
     source_ids.discard(None)
     sources = (
@@ -670,20 +677,22 @@ async def _refused_regrades(
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for trial, task, graded_in_place, root, source_id in found:
-        resolution = resolved_roots.get(root) if root is not None else None
+        resolution_id = root or (
+            trial.trial_id if trial is not None and source_id is not None else None
+        )
+        resolution = resolved_roots.get(resolution_id) if resolution_id else None
         if resolution is not None and (resolution.cyclic or resolution.source_failure):
             refused += 1
             continue
         if (
             root is None
             and source_id is not None
+            and trial is None
             and source_agent_trial_refusal(source_only_trials.get(source_id, []))
         ):
             refused += 1
             continue
-        if root is not None or (
-            trial is not None and task is not None and source_id is None
-        ):
+        if root is not None or (trial is not None and task is not None):
             source_trial = root_trials.get(root) if root is not None else trial
             source_key = source_id or (source_trial.job_id if source_trial else None)
             source = sources.get(source_key) if source_key is not None else None

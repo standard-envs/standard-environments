@@ -1734,6 +1734,49 @@ async def test_a_failed_agent_is_rerun_not_regraded_for_a_round(
     assert response.json()["requests"]
 
 
+async def test_a_retained_cas_trial_with_unknown_source_is_rerun_for_a_round(
+    client, session, users, fake_catalogs, stored_bundle
+) -> None:
+    """A retained replacement cannot stand in for its missing source outcome."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    replacement = children[1]
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind=replacement.kind,
+        submitted_by=replacement.submitted_by,
+        task_id=replacement.task_id,
+        deployment=replacement.deployment,
+        environment=replacement.environment,
+        credential_source=replacement.credential_source,
+        harbor_job_config={},
+        status=RunStatus.FAILED,
+    )
+    source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source.job_id}"
+    session.add(source)
+    await session.flush()
+    replacement.source_agent_job_id = source.job_id
+    replacement.retained_output_ref = source.retained_output_ref
+    trial = await _ungraded_trial(
+        session,
+        replacement,
+        task_digest=await _task_digest(session, replacement.task_id),
+        archive=stored_bundle,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(replacement.submitted_by)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+    assert response.json()["requests"]
+    direct = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user(replacement.submitted_by),
+    )
+    assert direct.status_code == 409, direct.text
+    assert "source agent outcome is unavailable" in direct.json()["detail"]
+
+
 async def test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade(
     client, session, users, fake_catalogs, stored_bundle
 ) -> None:

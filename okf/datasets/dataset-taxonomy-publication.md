@@ -699,7 +699,9 @@ Since 2026-10-08 the judge is not the round's identity: optional `judge=NAME=val
 selectors and `judge_credential_id` replace the source's judge env and credential in the
 plan (and its idempotency key), and the response's `regrades` names each missing task
 whose caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`),
-ran the current task revision and keeps evidence `retry-grading` accepts;
+ran the current task revision and keeps evidence `retry-grading` accepts; on Docker,
+GKE and GCP Batch, a source-only replacement whose original agent outcome is missing,
+ambiguous or failed is planned as a new run instead of an unaccepted regrade;
 those tasks leave the run-group requests, and the confirm posts each to
 `POST /trials/{trial_id}/retry-grading` with the same judge; the launched line counts
 the re-runs and accepted regrades, not the plan's task count, and a task whose regrade

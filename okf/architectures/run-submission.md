@@ -1048,6 +1048,8 @@ since in production they were mostly quotas that reset hours later.
   regrades; an ingested grade without source evidence is errored with its reason.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
+  The run-group count checks a retained CAS replacement trial under the same rule as
+  its direct retry, so a refused trial is not offered in the count.
   A completed agent timeout or refusal whose reward Harbor counts stays regradable.
   Source-outcome provenance for new CAS replacements is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
