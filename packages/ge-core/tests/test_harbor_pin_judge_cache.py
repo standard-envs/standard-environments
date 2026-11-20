@@ -1,5 +1,5 @@
-"""Pin for harbor-patches#105, read from the installed RewardKit, so a pin that stops
-sharing a Claude judge's cached prefix fails at the move."""
+"""Pin for harbor-patches#105 through RewardKit's own runner, which GE's platform
+verifier never calls; ge-criteria's `test_platform_judge_cache.py` pins the verifier."""
 
 from __future__ import annotations
 

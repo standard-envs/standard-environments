@@ -448,8 +448,8 @@ with or without a fallback model (harbor-patches#100), provider safety stops on 
 sealing `thinking_tokens` as `final_metrics.extra["total_reasoning_tokens"]`
 (harbor-patches#102), grok-build's `context_window` option (harbor-patches#103), a regrade
 that plans the network of each shared step it replays (harbor-patches#104), and a RewardKit LLM
-judge whose requests share one cached prefix, with rubric parts that share a judge graded in one
-request (harbor-patches#105)). The first 0.25 pin
+judge whose individual requests for one rubric share one cached prefix (harbor-patches#105; GE
+never calls the RewardKit runner that groups rubric parts)). The first 0.25 pin
 was `9aa40e3f`, then `526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`, `5c21e3b6`,
 `efd01db7`, `d81a1977`, `01f41f181`, `5f779de2d`, `3aa7ede39`, `7f93db4f` and `64d7feea`. What moved in GE:
 <!-- Each pin keeps the spelling its harbor-fork-chain.md section uses, so three run 9 characters. -->
