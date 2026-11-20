@@ -1816,16 +1816,19 @@ describe("fetchTranscript / fetchGrade", () => {
     expect(transcript.tokens.thinking).toBe(expected);
   });
 
-  it.each([
-    [String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
-    [String(Number.MAX_SAFE_INTEGER + 1), null],
-    ["9223372036854775807", null],
-  ])("shows no thinking total for a wire count past the exact integer range (%s)", async (literal, expected) => {
+  it.each(
+    (["n_input_tokens:input", "n_cache_tokens:cache", "n_output_tokens:output", "n_reasoning_tokens:thinking"] as const).flatMap((pair) => [
+      [pair, String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
+      [pair, String(Number.MAX_SAFE_INTEGER + 1), null],
+      [pair, "9223372036854775807", null],
+    ] as const),
+  )("shows no %s count for a wire value past the exact integer range (%s)", async (pair, literal, expected) => {
+    const [field, key] = pair.split(":") as [string, "input" | "cache" | "output" | "thinking"];
     // The literal goes into the body as the server writes it, so JSON parsing does the rounding.
-    const body = JSON.stringify(apiTrialWire({ n_reasoning_tokens: 0 })).replace('"n_reasoning_tokens":0', `"n_reasoning_tokens":${literal}`);
+    const body = JSON.stringify(apiTrialWire({ [field]: 0 })).replace(`"${field}":0`, `"${field}":${literal}`);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } })));
     const transcript = present(await client.fetchTranscript(JSON.parse(body).trial_id, "dev-contributor"));
-    expect(transcript.tokens.thinking).toBe(expected);
+    expect(transcript.tokens[key]).toBe(expected);
   });
 
   it("returns no transcript, not an error, for a trial that never started", async () => {

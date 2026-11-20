@@ -114,3 +114,23 @@
   status: pass
   method: "Read the strip bullet (line 118) against web/src/data/client.ts (the n_reasoning_tokens schema and its tokenCount mapping), web/src/lib/atif.ts tokenCount and the new client.test.ts boundary cases. The rest of the note was not read."
   details: "The exact-integer rule now names both sources: the API's n_reasoning_tokens and ATIF counts both go through atif.ts tokenCount, so a count past Number.MAX_SAFE_INTEGER is left out on either path."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T05:58:13Z"
+  kind: reread
+  status: pass
+  method: "Read the strip bullet (line 118) against web/src/data/client.ts trialWireSchema (the four token-count fields with their tokenCount transform and the plain transcript mapping), web/src/lib/atif.ts tokenCount and the client.test.ts boundary cases for each field. The rest of the note was not read."
+  details: "The exact-integer rule now says trialWireSchema passes the input, cache, output and thinking counts through tokenCount, so a count past Number.MAX_SAFE_INTEGER is left out on every reader of the schema as well as on ATIF counts."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T05:58:15Z"
+  kind: reread
+  status: pass
+  method: "Read the metrics coverage paragraph (lines 1245-1255) against web/src/data/run-observability.ts measured() and its input_tokens, cached_tokens and output_tokens reads, the trialWireSchema token-count transform in web/src/data/client.ts, and the run-observability.test.ts boundary cases. The rest of the note was not read."
+  details: "Adds that an indexed trial's token count past Number.MAX_SAFE_INTEGER is missing: trialWireSchema passes it through tokenCount, so run-observability leaves input_tokens, cached_tokens or output_tokens uncovered rather than rounded."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T06:00:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because ge-analyze-implementation.md changed. Searched the note for input_tokens, cached_tokens, output_tokens, n_input_tokens, tokenCount, MAX_SAFE_INTEGER, trialWireSchema, run-observability and indexed trial: no matches; the body was not re-read."

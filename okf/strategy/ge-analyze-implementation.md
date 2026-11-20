@@ -1248,7 +1248,10 @@ The metrics layer extracts `final_metrics.total_cost_usd` from those source reco
 never from artifact-supplied extras or synthesized playback totals.
 Readable source names retain measured zero turns and tool calls for empty or copied-only
 steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
-not an infinite measurement. Extractor version 4 invalidates older projections.
+not an infinite measurement. An indexed trial's token count past `Number.MAX_SAFE_INTEGER`
+is missing too: `trialWireSchema` (`client.ts`) passes each count through `tokenCount`, so
+`run-observability.ts` leaves `input_tokens`, `cached_tokens` or `output_tokens` uncovered
+rather than rounded. Extractor version 4 invalidates older projections.
 
 ## Analysis model labels (T66)
 
