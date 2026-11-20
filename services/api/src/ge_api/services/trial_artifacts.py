@@ -3117,9 +3117,10 @@ def _composite_events(
         nonlocal length
         if top.members is None or top.key is None:
             return
+        size = length - top.member_start
         if (earlier := top.members.get(top.key)) is not None:
             length -= earlier + 1  # the dropped member and its comma
-        top.members[top.key] = length - top.member_start
+        top.members[top.key] = size
 
     for index, (role, token, value) in enumerate(events):
         top = candidates[-1] if candidates else None
@@ -3138,7 +3139,9 @@ def _composite_events(
             candidates.append(
                 _CompositeCandidate(index, weight, length, {} if token == "{" else None)
             )
-        # The hold weight is a lower bound of the canonical text, as before this pass.
+        # Review (pre-push), shown invalid: a repeated key's dropped members weigh too.
+        # Taking them off would hold `{"a": x, "a": x, ...}` unbounded, so a container
+        # whose raw text passes the longest login is never held, as before this pass.
         weight += len(value) + 2 if isinstance(value, str) else 1
         length += size
         # Kept without its raw text, which can be any length for the same value.

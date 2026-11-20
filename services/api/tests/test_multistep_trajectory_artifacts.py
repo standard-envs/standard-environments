@@ -1100,6 +1100,30 @@ def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
         assert "someone@example.com" not in masked and "[redacted:" in masked
 
 
+def test_a_streamed_trajectory_masks_a_login_spelled_with_repeated_keys():
+    """An object that repeats a key reads as its last value, as `json.loads` reads it,
+    so a login spelled that way is one marker, and a saved outer login masks whole."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    outer = {"wrapped": [SAVED_LOGIN], "note": "n"}
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN), json.dumps(outer)])
+    fields = ", ".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in entry.items())
+    # Held only while no larger than the longest login, so the repeats stay small.
+    repeated = f'{{"key": 0, "key": 1, {fields}}}'
+    text = f'{{"steps": [{{{json.dumps(scope)}: {repeated}}}]}}'
+    tokens = trial_artifacts._JsonTokens([text])
+    streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(text), run))
+    assert json.loads(streamed) == json.loads(parsed)
+    assert "41fa0659" not in streamed and "[redacted:" in streamed
+    # The outer login masks whole: its marker stands where the array's only item was.
+    tokens = trial_artifacts._JsonTokens([json.dumps([outer])])
+    streamed = json.loads("".join(trial_artifacts._scrubbed_json_tokens(tokens, run)))
+    assert len(streamed) == 1 and isinstance(streamed[0], str)
+
+
 def test_a_streamed_trajectory_reads_a_deep_nest_once_with_a_json_login_saved():
     """Review (Codex security, PR 1899): a nest under a saved JSON login was re-read per
     level, so four times the depth costs about four times the CPU, both on one host."""
