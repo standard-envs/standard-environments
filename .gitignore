@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ge-data/
+# Each clone's own link to its notes folder (ln -s FOLDER .notes); worktrees write there by absolute path.
 .notes
 .worktrees/
 .pnpm-store/

@@ -537,8 +537,8 @@ def test_no_file_is_tracked_under_docs() -> None:
 
 
 def test_the_notes_link_is_ignored_and_not_tracked() -> None:
-    """.notes is each clone's own link to its notes folder, never in git;
-    the old `.notes/` pattern matched only a folder, so the link stayed tracked."""
+    """`.notes` is each clone's own link, never tracked; a `.notes/` line fails this
+    whether or not the link is there, as it matches only a folder."""
     repo = Path(__file__).parents[2]
     tracked = subprocess.run(
         ["git", "ls-files", "--", ".notes"],
