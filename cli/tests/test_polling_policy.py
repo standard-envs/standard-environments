@@ -366,8 +366,9 @@ def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("package_version", ["10.32.1", "10.24.0", "missing"])
+@pytest.mark.parametrize("shim", ["pnpm", "corepack"])
 def test_setup_checks_pnpm_in_the_parser_package(
-    tmp_path: Path, package_version: str
+    tmp_path: Path, package_version: str, shim: str
 ) -> None:
     """Setup checks the same package context it installs and refuses a bad version."""
     root = Path(__file__).resolve().parents[2]
@@ -385,7 +386,10 @@ def test_setup_checks_pnpm_in_the_parser_package(
     pnpm.write_text(
         "#!/bin/sh\n"
         'selected="$PWD"\n'
-        'if [ "$1" = "--dir" ]; then selected="$2"; shift 2; fi\n'
+        'if [ "$1" = "--dir" ]; then\n'
+        '  [ "$TEST_PARSER_SHIM" = "corepack" ] || selected="$2"\n'
+        "  shift 2\n"
+        "fi\n"
         'if [ "$1" = "--version" ]; then\n'
         '  if [ "$selected" != "$TEST_PARSER_PACKAGE" ]; then echo 10.24.0; exit; fi\n'
         '  [ "$TEST_PARSER_VERSION" != "missing" ] || exit 1\n'
@@ -404,6 +408,7 @@ def test_setup_checks_pnpm_in_the_parser_package(
             "PATH": f"{fake}:{os.environ['PATH']}",
             "MISE_DATA_DIR": str(tmp_path / "no-mise"),
             "TEST_PARSER_PACKAGE": str(package),
+            "TEST_PARSER_SHIM": shim,
             "TEST_PARSER_VERSION": package_version,
             "TEST_PARSER_INSTALL_LOG": str(install_log),
         },
