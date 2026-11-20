@@ -470,7 +470,12 @@ def _remove_grading_retry_wrapper(wrapper: Path) -> None:
 
 
 def _retry_failure_stage(job: JobSubmission) -> str:
-    return "grader" if job.retry_of_trial_id is not None else "agent"
+    """A grading replacement has no new agent phase, on any runner lane."""
+    return (
+        "grader"
+        if job.retry_of_trial_id is not None or job.source_agent_job_id is not None
+        else "agent"
+    )
 
 
 def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) -> None:
@@ -482,7 +487,9 @@ def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) ->
         job.retained_output_ref = current.retained_output_ref
     if current.failure_reason is None:
         return
-    if current.failure_stage in ("agent", "grader"):
+    if _retry_failure_stage(job) == "grader":
+        job.failure_stage = "grader"
+    elif current.failure_stage in ("agent", "grader"):
         job.failure_stage = current.failure_stage
     job.failure_reason = current.failure_reason
     job.failure_retryable = current.failure_retryable
@@ -4643,15 +4650,22 @@ class JobService:
             # Ordinary Harbor exceptions use the existing terminal failure classifier.
             return current.model_copy(update={"status": RunStatus.FAILED})
         first = outcomes[0][0]
+        regrade_agent = (
+            _retry_failure_stage(job) == "grader" and first.get("phase") == "agent"
+        )
         return current.model_copy(
             update={
                 "status": RunStatus.FAILED,
                 "error": first.get("message") or first.get("code"),
-                "failure_stage": ATTEMPT_PHASE_STAGE.get(
-                    str(first.get("phase")), "agent"
-                ),
-                "failure_reason": str(first.get("code") or "attempt_failed"),
-                "failure_retryable": bool(first.get("retryable", False)),
+                "failure_stage": "grader"
+                if regrade_agent
+                else ATTEMPT_PHASE_STAGE.get(str(first.get("phase")), "agent"),
+                "failure_reason": grading_exception_reason(None)
+                if regrade_agent
+                else str(first.get("code") or "attempt_failed"),
+                "failure_retryable": False
+                if regrade_agent
+                else bool(first.get("retryable", False)),
             }
         )
 
@@ -4675,7 +4689,8 @@ class JobService:
             # the runner may only narrow it, never widen past the registry.
             job.failure_stage = (
                 current.failure_stage
-                if current.failure_stage in ("agent", "grader")
+                if _retry_failure_stage(job) != "grader"
+                and current.failure_stage in ("agent", "grader")
                 else _retry_failure_stage(job)
             )
             job.failure_reason = current.failure_reason
@@ -4697,7 +4712,7 @@ class JobService:
                 .order_by(Trial.started_at, Trial.trial_id)
             )
         )
-        if job.retry_of_trial_id is not None:
+        if _retry_failure_stage(job) == "grader":
             job.failure_stage = "grader"
             job.failure_reason, detail = _grading_failure(trials)
             job.failure_retryable = not trials or (

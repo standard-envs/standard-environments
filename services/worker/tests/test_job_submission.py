@@ -6508,6 +6508,94 @@ JUDGE_FAILURE = {
 }
 
 
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize("trial_lineage", [True, False])
+async def test_grading_replacement_step_failure_is_ingested_and_demoted_as_grader(
+    session, users, ingested_task, bundle_storage, tmp_path, environment, trial_lineage
+) -> None:
+    """A grading replacement's step exception is a grading failure."""
+    from ge_api.services.results import ingest_trial_result
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "regrade-step",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    job.environment = environment
+    job.source_agent_job_id = source.job_id
+    job.retry_of_trial_id = root.trial_id if trial_lineage else None
+    await session.flush()
+    result = {
+        "id": str(trial.trial_id),
+        "trial_name": trial.trial_name,
+        "task_name": trial.task_name,
+        "started_at": "2026-11-20T06:00:00Z",
+        "finished_at": "2026-11-20T06:01:00Z",
+        "agent_result": None,
+        "exception_info": None,
+        "step_results": [
+            {
+                "step_name": "shared",
+                "exception_info": {
+                    "exception_type": "ValueError",
+                    "exception_message": "network_mode='allowlist'",
+                },
+                "verifier_result": None,
+            }
+        ],
+    }
+    await ingest_trial_result(
+        session, result, job_id=job.job_id, submitted_by="dev-contributor"
+    )
+    await session.refresh(trial)
+    failure = trial.harbor_payload["_ge_attempt_failure"]
+    assert (failure["phase"], failure["code"]) == ("verifier", "grader_exception")
+    assert "network_mode='allowlist'" in failure["message"]
+    current = await service._demote_failed_attempts(
+        session, job, RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+    )
+    await service._record_terminal_failure(session, job, current, demoted=True)
+    assert (job.failure_stage, job.failure_reason) == ("grader", "grader_exception")
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize("trial_lineage", [True, False])
+async def test_grading_replacement_runner_failure_stays_grader(
+    session, users, ingested_task, bundle_storage, tmp_path, environment, trial_lineage
+) -> None:
+    """A replacement's direct runner failure is grader-stage on every lane."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "regrade-runner",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    source.status = RunStatus.FAILED
+    root = await session.scalar(sa.select(Trial).where(Trial.job_id == source.job_id))
+    await session.flush()
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    job.environment = environment
+    job.retry_of_trial_id = root.trial_id if trial_lineage else None
+    job.source_agent_job_id = source.job_id
+    current = RunHandle(
+        job_id=job.job_id,
+        status=RunStatus.FAILED,
+        failure_stage="agent",
+        failure_reason="runner_transport",
+        failure_retryable=True,
+    )
+    await service._record_terminal_failure(session, job, current)
+    assert job.failure_stage == "grader"
+
+
 async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

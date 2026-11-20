@@ -1747,6 +1747,20 @@ async def ingest_trial_result(
             else None
         }
 
+    lineage = (
+        (
+            await session.execute(
+                sa.select(
+                    JobSubmission.retry_of_trial_id, JobSubmission.source_agent_job_id
+                ).where(JobSubmission.job_id == job_id)
+            )
+        ).one_or_none()
+        if job_id is not None
+        else None
+    )
+    grading_only = lineage is not None and (
+        lineage.retry_of_trial_id is not None or lineage.source_agent_job_id is not None
+    )
     # 166: an agent phase that finished without one model call failed before
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
@@ -1766,25 +1780,34 @@ async def ingest_trial_result(
         reward_errors=reward_errors,
     )
     attempt_failure = (
-        (None if scored_error else classify_agent_record(evidence.agent_record))
+        (
+            None
+            if scored_error or grading_only
+            else classify_agent_record(evidence.agent_record)
+        )
         or classify_step_failures(
             scrubbed_trial,
             agent_record=evidence.agent_record,
             reward_errors=reward_errors,
+            grading_only=grading_only,
         )
-        or classify_agent_phase(
-            evidence.agent_record
-            if evidence.agent_record is not None
-            else scrubbed_trial,
-            final_message=(
-                scrub(evidence.agent_final_message)
-                if evidence.agent_final_message
-                else None
-            ),
-            gateway_requests=_successful_gateway_requests(_gateway_usage),
-            gateway_requests_scope="job",
-            graded_error=scored_error,
-            trajectory_model_calls=trusted_calls,
+        or (
+            None
+            if grading_only
+            else classify_agent_phase(
+                evidence.agent_record
+                if evidence.agent_record is not None
+                else scrubbed_trial,
+                final_message=(
+                    scrub(evidence.agent_final_message)
+                    if evidence.agent_final_message
+                    else None
+                ),
+                gateway_requests=_successful_gateway_requests(_gateway_usage),
+                gateway_requests_scope="job",
+                graded_error=scored_error,
+                trajectory_model_calls=trusted_calls,
+            )
         )
         or classify_verifier_phase(
             scrubbed_trial,
@@ -2009,14 +2032,6 @@ async def ingest_trial_result(
     model_parameters: ModelParameters | None = None
     compaction_settings: FrozenCompaction | None = None
     if job_id is not None:
-        lineage = (
-            await session.execute(
-                sa.select(
-                    JobSubmission.retry_of_trial_id,
-                    JobSubmission.source_agent_job_id,
-                ).where(JobSubmission.job_id == job_id)
-            )
-        ).one_or_none()
         if lineage is not None:
             source_agent_job_id = lineage.source_agent_job_id
         if lineage is not None and lineage.retry_of_trial_id is not None:

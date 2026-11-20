@@ -1,0 +1,35 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T07:30:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for regrade, step, classification and retry; this survey was not re-read, and the change does not alter reward aggregation."
+  details: "Dependency of the amended outcome-classification note."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T07:30:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for retry-and-rerun, regrade and docs_seed; this architecture note was not re-read, and no docs seed mechanics changed."
+  details: "Dependency of the edited Retry and rerun guide."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T07:31:26Z"
+  kind: reread
+  status: pass
+  method: "Read the amended paragraphs against classify_step_failures, ingest_trial_result, _operator_regrade_candidates, _refused_regrades and worker terminal handling, and the focused red/green tests; the rest of each note was not re-read."
+  details: "Grading-replacement eligibility, evidence checks and grading-stage failure classification."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T07:31:26Z"
+  kind: reread
+  status: pass
+  method: "Read the amended paragraphs against classify_step_failures, ingest_trial_result, _operator_regrade_candidates, _refused_regrades and worker terminal handling, and the focused red/green tests; the rest of each note was not re-read."
+  details: "Grading-replacement eligibility, evidence checks and grading-stage failure classification."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T07:31:26Z"
+  kind: reread
+  status: pass
+  method: "Read the amended paragraphs against classify_step_failures, ingest_trial_result, _operator_regrade_candidates, _refused_regrades and worker terminal handling, and the focused red/green tests; the rest of each note was not re-read."
+  details: "Grading-replacement eligibility, evidence checks and grading-stage failure classification."

@@ -1035,6 +1035,10 @@ since in production they were mostly quotas that reset hours later.
   ordered steps; since 2026-10-18 a missing container state record is no refusal,
   as below), and no replacement may be queued or running
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
+  A run group's Regrade also offers a failed grading replacement whose stored stage
+  says agent, using its source-trial or source-agent lineage. For trial-backed
+  replacements its count checks the root's recorded results and retained, unpurged
+  source; submit rechecks the evidence and the existing task and Harbor rules.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one
