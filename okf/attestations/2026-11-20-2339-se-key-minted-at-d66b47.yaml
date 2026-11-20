@@ -1,0 +1,112 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read the SE-key LiteLLM paragraph in platform-gateway.md against se_key_access.py, api_keys.py, routers/settings.py, schemas.py, batch_events.py, and migration 4b7d2e8f1c3a; other sections of platform-gateway.md were not re-read."
+  details: "Added se_key_access.minted_at (migration 4b7d2e8f1c3a, backfilled solely from matching SE gateway_call_records), shared se_key_reaches_models_expr predicate for ApiKeyRead.reaches_models on GET and POST /settings/api-keys, and one minted_at IS NULL-guarded batch UPDATE in store_call_records."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read all of adr-0013-self-service-api-keys.md against api_keys.py, routers/settings.py, and schemas.py."
+  details: "ADR-0013 key issuance, browser-session, expiry, and rate-limit rules are unchanged; list_own_keys_with_gateway_access replaces list_own_keys with the same live-key filters plus ApiKeyRead.reaches_models."
+- note: "okf/runbooks/worker-loop.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read the GATEWAY_CALL_EVENTS paragraph in worker-loop.md against store_call_records in batch_events.py; other sections of worker-loop.md were not re-read."
+  details: "Documented the single minted_at IS NULL-guarded batch UPDATE in store_call_records that confirms unconfirmed SE keys on their next recorded SE call."
+- note: "okf/architectures/docs-authoring.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section in docs-authoring.md against services/api/src/ge_api/docs_seed/settings-api-keys.json; other sections of docs-authoring.md were not re-read."
+  details: "Updated the API keys guide to distinguish older unconfirmed gateway keys from pre-gateway keys and state that reaches_models is API-reported until the UI PR."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared schemas.py/openapi.json): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or API key listing."
+- note: "okf/architectures/run-submission.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared schemas.py/openapi.json): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (only frontmatter verified entry at line 355). Rest of note not read."
+  details: "No body claim references SE key minting or ApiKeyRead."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared schemas.py/openapi.json): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or API key listing."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared schemas.py/openapi.json): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or API key listing."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared api_keys.py/routers/settings.py): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys and read lines 410-424 (Settings /settings/api-keys paragraph); route auth, limits, expiry, and live-key filtering are unchanged. Rest of note not read."
+  details: "Settings API keys paragraph checked against routers/settings.py and list_own_keys_with_gateway_access."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared api_keys.py/schemas.py): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or ApiKeyRead."
+- note: "okf/schemas/agent-roster.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared schemas.py/openapi.json): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or ApiKeyRead."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared schemas.py/openapi.json): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or ApiKeyRead."
+- note: "okf/architectures/task-qa.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared routers/settings.py/schemas.py): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or ApiKeyRead."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared routers/settings.py/schemas.py): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys (0 matches). Rest of note not read."
+  details: "No claim in this note references SE key minting or ApiKeyRead."
+- note: "okf/architectures/security-threat-model.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared api_keys.py/se_key_access.py): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys and checked line 505 (TM-38, stop_se_key and gateway-sync revoke flow); neither stop_se_key nor the revoke trigger changed. Rest of note not read."
+  details: "TM-38 checked; gateway-sync revoke flow is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "neon/2339-se-key-minted-at"
+  at: "2026-11-20T02:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: (shared batch_events.py/se_key_access.py): ran rg for minted_at|reaches_models|se_key_access|list_own_keys|ApiKeyRead|store_call_records|gateway_call_records|api-keys and read lines 620-635 (gateway-sync consumer); queue:gateway-sync wake and backoff behavior are unchanged. Rest of note not read."
+  details: "Gateway-sync consumer paragraph checked; RELAY_EVENTS and wake behavior are unchanged."

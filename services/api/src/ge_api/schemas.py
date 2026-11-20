@@ -2280,6 +2280,8 @@ class ApiKeyRead(ORMModel):
     last_used_at: datetime | None
     expires_at: datetime | None
     revoked_at: datetime | None
+    #: True when this key has a minted, unreleased LiteLLM gateway key.
+    reaches_models: bool = False
 
 
 class ApiKeyCreated(BaseModel):

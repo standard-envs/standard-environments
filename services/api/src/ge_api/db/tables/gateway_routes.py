@@ -324,6 +324,8 @@ class SeKeyAccess(Base):
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: Set once its LiteLLM key is revoked.
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Set once `mint_se_key` succeeds; NULL when mint failed or never finished.
+    minted_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 class GatewaySyncAsk(Base):

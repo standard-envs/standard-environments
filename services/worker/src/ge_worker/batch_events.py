@@ -11,7 +11,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 from uuid import UUID
@@ -276,11 +276,47 @@ def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
 async def store_call_records(
     session: AsyncSession, notices: set[CallRecordNotice]
 ) -> None:
-    """Add one index row per record object; a redelivered notice adds nothing."""
+    """Add one index row per record object and confirm unminted SE keys in one batch
+    UPDATE guarded by minted_at IS NULL."""
+    rows = [_call_record_row(n) for n in notices]
     await session.execute(
         insert(GatewayCallRecord)
-        .values([_call_record_row(n) for n in notices])
+        .values(rows)
         .on_conflict_do_nothing(index_elements=["object_name"])
+    )
+    confirmed: dict[tuple[str, str], datetime] = {}
+    now = datetime.now(UTC)
+    for row in rows:
+        prefix = row.get("se_key_prefix")
+        if row.get("key_kind") != "se" or not prefix:
+            continue
+        key = (str(prefix), str(row["user_id"]))
+        seen = row.get("started_at") or now
+        prior = confirmed.get(key)
+        if prior is None or seen < prior:
+            confirmed[key] = seen
+    if not confirmed:
+        return
+    ordered = sorted(confirmed.items())
+    await session.execute(
+        sa.text(
+            "UPDATE se_key_access AS s "
+            "SET minted_at = v.confirmed_at "
+            "FROM unnest("
+            "CAST(:prefixes AS text[]), "
+            "CAST(:user_ids AS text[]), "
+            "CAST(:confirmed_ats AS timestamptz[])"
+            ") AS v(prefix, user_id, confirmed_at) "
+            "WHERE s.prefix = v.prefix "
+            "AND s.user_id = v.user_id "
+            "AND s.released_at IS NULL "
+            "AND s.minted_at IS NULL"
+        ),
+        {
+            "prefixes": [prefix for (prefix, _), _ in ordered],
+            "user_ids": [user_id for (_, user_id), _ in ordered],
+            "confirmed_ats": [seen for _, seen in ordered],
+        },
     )
 
 

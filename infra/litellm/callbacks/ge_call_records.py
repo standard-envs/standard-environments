@@ -220,21 +220,9 @@ def object_name(record: dict) -> str:
     return f"users/{owner_id}/sessions/{group}/{stamp}-{call}.json.gz"
 
 
-_TRACE_ID = re.compile(
-    r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r"|(?!0{32})[0-9a-f]{32})",
-    re.IGNORECASE,
-)
 _TRACEPARENT = re.compile(
     r"(?!ff)[0-9a-f]{2}-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}"
 )
-
-
-def _trace_id(value: object) -> str | None:
-    """*value* when it matches a UUID or non-zero 32-hex W3C trace id, else None."""
-    if isinstance(value, str) and _TRACE_ID.fullmatch(value):
-        return value
-    return None
 
 
 def _traceparent(value: object) -> str | None:
@@ -283,7 +271,7 @@ def object_metadata(record: dict) -> dict[str, str]:
         "session": record["ids"]["session"],
         "agent": record["ids"]["agent"],
         "parent_agent": record["ids"]["parent_agent"],
-        "trace_id": _trace_id(record["ids"].get("trace_id")),
+        "trace_id": record["ids"].get("trace_id"),
         "traceparent": _traceparent(record["ids"].get("traceparent")),
         "model": record["model"],
         "provider": record["provider"],

@@ -105,7 +105,7 @@ from ge_api.services.api_keys import (
     ApiKeyLimited,
     ApiKeyRefused,
     issue_own_key,
-    list_own_keys,
+    list_own_keys_with_gateway_access,
     revoke_own_key,
 )
 from ge_api.services.credential_usage import (
@@ -921,7 +921,9 @@ async def refresh_credential_catalog(
     return CatalogRefreshRead(cleared=list(cleared))
 
 
-def _key_read(row: ApiKey, key_prefix: str) -> ApiKeyRead:
+def _key_read(
+    row: ApiKey, key_prefix: str, *, reaches_models: bool = False
+) -> ApiKeyRead:
     """One key for Settings, its visible start built from the deployment's prefix."""
     return ApiKeyRead(
         prefix=row.prefix,
@@ -931,6 +933,7 @@ def _key_read(row: ApiKey, key_prefix: str) -> ApiKeyRead:
         last_used_at=row.last_used_at,
         expires_at=row.expires_at,
         revoked_at=row.revoked_at,
+        reaches_models=reaches_models,
     )
 
 
@@ -945,8 +948,10 @@ async def read_api_keys(
     """Prefixes, names and dates only; a secret is shown once, at creation."""
     key_prefix = services.settings.identity.api_key_prefix
     return [
-        _key_read(row, key_prefix)
-        for row in await list_own_keys(session, principal.user_id)
+        _key_read(row, key_prefix, reaches_models=reaches_models)
+        for row, reaches_models in await list_own_keys_with_gateway_access(
+            session, principal.user_id
+        )
     ]
 
 
@@ -993,18 +998,19 @@ async def create_api_key(
     prefix = row.prefix
     # Commit before the secret is sent; the request's own commit runs after it.
     await session.commit()
+    reaches = await grant_se_key(
+        session,
+        services.gateway_route_lifecycle,
+        prefix=prefix,
+        user_id=principal.user_id,
+        key=key,
+        expires_in_days=body.expires_in_days,
+        byok_enabled=services.settings.cheaperinference_byok_enabled,
+    )
     return ApiKeyCreated(
         key=key,
-        api_key=created,
-        reaches_models=await grant_se_key(
-            session,
-            services.gateway_route_lifecycle,
-            prefix=prefix,
-            user_id=principal.user_id,
-            key=key,
-            expires_in_days=body.expires_in_days,
-            byok_enabled=services.settings.cheaperinference_byok_enabled,
-        ),
+        api_key=created.model_copy(update={"reaches_models": reaches}),
+        reaches_models=reaches,
         # Only where a key can reach models; the page reads a URL with none as failed.
         gateway_base_url=_gateway_base_url(services),
     )

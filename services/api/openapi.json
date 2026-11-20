@@ -2099,6 +2099,11 @@
             "title": "Prefix",
             "type": "string"
           },
+          "reaches_models": {
+            "default": false,
+            "title": "Reaches Models",
+            "type": "boolean"
+          },
           "revoked_at": {
             "anyOf": [
               {

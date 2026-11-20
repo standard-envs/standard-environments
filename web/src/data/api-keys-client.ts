@@ -11,6 +11,8 @@ const apiKeyWireSchema = z.object({
   last_used_at: z.string().nullable(),
   expires_at: z.string().nullable(),
   revoked_at: z.string().nullable(),
+  // Defaulted so a web deploy ahead of the API treats older rows as not gateway-ready.
+  reaches_models: z.boolean().default(false),
 });
 
 export interface ApiKey {
@@ -22,6 +24,8 @@ export interface ApiKey {
   readonly lastUsedAt: string | null;
   readonly expiresAt: string | null;
   readonly revokedAt: string | null;
+  /** True when the key has a minted, unreleased LiteLLM gateway key. */
+  readonly reachesModels: boolean;
 }
 
 /** A new key: `key` is the only time its secret is ever shown. */
@@ -55,6 +59,7 @@ function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
     lastUsedAt: wire.last_used_at,
     expiresAt: wire.expires_at,
     revokedAt: wire.revoked_at,
+    reachesModels: wire.reaches_models,
   };
 }
 
