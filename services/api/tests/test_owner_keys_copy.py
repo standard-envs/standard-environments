@@ -38,7 +38,7 @@ def test_a_refusal_says_whose_keys_they_are(text: str) -> None:
 #: Matches "platform keys", "platform funding", "platform's own key", "platform-funded";
 #: not "platform gateway keys": the gateway issues those, and they are not the owner's.
 _PLATFORM_FUNDING = re.compile(
-    r"platform\W+(?:s\W+)?(?!gateway\W)(?:\w+\W+)?(?:keys?|funding|funded|spend\w*)",
+    r"platform\W+(?:s\W+)?(?:\w+\W+)?(?:(?<!gateway\W)keys?|funding|funded|spend\w*)",
     re.IGNORECASE,
 )
 
@@ -64,6 +64,7 @@ def test_no_guide_calls_the_owners_keys_platform_keys() -> None:
         ([("The platform meters container compute separately.", {})], False),
         ([("Platform gateway keys expire 16 days after issuance.", {})], False),
         ([("Platform gateway keys expire. Runs use the platform keys.", {})], True),
+        ([("Runs use platform gateway funding.", {})], True),
     ],
 )
 def test_the_guide_check_reads_styled_runs_and_variants_as_a_reader_does(
