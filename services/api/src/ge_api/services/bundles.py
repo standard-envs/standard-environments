@@ -828,7 +828,7 @@ async def index_prepared_bundle(
     # Supersede the previous version so the catalog can show one current row
     # per task without a window function on every query.
     if next_version > 1:
-        await session.execute(
+        prior_follow_origin = await session.scalar(
             sa.update(Task)
             .where(
                 Task.org == metadata.org,
@@ -836,7 +836,11 @@ async def index_prepared_bundle(
                 Task.version == next_version - 1,
             )
             .values(superseded_by_task_id=task.task_id)
+            .returning(Task.follow_origin)
         )
+        if lineage is not None and prior_follow_origin is not None:
+            task.follow_origin = prior_follow_origin
+            await session.flush()
 
     gate = await _write_gate(session, task, metadata)
     return IngestResult(

@@ -29,6 +29,10 @@ class CustomBenchmark(Base):
             "(visibility = 'public') = (published_at IS NOT NULL)",
             name="published_when_public",
         ),
+        sa.CheckConstraint(
+            "follow_origin IS NULL OR follow_origin IN ('manual', 'auto')",
+            name="follow_origin_closed",
+        ),
         sa.Index(
             "ix_custom_benchmarks_published_at",
             "published_at",
@@ -77,6 +81,8 @@ class CustomBenchmark(Base):
     leaderboard_ignore_task_versions: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
+    #: Benchmark-level fork update setting (`manual` or `auto`); null inherits owner's.
+    follow_origin: Mapped[str | None] = mapped_column(sa.Text)
     deletion_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

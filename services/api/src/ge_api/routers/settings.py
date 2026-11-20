@@ -64,6 +64,10 @@ from ge_api.deps import (
 )
 from ge_api.plugin_run_files import PluginRunFiles, RunFiles
 from ge_api.profile_schemas import ProfileRead, ProfileWrite
+from ge_api.routers.follow_origin_http import (
+    follow_origin_http_error,
+    follow_origin_read,
+)
 from ge_api.schemas import (
     AgentCatalogModelRead,
     ApiKeyCreate,
@@ -75,6 +79,8 @@ from ge_api.schemas import (
     CredentialModelsRefreshRead,
     CredentialOptionRead,
     CredentialUsageRead,
+    FollowOriginRead,
+    FollowOriginWrite,
     GatewayCallsSetting,
     PluginConversationFile,
     PluginConversationRead,
@@ -128,6 +134,11 @@ from ge_api.services.credentials import (
     set_stated_balance,
     unusable_reason,
     validate_credential_material,
+)
+from ge_api.services.follow_origin import (
+    FollowOriginMissing,
+    read_user_follow_origin,
+    write_user_follow_origin,
 )
 from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.plugin_runs import (
@@ -1064,6 +1075,43 @@ async def write_gateway_calls(
         )
     await session.commit()
     return body
+
+
+@router.get(
+    "/follow-origin",
+    response_model=FollowOriginRead,
+    summary="Your account-wide follow-origin setting",
+    responses={404: {"description": "The caller has no account row"}},
+)
+async def get_own_follow_origin(
+    principal: CurrentUser, session: DbSession
+) -> FollowOriginRead:
+    """Stored override (`null` until set) and effective mode (`manual` by default)."""
+    try:
+        state = await read_user_follow_origin(session, principal)
+    except FollowOriginMissing as exc:
+        raise follow_origin_http_error(exc) from exc
+    return follow_origin_read(state)
+
+
+# Review finding shown invalid: this route is API-only with no page showing or
+# setting follow-origin, and the in-app guides describe pages.
+@router.put(
+    "/follow-origin",
+    response_model=FollowOriginRead,
+    summary="Set or clear your account-wide follow-origin mode",
+    responses={404: {"description": "The caller has no account row"}},
+)
+async def put_own_follow_origin(
+    principal: CurrentUser, session: DbSession, body: FollowOriginWrite
+) -> FollowOriginRead:
+    """Save `manual` or `auto`, or `null` to reset to the default `manual` mode."""
+    try:
+        state = await write_user_follow_origin(session, principal, body.follow_origin)
+    except FollowOriginMissing as exc:
+        raise follow_origin_http_error(exc) from exc
+    await session.commit()
+    return follow_origin_read(state)
 
 
 @router.get(

@@ -1,0 +1,49 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Fork origin chip, Update, Update all, and S5 follow-origin paragraphs of okf/datasets/custom-benchmarks.md against services/follow_origin.py, routers/{follow_origin_http,forks,custom_benchmarks,settings}.py, services/{bundles,review}.py (supersede UPDATE ... RETURNING carry-forward), db/tables/{identity,custom_benchmarks,tasks}.py, migrations/versions/20261119_follow_origin_setting.py, and test_follow_origin.py. Other sections of custom-benchmarks.md were not re-read."
+  details: "Added S5 (#1841) storage, single-chain SQL resolution, atomic supersede carry-forward, and single-UPDATE owner-only PUT routes for manual/auto follow-origin settings."
+- note: "okf/architectures/task-orgs.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Existing org/name and fork-line versioning section of okf/architectures/task-orgs.md (lines 65-95) against services/bundles.py:index_prepared_bundle and services/review.py:mint_task_from_revision; other sections were not re-read."
+  details: "Stated that index_prepared_bundle and mint_task_from_revision copy explicit follow_origin forward from the supersede UPDATE ... RETURNING on the previous version."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because db/tables/identity.py, db/tables/tasks.py, routers/settings.py, services/api/openapi.json, and okf/datasets/custom-benchmarks.md changed for #1841 S5 follow_origin storage and routes. Searched each note with rg for follow_origin, fork_origin, behind origin, and fork_updates (0 hits); did not re-read these notes."
+  details: "None of these notes documents fork origin settings; okf/datasets/custom-benchmarks.md and okf/architectures/task-orgs.md cover the S5 changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because db/tables/identity.py, db/tables/tasks.py, routers/settings.py, services/api/openapi.json, and okf/datasets/custom-benchmarks.md changed for #1841 S5 follow_origin storage and routes. Searched each note with rg for follow_origin, fork_origin, behind origin, and fork_updates (0 hits); did not re-read these notes."
+  details: "None of these notes documents fork origin settings; okf/datasets/custom-benchmarks.md and okf/architectures/task-orgs.md cover the S5 changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because db/tables/identity.py, db/tables/tasks.py, routers/settings.py, services/api/openapi.json, and okf/datasets/custom-benchmarks.md changed for #1841 S5 follow_origin storage and routes. Searched each note with rg for follow_origin, fork_origin, behind origin, and fork_updates (0 hits); did not re-read these notes."
+  details: "None of these notes documents fork origin settings; okf/datasets/custom-benchmarks.md and okf/architectures/task-orgs.md cover the S5 changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because db/tables/identity.py, db/tables/tasks.py, routers/settings.py, services/api/openapi.json, and okf/datasets/custom-benchmarks.md changed for #1841 S5 follow_origin storage and routes. Searched each note with rg for follow_origin, fork_origin, behind origin, and fork_updates (0 hits); did not re-read these notes."
+  details: "None of these notes documents fork origin settings; okf/datasets/custom-benchmarks.md and okf/architectures/task-orgs.md cover the S5 changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "gemini/1841-follow-origin"
+  at: "2026-11-19T21:29:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only because db/tables/identity.py, db/tables/tasks.py, routers/settings.py, services/api/openapi.json, and okf/datasets/custom-benchmarks.md changed for #1841 S5 follow_origin storage and routes. Searched each note with rg for follow_origin, fork_origin, behind origin, and fork_updates (0 hits); did not re-read these notes."
+  details: "None of these notes documents fork origin settings; okf/datasets/custom-benchmarks.md and okf/architectures/task-orgs.md cover the S5 changes."

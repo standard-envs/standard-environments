@@ -12841,6 +12841,66 @@
         "title": "FileNamesIn",
         "type": "object"
       },
+      "FollowOriginRead": {
+        "description": "Stored follow-origin override (`null` when inherited) and resolved mode.",
+        "properties": {
+          "effective_follow_origin": {
+            "enum": [
+              "manual",
+              "auto"
+            ],
+            "title": "Effective Follow Origin",
+            "type": "string"
+          },
+          "follow_origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "auto"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Origin"
+          }
+        },
+        "required": [
+          "follow_origin",
+          "effective_follow_origin"
+        ],
+        "title": "FollowOriginRead",
+        "type": "object"
+      },
+      "FollowOriginWrite": {
+        "additionalProperties": false,
+        "description": "Explicit follow-origin setting (`manual` or `auto`), or `null` to inherit.",
+        "properties": {
+          "follow_origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "auto"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Origin"
+          }
+        },
+        "required": [
+          "follow_origin"
+        ],
+        "title": "FollowOriginWrite",
+        "type": "object"
+      },
       "ForkAuthoringDraftCreate": {
         "additionalProperties": false,
         "properties": {
@@ -39892,6 +39952,69 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/follow-origin": {
+      "put": {
+        "description": "Owner-only setting (`manual`, `auto`, or `null` to inherit); one conditional\nUPDATE, with no advisory lock and no SELECT FOR UPDATE.",
+        "operationId": "putBenchmarkFollowOrigin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowOriginWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowOriginRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the owner may change this follow-origin setting"
+          },
+          "404": {
+            "description": "No visible fork or custom benchmark has this id"
+          },
+          "409": {
+            "description": "This row cannot change its follow-origin setting"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set or clear a custom benchmark's follow-origin mode",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/leaderboard": {
       "get": {
         "description": "Compare complete rounds within one exact private benchmark revision.",
@@ -48288,6 +48411,69 @@
         ]
       }
     },
+    "/forks/{fork_task_id}/follow-origin": {
+      "put": {
+        "description": "Owner-only setting (`manual`, `auto`, or `null` to inherit); one conditional\nUPDATE, with no advisory lock and no SELECT FOR UPDATE.",
+        "operationId": "putForkFollowOrigin",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fork_task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fork Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowOriginWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowOriginRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the owner may change this follow-origin setting"
+          },
+          "404": {
+            "description": "No visible fork or custom benchmark has this id"
+          },
+          "409": {
+            "description": "This row cannot change its follow-origin setting"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set or clear a fork's explicit follow-origin mode",
+        "tags": [
+          "forks"
+        ]
+      }
+    },
     "/forks/{fork_task_id}/return-runs": {
       "delete": {
         "description": "Undoes a return; a fork that was never returned changes nothing.",
@@ -54910,6 +55096,74 @@
           }
         },
         "summary": "Probe the server and refresh its model list",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/follow-origin": {
+      "get": {
+        "description": "Stored override (`null` until set) and effective mode (`manual` by default).",
+        "operationId": "getOwnFollowOrigin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowOriginRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          }
+        },
+        "summary": "Your account-wide follow-origin setting",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "Save `manual` or `auto`, or `null` to reset to the default `manual` mode.",
+        "operationId": "putOwnFollowOrigin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowOriginWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowOriginRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set or clear your account-wide follow-origin mode",
         "tags": [
           "settings"
         ]

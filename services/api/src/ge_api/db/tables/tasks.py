@@ -96,6 +96,14 @@ class Task(Base):
         digest_check("archive_digest"),
         sa.CheckConstraint("version >= 1", name="version_positive"),
         digest_check("forked_from_digest"),
+        sa.CheckConstraint(
+            "follow_origin IS NULL OR follow_origin IN ('manual', 'auto')",
+            name="follow_origin_closed",
+        ),
+        sa.CheckConstraint(
+            "follow_origin IS NULL OR forked_from_digest IS NOT NULL",
+            name="follow_origin_fork_only",
+        ),
         sa.Index("ix_tasks_domain_state", "domain", "state"),
         sa.Index("ix_tasks_category_state", "category", "state"),
         # Every read path filters on visibility, and most of them filter on it
@@ -223,6 +231,8 @@ class Task(Base):
     #: than by a CHECK, because a CHECK would constrain the row forever and a
     #: fork must remain shareable later.
     forked_from_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: Per-fork origin update setting (`manual` or `auto`); null inherits down chain.
+    follow_origin: Mapped[str | None] = mapped_column(sa.Text)
 
     # --- promoted search metadata (queried, not merely displayed) ---------
     title: Mapped[str] = mapped_column(sa.Text, nullable=False)

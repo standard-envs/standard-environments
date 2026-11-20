@@ -603,6 +603,13 @@ async def mint_task_from_revision(
         source_task_id=metadata.qualified_name,
         persist=False,
     )
+    lineage = (
+        draft.forked_from_digest
+        if draft.forked_from_digest is not None
+        else base_task.forked_from_digest
+        if base_task is not None
+        else None
+    )
     task = Task(
         org=draft.org,
         name=draft.name,
@@ -610,13 +617,7 @@ async def mint_task_from_revision(
         digest=revision.harbor_digest,
         archive_digest=revision.manifest_digest,
         source_draft_revision_id=revision.revision_id,
-        forked_from_digest=(
-            draft.forked_from_digest
-            if draft.forked_from_digest is not None
-            else base_task.forked_from_digest
-            if base_task is not None
-            else None
-        ),
+        forked_from_digest=lineage,
         state=state,
         provenance=provenance,
         visibility=visibility,
@@ -647,7 +648,20 @@ async def mint_task_from_revision(
     if source is not None:
         await inherit_task_taxonomy(session, source.task_id, task)
     if base_task is not None:
-        base_task.superseded_by_task_id = task.task_id
+        # Review finding shown invalid: both callers passing base_task lock it first
+        # with populate_existing=True (FOR NO KEY UPDATE in save_private_version, FOR
+        # UPDATE in _seal_draft_submission), so a draft-save race test cannot fail on
+        # base_task.follow_origin and is omitted under Tests rule 8.
+        prior_follow_origin = await session.scalar(
+            sa.update(Task)
+            .where(Task.task_id == base_task.task_id)
+            .values(superseded_by_task_id=task.task_id)
+            .returning(Task.follow_origin)
+            .execution_options(synchronize_session="fetch")
+        )
+        if lineage is not None and prior_follow_origin is not None:
+            task.follow_origin = prior_follow_origin
+            await session.flush()
     return task, metadata
 
 

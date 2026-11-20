@@ -2251,6 +2251,24 @@ class GatewayCallsSetting(BaseModel):
     record: bool
 
 
+FollowOriginMode = Literal["manual", "auto"]
+
+
+class FollowOriginWrite(BaseModel):
+    """Explicit follow-origin setting (`manual` or `auto`), or `null` to inherit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    follow_origin: FollowOriginMode | None
+
+
+class FollowOriginRead(BaseModel):
+    """Stored follow-origin override (`null` when inherited) and resolved mode."""
+
+    follow_origin: FollowOriginMode | None
+    effective_follow_origin: FollowOriginMode
+
+
 class ApiKeyRead(ORMModel):
     """One key as Settings lists it: never its secret or hash."""
 
