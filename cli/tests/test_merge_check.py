@@ -676,17 +676,21 @@ def test_a_missing_gate_dependency_cannot_fall_back_to_pythonpath(
     assert not marker.exists()
 
 
+@pytest.mark.parametrize("lazy", [False, True], ids=["at-import", "during-execution"])
 def test_any_gate_dependency_from_the_launcher_tree_fails_closed(
-    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lazy: bool
 ) -> None:
-    """A newly named helper cannot silently come from the launching checkout."""
+    """A helper cannot come from the launcher at import time or during the gate."""
+    import_at_start = "" if lazy else "import new_gate_helper\n"
+    gate_body = "    import new_gate_helper\n" if lazy else "    pass\n"
     _commit(
         clone,
         {
             "scripts/run_touched_tests.py": (
-                "import new_gate_helper\n"
-                "def _diff_changes(base, head):\n    return ()\n"
-                "def execute_gate(paths, **kwargs):\n    pass\n"
+                import_at_start
+                + "def _diff_changes(base, head):\n    return ()\n"
+                + "def execute_gate(paths, **kwargs):\n"
+                + gate_body
             )
         },
     )
