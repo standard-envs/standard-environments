@@ -4,49 +4,49 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/architectures/capacity-model.md"
   by: "claude/agent2-eq-36"
   at: "2026-11-19T19:22:55Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
   by: "claude/agent2-eq-36"
   at: "2026-11-19T19:22:55Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/architectures/docs-authoring.md"
   by: "claude/agent2-eq-36"
   at: "2026-11-19T19:22:55Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/agent2-eq-36"
   at: "2026-11-19T19:22:55Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/agent2-eq-36"
   at: "2026-11-19T19:22:55Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/agent2-eq-36"
   at: "2026-11-19T19:22:55Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
-  details: "No text changed; the stored gateway listing (36) touches none of their claims."
+  details: "No text changed; the stored gateway listing touches none of their claims."
 - note: "okf/architectures/platform-gateway.md"
   by: "claude/eq-36-gateway-listing-stored (agent2)"
   at: "2026-11-19T20:03:24Z"

@@ -95,10 +95,12 @@ likewise read from a stored row. CheaperInference rows keep ids such as
 `GET /agents` reads every `PLATFORM_GATEWAY_PROVIDERS` row whose
 `ModelProvider.catalog_public` is false (OpenRouter's public list is its own stored row)
 generically (`routers/agents.py`, `stored_gateway_models`) and never calls the gateway:
-the worker's hourly sync, its start pass and the admin refresh store each provider's
+the worker's start pass and the admin refresh store each provider's
 `/model/info` listing in `platform_catalogs`, and `LiteLlmProxyClient` holds none. A read
-marks a stored price older than 24 hours `cache_expired`, so a row that aged since the
-sync reads unavailable; a provider with no row yet adds no rows. A sync whose stored
+returns the models as the last sync marked them (the sync marks a price older than 24
+hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
+passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
+no rows. A sync whose stored
 rows differ sends the `platform_models` live subject, so an open roster
 or judge picker re-reads instead of keeping the old rows (PR 1906)
 (2026-11-14; `GET /judges/models` reads the same row); adding the `deepseek` row was the entire

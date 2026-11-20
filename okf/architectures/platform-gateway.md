@@ -469,24 +469,26 @@ writes gateway rows, the worker writes the app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
 
-The gateway's own model listing (LiteLLM `/model/info`) is stored the same way (36): one
+The gateway's own model listing (LiteLLM `/model/info`) is stored the same way: one
 `platform_catalogs` row per `PLATFORM_GATEWAY_PROVIDERS` entry (`cheaperinference`,
 `deepseek`), `endpoint` `platform-gateway`, written by the same `refresh_platform_catalogs`
-pass with the worker's hourly row, its start pass and the admin refresh, which accepts
+pass from the worker's start pass and the admin refresh, which accepts
 a gateway provider id. `GET /agents` and `GET /judges/models` read the row through
 `stored_gateway_models` and never call the gateway; `LiteLlmProxyClient` holds no listing
-and sends no event. A price keeps the time the sync priced it (stored in the row only when it differs from the
-row's `observed_at`), and a read marks any price older than 24 hours `cache_expired`, so a
-row that aged since the sync is not offered. A provider with no row yet is skipped by the
+and sends no event. A price keeps the time the sync priced it (stored in the row only
+when it differs from the row's `observed_at`). The sync marks a price older than 24 hours
+`cache_expired` as it fetches, and a read marks nothing again, so a model priced fresh at
+the sync stays in `GET /agents` and the CheaperInference and DeepSeek judge pickers after
+its price passes 24 hours, until the next worker start or admin refresh. Only the own-key
+lane refuses that price (admission in `jobs.py`, launch in the worker's `service.py`); a
+platform-billed route carries no price time, so that lane refuses nothing at submission
+or launch. A provider with no row yet is skipped by the
 roster and answers `provider_unavailable` in the judge picker. An empty gateway listing
 is stored and is a valid answer, because it is the operator's own registrations, while
 an empty public list fails the pass and keeps its row, because a provider that answers
 with no models has failed rather than listed none. A failed `/model/info` read leaves
 that provider's row, names it in `PlatformCatalogUnavailable`, and does not stop the
 other providers' rows from storing.
-The 6-hour LiteLLM sync is our own Cloud Run job (`infra/litellm/gcp/main.tf`), so it
-could send the event itself; it does not, because a lag of up to one hour against the
-24-hour price cutoff changes nothing a viewer sees.
 
 A duplicate submission after the edit re-admits the new key and refuses a job
 whose route has not activated as `gateway_key`-incompatible, rather than returning

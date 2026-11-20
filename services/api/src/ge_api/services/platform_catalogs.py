@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
-from ge_core.adapters.cheaperinference_catalog import with_price_freshness
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.model_catalogs import ModelCatalogService, StoredCatalog
 from ge_core.models.credential import CredentialProvider
@@ -162,8 +161,8 @@ async def store_platform_catalog(
 async def stored_gateway_models(
     session: AsyncSession, provider_id: str
 ) -> tuple[CatalogModel, ...] | None:
-    """*provider_id*'s stored gateway models, each priced past freshness marked
-    `CACHE_EXPIRED`, or None before a sync has stored its row."""
+    """*provider_id*'s stored gateway models as the last sync marked them, or None
+    before a sync has stored its row."""
     row = (
         await session.execute(
             sa.select(PlatformCatalog.models, PlatformCatalog.observed_at).where(
@@ -173,7 +172,7 @@ async def stored_gateway_models(
     ).one_or_none()
     if row is None:
         return None
-    return with_price_freshness(_load(row.models, row.observed_at))
+    return _load(row.models, row.observed_at)
 
 
 def gateway_providers() -> tuple[str, ...]:
@@ -186,7 +185,9 @@ def gateway_providers() -> tuple[str, ...]:
 
 
 async def _gateway_catalog(proxy: LiteLlmProxyClient, provider_id: str) -> ModelCatalog:
-    """One gateway provider's listed models as a catalog stamped with now."""
+    """One gateway provider's listed models, stamped when its read is sent."""
+    # Stamp at send: the store keeps the read sent last, whatever order the reads end.
+    sent_at = datetime.now(UTC)
     models = await proxy.platform_models(PLATFORM_GATEWAY_PROVIDERS[provider_id])
     return ModelCatalog(
         provider=CredentialProvider(provider_id),
@@ -194,7 +195,7 @@ async def _gateway_catalog(proxy: LiteLlmProxyClient, provider_id: str) -> Model
         endpoint="platform-gateway",
         freshness=CatalogFreshness.FRESH,
         models=models,
-        observed_at=datetime.now(UTC),
+        observed_at=sent_at,
         fresh_until=None,
         stale_until=None,
         provider_total=len(models),

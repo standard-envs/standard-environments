@@ -290,7 +290,8 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
         _platform_model(
             "gpt-4.1-nano", availability_reason=CatalogUnavailableReason.CACHE_EXPIRED
         ),
-        # Stored as admissible; its price aged past 24 hours since the sync.
+        # Stored as admissible: listed though its price aged past 24 hours, and
+        # refused at launch.
         _platform_model("aged-after-sync", price=aged),
     )
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
@@ -314,8 +315,11 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     assert source["state"] == "live"
     assert source["judge_route_prefix"] == "openai/cheaperinference"
     assert source["credential_required"] is False
-    # Only the platform row with an admissible price, never the account list.
-    assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
+    # Only the platform rows the sync marked admissible, never the account list.
+    assert [model["slug"] for model in source["models"]] == [
+        "glm-5.3-flash",
+        "aged-after-sync",
+    ]
 
 
 async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(

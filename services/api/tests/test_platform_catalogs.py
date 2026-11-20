@@ -628,7 +628,7 @@ class _GatewayProxy:
         return answer
 
 
-def _client(proxy: _GatewayProxy) -> LiteLlmProxyClient:
+def _client(proxy: object) -> LiteLlmProxyClient:
     """*proxy* as the sync's LiteLLM client; it answers the one read the sync makes."""
     return cast(LiteLlmProxyClient, proxy)
 
@@ -636,8 +636,8 @@ def _client(proxy: _GatewayProxy) -> LiteLlmProxyClient:
 async def test_a_refresh_stores_each_gateway_listing_and_wakes_once_per_change(
     session, wakes
 ) -> None:
-    """36: the gateway listing joins the hourly sync; the same listing an hour on
-    stores a time and sends nothing, and a price keeps the time it was priced."""
+    """36: the gateway listing joins the same pass; the same listing an hour on stores
+    a time and sends nothing, and a price keeps the time it was priced."""
     sessions = worker_sessions(session)
     service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
     proxy = _GatewayProxy(
@@ -661,6 +661,88 @@ async def test_a_refresh_stores_each_gateway_listing_and_wakes_once_per_change(
         _PRICED
     ]
     assert [m.availability_reason for m in stored] == [None]
+
+
+async def test_a_stored_gateway_price_older_than_a_day_is_still_listed(session) -> None:
+    """The roster and judge picker list a stored row as the sync marked it; launch
+    refuses a price older than 24 hours when it asks the gateway live."""
+    aged = _PRICED - timedelta(hours=25)
+    models = tuple(
+        replace(model, price=replace(model.price, observed_at=aged))
+        for model in _gateway_models("cheaperinference", "nano")
+        if model.price is not None
+    )
+    await store_platform_catalog(
+        session,
+        "cheaperinference",
+        ModelCatalog(
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            credential_id=None,
+            endpoint="platform-gateway",
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=aged,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(models),
+        ),
+    )
+
+    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+
+    assert stored is not None and [m.availability_reason for m in stored] == [None]
+
+
+class _SlowFirstProxy:
+    """A gateway whose first read waits to be released, as a slow fetch does."""
+
+    def __init__(self, slow: tuple[CatalogModel, ...], later: tuple[CatalogModel, ...]):
+        self.slow, self.later = slow, later
+        self.calls = 0
+        self.sent = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def platform_models(self, provider):
+        """Hold the first read until released; answer every later one at once."""
+        del provider
+        self.calls += 1
+        if self.calls > 1:
+            return self.later
+        self.sent.set()
+        await self.release.wait()
+        return self.slow
+
+
+async def test_a_gateway_read_sent_first_never_replaces_one_sent_after_it(
+    session,
+) -> None:
+    """A slow read that ends last carries its send time, so it leaves the newer row."""
+    sessions = worker_sessions(session)
+    service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
+    proxy = _SlowFirstProxy(
+        _gateway_models("cheaperinference", "old"),
+        _gateway_models("cheaperinference", "new"),
+    )
+    ask = refresh_platform_catalogs(
+        sessions,
+        service,
+        ["cheaperinference"],
+        proxy=_client(proxy),
+    )
+
+    slow = asyncio.ensure_future(ask)
+    await proxy.sent.wait()
+    await refresh_platform_catalogs(
+        sessions,
+        service,
+        ["cheaperinference"],
+        proxy=_client(proxy),
+    )
+    proxy.release.set()
+    await slow
+
+    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    assert stored is not None and [m.display_name for m in stored] == ["new"]
 
 
 async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(

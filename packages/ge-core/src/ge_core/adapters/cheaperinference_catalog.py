@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
@@ -11,12 +10,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.models.model_shapes import is_cheaperinference_model_id
-from ge_core.ports.model_gateway import (
-    CatalogModel,
-    CatalogUnavailableReason,
-    ModelPrice,
-    bound_price,
-)
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice, bound_price
 
 PRICE_MAX_AGE = timedelta(hours=24)
 PRICE_MAX_FUTURE_SKEW = timedelta(minutes=5)
@@ -74,18 +68,6 @@ def cheaperinference_price_is_fresh(
         return False
     age = (now or datetime.now(UTC)) - observed_at.astimezone(UTC)
     return -PRICE_MAX_FUTURE_SKEW <= age < PRICE_MAX_AGE
-
-
-def with_price_freshness(models: Iterable[CatalogModel]) -> tuple[CatalogModel, ...]:
-    """Mark stored rows priced past freshness `CACHE_EXPIRED`, as a fresh load does."""
-    return tuple(
-        replace(model, availability_reason=CatalogUnavailableReason.CACHE_EXPIRED)
-        if model.availability_reason is None
-        and model.price is not None
-        and not cheaperinference_price_is_fresh(model.price.observed_at)
-        else model
-        for model in models
-    )
 
 
 def contains_secret(value: object, secret: str) -> bool:

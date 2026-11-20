@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,15 +12,9 @@ import pytest
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
     normalize_cheaperinference_catalog,
-    with_price_freshness,
 )
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.ports.model_gateway import (
-    CatalogModel,
-    CatalogUnavailableReason,
-    ModelPrice,
-)
 
 
 def test_cheaperinference_price_freshness_bounds() -> None:
@@ -34,48 +27,6 @@ def test_cheaperinference_price_freshness_bounds() -> None:
         now + timedelta(minutes=5, seconds=1), now=now
     )
     assert not cheaperinference_price_is_fresh(now.replace(tzinfo=None), now=now)
-
-
-def test_stored_prices_that_aged_read_unavailable_and_others_stay() -> None:
-    """36: a stored listing marks a price older than 24 hours `cache_expired` when it
-    is read, and leaves fresh, unpriced and already-unavailable rows as stored."""
-
-    def row(name: str, age: timedelta | None, reason=None) -> CatalogModel:
-        """One model priced `age` ago, or unpriced when *age* is None."""
-        price = None
-        if age is not None:
-            price = ModelPrice(
-                input_usd_per_token=Decimal("0.000001"),
-                output_usd_per_token=Decimal("0.000002"),
-                observed_at=datetime.now(UTC) - age,
-            )
-        return CatalogModel(
-            provider_model_id=name,
-            harbor_model_name=f"openai/{name}",
-            display_name=name,
-            price=price,
-            availability_reason=reason,
-        )
-
-    aged = timedelta(hours=25)
-    invalid = CatalogUnavailableReason.INVALID_RESPONSE
-    models = (
-        row("fresh", timedelta(hours=1)),
-        row("aged", aged),
-        row("unpriced", None),
-        row("invalid", aged, invalid),
-    )
-
-    reasons = {
-        m.provider_model_id: m.availability_reason for m in with_price_freshness(models)
-    }
-
-    assert reasons == {
-        "fresh": None,
-        "aged": CatalogUnavailableReason.CACHE_EXPIRED,
-        "unpriced": None,
-        "invalid": invalid,
-    }
 
 
 async def test_sync_rejects_a_timezone_less_pricing_timestamp() -> None:
