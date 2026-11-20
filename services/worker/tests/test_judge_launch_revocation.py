@@ -185,6 +185,7 @@ async def _setup_judge_launch(
             judge_credential_id=judge.credential_id,
             env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
             cheaperinference_byok_enabled=True,
+            may_spend_owner_keys=True,
         )
         await setup.commit()
     return factory, service, job, judge
