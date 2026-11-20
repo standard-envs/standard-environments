@@ -14,7 +14,13 @@ from test_gcp_batch_runner import (
     _typed,
 )
 
-from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
+from ge_core.gcp_batch.client import (
+    CANCELLED,
+    RUNNING,
+    SCHEDULED,
+    SUCCEEDED,
+    ReservationHold,
+)
 from ge_core.gcp_batch.handle import AdvanceTarget, GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
@@ -309,7 +315,10 @@ async def test_pause_adopts_a_batch_create_whose_response_was_lost(
     assert parked.parked_for_pause and h.reservations.held == {}
 
 
-@pytest.mark.parametrize("case", ["launch", "move", "move-with-unrecorded-predecessor"])
+@pytest.mark.parametrize(
+    "case",
+    ["launch", "launch-stale-lookup", "move", "move-with-unrecorded-predecessor"],
+)
 @pytest.mark.parametrize(
     "reserve_first_on_restart", [True, False], ids=["reservation-client", "fallback"]
 )
@@ -325,7 +334,7 @@ async def test_pause_releases_exact_precreate_orphan_holds_after_restart(
     assert isinstance(reservations, FakeReservations)
     observer = PauseObserver()
     spec = h.spec()
-    during_move = case != "launch"
+    during_move = case.startswith("move")
     predecessor = None
     if during_move:
         handle = await h.launch(spec, observer=observer)
@@ -384,6 +393,17 @@ async def test_pause_releases_exact_precreate_orphan_holds_after_restart(
         await reservations.release(name, zone=hold.zone)
         return True
 
+    if case == "launch-stale-lookup":
+        find = reservations.find
+        old_hold = await find(orphan)
+        assert old_hold is not None
+
+        async def find_stale_hold(name: str) -> ReservationHold | None:
+            """Let Compute's listing briefly show the just-released hold."""
+            return old_hold if name == orphan else await find(name)
+
+        monkeypatch.setattr(reservations, "find", find_stale_hold)
+
     observer.paused = True
     if not reserve_first_on_restart:
         clients = await h.runner.client_channels()
@@ -401,7 +421,7 @@ async def test_pause_releases_exact_precreate_orphan_holds_after_restart(
 
     parked = await h.runner.status(handle, observer=observer)
     assert parked.parked_for_pause and parked.job_id == handle.job_id
-    assert set(reservations.released) == {*prior_releases, *pending_holds}
+    assert sorted(reservations.released) == sorted([*prior_releases, *pending_holds])
     assert set(reservations.held) == {f"{orphan}-other"}
     assert h.batch.requests == accepted
 
