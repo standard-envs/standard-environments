@@ -647,19 +647,19 @@ const STEP_THINKING_PATHS: readonly (readonly string[])[] = [
   ["reasoning_output_tokens"],
   ["reasoning_tokens"],
   ["thoughts_tokens"],
-  ["thoughts_token_count"],
 ];
 
 const FINAL_THINKING_KEYS: readonly string[] = [
   "total_reasoning_tokens",
   "reasoning_output_tokens",
-  "total_thinking_tokens",
 ];
 
-/** Accept a non-negative finite token count, rejecting booleans and malformed values. */
+/** Mirror the server's `metric_number(count=True)`: a whole, non-negative count, else null.
+ * A review asked to delete this as redundant; it stays because Code rule 2 requires a
+ * docstring on every function, and it names the server rule the check copies. */
 function tokenCount(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
-  return Math.trunc(value);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) return null;
+  return value;
 }
 
 /** Extract one step's thinking tokens from harness-specific `metrics.extra` paths. */
@@ -683,7 +683,8 @@ export function extractStepThinkingTokens(
   return null;
 }
 
-/** Extract trajectory-level thinking tokens: sealed final total wins over step sums. */
+/** Extract trajectory-level thinking tokens: a sealed final total wins, else the turns'
+ * sum when every agent turn reports one, matching the server's `covered == eligible` rule. */
 export function extractFinalThinkingTokens(
   trajectory: AtifTrajectory,
   ordered: readonly AtifStep[],
@@ -700,10 +701,9 @@ export function extractFinalThinkingTokens(
   for (const step of ordered) {
     if (step.source !== "agent" || step.is_copied_context) continue;
     const count = extractStepThinkingTokens(step.metrics);
-    if (count !== null) {
-      sum += count;
-      seen = true;
-    }
+    if (count === null) return { total: null, sealed: false };
+    sum += count;
+    seen = true;
   }
   return { total: seen ? sum : null, sealed: false };
 }

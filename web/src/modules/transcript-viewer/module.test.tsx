@@ -1143,6 +1143,17 @@ describe("thinking tokens and thinking row button affordance", () => {
     expect(screen.queryByText(/0 thinking/)).not.toBeInTheDocument();
   });
 
+  it("shows a reported zero thinking count on its row, as input and output show theirs", () => {
+    // Claude Code writes output_tokens_details.thinking_tokens: 0 on every turn.
+    renderViewer(
+      transcriptWith([
+        step({ id: "s1", kind: "think", name: "Agent", detail: "no thinking", tokens: { input: 0, output: 12, thinking: 0 } }),
+      ]),
+      { showTokens: true },
+    );
+    expect(screen.getByText("0↓ 12↑ 0 thinking")).toBeInTheDocument();
+  });
+
   it("renders thinking-only step tokens without fabricating zero input or output counts", () => {
     renderViewer(
       transcriptWith([

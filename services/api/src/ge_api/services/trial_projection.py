@@ -197,7 +197,8 @@ async def visible_trial(
 async def _current_reasoning_tokens(
     session: AsyncSession, trial: Trial, source_job: JobSubmission
 ) -> int | None:
-    """Read cached reasoning tokens by PK without loading the full JSONB blob."""
+    """Read cached reasoning tokens by PK without loading the JSONB blob; return a total
+    only when every eligible source reported it, as Analyze's `_trace_count` does."""
     row = (
         await session.execute(
             sa.select(
@@ -215,7 +216,10 @@ async def _current_reasoning_tokens(
         or row.source_revision != source_revision(trial, source_job)
     ):
         return None
-    value = metric_number(mapping(row.reasoning).get("value"), count=True)
+    entry = mapping(row.reasoning)
+    if entry.get("covered") != entry.get("eligible"):
+        return None
+    value = metric_number(entry.get("value"), count=True)
     return int(value) if value is not None else None
 
 

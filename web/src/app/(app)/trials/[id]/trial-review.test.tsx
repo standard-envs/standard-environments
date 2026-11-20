@@ -870,6 +870,35 @@ it.each(["agent-trajectory", "agent-transcript"] as const)(
   },
 );
 
+it("shows no thinking total in Traces while the prepared trajectory has pages left", async () => {
+  const steps = [
+    { step_id: 1, source: "agent", reasoning_content: "Plan the edit.", message: "First turn", metrics: { prompt_tokens: 300, completion_tokens: 80, extra: { output_tokens_details: { thinking_tokens: 43 } } } },
+    { step_id: 2, source: "agent", reasoning_content: "Check it.", message: "Second turn", metrics: { prompt_tokens: 310, completion_tokens: 60, extra: { output_tokens_details: { thinking_tokens: 117 } } } },
+  ];
+  const metadata = { schema_version: "ATIF-v1.7", agent: { name: "claude-code", model_name: "claude-sonnet-5" } };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/display/chunks")) {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const chunk = { chunk_index: offset, step_index: offset, part_index: 0, part_count: 1, content: JSON.stringify(steps[offset]) };
+      return Response.json({ state: "ready", revision: "r1", chunks: [chunk], next_offset: offset + 1 < steps.length ? offset + 1 : null });
+    }
+    if (url.pathname.endsWith("/display")) return Response.json({ state: "ready", revision: "r1", metadata: { ...metadata, step_count: steps.length }, chunk_count: steps.length, total_bytes: 900, reason: null });
+    return Response.json({});
+  }));
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Traces trialId={TRIAL} devUserId="dev-contributor" rows={[ROW]} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: /agent\/trajectory\.json/i }));
+
+  expect(await screen.findByText(/300↓ 80↑ 43 thinking/)).toBeInTheDocument();
+  expect(screen.queryByText("43 thinking")).not.toBeInTheDocument();
+});
+
 it("keeps an unparseable trace as raw text", async () => {
   const row: TrialTrace = {
     ...ROW,

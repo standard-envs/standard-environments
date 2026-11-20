@@ -59,12 +59,13 @@ from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
-EXTRACTOR_VERSION = 7
-#: Token counts a harness records only in a step's `metrics.extra`, by the path each
-#: harness uses (Claude Code, Codex, OpenCode); the first path present wins.
+EXTRACTOR_VERSION = 8
+#: Token counts a harness records only in a step's `metrics.extra`, by each harness's
+#: path (Claude Code, mini-swe-agent, Codex, OpenCode); the first path present wins.
 STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
     "reasoning_tokens": (
         ("output_tokens_details", "thinking_tokens"),
+        ("completion_tokens_details", "reasoning_tokens"),
         ("reasoning_output_tokens",),
         ("reasoning_tokens",),
         ("thoughts_tokens",),

@@ -1805,6 +1805,17 @@ describe("fetchTranscript / fetchGrade", () => {
     await expect(client.fetchGrade(wire.trial_id, "dev-admin")).resolves.toBeNull();
   });
 
+  it.each([
+    [{ n_reasoning_tokens: 160 }, 160],
+    [{ n_reasoning_tokens: null }, null],
+    [{}, null],
+  ])("carries the wire n_reasoning_tokens into the transcript's thinking total (%o)", async (field, expected) => {
+    const wire = apiTrialWire(field);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));
+    const transcript = present(await client.fetchTranscript(wire.trial_id, "dev-contributor"));
+    expect(transcript.tokens.thinking).toBe(expected);
+  });
+
   it("returns no transcript, not an error, for a trial that never started", async () => {
     const wire = apiTrialWire({ started_at: null, finished_at: null, rewards: [] });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));

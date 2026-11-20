@@ -2164,10 +2164,11 @@ function transcriptFromAtifView(
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
       thinking: (() => {
         const extracted = extractFinalThinkingTokens(trajectory, ordered);
+        if (extracted.sealed) return extracted.total;
+        // A sum is a total only when every expected trajectory was read (`complete_metrics`).
+        if (retained.success && (retained.data.missing_trajectory_inventory || retained.data.observed_trajectories !== retained.data.total_trajectories)) return null;
         const liveRunning = status === "running" && context?.liveTier !== undefined;
-        return extracted.sealed || context?.sourceComplete !== false || liveRunning
-          ? extracted.total
-          : null;
+        return context?.sourceComplete !== false || liveRunning ? extracted.total : null;
       })(),
     },
     steps: converted,

@@ -953,9 +953,7 @@ function Meta({
   if (config.showTokens && step.tokens) {
     if (step.tokens.input != null) tokenParts.push(`${step.tokens.input}↓`);
     if (step.tokens.output != null) tokenParts.push(`${step.tokens.output}↑`);
-    if (step.tokens.thinking != null && step.tokens.thinking > 0) {
-      tokenParts.push(`${step.tokens.thinking} thinking`);
-    }
+    if (step.tokens.thinking != null) tokenParts.push(`${step.tokens.thinking} thinking`);
   }
   return (
     <>

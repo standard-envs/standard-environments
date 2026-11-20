@@ -2,6 +2,7 @@
 `compact_trajectory`, the writer of `trial_metric_projections.document`."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,11 @@ from ge_api.services.metric_registry import (
     extract_metrics,
     metric_row,
 )
-from ge_api.services.trace_metrics import compact_trajectory
+from ge_api.services.trace_metrics import (
+    FINAL_TOKEN_EXTRAS,
+    STEP_TOKEN_EXTRAS,
+    compact_trajectory,
+)
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES, tool_class
 
 
@@ -879,6 +884,34 @@ def test_reasoning_and_cache_write_tokens_come_from_each_harnesss_step_extra(
     assert values["cache_write_tokens"] == (2.0 * cache_write, True)
     assert trace["trace_steps"][0]["reasoning_tokens"] == reasoning
     assert trace["trace_steps"][0]["cache_write_tokens"] == cache_write
+
+
+def test_mini_swe_agent_turns_give_reasoning_tokens_without_a_sealed_total():
+    """mini-swe-agent records each turn's reasoning in `completion_tokens_details`, so
+    the projection still sums its nine turns when the trace has no sealed total."""
+    evidence = Path(__file__).resolve().parents[3] / "okf/research"
+    path = evidence / "harness-enablement-evidence/mini-swe-agent/trajectory.json"
+    document = json.loads(path.read_text())
+    del document["final_metrics"]["extra"]["total_reasoning_tokens"]
+    trace = compact_trajectory(document)
+    values = _values(agent_name="mini-swe-agent", trace=trace)
+    turns = [s["reasoning_tokens"] for s in trace["trace_steps"]]
+    assert values["reasoning_tokens"] == (666.0, True)
+    assert turns == [109, 166, 24, 150, 79, 24, 59, 18, 37]
+
+
+def test_the_trial_page_reads_the_thinking_paths_the_projection_reads():
+    """The browser reads raw ATIF without the API, so `web/src/lib/atif.ts` copies the
+    server's `reasoning_tokens` registry rows, and the copy must equal them in order."""
+    atif = (Path(__file__).resolve().parents[3] / "web/src/lib/atif.ts").read_text()
+    step = re.search(r"STEP_THINKING_PATHS[^=]*= \[\n(.*?)\n\];", atif, re.S)
+    final = re.search(r"FINAL_THINKING_KEYS[^=]*= \[\n(.*?)\n\];", atif, re.S)
+    assert step and final
+    rows = step[1].splitlines()
+    paths = tuple(tuple(re.findall(r'"([^"]+)"', row)) for row in rows)
+    assert paths == STEP_TOKEN_EXTRAS["reasoning_tokens"]
+    keys = tuple(re.findall(r'"([^"]+)"', final[1]))
+    assert keys == FINAL_TOKEN_EXTRAS["reasoning_tokens"]
 
 
 def test_stop_reasons_models_and_timestamps_are_kept_per_turn():

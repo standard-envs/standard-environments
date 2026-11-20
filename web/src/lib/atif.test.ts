@@ -763,11 +763,27 @@ describe("thinking token extraction", () => {
     expect(extractStepThinkingTokens({ extra: { reasoning_output_tokens: 190 } })).toBe(190);
     expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 85 } })).toBe(85);
     expect(extractStepThinkingTokens({ extra: { thoughts_tokens: 64 } })).toBe(64);
-    expect(extractStepThinkingTokens({ extra: { thoughts_token_count: 32 } })).toBe(32);
+    expect(extractStepThinkingTokens({ extra: { thoughts_token_count: 32 } })).toBeNull();
     expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 0 } })).toBe(0);
     expect(extractStepThinkingTokens({ prompt_tokens: 100, completion_tokens: 20 })).toBeNull();
     expect(extractStepThinkingTokens({ extra: { reasoning_tokens: true } })).toBeNull();
     expect(extractStepThinkingTokens({ extra: { reasoning_tokens: -5 } })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 43.9 } })).toBeNull();
+    expect(
+      extractStepThinkingTokens({ extra: { output_tokens_details: { thinking_tokens: 43.9 }, reasoning_output_tokens: 40 } }),
+    ).toBe(40);
+  });
+
+  it("gives no unsealed total when any agent turn leaves its count out", () => {
+    // mimo's real trajectory: turns 1 and 2 report reasoning, turn 3 reports none.
+    const steps: AtifStep[] = [
+      { step_id: 1, source: "agent", metrics: { prompt_tokens: 27946, completion_tokens: 87, extra: { reasoning_tokens: 29 } } },
+      { step_id: 2, source: "agent", metrics: { prompt_tokens: 28067, completion_tokens: 91, extra: { reasoning_tokens: 32 } } },
+      { step_id: 3, source: "agent", metrics: { prompt_tokens: 28212, completion_tokens: 54 } },
+    ];
+    expect(
+      extractFinalThinkingTokens({ schema_version: "ATIF-v1.7", agent: { name: "mimo" }, steps }, steps),
+    ).toEqual({ total: null, sealed: false });
   });
 
   it("prefers sealed final_metrics totals over step sums and skips copied context steps", () => {
@@ -783,6 +799,13 @@ describe("thinking token extraction", () => {
       [{ step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } }],
     );
     expect(sealed).toEqual({ total: 900, sealed: true });
+
+    const step = { step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } } as const;
+    const unknownKey = extractFinalThinkingTokens(
+      { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { total_thinking_tokens: 900 } }, steps: [step] },
+      [step],
+    );
+    expect(unknownKey).toEqual({ total: 100, sealed: false });
 
     const steps: AtifStep[] = [
       { step_id: 1, source: "agent", metrics: { extra: { output_tokens_details: { thinking_tokens: 40 } } } },

@@ -1658,7 +1658,17 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Codex's `reasoning_output_tokens`), summed
   over a multi-step trial's source trajectories when every one sealed it;
   otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`, including
-  Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`). A
+  Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`
+  and `completion_tokens_details.reasoning_tokens`). Before `EXTRACTOR_VERSION` 8
+  (2026-11-20) the extractor did not read that last path, so a mini-swe-agent trace without
+  its sealed total stored no reasoning count and no per-turn counts. The first control-worker
+  start after the deploy re-reads each stored trace once in its `refresh_stale_metrics` pass.
+  Reading that path bumped the version, while the usage fold below kept 7, because the
+  stored count was None, a wrong value, and the principal named missing thinking tokens as
+  a defect. The bump
+  marks every stored projection stale, so that pass re-extracts all of them, not only
+  mini-swe-agent's. The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and
+  sealed keys. A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage
   field that names reasoning (`thinking_tokens` from antigravity-cli, `reasoning` from pi and
   OpenCode, `thoughts`) and no input, output or cache word as the step's

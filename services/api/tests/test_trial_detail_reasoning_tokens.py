@@ -189,9 +189,8 @@ async def _seed_trial(
 async def test_trial_detail_returns_n_reasoning_tokens_and_keeps_redaction_identical(
     client, session: AsyncSession, users, api_app, tmp_path: Path
 ) -> None:
-    """Owner and public benchmark readers receive n_reasoning_tokens on TrialDetail,
-    redacted trajectory bytes are unchanged, private 404 leaks nothing, and TrialRead
-    stays untouched."""
+    """Owners and public readers get n_reasoning_tokens on TrialDetail only, with the
+    redacted trajectory unchanged and a private trial's 404 leaking nothing."""
     public_trial, _, raw_trajectory = await _seed_trial(
         session,
         tmp_path,
@@ -200,7 +199,7 @@ async def test_trial_detail_returns_n_reasoning_tokens_and_keeps_redaction_ident
         reasoning_metric={
             "value": 12480,
             "source": "ATIF step metrics extra",
-            "covered": 4,
+            "covered": 6,
             "eligible": 6,
         },
     )
@@ -278,8 +277,8 @@ async def test_trial_detail_returns_n_reasoning_tokens_and_keeps_redaction_ident
 async def test_trial_detail_omits_n_reasoning_tokens_when_missing_stale_or_unreported(
     client, session: AsyncSession, users, tmp_path: Path
 ) -> None:
-    """Missing, stale, outdated-extractor, or unreported projections leave
-    n_reasoning_tokens None, while measured zero returns 0."""
+    """Missing, stale, outdated-extractor, unreported or partly covered projections
+    leave n_reasoning_tokens None, while measured zero returns 0."""
     missing, _, _ = await _seed_trial(
         session,
         tmp_path,
@@ -320,6 +319,18 @@ async def test_trial_detail_omits_n_reasoning_tokens_when_missing_stale_or_unrep
         visibility=TaskVisibility.PRIVATE,
         reasoning_metric=None,
     )
+    partial, _, _ = await _seed_trial(
+        session,
+        tmp_path,
+        name="partial-proj",
+        visibility=TaskVisibility.PRIVATE,
+        reasoning_metric={
+            "value": 61,
+            "source": "ATIF step metrics extra",
+            "covered": 2,
+            "eligible": 3,
+        },
+    )
     measured_zero, _, _ = await _seed_trial(
         session,
         tmp_path,
@@ -339,6 +350,7 @@ async def test_trial_detail_omits_n_reasoning_tokens_when_missing_stale_or_unrep
         (stale.trial_id, None),
         (old_ver.trial_id, None),
         (unreported.trial_id, None),
+        (partial.trial_id, None),
         (measured_zero.trial_id, 0),
     ):
         resp = await client.get(f"/trials/{trial_id}", headers=as_user(RUNNER))
