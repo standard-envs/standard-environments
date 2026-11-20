@@ -1189,3 +1189,42 @@ async def test_save_refuses_a_catalog_bound_option_without_a_fresh_list(
     )
     assert refused.status_code == 409, refused.text
     assert "fresh list" in refused.json()["detail"]
+
+
+async def test_save_refuses_when_launch_options_cannot_be_inspected(
+    client, session, users, monkeypatch
+) -> None:
+    """A pick carrying options whose schema cannot be read is refused at save, so an
+    unchecked catalog-bound value never persists to press later."""
+    from ge_api.services import harbor_checks as harbor_checks_service
+
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+
+    def broken(*args, **kwargs):
+        raise ValueError("harbor.agents.factory is not importable")
+
+    monkeypatch.setattr(harbor_checks_service, "user_facing_launch_options", broken)
+    refused = await client.put(
+        "/settings/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={
+            "agent": "codex",
+            "model": "openai/gpt-5.6-sol",
+            "picked_model": "gpt-5.6-sol",
+            "credential_id": str(credential.credential_id),
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "launch options are unavailable for codex" in refused.json()["detail"]

@@ -269,8 +269,11 @@ async def _check_catalog_bound_options(
         return
     try:
         options = user_facing_launch_options(pick.agent)
-    except (ImportError, ValueError, LaunchOptionRefused):
-        return
+    except (ImportError, ValueError, LaunchOptionRefused) as exc:
+        # A pick whose options cannot be inspected is refused, not saved unchecked.
+        raise HarborChecksRefused(
+            f"launch options are unavailable for {pick.agent}"
+        ) from exc
     bound = [
         option
         for option in options
