@@ -16,11 +16,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 from test_skill2env_worker import ConversionRunner, conversion, service_for
 
-from ge_api.db.tables import JobCredential, JobSubmission, User, UserCredential
+from ge_api.db.tables import JobSubmission, User
 from ge_api.db.tables.skill2env import Skill2EnvGeneration
-from ge_api.services.credentials import RefreshSweep
 from ge_core.harbor.evidence import EvidenceCleanupResult
-from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.plugins.skill2env.contracts import GENERATION_KIND
 from ge_core.plugins.skill2env.plugin import PLUGIN
 from ge_core.ports.identity import Role
@@ -123,42 +121,6 @@ async def test_one_launch_cleanup_can_retry(case, status):
     await case.service.terminalize(case.job_id, "old-owner")
     assert (await job_row(case)).status == status
     assert case.runner.submissions == []
-
-
-async def test_pending_native_login_remains_in_refresh_sweep(
-    session, users, monkeypatch
-):
-    """Queued native jobs have not taken over refresh from the central vault."""
-    credential = UserCredential(
-        user_id="dev-contributor",
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="Codex",
-        secret_ref="mock-vault-ref",
-        fingerprint=uuid4().hex,
-        hint="auth.json",
-    )
-    session.add(credential)
-    await session.flush()
-    job, _ = await conversion(
-        session,
-        credentials=[
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=credential.credential_id
-            )
-        ],
-    )
-    job.status = RunStatus.PENDING
-    job.attempts = 0
-    await session.flush()
-    refresh = AsyncMock(return_value=RefreshSweep(0, 0, 0, 0, (), ()))
-    monkeypatch.setattr(
-        "ge_worker.service.refresh_expiring_subscription_credentials", refresh
-    )
-    await service_for(
-        session, ConversionRunner(job.job_id)
-    )._refresh_expiring_credentials(session)
-    assert credential.credential_id not in refresh.await_args.kwargs["exclude"]
 
 
 @pytest.mark.parametrize("missing_result", [False, True])

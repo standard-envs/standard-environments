@@ -955,8 +955,10 @@ Workflow ownership fences progress and credential writes. Status calls commit
 before external I/O and re-lock before checkpointing; callbacks borrow their owned
 session rather than requesting the same row from another connection. Rotation is
 durable before channel release, including a final terminal status poll. Pending
-native-auth jobs use the saved-credential refresh sweep; active jobs use runner
-rotation. Transient reconciliation or bounded persistence retry does not allocate
+native-auth jobs refresh their saved sign-in at launch; active jobs use runner
+rotation. Another worker job does not refresh the sign-in while the native-auth job
+is running; the creator's own claim does not prevent its initial refresh. Idle sign-ins
+are not refreshed on a timer. Transient reconciliation or bounded persistence retry does not allocate
 another paid creator attempt. Failed outcomes use common failure classification
 and resource reconciliation retains each kind's known jobs across deployments.
 

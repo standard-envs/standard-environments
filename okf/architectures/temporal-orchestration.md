@@ -567,7 +567,7 @@ reconcile tick starts no row whose last run is still going (`_start_row` returns
 `WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
 runs less often than its period says.
 
-`schedules.housekeeping(settings)` lists the rows: credential refresh and remote-lane reconcile (both every
+`schedules.housekeeping(settings)` lists the rows: remote-lane reconcile (every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
 also wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
@@ -822,8 +822,8 @@ Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminaliz
 
 Invalid native login rotation preserves saved auth and releases the channel so
 terminal status and cancellation can proceed; transient vault failures remain
-retryable. The refresh sweep excludes only running native-auth conversion bindings; pending
-bindings remain eligible for refresh. Channel release retries independently after
+retryable. Pending native-auth jobs refresh their sign-in at launch; active jobs use
+runner rotation. Idle sign-ins have no refresh sweep. Channel release retries independently after
 publication, and workflow ownership fences plugin progress and credential writes.
 Creation import retries retain completed runner results without another paid
 launch. Kind-specific readiness is checked before claims, and each resource

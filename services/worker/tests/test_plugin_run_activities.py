@@ -1939,8 +1939,9 @@ async def test_a_grok_run_holds_its_sign_in_without_the_refresh_token(
     )
 
 
+@pytest.mark.parametrize("hours_left", [3, -1])
 async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
-    sessions, store, tmp_path, monkeypatch
+    sessions, store, tmp_path, monkeypatch, hours_left
 ):
     """A grok run cannot refresh its own token, so a launch refreshes one with under
     xAI's five-hour lead left, as a trial launch does; three hours is not enough."""
@@ -1971,7 +1972,7 @@ async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
 
     monkeypatch.setattr(plugin_runs, "refresh_due_sign_ins", refresh)
     analysis_id = await _seed_grok(
-        sessions, store, datetime.now(UTC) + timedelta(hours=3)
+        sessions, store, datetime.now(UTC) + timedelta(hours=hours_left)
     )
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))

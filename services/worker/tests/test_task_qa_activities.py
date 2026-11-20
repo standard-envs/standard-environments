@@ -642,6 +642,84 @@ async def test_slow_evidence_read_does_not_block_stop(sessions, store, monkeypat
         await asyncio.gather(pending, return_exceptions=True)
 
 
+async def test_expired_codex_signin_refreshes_before_conversation_launch(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A conversation refreshes an expired access token before handing it to the CLI."""
+    from ge_core.credentials import oauth_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    original = json.loads(_codex_auth("rt-old"))
+    original["tokens"]["access_token"] = _jwt(now - 3600)
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=json.dumps(original),
+    )
+
+    async def exchange(url, **kwargs):
+        """Return a fresh access token from the synthetic provider."""
+        return {
+            "access_token": _jwt(now + 86400),
+            "refresh_token": "rt-new",
+            "id_token": "id-new",
+        }
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    await activities.launch(str(session_id), 1)
+
+    private = json.loads(secrets.versions[f"ge-task-qa-{session_id}-1"][0])
+    assert json.loads(private["credential"])["tokens"]["access_token"] == _jwt(
+        now + 86400
+    )
+    assert len(jobs.runs) == 1
+
+
+@pytest.mark.parametrize("failure", ["OAuthRefreshRefused", "OAuthRefreshUnavailable"])
+async def test_conversation_does_not_launch_when_expired_signin_refresh_fails(
+    sessions, store, tmp_path, monkeypatch, failure
+) -> None:
+    """A failed refresh publishes no generation secret and starts no job."""
+    from ge_core.credentials import oauth_refresh
+
+    original = json.loads(_codex_auth("rt-old"))
+    original["tokens"]["access_token"] = _jwt(int(datetime.now(UTC).timestamp()) - 3600)
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=json.dumps(original),
+    )
+
+    async def exchange(url, **kwargs):
+        """Simulate the provider refusing or failing the token exchange."""
+        raise getattr(oauth_refresh, failure)("synthetic provider failure")
+
+    monkeypatch.setattr(oauth_refresh, "_exchange", exchange)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    with pytest.raises(getattr(oauth_refresh, failure)):
+        await activities.launch(str(session_id), 1)
+    assert (jobs.runs, secrets.versions) == ([], {})
+
+
 async def test_refreshed_signin_is_published_from_generation_envelope(
     sessions, store, tmp_path
 ):

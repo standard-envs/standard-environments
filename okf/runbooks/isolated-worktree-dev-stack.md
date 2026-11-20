@@ -483,9 +483,8 @@ run on the credential auto-selection picked, not only on ids the request
 named; the revocation is committed on its own connection, so the 409 that
 rolls the request back does not undo it; and a refresh the provider refuses
 outright for a named, due credential refuses the run instead of letting a
-token with thirty minutes left start a multi-hour job. The sweep locks only a
-bounded batch of due rows (`SWEEP_BATCH_LIMIT`, 25) and treats a token whose
-expiry it cannot decode as due rather than skipping it forever.
+token with thirty minutes left start a multi-hour job. A sign-in with an unknown
+expiry is due for refresh at submit or launch; idle sign-ins have no sweep.
 
 ## 11. A dataset nobody indexed launches VMs that cannot pull their image
 

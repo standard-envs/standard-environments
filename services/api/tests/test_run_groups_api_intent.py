@@ -533,6 +533,8 @@ async def test_retry_binding_refuses_invalid_identity_without_oauth_funding_fall
     if invalid == "revoked":
         original.revoked_at = datetime.now(UTC)
     elif invalid == "expired":
+        original.provider = CredentialProvider.ANTHROPIC
+        original.hint = "claude"
         original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     elif invalid == "unsupported":
         original.provider = CredentialProvider.OPENROUTER
@@ -550,6 +552,27 @@ async def test_retry_binding_refuses_invalid_identity_without_oauth_funding_fall
             user_id=USER,
             bindings=[(CredentialRole.JUDGE, original.credential_id)],
         )
+
+
+@pytest.mark.parametrize(
+    "provider", [CredentialProvider.OPENAI, CredentialProvider.XAI]
+)
+async def test_retry_keeps_an_expired_refreshable_sign_in(session, users, provider):
+    """Retry keeps the original sign-in for its launch-time refresh."""
+    from ge_api.services.credentials import reresolve_for_retry
+
+    original = _oauth_credential(label="original_oauth")
+    original.provider = provider
+    original.hint = "codex" if provider == CredentialProvider.OPENAI else "grok"
+    original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    alternative = _oauth_credential(label="different_default", default=True)
+    session.add_all([original, alternative])
+    await session.flush()
+
+    bindings = [(CredentialRole.JUDGE, original.credential_id)]
+    assert (
+        await reresolve_for_retry(session, user_id=USER, bindings=bindings) == bindings
+    )
 
 
 async def test_retry_binding_retains_all_roles_despite_a_new_default(
@@ -729,6 +752,8 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     source = await session.get(JobSubmission, source_id)
     private_label = "Private customer billing account: ACME-9147"
     original = _oauth_credential(label=private_label)
+    original.provider = CredentialProvider.ANTHROPIC
+    original.hint = "claude"
     original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     alternative = _oauth_credential(label="different_default", default=True)
     session.add_all([original, alternative])
@@ -895,6 +920,8 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
     source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
     private_label = "Private customer billing account: ACME-9150"
     credential = _oauth_credential(label=private_label)
+    credential.provider = CredentialProvider.ANTHROPIC
+    credential.hint = "claude"
     credential.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     session.add(credential)
     await session.flush()

@@ -61,6 +61,7 @@ from ge_api.schemas import (
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaigns import CampaignSource
+from ge_api.services.credentials import credential_live_for_selection
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
@@ -1580,7 +1581,7 @@ def _usable(
         UserCredential.provider == provider,
         sa.or_(*takes),
         UserCredential.revoked_at.is_(None),
-        sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
+        credential_live_for_selection(now),
     )
 
 

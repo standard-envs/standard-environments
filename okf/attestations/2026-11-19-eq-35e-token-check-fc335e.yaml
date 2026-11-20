@@ -1,0 +1,140 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:25:38Z"
+  kind: reread
+  status: pass
+  method: "Read changed refresh, health, launch and sweep passages against the affected credential and worker code."
+  details: "Removed the scheduled subscription sweep and documented refresh on use and stored job duration."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/architectures/live-events.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for subscription refresh, expired credential health, the credential-refresh row and housekeeping order; read matching passages only, not the full notes."
+  details: "Dependency paths changed; searched passages do not describe a changed rule."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-35e-token-check"
+  at: "2026-11-19T17:30:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for credential refresh, subscription refresh, sweep and housekeeping; did not read the full note."
+  details: "Temporal orchestration is a dependency; no matching capacity-model passage changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:49:56Z"
+  kind: reread
+  status: pass
+  method: "Read both round completion passages against round_completion._usable and credential_live_for_selection; the expired Codex plan regression failed before and passed after. Other sections were not re-read."
+  details: "Round completion can select expired refreshable Codex and Grok sign-ins; submit refreshes or refuses an expired unrenewed token."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:49:56Z"
+  kind: reread
+  status: pass
+  method: "Read both round completion passages against round_completion._usable and credential_live_for_selection; the expired Codex plan regression failed before and passed after. Other sections were not re-read."
+  details: "Round completion can select expired refreshable Codex and Grok sign-ins; submit refreshes or refuses an expired unrenewed token."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/agent5"
+  at: "2026-11-19T19:49:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_jobs_api, credential, replay and run seconds; its other sections were not re-read."
+  details: "The added replay test covers a derived field and does not change local WorkOS setup."

@@ -316,6 +316,44 @@ def test_any_antigravity_scope_alone_is_accepted() -> None:
     reject_wrong_antigravity_token(_google_token(partial))
 
 
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        (CredentialProvider.OPENAI, "expiring_soon"),
+        (CredentialProvider.XAI, "expiring_soon"),
+        (CredentialProvider.ANTHROPIC, "expired"),
+    ],
+)
+def test_expired_subscription_health_depends_on_refresh_support(
+    provider: CredentialProvider, expected: str
+) -> None:
+    """Refreshable access expiry warns; an unsupported refresh still expires."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_core.models.credential import health_of
+
+    now = datetime.now(UTC)
+    assert (
+        health_of(
+            provider,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            expires_at=now - timedelta(hours=1),
+            now=now,
+        ).value
+        == expected
+    )
+    assert (
+        health_of(
+            provider,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            expires_at=now - timedelta(hours=1),
+            revoked_at=now,
+            now=now,
+        ).value
+        == "revoked"
+    )
+
+
 def test_an_admin_key_has_no_run_path_and_reports_unsupported() -> None:
     """An admin key cannot call a model, so no run, judge or default can use it."""
     from ge_core.models.credential import (

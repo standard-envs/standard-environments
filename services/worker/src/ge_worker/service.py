@@ -88,6 +88,8 @@ from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
+    CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
+    REFRESHABLE,
     CredentialForbidden,
     CredentialNotFound,
     CredentialRolesConflict,
@@ -97,7 +99,7 @@ from ge_api.services.credentials import (
     live_secrets,
     lock_credential_admission_scope,
     lock_secret_registry,
-    refresh_expiring_subscription_credentials,
+    refresh_due_sign_ins,
     resolve_gateway_api_key,
     resolve_job_credentials,
     resolve_task_secrets,
@@ -1158,49 +1160,6 @@ class JobService:
                 "gateway route release failed for %s: %s", job_id, diagnostic
             )
 
-    async def _refresh_expiring_credentials(self, session: AsyncSession) -> int:
-        """Rotate subscription tokens before they expire; failures log, never raise.
-        Once per reconcile interval; a refused credential rests for six hours."""
-        now = time.monotonic()
-        interval = float(self._settings.reconcile_interval_seconds)
-        backoff: dict[UUID, float] = getattr(self, "_credential_backoff", {})
-        self._credential_backoff = {k: v for k, v in backoff.items() if v > now}
-        try:
-            active_native = await session.scalars(
-                sa.select(JobCredential.credential_id)
-                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
-                .where(
-                    JobSubmission.kind.in_(
-                        plugin.job_kind
-                        for plugin in task_creation_plugins()
-                        if plugin.owns_native_auth
-                    ),
-                    JobSubmission.status == RunStatus.RUNNING,
-                    JobCredential.role == CredentialRole.AGENT,
-                )
-            )
-            sweep = await refresh_expiring_subscription_credentials(
-                session,
-                self._services.secrets,
-                within=timedelta(
-                    seconds=self._settings.credential_refresh_lead_seconds
-                ),
-                exclude=tuple(set(self._credential_backoff).union(active_native)),
-            )
-        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
-            logger.warning("credential refresh sweep failed: %s", type(exc).__name__)
-            return 0
-        for credential_id in (*sweep.refused_ids, *sweep.unavailable_ids):
-            self._credential_backoff[credential_id] = now + max(interval, 6 * 3600.0)
-        if sweep.considered:
-            logger.info(
-                "credential refresh sweep: refreshed=%s refused=%s unavailable=%s",
-                sweep.refreshed,
-                sweep.refused,
-                sweep.unavailable,
-            )
-        return sweep.refreshed
-
     async def _release_job_routes(
         self, session: AsyncSession, tried: set[UUID], refused: list[UUID]
     ) -> int:
@@ -1883,6 +1842,62 @@ class JobService:
         )
         self._last_capacity_exhausted_warning_at = now
 
+    async def _refresh_bound_sign_ins(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        bindings: Mapping[CredentialRole, UUID],
+        user_id: str,
+    ) -> None:
+        """Refresh bound sign-ins unless another native creator owns their rotation."""
+        rows = list(
+            await session.scalars(
+                sa.select(UserCredential).where(
+                    UserCredential.credential_id.in_(bindings.values()),
+                    UserCredential.user_id == user_id,
+                )
+            )
+        )
+        owners = {
+            row.credential_id: row.user_id
+            for row in rows
+            if (row.provider, row.kind) in REFRESHABLE
+        }
+        if owners:
+            # Review (2026-11-19), shown invalid: main also refused expired
+            # sign-ins held by a creator; waiting needs a new finish event.
+            active_native = await session.scalars(
+                sa.select(JobCredential.credential_id)
+                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
+                .where(
+                    JobSubmission.kind.in_(
+                        plugin.job_kind
+                        for plugin in task_creation_plugins()
+                        if plugin.owns_native_auth
+                    ),
+                    JobSubmission.status == RunStatus.RUNNING,
+                    JobSubmission.job_id != job.job_id,
+                    JobCredential.role == CredentialRole.AGENT,
+                )
+            )
+            for credential_id in active_native:
+                owners.pop(credential_id, None)
+        if owners:
+            # Review finding declined: preparation writes stay in this launch
+            # transaction; main.database_settings sizes the worker pool for
+            # the job connection and the refresh connection per running VM.
+            await refresh_due_sign_ins(
+                session,
+                self._services.secrets,
+                owners,
+                run_seconds=job.harbor_job_config.get(
+                    CREDENTIAL_RUN_SECONDS_CONFIG_KEY, 0.0
+                ),
+            )
+            for row in rows:
+                if row.credential_id in owners:
+                    await session.refresh(row)
+
     async def claim_and_launch(
         self,
         session: AsyncSession,
@@ -2094,6 +2109,9 @@ class JobService:
         credentials: dict[CredentialRole, CredentialMaterial] = {}
         if bindings and job.submitted_by is not None:
             try:
+                await self._refresh_bound_sign_ins(
+                    session, job, bindings, job.submitted_by
+                )
                 # Resolve each role separately: the agent drives the harness
                 # and the verifier's judge authenticates independently (R24).
                 # Resolved *here*, one step before the subprocess -- not at
@@ -6971,12 +6989,6 @@ class JobService:
         return await renew_triggers(
             self._sessionmaker, project, google_token(credentials)
         )
-
-    async def refresh_credentials(self) -> int:
-        async with self._sessionmaker() as session:
-            refreshed = await self._refresh_expiring_credentials(session)
-            await session.commit()
-            return refreshed
 
     # Review: "gate the wake on a gateway-sync consumer running" was shown invalid: a
     # notice no consumer hears is dropped, so the wake costs one read a period.
