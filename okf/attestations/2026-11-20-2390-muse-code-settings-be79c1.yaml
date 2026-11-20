@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Searched the note for settings-credentials, Meta, Muse, credential-provider and sign-in table; it states the guide structure and checks, not which providers the credentials guide lists. The body was not re-read."
   details: "Dependency-only: settings-credentials.json gained a Muse Code API-key row and Meta in the API-key sentence; docs-authoring.md states no provider list."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:34:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for validate_models_for_selected_credential, SHAPE_ADMITTED, shape-admitted and free-text model admission; run-submission describes the catalog-backed model admission and skill2env describes its plugin launch path, neither names shape-admitted rows. The bodies were not re-read."
+  details: "Dependency-only: jobs.py admits a SHAPE_ADMITTED row's model by the row's reviewed shape instead of a catalog; only muse-code uses it, and the catalog-backed admission the notes describe is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:34:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for validate_models_for_selected_credential, SHAPE_ADMITTED, shape-admitted and free-text model admission; run-submission describes the catalog-backed model admission and skill2env describes its plugin launch path, neither names shape-admitted rows. The bodies were not re-read."
+  details: "Dependency-only: jobs.py admits a SHAPE_ADMITTED row's model by the row's reviewed shape instead of a catalog; only muse-code uses it, and the catalog-backed admission the notes describe is unchanged."
