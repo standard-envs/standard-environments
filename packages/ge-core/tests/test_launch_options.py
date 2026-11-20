@@ -180,6 +180,13 @@ def test_grok_build_binds_context_window_to_catalog_context_windows(tmp_path) ->
         GrokBuild(logs_dir=tmp_path, **admitted)
 
 
+def test_grok_build_context_window_minimum_alone() -> None:
+    """The options_model `ge=1` minimum refuses `0` with no catalog in hand, so
+    the bound's own floor holds when the list is unknown (`catalog_choices=None`)."""
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options("grok-build", {"context_window": 0}, catalog_choices=None)
+
+
 #: Harnesses that forward a free-string `reasoning_effort` to the model untouched.
 _PASSTHROUGH_EFFORT_HARNESSES = (
     "mini-swe-agent",

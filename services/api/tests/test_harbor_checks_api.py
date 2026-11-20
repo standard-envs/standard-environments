@@ -1094,3 +1094,137 @@ async def test_an_admins_only_press_records_who_pressed_beside_the_paying_owner(
     job = await session.get(JobSubmission, UUID(pressed.json()["run"]["job_id"]))
     assert job.submitted_by == users["admin"]
     assert job.harbor_job_config[CHECKS_CONFIG_KEY]["pressed_by"] == users["dev"]
+
+
+async def test_a_saved_native_pick_readmits_its_catalog_bound_option() -> None:
+    """`_checker_kwargs` re-admits a saved checker pick's catalog-bound option with
+    no catalog in hand, so a saved codex level survives the press (Code rule 5)."""
+    from ge_api.services.harbor_checks import _checker_kwargs
+    from ge_api.services.plugin_runs import PluginPick
+
+    pick = PluginPick(
+        "codex", "openai/gpt-5.6-sol", None, {"reasoning_effort": "high"}, None
+    )
+    kwargs = await _checker_kwargs(None, "codex", pick, None)
+    assert kwargs == {"reasoning_effort": "high"}
+
+
+async def test_save_refuses_an_off_catalog_effort_for_the_picked_model(
+    client, session, users
+) -> None:
+    """A checker pick's catalog-bound level is validated at save: an off-catalog
+    value is refused, naming the option and the picked model's allowed levels."""
+    from ge_api.testing import seed_cli_listing
+
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="codex",
+        version="0.159.3",
+        slugs=[("gpt-5.6-sol", ["low", "medium", "high"])],
+    )
+    await session.flush()
+
+    pick = {
+        "agent": "codex",
+        "model": "openai/gpt-5.6-sol",
+        "picked_model": "gpt-5.6-sol",
+        "credential_id": str(credential.credential_id),
+    }
+    refused = await client.put(
+        "/settings/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={**pick, "agent_options": {"reasoning_effort": "ultra"}},
+    )
+    assert refused.status_code == 409, refused.text
+    assert "reasoning_effort" in refused.json()["detail"]
+    assert "low, medium, high" in refused.json()["detail"]
+
+    saved = await client.put(
+        "/settings/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={**pick, "agent_options": {"reasoning_effort": "high"}},
+    )
+    assert saved.status_code == 200, saved.text
+
+
+async def test_save_refuses_a_catalog_bound_option_without_a_fresh_list(
+    client, session, users
+) -> None:
+    """A catalog-bound option needs the picked model's fresh list to save, so a pick
+    with no list is refused instead of persisting an unvalidated value."""
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+
+    refused = await client.put(
+        "/settings/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={
+            "agent": "codex",
+            "model": "openai/gpt-5.6-sol",
+            "picked_model": "gpt-5.6-sol",
+            "credential_id": str(credential.credential_id),
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+    assert refused.status_code == 409, refused.text
+    assert "fresh list" in refused.json()["detail"]
+
+
+async def test_save_refuses_when_launch_options_cannot_be_inspected(
+    client, session, users, monkeypatch
+) -> None:
+    """A pick carrying options whose schema cannot be read is refused at save, so an
+    unchecked catalog-bound value never persists to press later."""
+    from ge_api.services import harbor_checks as harbor_checks_service
+
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+
+    def broken(*args, **kwargs):
+        raise ValueError("harbor.agents.factory is not importable")
+
+    monkeypatch.setattr(harbor_checks_service, "user_facing_launch_options", broken)
+    refused = await client.put(
+        "/settings/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={
+            "agent": "codex",
+            "model": "openai/gpt-5.6-sol",
+            "picked_model": "gpt-5.6-sol",
+            "credential_id": str(credential.credential_id),
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "launch options are unavailable for codex" in refused.json()["detail"]

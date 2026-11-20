@@ -23,6 +23,7 @@ import httpx
 from ge_core.adapters.provider_http_catalogs import (
     _SAFETY_CEILING,
     http_catalog_adapter,
+    normalize_context_windows,
 )
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import ModelProvider
@@ -268,19 +269,6 @@ def model_to_json(model: CatalogModel) -> dict[str, Any]:
 
 def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
     """A stored model back as the catalog shape every reader uses."""
-    raw_windows = stored.get("context_windows", ())
-    windows = tuple(
-        dict.fromkeys(
-            entry
-            for entry in (
-                raw_windows
-                if isinstance(raw_windows, Sequence)
-                and not isinstance(raw_windows, str | bytes)
-                else ()
-            )
-            if type(entry) is int and entry > 0
-        )
-    )
     return CatalogModel(
         provider_model_id=str(stored["id"]),
         harbor_model_name=str(stored["harbor_model_name"]),
@@ -288,7 +276,7 @@ def model_from_json(stored: Mapping[str, Any]) -> CatalogModel:
         efforts=tuple(str(e) for e in stored.get("efforts", ())),
         default_effort=stored.get("default_effort"),
         context_length=stored.get("context_length"),
-        context_windows=windows,
+        context_windows=normalize_context_windows(stored.get("context_windows", ())),
     )
 
 

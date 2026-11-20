@@ -742,6 +742,195 @@ async def test_start_pass_queues_a_migrated_refusal_only_with_a_live_untried_sig
     assert [request["version"] for request in row.requested] == ["0.159.3"] * expected
 
 
+async def test_a_grok_list_predating_context_windows_relists_once(session) -> None:
+    """A grok-build `*` list stored before `context_windows` existed is relisted once;
+    a relist that stores the key (even `[]`) stops the next start pass re-queuing it."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    legacy = [
+        {
+            "id": "grok-4.7",
+            "harbor_model_name": "xai/grok-4.7",
+            "display_name": "Grok 4.7",
+            "efforts": [],
+            "default_effort": None,
+        }
+    ]
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued == 1
+
+    # The sweep claims the request and records the relist, which stores the key even
+    # when the model lists no sizes; the queued request drops with its claim.
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    held.requested = [
+        pending for pending in held.requested if pending.get("kind") != SUB.value
+    ]
+    await session.flush()
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=[{**legacy[0], "context_windows": []}],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+
+    queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued_again == 0
+
+
+async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
+    session,
+) -> None:
+    """A legacy grok list already has a claimed relist request; the one-time trigger
+    must not append a second request behind the active one."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=[
+            {
+                "id": "grok-4.7",
+                "harbor_model_name": "xai/grok-4.7",
+                "display_name": "Grok 4.7",
+                "efforts": [],
+                "default_effort": None,
+            }
+        ],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    row = await read_listing(session, user_id=user_id, harness="grok-build")
+    row.requested = [
+        {
+            "kind": SUB.value,
+            "asked": [str(A)],
+            "version": "*",
+            "requested_at": datetime.now(UTC).isoformat(),
+            "claimed_until": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            "attempts": 0,
+        }
+    ]
+    await session.flush()
+
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+
+    row = await read_listing(session, user_id=user_id, harness="grok-build")
+    assert queued == 0
+    assert len(row.requested) == 1
+
+
+async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
+    """A failed relist over a legacy grok list stamps `checked_version`, so the next
+    start pass queues nothing (the failure-only backoff)."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    legacy = [
+        {
+            "id": "grok-4.7",
+            "harbor_model_name": "xai/grok-4.7",
+            "display_name": "Grok 4.7",
+            "efforts": [],
+            "default_effort": None,
+        }
+    ]
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued == 1
+
+    # The sweep's relist fails: the good list is kept and stamped checked_version.
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason="listing_timed_out",
+        reported_version=None,
+    )
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    held.requested = [
+        pending for pending in held.requested if pending.get("kind") != SUB.value
+    ]
+    await session.flush()
+
+    queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued_again == 0
+
+
 async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(
     session,
 ) -> None:

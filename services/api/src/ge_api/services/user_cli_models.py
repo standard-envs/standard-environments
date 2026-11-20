@@ -159,6 +159,22 @@ def _checked(
     }
 
 
+def _context_windows_pending(
+    row: ModelProvider, held: UserCliModels, kind: str, version: str
+) -> bool:
+    """Whether `held`'s good `version` list predates `context_windows` (models carry
+    no key) and was not re-tried there since: the one-time relist trigger."""
+    if not any(field == "context_windows" for _, field in row.catalog_option_bindings):
+        return False
+    for listed, entry in group_entries(held.versions, kind).items():
+        if listed != version:
+            continue
+        models = entry.get("models", ())
+        if models and all("context_windows" not in model for model in models):
+            return entry.get("checked_version") != version
+    return False
+
+
 def _tried(
     versions: Mapping[str, Any], kind: str, version: str, live: set[str]
 ) -> bool:
@@ -402,8 +418,8 @@ async def request_sign_in_listings(
 async def request_unlisted_groups(
     session: AsyncSession, *, baked: Mapping[str, str]
 ) -> int:
-    """Queue each group with a live sign-in, no waiting request and no try at the
-    version `baked` maps its harness to (`*` when unversioned); returns how many."""
+    """Queue each group with a live sign-in and no waiting request or try at `baked`'s
+    version, and a grok group whose stored list predates `context_windows`; a count."""
     queued = 0
     for harness, version in sorted(baked.items()):
         listed = listing_row(harness)
@@ -429,9 +445,14 @@ async def request_unlisted_groups(
                 held = await read_listing(session, user_id=user_id, harness=harness)
                 # A migrated refusal can cover only some live sign-ins. The claim
                 # folds legacy per-sign-in requests into the group's request.
-                if held is not None and (
-                    _tried(held.versions, kind.value, version, live)
-                    or any(r.get("kind") == kind.value for r in held.requested)
+                if held is not None and any(
+                    r.get("kind") == kind.value for r in held.requested
+                ):
+                    continue
+                if (
+                    held is not None
+                    and _tried(held.versions, kind.value, version, live)
+                    and not _context_windows_pending(row, held, kind.value, version)
                 ):
                     continue
                 # Review (2026-11-18), shown invalid: the read above takes no lock,

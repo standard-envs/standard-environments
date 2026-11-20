@@ -39,6 +39,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, 
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -3095,19 +3096,32 @@ async def gateway_option_models(
     return served
 
 
+class LaunchOptionAdmission(StrEnum):
+    """How `launch_option_kwargs` admits a catalog-bound option's value."""
+
+    #: The submit path: `catalog_models` (possibly empty for a runtime-default
+    #: model) narrows a bound option; no rows refuse a passthrough option.
+    CURRENT = "current"
+    #: An exact target carries no catalog rows here, so a bound option is refused.
+    EXACT_TARGET = "exact_target"
+    #: Harbor Checks re-admits a saved native pick already validated when saved.
+    SAVED_PICK = "saved_pick"
+
+
 def launch_option_kwargs(
     row: ModelProvider | None,
     *,
     agent: str,
     agent_options: Mapping[str, Any],
     model_effort: str | None = None,
+    admission: LaunchOptionAdmission = LaunchOptionAdmission.CURRENT,
     catalog_models: Sequence[CatalogModel] = (),
-    catalog_evidence: bool = True,
-    catalog_required: bool = True,
     gateway_provider: str | None = None,
 ) -> dict[str, str | int | bool]:
     """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
     options; ``model_effort`` aliases the row's effort kwarg for one release."""
+    if admission is not LaunchOptionAdmission.CURRENT and catalog_models:
+        raise ValueError("only the current-catalog admission carries catalog_models")
     options: dict[str, Any] = dict(agent_options)
     if model_effort is not None:
         if row is None or row.effort_agent_kwarg is None:
@@ -3128,14 +3142,14 @@ def launch_option_kwargs(
             CATALOG_EFFORTS: sorted(offered_efforts),
             CATALOG_CONTEXT_WINDOWS: sorted(offered_windows),
         }
-    elif not catalog_evidence:
+    elif admission is LaunchOptionAdmission.EXACT_TARGET:
         # An exact target carries no catalog row here: a bound option has no
         # measured catalog values to admit against, so it is refused (PR 387 r3).
         catalog_choices = {CATALOG_EFFORTS: [], CATALOG_CONTEXT_WINDOWS: []}
     try:
         if (
             catalog_choices is None
-            and catalog_required
+            and admission is LaunchOptionAdmission.CURRENT
             and _names_a_passthrough_option(agent, options)
         ):
             # Its only vocabulary is the picked model's catalog values, and no catalog
@@ -4170,7 +4184,11 @@ async def submit_task_job(
                 or model.harbor_model_name in (models or ())
             ],
             gateway_provider=gateway_provider,
-            catalog_evidence=not normalized_targets,
+            admission=(
+                LaunchOptionAdmission.EXACT_TARGET
+                if normalized_targets and gateway_model is None
+                else LaunchOptionAdmission.CURRENT
+            ),
         )
 
     # Review finding shown invalid: any API caller may set the flag, as the owner chose

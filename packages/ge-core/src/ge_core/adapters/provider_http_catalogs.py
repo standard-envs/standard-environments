@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -69,6 +69,22 @@ _SAFETY_CEILING = 4096
 STATIC_PRICE_MAX_AGE = timedelta(days=30)
 _MAX_PAGES = 20
 _MAX_CREDENTIAL_CACHE_ENTRIES = 256
+
+
+def normalize_context_windows(raw: object) -> tuple[int, ...]:
+    """`raw` context windows as positive ints in order, deduped: one shared shape
+    for the live parser and the stored reader, so they cannot drift."""
+    return tuple(
+        dict.fromkeys(
+            entry
+            for entry in (
+                raw
+                if isinstance(raw, Sequence) and not isinstance(raw, str | bytes)
+                else ()
+            )
+            if type(entry) is int and entry > 0
+        )
+    )
 
 
 def static_price_is_expired(price: ProviderPrice, now: datetime) -> bool:
@@ -499,14 +515,7 @@ class GrokModelsCatalog(_CachedHttpCatalog):
             )
             default = item.get("reasoning_effort")
             window = item.get("context_window")
-            raw_windows = item.get("context_windows")
-            windows = tuple(
-                dict.fromkeys(
-                    entry
-                    for entry in (raw_windows if isinstance(raw_windows, list) else ())
-                    if type(entry) is int and entry > 0
-                )
-            )
+            windows = normalize_context_windows(item.get("context_windows"))
             models.append(
                 replace(
                     model,

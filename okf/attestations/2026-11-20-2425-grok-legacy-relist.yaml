@@ -1,0 +1,51 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass queueing paragraph against user_cli_models.request_unlisted_groups and _context_windows_pending; the rest of the note was not re-read."
+  details: "Added that the start pass also queues a grok-build group whose stored list predates context_windows (models carry no key) once, unless a failed relist already stamped checked_version."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Launch options section against jobs.launch_option_kwargs and its callers; the rest of the note was not re-read."
+  details: "Attestation only: the catalog-admission booleans became the LaunchOptionAdmission enum (current/exact_target/saved_pick); the documented admission behavior is unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for normalize_context_windows and context_windows; the grok context-window normalization moved into one shared helper and changes no documented harness behavior. Not re-read otherwise."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for normalize_context_windows and context_windows; the shared context-window normalization helper changes no documented gateway behavior. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for the removed context-window choice, the one-time grok relist and the Harbor checks save refusal; the docs authoring process this note describes is unchanged. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launch_option_kwargs and catalog admission; the admission-mode parameter rename changes no skill2env authoring behavior. Not re-read otherwise."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launch_option_kwargs and the launch-option tests; this runbook's setup steps are unchanged. Not re-read otherwise."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/2425-grok-legacy-relist"
+  at: "2026-11-20T15:42:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor checks pick sentence against harbor_checks._check_catalog_bound_options; the rest of the note was not re-read."
+  details: "Added that a save naming an off-catalog catalog-bound option (codex or agy reasoning_effort) is refused, naming the option and its allowed values, and a press re-admits the saved pick without the catalog."

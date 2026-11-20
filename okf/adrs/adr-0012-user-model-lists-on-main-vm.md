@@ -114,7 +114,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live
    sign-in at the group's newest listed release, else the newest cataloged one. The
    consumer's start pass queues each group with a live sign-in and no entry at the
-   version this host's baked CLI reports, a group never listed included. It runs
+   version this host's baked CLI reports, a group never listed included, and a
+   grok-build group whose stored list predates `context_windows` (its models carry
+   no key) once, unless a failed relist already stamped `checked_version`. It runs
    beside the drains, so none waits on it, and retries from one second, doubling with
    no ceiling, until it passes once; a baked CLI that reports no version fails it
    after the other CLIs' groups are queued (2026-11-18). It queues every group in

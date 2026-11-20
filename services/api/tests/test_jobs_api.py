@@ -7649,7 +7649,7 @@ async def test_a_cursor_api_key_launches_its_listed_model(
 def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> None:
     """Launch options (layer 2): kwargs are admitted against the pinned agent's
     declared options; `model_effort` is an alias for the row's effort kwarg."""
-    from ge_api.services.jobs import launch_option_kwargs
+    from ge_api.services.jobs import LaunchOptionAdmission, launch_option_kwargs
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
 
@@ -7762,15 +7762,35 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
             grok,
             "grok-build",
             {"context_window": 256_000},
-            catalog_evidence=False,
+            admission=LaunchOptionAdmission.EXACT_TARGET,
         )
     # A fresh native submission with no picked model is fail-closed.
     with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
         kwargs(grok, "grok-build", {"context_window": 256_000})
     # Harbor Checks re-admits a saved native pick, already validated when saved.
     assert kwargs(
-        grok, "grok-build", {"context_window": 256_000}, catalog_required=False
+        grok,
+        "grok-build",
+        {"context_window": 256_000},
+        admission=LaunchOptionAdmission.SAVED_PICK,
     ) == {"context_window": 256_000}
+    # Only the current-catalog admission carries catalog rows.
+    with pytest.raises(ValueError, match="only the current-catalog admission"):
+        kwargs(
+            grok,
+            "grok-build",
+            {"context_window": 256_000},
+            admission=LaunchOptionAdmission.SAVED_PICK,
+            catalog_models=[grok_47],
+        )
+    with pytest.raises(ValueError, match="only the current-catalog admission"):
+        kwargs(
+            grok,
+            "grok-build",
+            {"context_window": 256_000},
+            admission=LaunchOptionAdmission.EXACT_TARGET,
+            catalog_models=[grok_47],
+        )
 
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
@@ -12011,3 +12031,35 @@ async def test_operator_cancel_does_not_disclose_private_job(client, session, us
     await session.refresh(job)
     assert job.cancel_requested_at is not None
     assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+
+
+async def test_an_exact_gateway_target_admits_its_catalog_bound_effort(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """One exact target on the gateway carries catalog rows, so its catalog-bound
+    effort is admitted against them rather than refused as a native one is."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("anthropic/claude-haiku-5.5", ["low", "high"])])
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "codex",
+                    "provider_model_id": "openrouter/anthropic/claude-haiku-5.5",
+                }
+            ],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"

@@ -75,6 +75,15 @@ function selectSpellingValue(
   return raw;
 }
 
+/** The text a select option shows for one spelling. */
+function selectOptionLabel(option: LaunchOption, choice: string): string {
+  if (option.kind === "bool") return choice === "true" ? "on" : "off";
+  if (option.catalogField === CATALOG_CONTEXT_WINDOWS) {
+    return formatContextWindow(Number(choice));
+  }
+  return choice;
+}
+
 /** Render one launch option as a select when choices exist or an input otherwise. */
 function LaunchOptionControl({
   option,
@@ -111,7 +120,18 @@ function LaunchOptionControl({
   const choices =
     option.kind === "bool" ? ["true", "false"] : launchOptionChoices(option, model);
   const required = launchOptionRequired(option, model);
-  if ((option.kind === "int" || option.kind === "str") && choices.length === 0) {
+  /** A catalog-bound value the refresh removed; kept so it can be seen and cleared. */
+  const removed =
+    option.catalogField !== undefined &&
+    value !== undefined &&
+    !choices.includes(String(value))
+      ? String(value)
+      : null;
+  if (
+    (option.kind === "int" || option.kind === "str") &&
+    choices.length === 0 &&
+    removed === null
+  ) {
     const isInt = option.kind === "int";
     return (
       <label className={classes.label}>
@@ -149,15 +169,15 @@ function LaunchOptionControl({
         onChange={(event) => set(selectSpellingValue(option, event.target.value))}
       >
         {required ? <option value="" disabled>{`select ${label}`}</option> : <option value="">{defaultText}</option>}
+        {/* A pick a catalog refresh removed stays shown, so the refusal names what is seen. */}
+        {removed !== null ? (
+          <option value={removed} disabled>
+            {selectOptionLabel(option, removed)} (no longer offered)
+          </option>
+        ) : null}
         {choices.map((choice) => (
           <option key={choice} value={choice}>
-            {option.kind === "bool"
-              ? choice === "true"
-                ? "on"
-                : "off"
-              : option.catalogField === CATALOG_CONTEXT_WINDOWS
-                ? formatContextWindow(Number(choice))
-                : choice}
+            {selectOptionLabel(option, choice)}
           </option>
         ))}
       </select>

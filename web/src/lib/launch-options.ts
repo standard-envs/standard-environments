@@ -70,7 +70,9 @@ export function offeredLaunchOptions(
   }
   return (agent.launchOptions ?? []).filter(
     (option) =>
-      !option.catalogField || launchOptionChoices(option, model).length > 0,
+      !option.catalogField ||
+      launchOptionChoices(option, model).length > 0 ||
+      target.options?.[option.name] !== undefined,
   );
 }
 
