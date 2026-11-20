@@ -24,10 +24,11 @@ class PauseObserver(RecordingObserver):
     """Model the group's stored pause flag."""
 
     paused = False
+    pause_at = datetime(2026, 11, 20, tzinfo=UTC)
 
     async def group_paused_at(self) -> datetime | None:
-        """Return the fixed timestamp while the fake group is paused."""
-        return datetime(2026, 11, 20, tzinfo=UTC) if self.paused else None
+        """Return the stored timestamp while the fake group is paused."""
+        return self.pause_at if self.paused else None
 
 
 async def test_pausing_an_unstarted_batch_trial_releases_its_idle_reservation(
@@ -69,6 +70,39 @@ async def test_pausing_an_unstarted_batch_trial_releases_its_idle_reservation(
     second = _typed(resumed).agent
     assert second.attempt == first.attempt + 1
     assert second.reservation is not None and second.reservation != first.reservation
+
+
+async def test_resume_coalesced_with_pause_keeps_the_continuous_park_clock(
+    tmp_path: Path,
+) -> None:
+    """Placement clocks stay suspended while a workflow sees a continuous park."""
+    h = _quota_bound(tmp_path)
+    assert isinstance(h.reservations, FakeReservations)
+    observer = PauseObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    observer.pause_at = h.now
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    handle = await h.runner.status(handle, observer=observer)
+    parked = _typed(handle)
+    assert parked.user_paused_at is not None and parked.placement_started_at is not None
+
+    observer.paused = False
+    h.now += timedelta(minutes=10)
+    observer.pause_at = h.now
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert handle.parked_for_pause and handle.next_look_at is None
+    assert _typed(handle).user_paused_at == parked.user_paused_at
+    assert len(h.batch.requests) == 1 and h.reservations.held == {}
+
+    h.now += timedelta(minutes=5)
+    observer.paused = False
+    handle = await h.runner.status(handle, observer=observer)
+    assert not handle.parked_for_pause and len(h.batch.requests) == 2
+    assert _typed(handle).placement_started_at == (
+        parked.placement_started_at + (h.now - parked.user_paused_at)
+    )
 
 
 async def test_a_pause_during_reservation_insert_stops_the_batch_create(
@@ -201,10 +235,12 @@ async def test_pause_retains_an_unconfirmed_delete_until_resume_can_reacquire(
     assert len(h.batch.requests) == 2
 
 
+@pytest.mark.parametrize("regional", [False, True], ids=["global", "regional"])
 async def test_resume_keeps_waiting_on_quota_without_a_new_reservation(
     tmp_path: Path,
+    regional: bool,
 ) -> None:
-    """Resume uses the ordinary quota wait after releasing the first idle hold."""
+    """Resume waits for quota and then reacquires capacity for the same job."""
     h = _quota_bound(tmp_path)
     assert isinstance(h.reservations, FakeReservations)
     observer = PauseObserver()
@@ -216,13 +252,47 @@ async def test_resume_keeps_waiting_on_quota_without_a_new_reservation(
 
     observer.paused = False
     assert h.capacity is not None
-    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)
+    if regional:
+        h.capacity.quota[("us-east1", "CPUS")] = (32.0, 32.0)
+    else:
+        h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)
+    for _ in range(2):
+        handle = await h.runner.status(handle, observer=observer)
+        typed = _typed(handle)
+        assert handle.status is RunStatus.RUNNING and handle.failure_reason is None
+        assert typed.user_paused_at is None
+        assert typed.agent.quota_held_at is not None
+        assert typed.agent.job_name is None and h.reservations.held == {}
+        assert handle.placement_held and handle.next_look_at is not None
+        h.now += timedelta(seconds=h.settings.placement_total_seconds + 1)
+
+    if regional:
+        h.capacity.quota.clear()
+    else:
+        h.capacity.project.clear()
+    resumed = await h.runner.status(handle, observer=observer)
+    assert resumed.job_id == handle.job_id and resumed.status is RunStatus.RUNNING
+    assert _typed(resumed).agent.quota_held_at is None
+    assert _typed(resumed).agent.reservation in h.reservations.held
+    assert len(h.batch.requests) == 2
+
+
+async def test_resume_without_a_released_reservation_keeps_regional_refusal(
+    tmp_path: Path,
+) -> None:
+    """A paused first launch without a hold still refuses regional exhaustion."""
+    h = _quota_bound(tmp_path)
+    assert h.capacity is not None
+    observer = PauseObserver()
+    observer.paused = True
+    handle = await h.launch(h.spec(), observer=observer)
+    assert handle.parked_for_pause
+    observer.paused = False
+    h.capacity.quota[("us-east1", "CPUS")] = (32.0, 32.0)
     handle = await h.runner.status(handle, observer=observer)
-    typed = _typed(handle)
-    assert typed.user_paused_at is None
-    assert typed.agent.quota_held_at is not None
-    assert typed.agent.job_name is None and h.reservations.held == {}
-    assert handle.placement_held and handle.next_look_at is not None
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "placement_no_capacity"
+    assert h.batch.requests == []
 
 
 async def test_pause_leaves_a_scheduled_vm_that_consumed_its_reservation(

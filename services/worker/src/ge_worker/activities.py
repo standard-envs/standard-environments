@@ -426,6 +426,7 @@ class JobActivities:
     @activity.defn(name="dispatch_admit")
     @boundary
     async def admit(self) -> int:
+        """Admit jobs and deliver stored group controls on a full dispatch pass."""
         admitted = await self._wake(await self._service.admit())
         return admitted + await self._wake_group_controls()
 

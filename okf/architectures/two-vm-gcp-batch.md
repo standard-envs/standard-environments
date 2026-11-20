@@ -922,7 +922,9 @@ Batch cancellation has no state precondition. If a cancel sent for an idle job l
 RUNNING, it ends only that Batch attempt. The worker records no trial failure or retry-budget
 charge and keeps the same job for Resume. A parked trial has no placement deadline and
 holds no worker VM slot. Resume excludes cancellation drain and parked time from the
-placement clocks and uses normal placement.
+placement clocks. A trial that released its reservation stays in **acquiring capacity**
+when regional or project quota blocks Resume, and reacquires a reservation for the
+same job when quota returns.
 
 Resume reuses the private payload from submit. Platform gateway keys last 16 days from
 issuance (`VIRTUAL_KEY_DAYS` in `litellm_proxy.py`). The job's route stores no key expiry,
@@ -938,7 +940,9 @@ Intended-job recovery resumes a candidate handle before provider reads, without 
 
 When no reservation preceded the wait, cleanup preserves the intentional quota-skip target. This covers reserve-first disabled, an absent reservation client and SPOT; publication recovery resumes the same retry with its skip-quota label and placement clock.
 
-New handles use schema 7 so older workers cannot resume a quota release as a reservation-reusing retry. Current readers upgrade earlier schemas while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
+Schema 7 prevents older workers from resuming a quota release as a reservation-reusing retry. Schema 8 uses the same guard to protect a Pause cancellation in flight and a parked trial. Current readers upgrade earlier schemas while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
+
+Roll back to a schema-7 worker only after all live Batch jobs with schema-8 handles have settled. A schema-7 reader refuses every schema-8 handle. Restore a schema-8-capable worker to continue any jobs with these handles.
 
 ## State changes arrive as events (2026-10-30)
 

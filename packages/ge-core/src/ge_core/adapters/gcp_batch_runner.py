@@ -1686,6 +1686,8 @@ class GcpBatchRunner:
         paused = await _group_pause_at(typed, observer)
         if typed.user_paused_at is not None:
             if paused:
+                # A Resume coalesced with another Pause did no placement work.
+                # Keep the original clock until a pass observes Resume.
                 return self._run_handle(typed, RunStatus.RUNNING)
             elapsed = self._clock() - typed.user_paused_at
             typed = typed.model_copy(
@@ -2195,15 +2197,16 @@ class GcpBatchRunner:
                 if returned
                 else "capacity reads failed everywhere this pass",
             )
-        if (
-            target is not None
-            and target.release_for_quota
-            and binding is not None
-            and binding.quota_blocked
-        ):
-            return await self._wait_for_next_poll(
-                typed, attempt, "quota still blocks placement"
+        if binding is not None and binding.quota_blocked:
+            has_released_hold = (
+                record.job_name is None and record.reservation_state == "released"
             )
+            if has_released_hold or (target is not None and target.release_for_quota):
+                if has_released_hold:
+                    typed = self._apply_quota_hold(typed, True)
+                return await self._wait_for_next_poll(
+                    typed, attempt, "quota still blocks placement"
+                )
         hint = f" ({metric})" if metric else ""
         gpus = _gpu_types(typed.gpu_shapes.get(typed.phase.value, []))
         if gpus:
@@ -2286,6 +2289,7 @@ class GcpBatchRunner:
     ) -> GcpBatchHandle:
         """Release an allocation after Batch stops or before a create has begun."""
         record = typed.live()
+        released = record.reservation_state == "released"
         if record.reservation is not None:
             typed = await self._release(typed, typed.phase)
             if typed.live().reservation is not None:
@@ -2293,10 +2297,12 @@ class GcpBatchRunner:
                 raise TimeoutError(
                     f"reservation {record.reservation} deletion unconfirmed"
                 )
+            released = True
         if hold is not None and hold.name != record.reservation:
             await self._release_reservation(hold.name, zone=hold.zone)
+            released = True
         elif hold is None and record.reservation is None:
-            await self._release_left_behind(typed)
+            released = await self._release_left_behind(typed) or released
         typed = self._apply_preparation_hold(typed, False)
         record = typed.live()
         if record.job_name is not None:
@@ -2309,6 +2315,7 @@ class GcpBatchRunner:
                 candidate_index=record.candidate_index,
                 region=record.region,
                 machine_type=record.machine_type,
+                reservation_state="released" if released else None,
                 quota_held_at=record.quota_held_at,
             ),
         ).model_copy(
@@ -2606,18 +2613,20 @@ class GcpBatchRunner:
             )
         return typed
 
-    async def _release_left_behind(self, typed: GcpBatchHandle) -> None:
-        """A hold a crashed reserve loop left for the attempt it was placing."""
+    async def _release_left_behind(self, typed: GcpBatchHandle) -> bool:
+        """Return whether a crashed reserve loop left a hold that was released."""
         clients = await self._c()
         record = typed.live()
         if clients.reservations is None or record.reservation:
-            return
+            return False
         attempt = _next_attempt(record)
         hold = await self._find_reservation(
             _reservation_name(typed.job_id, typed.phase, attempt)
         )
-        if hold is not None:
-            await self._release_reservation(hold.name, zone=hold.zone)
+        if hold is None:
+            return False
+        await self._release_reservation(hold.name, zone=hold.zone)
+        return True
 
     async def _note_consumed(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         """Mark the reservation consumed once Compute sees a VM using it."""
@@ -3737,6 +3746,8 @@ class GcpBatchRunner:
         record = _merge_view(record, view)
         typed = _with_record(typed, record)
 
+        # Pause shares this phase's Batch view and durable cancel decision.
+        # Its park waits for the same terminal event as placement cancellation.
         pause_at = (
             await _group_pause_at(typed, observer)
             if view.state in LIVE_STATES

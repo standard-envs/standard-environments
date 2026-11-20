@@ -77,3 +77,10 @@
   status: pass
   method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
   details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T06:32:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause placement and handle-version sections against _place, _park_for_pause and _parse_handle. Checked the schema-7 parser and capacity guard on the two schema-8 Pause states. Other sections were outside this check."
+  details: "Resume uses the existing quota wait after a confirmed reservation release. The schema guard protects Pause cancellation and parking, with the worker rollback boundary documented."
