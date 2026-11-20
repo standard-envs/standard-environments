@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -184,10 +184,29 @@ def gateway_providers() -> tuple[str, ...]:
     )
 
 
-async def _gateway_catalog(proxy: LiteLlmProxyClient, provider_id: str) -> ModelCatalog:
-    """One gateway provider's listed models, stamped when its read is sent."""
-    # Stamp at send: the store keeps the read sent last, whatever order the reads end.
-    sent_at = datetime.now(UTC)
+async def _database_now(sessions: async_sessionmaker[AsyncSession]) -> datetime:
+    """The database clock, the one every writer stamps by whatever its own says."""
+    async with sessions() as session:
+        return (
+            await session.execute(sa.select(sa.func.clock_timestamp()))
+        ).scalar_one()
+
+
+def _stamped(catalog: ModelCatalog, at: datetime) -> ModelCatalog:
+    """*catalog* as observed at *at*, every price stamped with the row's time."""
+    models = tuple(
+        model
+        if model.price is None
+        else replace(model, price=replace(model.price, observed_at=at))
+        for model in catalog.models
+    )
+    return replace(catalog, observed_at=at, models=models)
+
+
+async def _gateway_catalog(
+    proxy: LiteLlmProxyClient, provider_id: str, sent_at: datetime
+) -> ModelCatalog:
+    """One gateway provider's listed models, stamped *sent_at* as its read is sent."""
     models = await proxy.platform_models(PLATFORM_GATEWAY_PROVIDERS[provider_id])
     return ModelCatalog(
         provider=CredentialProvider(provider_id),
@@ -244,15 +263,16 @@ async def refresh_platform_catalogs(
         # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s
         # older and the next write replaces it; a stamp inside the gateway would
         # put a database read in ge_core.
-        async with sessions() as session:
-            sent_at = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        sent_at = await _database_now(sessions)
         live = await catalogs.catalog(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
         if (why := _refusal(live)) is not None:
             failures[pid] = why
             continue
-        live = replace(live, observed_at=sent_at)
+        # A public price takes the row's time, or `_dump` keeps it and every pass
+        # reads as a change.
+        live = _stamped(live, sent_at)
         if await _store_changed(sessions, pid, live):
             changed.append(pid)
     for pid in gateway_providers():
@@ -263,7 +283,7 @@ async def refresh_platform_catalogs(
                 failures[pid] = "no LiteLLM gateway is configured"
             continue
         try:
-            listed = await _gateway_catalog(proxy, pid)
+            listed = await _gateway_catalog(proxy, pid, await _database_now(sessions))
         except LiteLlmProxyError as exc:
             failures[pid] = str(exc)
             continue

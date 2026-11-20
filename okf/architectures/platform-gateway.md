@@ -473,7 +473,8 @@ The gateway's own model listing (LiteLLM `/model/info`) is stored the same way: 
 `platform_catalogs` row per `PLATFORM_GATEWAY_PROVIDERS` entry (`cheaperinference`,
 `deepseek`), `endpoint` `platform-gateway`, written by the same `refresh_platform_catalogs`
 pass from the worker's start pass and the admin refresh, which accepts
-a gateway provider id. `GET /agents` and `GET /judges/models` read the row through
+a gateway provider id; each read is stamped by the same database clock, read just
+before it is sent. `GET /agents` and `GET /judges/models` read the row through
 `stored_gateway_models` and never call the gateway; `LiteLlmProxyClient` holds no listing
 and sends no event. A price keeps the time the sync priced it (stored in the row only
 when it differs from the row's `observed_at`). The sync marks a price older than 24 hours

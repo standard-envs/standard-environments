@@ -747,6 +747,46 @@ async def test_a_gateway_read_sent_first_never_replaces_one_sent_after_it(
     assert stored is not None and [m.display_name for m in stored] == ["new"]
 
 
+class _BehindClock(datetime):
+    """A `datetime` whose `now` is a process clock stuck at `_T0`, behind the row."""
+
+    @classmethod
+    def now(cls, tz=None):
+        """The stuck reading a reader running behind would take."""
+        del tz
+        return _T0
+
+
+async def test_a_gateway_refresh_orders_by_the_database_clock_not_the_readers(
+    session, monkeypatch
+) -> None:
+    """A reader whose own clock runs behind still replaces an earlier gateway row."""
+    sessions = worker_sessions(session)
+    await store_platform_catalog(
+        session,
+        "cheaperinference",
+        replace(
+            _catalog(_T0 + timedelta(hours=1), "x"),
+            models=_gateway_models("cheaperinference", "old"),
+            endpoint="platform-gateway",
+            provider=CredentialProvider("cheaperinference"),
+        ),
+    )
+    monkeypatch.setattr(platform_catalogs, "datetime", _BehindClock)
+    service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
+    proxy = _GatewayProxy(
+        {"cheaperinference": _gateway_models("cheaperinference", "new")}
+    )
+
+    changed = await refresh_platform_catalogs(
+        sessions, service, ["cheaperinference"], proxy=_client(proxy)
+    )
+
+    assert changed == ("cheaperinference",)
+    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    assert stored is not None and [m.display_name for m in stored] == ["new"]
+
+
 async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(
     session, wakes
 ) -> None:
