@@ -52,9 +52,11 @@ def credentials(files: list[Path], names: list[str], env_files: list[Path] = ())
         except OSError as exc:
             raise CredentialInOutput(f"cannot read the env file {path} to check against") from exc
         for value in (line.partition("=")[2].strip() for line in lines):
-            # One pair of matching quotes is the file's, as launcher.runners reads it.
-            quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
-            found.add(value[1:-1] if quoted else value)
+            # runners.read_env_file passes a value as written and _from_env_file without one pair
+            # of matching quotes, so the agent may hold either.
+            found.add(value)
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                found.add(value[1:-1])
     found.update(os.environ.get(n, "") for n in names)
     return sorted(s for s in found if len(s) >= MIN_CREDENTIAL)
 
@@ -104,7 +106,9 @@ def _pieced(needle: str, places: Counter[tuple[str, ...]]) -> bool:
     and used once: a credential cut up across comments, each piece too short to check alone."""
     kinds = [ways for ways in places if any(way in needle for way in ways)]
     of_way: dict[str, list[int]] = {}
-    for i, ways in enumerate(kinds):
+    # A place read only as `ab` comes first for `ab`: whatever an `ab`-or-`ab.` place would have
+    # spelled instead, it still can, so trying the wider place too only multiplies the states.
+    for i, ways in sorted(enumerate(kinds), key=lambda kind: len(kind[1])):
         for way in ways:
             of_way.setdefault(way, []).append(i)
     sizes = sorted({len(way) for way in of_way})
@@ -119,10 +123,14 @@ def _pieced(needle: str, places: Counter[tuple[str, ...]]) -> bool:
             if end > len(needle):
                 break
             for i in of_way.get(needle[start:end], ()):
+                if not left[i]:
+                    continue
                 step = (end, (*left[:i], left[i] - 1, *left[i + 1 :]))
-                if left[i] and step not in seen:
+                if step not in seen:
                     seen.add(step)
                     todo.append(step)
+                if len(kinds[i]) == 1:
+                    break
     return False
 
 

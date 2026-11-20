@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because it cites scripts/copy-review-plugins.sh; searched the note for the script and read TM-37's one sentence about it, which names the copies and not the script's checks; the rest was not read."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/plugins-guard-copy-followup"
+  at: "2026-11-20T07:01:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the guard sentence and the Findings at one place bullet against review_core/ci/guard.py credentials and review_core/ci/comments.py commentable_lines after the pre-push review's fixes; the rest of the note was not re-read."
+  details: "Env values are checked as written and without one pair of matching quotes; a quoted file name in the diff is matched by its decoded name."

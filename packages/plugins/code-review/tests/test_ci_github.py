@@ -282,16 +282,21 @@ def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
         _check(["ab"] * 1500, ["ab" * 1500])
 
 
-def test_an_env_file_value_in_quotes_is_checked_without_them(tmp_path):
-    """`KEY="value"` holds `value`, as the runner reads it, so a review printing the bare value is
-    refused: one pair of matching quotes is the file's."""
+def test_an_env_file_value_in_quotes_is_checked_with_and_without_them(tmp_path):
+    """`KEY="value"` reaches the agent as written from one reader and as `value` from another, so
+    both are checked: a review printing the bare value is refused."""
     from review_core.ci.guard import _check, credentials
 
     env = tmp_path / "order.env"
     env.write_text("A=\"abcdefghijklmnopqrstuvwx\"\nB='zyxwvutsrqponmlkjihgfedc'\n")
     found = credentials([], [], [env])
 
-    assert found == ["abcdefghijklmnopqrstuvwx", "zyxwvutsrqponmlkjihgfedc"]
+    assert found == [
+        '"abcdefghijklmnopqrstuvwx"',
+        "'zyxwvutsrqponmlkjihgfedc'",
+        "abcdefghijklmnopqrstuvwx",
+        "zyxwvutsrqponmlkjihgfedc",
+    ]
     with pytest.raises(CredentialInOutput):
         _check(["it is abcdefghijklmnopqrstuvwx"], found)
 
@@ -314,6 +319,20 @@ def test_a_file_whose_name_git_quotes_keeps_its_commentable_lines(tmp_path):
 
     assert '+++ "b/caf\\303\\251.py"' in diff
     assert commentable_lines(diff) == {"café.py": {1, 2}}
+
+
+def test_a_quoted_name_that_is_not_utf8_leaves_the_other_files_commentable():
+    """A Latin-1 name (`caf\\351.py`, which macOS cannot store, so written as git prints it on
+    Linux) has no inline place, and every other file of the diff keeps its lines."""
+    from review_core.ci.comments import commentable_lines
+
+    diff = (
+        'diff --git "a/caf\\351.py" "b/caf\\351.py"\nnew file mode 100644\n--- /dev/null\n'
+        '+++ "b/caf\\351.py"\n@@ -0,0 +1 @@\n+x\n'
+        "diff --git a/ok.py b/ok.py\n--- a/ok.py\n+++ b/ok.py\n@@ -1 +1,2 @@\n x\n+y\n"
+    )
+
+    assert commentable_lines(diff)["ok.py"] == {1, 2}
 
 
 def test_one_character_words_never_spell_a_credential(same_lines):
