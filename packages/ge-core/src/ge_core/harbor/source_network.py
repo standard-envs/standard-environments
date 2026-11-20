@@ -22,13 +22,6 @@ _RUN_PORT = 3129
 #: gost 503s at 15 s without upstream headers, yet mirrors stall 26-30 s first. 120 s is
 #: well past apt's 30 s, so apt gives up first; a string, as gost ignores a JSON number.
 _HEADER_WAIT = "120s"
-#: Agent CLI installers a task image may run itself, each with the harness whose review
-#: names its download host (agy's manifest host was refused in job 08cdb18a).
-_INSTALLER_HARNESSES = {
-    "antigravity.google": "antigravity-cli",
-    "claude.ai": "claude-code",
-    "cursor.com": "cursor-cli",
-}
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 _DENY4 = (
     "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, "
@@ -109,13 +102,14 @@ def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
 
 
 def _with_installer_hosts(hosts: tuple[str, ...]) -> tuple[str, ...]:
-    """*hosts*, then each named installer's own download hosts from its harness review;
-    shared installer hosts and storage.googleapis.com stay the task's to list."""
+    """*hosts*, then the reviewed setup hosts of each harness whose installer they name
+    (job 08cdb18a); shared installer hosts and GCS stay the task's to list."""
+    named = set(hosts)
     downloads = (
         host
-        for installer, harness in _INSTALLER_HARNESSES.items()
-        if installer in hosts
-        for host in REVIEWED_HOSTS[harness].setup
+        for reviewed in REVIEWED_HOSTS.values()
+        if named.intersection(reviewed.installers)
+        for host in reviewed.setup
         if host not in INSTALLER_HOSTS and host != "storage.googleapis.com"
     )
     return tuple(dict.fromkeys([*hosts, *downloads]))
@@ -173,7 +167,7 @@ class BuildNetwork:
         platform_hosts: bool = False,
     ) -> None:
         """`policy` is what the daemon may fetch, `run_policy` (if given) what RUN steps
-        reach on their own port; `platform_hosts` adds the shared build hosts."""
+        reach on their own port; `platform_hosts` marks a task image build."""
         self.name, self.root, self.policy = name, root, policy
         self.platform_hosts = platform_hosts
         self.run_policy = run_policy
@@ -183,6 +177,13 @@ class BuildNetwork:
         self.network = name + "-network"
         self.proxy_url: str | None = None
         self.run_proxy_url: str | None = None
+
+    def _approved_hosts(self, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        """A task image build adds the shared build hosts and its installers' downloads;
+        other builds, such as Skill2Env generation, add only the companions."""
+        if self.platform_hosts:
+            return with_platform_hosts(_with_installer_hosts(hosts))
+        return with_companions(hosts)
 
     def _write_public_policy(self, name: str, content: str) -> None:
         path = self.policy_root / name
@@ -232,13 +233,7 @@ class BuildNetwork:
                     {
                         "name": name + "-approved",
                         "whitelist": True,
-                        "matchers": list(
-                            (
-                                with_platform_hosts
-                                if self.platform_hosts
-                                else with_companions
-                            )(_with_installer_hosts(policy.allowed_hosts))
-                        ),
+                        "matchers": list(self._approved_hosts(policy.allowed_hosts)),
                     }
                     for name, _, policy in listeners
                 ],

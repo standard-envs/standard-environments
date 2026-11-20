@@ -1,10 +1,12 @@
 """Companion hosts: reviewed redirect targets an allowlist carries with their source."""
 
 import json
+from types import MappingProxyType
 
 import pytest
 
-from ge_core.harbor.harness_hosts import INSTALLER_HOSTS
+from ge_core.harbor import source_network
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, HarnessHosts
 from ge_core.harbor.host_companions import (
     BUILD_PLATFORM_HOSTS,
     COMPANIONS,
@@ -221,18 +223,19 @@ def test_a_platform_host_brings_its_companions() -> None:
     assert "nodejs.org" in with_platform_hosts(["github.com"])
 
 
+#: Each reviewed installer host and the one download host it adds to a task image build.
+_INSTALLER_DOWNLOADS = [
+    (
+        "antigravity.google",
+        "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+    ),
+    ("claude.ai", "downloads.claude.ai"),
+    ("cursor.com", "downloads.cursor.com"),
+]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("installer", "download"),
-    [
-        (
-            "antigravity.google",
-            "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
-        ),
-        ("claude.ai", "downloads.claude.ai"),
-        ("cursor.com", "downloads.cursor.com"),
-    ],
-)
+@pytest.mark.parametrize(("installer", "download"), _INSTALLER_DOWNLOADS)
 async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
     tmp_path, installer, download
 ):
@@ -247,3 +250,42 @@ async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
         assert "storage.googleapis.com" not in bypass["matchers"]
         assert "registry.npmjs.org" not in bypass["matchers"]
     assert with_companions([installer]) == (installer,)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("installer", "download"), _INSTALLER_DOWNLOADS)
+async def test_an_installer_download_stays_out_of_other_build_networks(
+    tmp_path, installer, download
+):
+    """Skill2Env generation builds without `platform_hosts`, so a creator's policy that
+    names an installer host gets no download host from it."""
+    policy = _approved(tmp_path, [installer])
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert download not in bypass["matchers"]
+
+
+@pytest.mark.asyncio
+async def test_a_registry_row_alone_gives_a_new_installer_its_download(
+    tmp_path, monkeypatch
+):
+    """A CLI whose `REVIEWED_HOSTS` row names its installer needs no build-network edit;
+    its shared and GCS setup hosts stay out."""
+    row = HarnessHosts(
+        setup=("dl.example-cli.dev", "registry.npmjs.org", "storage.googleapis.com"),
+        inference=(),
+        installers=("example-cli.dev",),
+    )
+    monkeypatch.setattr(
+        source_network, "REVIEWED_HOSTS", MappingProxyType({"example-cli": row})
+    )
+    policy = _approved(tmp_path, ["example-cli.dev"])
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert "dl.example-cli.dev" in bypass["matchers"]
+        assert "storage.googleapis.com" not in bypass["matchers"]
+        assert "registry.npmjs.org" not in bypass["matchers"]

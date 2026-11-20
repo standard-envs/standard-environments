@@ -76,10 +76,12 @@ _NOT_ENDPOINTS = frozenset({"example.com", "localhost", "127.0.0.1"})
 
 @dataclass(frozen=True, slots=True)
 class HarnessHosts:
-    """Hosts a harness reaches from the task container: install, then model calls."""
+    """Hosts a harness reaches from the task container: install, then model calls;
+    `installers` serve the install script a task image may also run in its own build."""
 
     setup: tuple[str, ...]
     inference: tuple[str, ...]
+    installers: tuple[str, ...] = ()
 
 
 _NODE_SETUP_HOSTS = (
@@ -98,6 +100,7 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
         "claude-code": HarnessHosts(
             # Harbor uses the native bootstrap on Debian and npm on Alpine.
             setup=(*_NODE_SETUP_HOSTS, "downloads.claude.ai"),
+            installers=("claude.ai",),
             inference=(
                 "api.anthropic.com",
                 "claude.ai",
@@ -116,6 +119,7 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
                 "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
                 "storage.googleapis.com",
             ),
+            installers=("antigravity.google",),
             # Sign-in fetches the account picture before any model call.
             inference=(
                 "cloudcode-pa.googleapis.com",
@@ -138,6 +142,7 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
             # `curl https://cursor.com/install` then downloads the package here
             # (installer 2026.11.13-eacade1).
             setup=("downloads.cursor.com",),
+            installers=("cursor.com",),
             # Review (2026-11-17), shown invalid: only this host was
             # measured. `agent models` that day reached api2.cursor.sh. A host
             # that call did not open is not added here.

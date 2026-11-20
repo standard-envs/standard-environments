@@ -5,3 +5,10 @@
   status: pass
   method: "pytest + host dump"
   details: "_with_installer_hosts adds exactly one reviewed download host per installer (run.app updater, downloads.claude.ai, downloads.cursor.com); new test fails without it; COMPANIONS unchanged"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T00:10:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the installer paragraph against HarnessHosts.installers, _with_installer_hosts and BuildNetwork._approved_hosts; ran test_host_companions.py (79 passed); the note's other sections were not re-read"
+  details: "Installer hosts now come from REVIEWED_HOSTS' installers field and apply only to task image builds (platform_hosts), not Skill2Env generation"
