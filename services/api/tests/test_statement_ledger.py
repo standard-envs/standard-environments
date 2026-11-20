@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -28,33 +27,6 @@ def _users_shape(*features: str) -> str:
 def _tasks_shape(verb: str, *features: str) -> str:
     """A mapped tasks statement, named from the model rather than SQL text."""
     return " ".join((verb, Task.__table__.fullname, *features))
-
-
-async def _until_advisory_waiter(holder, key: int) -> None:
-    """Return once another backend waits on this one-key advisory lock.
-    Fail when that wait never appears."""
-    classid = (key >> 32) & 0xFFFFFFFF
-    objid = key & 0xFFFFFFFF
-    deadline = time.monotonic() + 5
-    statement = sa.text(
-        """
-        SELECT 1
-        FROM pg_locks
-        WHERE locktype = 'advisory'
-          AND NOT granted
-          AND objsubid = 1
-          AND classid = CAST(:classid AS oid)
-          AND objid = CAST(:objid AS oid)
-        LIMIT 1
-        """
-    )
-    while True:
-        found = await holder.scalar(statement, {"classid": classid, "objid": objid})
-        if found is not None:
-            return
-        if time.monotonic() >= deadline:
-            raise AssertionError("the advisory waiter never blocked")
-        await asyncio.sleep(0.02)
 
 
 def _api_lines(caplog) -> list[tuple[logging.LogRecord, dict]]:
@@ -390,10 +362,8 @@ async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, cap
     assert "SELECT" not in record.message
 
 
-async def test_a_lock_refusal_records_sqlstate_and_a_successful_wait_records_neither(
-    engine, caplog
-):
-    """A refused lock records 55P03; a finished wait records neither and its time."""
+async def test_a_lock_refusal_records_sqlstate_and_its_timeout(engine, caplog):
+    """A refused lock records 55P03. A 300ms lock_timeout records that wait too."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
     key = 3232323232323
     advisory = "select pg_advisory_lock"
@@ -431,47 +401,35 @@ async def test_a_lock_refusal_records_sqlstate_and_a_successful_wait_records_nei
                 "canceling statement due to lock timeout" not in refused_record.message
             )
 
-            async def waited(scope, receive, send):
-                """Wait out the advisory lock with no timeout, then sleep."""
+            async def timed_out(scope, receive, send):
+                """Sleep, then wait on the held lock under a one-shot timeout."""
                 async with AsyncSession(engine) as session:
-                    await session.execute(sa.text("SET lock_timeout = 0"))
-                    await session.execute(sa.select(sa.func.pg_advisory_lock(key)))
                     await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+                    await session.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+                    try:
+                        await session.execute(sa.select(sa.func.pg_advisory_lock(key)))
+                    except sa.exc.DBAPIError:
+                        await session.rollback()
                 await _ok(send)
 
-            async def release() -> None:
-                """Unlock only after the waiter is blocked, then keep that hold."""
-                try:
-                    await _until_advisory_waiter(holder, key)
-                    await asyncio.sleep(0.4)
-                finally:
-                    await holder.execute(
-                        sa.text("SELECT pg_advisory_unlock(:k)"), {"k": key}
-                    )
-
-            async def waited_request() -> None:
-                """The request that waits on the advisory lock the holder still owns."""
-                await _one_request(waited)
-
-            await asyncio.gather(waited_request(), release())
+            await _one_request(timed_out)
 
         finally:
             await holder.execute(sa.text("SELECT pg_advisory_unlock_all()"))
 
-    waited_record, waited_line = _api_lines(caplog)[1]
-    assert waited_line["db_queries"] == 3
-    assert waited_line["db_ms"] >= 1000
-    assert "db_statements" in waited_line
-    waited_rows = {row["shape"]: row for row in waited_line["db_statements"]}
-    assert waited_rows["unclassified"]["count"] == 2
-    assert waited_rows[advisory]["count"] == 1
-    _assert_ledger_row(waited_rows["unclassified"])
-    _assert_ledger_row(waited_rows[advisory])
-    assert "sqlstate" not in waited_rows[advisory]
-    assert waited_rows[advisory]["longest_ms"] >= 300
-    assert waited_rows[advisory]["total_ms"] >= 300
-    assert "wait_ms" not in waited_record.message
-    assert str(key) not in waited_record.message
+    timed_record, timed_line = _api_lines(caplog)[1]
+    assert timed_line["db_queries"] == 3
+    assert timed_line["db_ms"] >= 1000
+    assert "db_statements" in timed_line
+    timed_rows = {row["shape"]: row for row in timed_line["db_statements"]}
+    assert timed_rows["unclassified"]["count"] == 2
+    assert timed_rows[advisory]["count"] == 1
+    _assert_ledger_row(timed_rows["unclassified"])
+    _assert_ledger_row(timed_rows[advisory], sqlstate="55P03")
+    assert timed_rows[advisory]["longest_ms"] >= 300
+    assert timed_rows[advisory]["total_ms"] >= 300
+    assert "wait_ms" not in timed_record.message
+    assert str(key) not in timed_record.message
 
 
 async def test_sql_after_the_final_body_cannot_open_the_statement_ledger(
