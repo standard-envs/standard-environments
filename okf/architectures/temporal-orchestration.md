@@ -694,14 +694,18 @@ while reusing live supervisor waiters already armed) once across every running l
 (`workflow_run_id IS NOT NULL`), closing the read session before adopting each row off the event
 loop (`asyncio.to_thread`) and setting `look_at` in a short follow-up session only on exited rows
 that carry neither `look_at` nor `due_at` (committing and waking healthy exited siblings even if
-another row's adoption fails). Separate generation-fenced supervisor and runtime registrations in
-`local_runner_waiters.py` keep kernel-confirmed supervisor exit proof across `_status_sync` even
-when a runtime waiter arms concurrently or an adopted non-child supervisor remains a zombie. When
+another row's adoption fails). Separate supervisor and runtime registrations in
+`local_runner_waiters.py`, each fenced by the job's launch epoch (an object that `clear_job` drops,
+so a retired job leaves no per-job entry), keep kernel-confirmed supervisor exit proof across
+`_status_sync` even when a runtime waiter arms concurrently or an adopted non-child supervisor
+remains a zombie. When
 a supervisor disappears without an exit code while its separately-sessioned Harbor runtime lives,
 `LocalSupervisorWaiters.watch_surviving_runtime` (shared by `_status_sync` and `adopt_or_exited`)
 waits once off-thread on `_launch_lock` if a staged `runtime.json` publication is in flight
-(adopting a committed record, revoking a validated matching pre-exec launch intent before
-removing an abandoned `.tmp` stage, and leaving ambiguous metadata blocked), sets a one-shot
+(adopting a committed record, and removing only the `.tmp` stage whose launch nonce the caller
+observed: the matching launch intent is first renamed over that stage, so a crash between the two
+steps leaves the revoked nonce on disk for the next look to finish; a later launch's stage and
+ambiguous metadata stay blocked), sets a one-shot
 `due_at` for an expiring dead-owner launch intent, or arms a kernel exit waiter on a non-zombie
 runtime group member (keeping in-group unreadable start identities as wake-hint-only
 subscriptions without `waitpid` or retirement authority, closing proven mismatches or lost

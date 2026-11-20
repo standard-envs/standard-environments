@@ -872,15 +872,18 @@ authorization and durable evidence rules.
    any row whose adoption raised, reusing already-armed live supervisor waiters) to arm
    kernel exit waiters (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS, implemented
    in `local_runner_waiters.py`) before the dead-pid check on live supervisors. Separate
-   generation-fenced supervisor and runtime registrations keep kernel-confirmed
+   supervisor and runtime registrations, each fenced by the job's launch epoch (an object
+   `clear_job` drops, so a retired job leaves no per-job entry), keep kernel-confirmed
    supervisor exit proof across `_status_sync` even when a runtime waiter arms
    concurrently or an adopted non-child supervisor remains a zombie. When a supervisor
    dies without an exit receipt while its separate Harbor runtime group remains active,
    `LocalSupervisorWaiters.watch_surviving_runtime` (called from `_status_sync` and
    `adopt_or_exited`) waits once off-thread on `_launch_lock` if a staged `runtime.json`
-   publication is in flight (adopting a committed record, revoking a validated matching
-   pre-exec launch intent before removing an abandoned `.tmp` stage, and leaving
-   ambiguous metadata blocked), sets a one-shot `due_at` for an unclaimed dead-owner
+   publication is in flight (adopting a committed record, and removing only the `.tmp`
+   stage whose launch nonce the caller observed: the matching launch intent is first renamed
+   over that stage, so a crash between the two steps leaves the revoked nonce on disk for
+   the next look to finish; a later launch's stage and ambiguous metadata stay blocked),
+   sets a one-shot `due_at` for an unclaimed dead-owner
    launch intent, or arms a kernel exit waiter on a live non-zombie group member.
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven

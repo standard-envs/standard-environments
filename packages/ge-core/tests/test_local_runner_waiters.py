@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import os
 import signal
@@ -15,6 +16,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from ge_core import harbor_runtime
 from ge_core.adapters import local_runner as local_runner_mod
 from ge_core.adapters import local_runner_waiters
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -25,6 +27,19 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
 )
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
+
+
+def _wakes(runner: LocalHarborRunner) -> asyncio.Queue[UUID]:
+    """Route *runner*'s supervisor-exit callback into the returned queue."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[UUID] = asyncio.Queue()
+
+    def wake(job_id: UUID) -> None:
+        """Hand the exited job's id to the test's loop from the waiter thread."""
+        loop.call_soon_threadsafe(queue.put_nowait, job_id)
+
+    runner.on_supervisor_exit = wake
+    return queue
 
 
 async def test_unreadable_post_arm_identity_keeps_wake_hint_without_reaping_or_retiring(
@@ -65,11 +80,7 @@ async def test_unreadable_post_arm_identity_keeps_wake_hint_without_reaping_or_r
     )
     os.chmod(runtime_path, 0o600)
 
-    loop = asyncio.get_running_loop()
-    wakes: asyncio.Queue[UUID] = asyncio.Queue()
-    runner.on_supervisor_exit = lambda jid: loop.call_soon_threadsafe(
-        wakes.put_nowait, jid
-    )
+    wakes = _wakes(runner)
 
     real_arm = local_runner_mod._arm_pid_exit_wait
     armed_once = False
@@ -165,11 +176,7 @@ async def test_unreadable_pre_arm_identity_and_proven_mismatch_preserve_waiter_r
     )
     os.chmod(runtime_path, 0o600)
 
-    loop = asyncio.get_running_loop()
-    wakes: asyncio.Queue[UUID] = asyncio.Queue()
-    runner.on_supervisor_exit = lambda jid: loop.call_soon_threadsafe(
-        wakes.put_nowait, jid
-    )
+    wakes = _wakes(runner)
 
     real_arm = local_runner_mod._arm_pid_exit_wait
     closed_count = 0
@@ -309,11 +316,7 @@ async def test_supervisor_exit_survives_concurrent_runtime_waiter_registration(
     )
     os.chmod(runtime_path, 0o600)
 
-    loop = asyncio.get_running_loop()
-    wakes: asyncio.Queue[UUID] = asyncio.Queue()
-    runner.on_supervisor_exit = lambda jid: loop.call_soon_threadsafe(
-        wakes.put_nowait, jid
-    )
+    wakes = _wakes(runner)
 
     sup_reaped = threading.Event()
     release_sup = threading.Event()
@@ -377,11 +380,7 @@ async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
     )
 
     runner = LocalHarborRunner(tmp_path / "runs")
-    loop = asyncio.get_running_loop()
-    wakes: asyncio.Queue[UUID] = asyncio.Queue()
-    runner.on_supervisor_exit = lambda jid: loop.call_soon_threadsafe(
-        wakes.put_nowait, jid
-    )
+    wakes = _wakes(runner)
     gone = subprocess.Popen(["true"])
     gone.wait()
 
@@ -486,3 +485,165 @@ async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
         if writer2.poll() is None:
             writer2.kill()
             writer2.wait(timeout=5)
+
+
+def _stage(job_dir: Path, nonce: str) -> Path:
+    """Create the owner-only staged runtime record a writer left behind for *nonce*."""
+    staged = job_dir / f".runtime.json.{nonce}.tmp"
+    record = {"run_id": nonce, "pid": 999999, "pgid": 999999, "start_identity": "x"}
+    staged.write_text(json.dumps(record))
+    staged.chmod(0o600)
+    return staged
+
+
+def _job_with_staged_launch(runner: LocalHarborRunner) -> tuple[UUID, Path, str]:
+    """A job whose supervisor is gone, with its launch intent and staged publication."""
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    runner._write_handle(
+        RunHandle(job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid))
+    )
+    nonce = str(uuid4())
+    write_launch_intent(job_dir / "runtime.json", nonce)
+    _stage(job_dir, nonce)
+    return job_id, job_dir, nonce
+
+
+def _bookkeeping_size(waiters: local_runner_waiters.LocalSupervisorWaiters) -> int:
+    """Entries across every per-job map and set the waiters keep."""
+    return sum(len(v) for v in vars(waiters).values() if isinstance(v, (dict, set)))
+
+
+async def test_stale_publication_waiter_leaves_a_newer_launchs_files(
+    tmp_path: Path,
+) -> None:
+    """A waiter parked on the launch lock for launch A, released after A retired and B
+    staged its publication, removes nothing of B's and still asks for a fresh look."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    job_id, job_dir, run_a = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    run_b = str(uuid4())
+    scratch = tmp_path / "launch-b"
+    scratch.mkdir()
+    write_launch_intent(scratch / "runtime.json", run_b)
+    intent_b = (scratch / "runtime.json").read_bytes()
+
+    lock_fd = os.open(job_dir / ".runtime.json.launch.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        state, _ = await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+        assert state is RuntimeState.UNKNOWN
+        runner._waiters.clear_job(job_id)
+        (job_dir / f".runtime.json.{run_a}.tmp").unlink()
+        runtime_path.write_bytes(intent_b)
+        staged_b = _stage(job_dir, run_b)
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+    assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    assert staged_b.exists()
+    assert runtime_path.read_bytes() == intent_b
+
+
+async def test_interrupted_stage_cleanup_finishes_on_the_next_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between revoking a launch and removing its stage leaves the next look
+    able to finish: the stage goes and the runtime reads INACTIVE."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    real_unlink = harbor_runtime._unlink_durable
+
+    def interrupted(path: Path) -> None:
+        """Fail the staged file's removal as a crash between the two writes would."""
+        if path.suffix == ".tmp":
+            raise OSError("interrupted")
+        real_unlink(path)
+
+    monkeypatch.setattr(harbor_runtime, "_unlink_durable", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+    monkeypatch.setattr(harbor_runtime, "_unlink_durable", real_unlink)
+
+    state, _ = await asyncio.to_thread(
+        runner._watch_surviving_runtime, job_id, supervisor_exited=True
+    )
+    assert list(job_dir.glob(".runtime.json.*.tmp")) == []
+    assert state is RuntimeState.INACTIVE
+
+
+@pytest.mark.parametrize("keep_intent", [True, False])
+async def test_stage_with_no_matching_revocation_stays_blocked(
+    tmp_path: Path, keep_intent: bool
+) -> None:
+    """A staged record whose nonce matches neither the launch intent nor a revoked
+    intent is never removed, so the runtime stays UNKNOWN."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, job_dir, nonce = _job_with_staged_launch(runner)
+    other = str(uuid4())
+    (job_dir / f".runtime.json.{nonce}.tmp").rename(
+        job_dir / f".runtime.json.{other}.tmp"
+    )
+    if not keep_intent:
+        (job_dir / "runtime.json").unlink()
+
+    state, _ = await asyncio.to_thread(
+        runner._watch_surviving_runtime, job_id, supervisor_exited=True
+    )
+    assert state is RuntimeState.UNKNOWN
+    assert (job_dir / f".runtime.json.{other}.tmp").exists()
+    assert (job_dir / "runtime.json").exists() is keep_intent
+
+
+async def test_retiring_a_relaunched_job_leaves_no_bookkeeping_and_fences_old_exit(
+    tmp_path: Path,
+) -> None:
+    """Retiring a job launched twice returns every per-job map to its starting size,
+    and the first launch's late exit cannot mark the second launch's supervisor gone."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    waiters = runner._waiters
+    job_id = uuid4()
+    initial = _bookkeeping_size(waiters)
+    first, second = (
+        subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        for _ in range(2)
+    )
+    try:
+        waiters.watch_launched_supervisor(runner, first, job_id)
+        waiters.clear_job(job_id)
+        waiters.watch_launched_supervisor(runner, second, job_id)
+
+        assert first.stdin is not None and second.stdin is not None
+        first.stdin.close()
+        assert await asyncio.wait_for(wakes.get(), timeout=5.0) == job_id
+        assert waiters.supervisor_exited(job_id, str(first.pid)) is False
+        assert waiters.watched_supervisors[job_id] == second.pid
+
+        second.stdin.close()
+        assert await asyncio.wait_for(wakes.get(), timeout=5.0) == job_id
+        assert waiters.supervisor_exited(job_id, str(second.pid)) is True
+        waiters.clear_job(job_id)
+        assert _bookkeeping_size(waiters) == initial
+    finally:
+        for p in (first, second):
+            if p.stdin is not None and not p.stdin.closed:
+                p.stdin.close()
+            if p.poll() is None:
+                p.kill()
+            p.wait(timeout=5)
