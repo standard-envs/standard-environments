@@ -171,10 +171,10 @@ async def _sync_platform_catalogs_at_start(
     failure is logged and tried after `_backoff_delay` until it succeeds or stops."""
     if settings.platform_catalog_sync_interval_seconds == 0:
         return
-    # Review: no shared retry helper; the sibling start passes
-    # (`_ask_unsourced_listings`, `_supervise_automatic_retry_drain`) keep their own
-    # loops on the one schedule `_backoff_delay` states, and a helper for two of them
-    # would edit code this PR does not touch and the timer registry (Code rules 1, 3).
+    # Review: no shared retry helper (it would edit `_ask_unsourced_listings` and the
+    # timer rows, Code rules 1, 3), and no cap: the 30 s ceiling is main's
+    # `_backoff_delay`, a failure-only wait (Code rule 11) that every start pass shares,
+    # and this PR adds no constant.
     attempt = 0
     while True:
         try:

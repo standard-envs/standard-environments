@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import itertools
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -82,14 +84,18 @@ def _credential() -> ModelCredentialRef:
 
 
 def _gateway(
-    transport: CatalogTransport, *, secret_store: _SecretStore
+    transport: CatalogTransport,
+    *,
+    secret_store: _SecretStore,
+    clock: Callable[[], datetime] = lambda: datetime(2026, 9, 8, 12, tzinfo=UTC),
 ) -> DirectOpenRouterGateway:
+    """A gateway over `transport`; `clock` defaults to one fixed instant."""
     return DirectOpenRouterGateway(
         secret_store=secret_store,
         transport=transport,
         resolver=_Resolver(),
         base_url="https://openrouter.example/api/v1",
-        clock=lambda: datetime(2026, 9, 8, 12, tzinfo=UTC),
+        clock=clock,
     )
 
 
@@ -264,6 +270,47 @@ async def test_a_failed_keyless_read_is_unavailable_and_holds_no_deadline(
     )
     assert second.reason is reason
     assert len(transport.calls) == 2
+
+
+class _SlowFirstTransport(_RecordingTransport):
+    """A transport whose first read waits for `release`; later reads answer at once."""
+
+    def __init__(self, body: bytes) -> None:
+        """Keep the body and the event that frees the first read."""
+        super().__init__(body)
+        self.release = asyncio.Event()
+
+    async def get(self, url, **kwargs):
+        """Record the read and hold only the first one until released."""
+        first = not self.calls
+        response = await super().get(url, **kwargs)
+        if first:
+            await self.release.wait()
+        return response
+
+
+async def test_a_read_sent_first_is_stamped_first_though_its_reply_lands_last() -> None:
+    """37 (Review): a read sent first and answered last must not be stamped newer,
+    or the store would keep its older list over the later read's."""
+    ticks = itertools.count()
+    transport = _SlowFirstTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(
+        transport,
+        secret_store=_SecretStore(),
+        clock=lambda: (
+            datetime(2026, 9, 8, 12, tzinfo=UTC) + timedelta(seconds=next(ticks))
+        ),
+    )
+    slow = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    )
+    await asyncio.sleep(0)
+    fast = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    transport.release.set()
+    earlier = await slow
+
+    assert earlier.observed_at is not None and fast.observed_at is not None
+    assert earlier.observed_at < fast.observed_at
 
 
 class _RaisingTransport:

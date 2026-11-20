@@ -769,6 +769,8 @@ class DirectOpenRouterGateway(ModelGateway):
                 ):
                     raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
                 async with self._slots:
+                    # Stamp at send: the store keeps the snapshot stamped newest (37).
+                    sent_at = self._clock()
                     response = await self._transport.get(
                         f"{endpoint}/models",
                         headers=headers,
@@ -810,9 +812,7 @@ class DirectOpenRouterGateway(ModelGateway):
             raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
         if generation == self._generation:  # a stale flight owns no deadline either
             self._retry_at.pop(key, None)
-        catalog, _dropped = _normalize(
-            response.body, credential, endpoint, self._clock()
-        )
+        catalog, _dropped = _normalize(response.body, credential, endpoint, sent_at)
         return catalog, generation
 
     def _fallback(

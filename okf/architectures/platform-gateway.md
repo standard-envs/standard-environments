@@ -454,7 +454,9 @@ floor under it, plus a start pass that interval 0 turns off) and the admin refre
 `refresh_platform_catalogs`. `store_platform_catalog` holds a per-provider advisory
 lock from its read to the commit and leaves a row whose `observed_at` is newer than
 the snapshot, so two writers cannot both report a change and a slow fetch cannot
-replace a newer list. The `platform_models` event goes out only when the
+replace a newer list; the gateway stamps every catalog when it sends the request, not
+when the reply lands, so a fetch sent first never outranks one sent after it. The
+`platform_models` event goes out only when the
 stored models differ, and a failed fetch leaves the row (the admin route answers 502
 with the provider's reason). The start pass asks again after a failure-only backoff
 (`_backoff_delay`, 5 to 30 seconds) until it stores, so a rate limit at deploy leaves a
