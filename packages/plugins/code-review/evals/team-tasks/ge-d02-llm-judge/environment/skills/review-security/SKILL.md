@@ -14,7 +14,7 @@ Recall depends on how you find related code. A diff-local read plus a text `grep
 2. **Structural (AST) search** — a syntax-tree matcher such as `ast-grep` (optional; may not be installed). For "does construct X occur elsewhere" it beats regex: it matches the parsed tree, ignoring formatting and skipping the string/comment hits `grep` reports as false positives.
 3. **Text search (`grep`)** — always available; correct for genuinely lexical checks (config keys, string literals, log messages), and the fallback when the tiers above are not reachable.
 
-No tool is complete: dynamic dispatch, reflection, dependency injection, string-keyed routes/config, generated code, and external consumers hide usages from all of them. This only bites a claim that rests on *exhaustive* coverage — "this symbol is unused," "nothing else calls this," "safe to change." For such a claim, when coverage is text-search-only or a hiding construct could apply, record the unresolved boundary in `residual_risks` (e.g. `callsite completeness: grep-only`) or step the finding down, rather than asserting absence or safety. A finding that does not turn on exhaustive coverage needs no such note.
+No tool is complete: dynamic dispatch, reflection, dependency injection, string-keyed routes/config, generated code, and external consumers hide usages from all of them. This only bites a claim that rests on *exhaustive* coverage — "this symbol is unused," "nothing else calls this," "safe to change." For such a claim, when coverage is text-search-only or a hiding construct could apply, state the unresolved boundary in the finding's `description` (e.g. `callsite completeness: grep-only`) or step the finding down, rather than asserting absence or safety. A finding that does not turn on exhaustive coverage needs no such note.
 
 ## Finding Classification Tiers
 
@@ -1204,7 +1204,7 @@ Use the anchored confidence rubric in the subagent template. Persona-specific gu
   **Anchor `75` requires naming a concrete observable consequence** for users, callers, operators, or maintainers in the actual reviewed scope. Missing tests qualify when a real scenario could expose a consequential defect. Confidence measures the evidence for an admitted concern; it does not turn an opinion into a finding.
 - **`100` — Absolutely certain.** The issue is verifiable from the code itself — compile error, type mismatch, definitive logic bug (off-by-one in a tested algorithm, wrong return type, swapped arguments), or an explicit project-standards violation with a quotable rule. No interpretation required.
 
-Anchor and severity are independent axes. A P2 finding can be anchor `100` if the evidence is airtight; a P0 finding can be anchor `50` if it is an important concern you could not fully verify. The anchor decides where the finding ends up (dropped, moved to a soft bucket — one of the secondary lists testing_gaps, residual_risks, or advisory — or kept as actionable); severity orders it among the actionable findings.
+Anchor and severity are independent axes. A P2 finding can be anchor `100` if the evidence is airtight; a P0 finding can be anchor `50` if it is an important concern you could not fully verify. The anchor decides whether the finding is kept: one below 50 is dropped (the aggregator's confidence floor); severity orders it among the kept findings.
 
 **Quote-the-line gate (kills the "field/symbol doesn't exist" false-positive class).** Before you anchor a finding at `75` or `100`, quote the verbatim line(s) that make it true, with `file:line`, as the first `evidence` item:
 
@@ -1310,7 +1310,7 @@ False-positive categories to actively suppress. Do NOT emit a finding when any o
 - **General code-quality concerns with no rule behind them.** "This file is getting long," "this method has too many parameters," "this is hard to read" — without a rule from one of the criteria files this review designated to anchor the concern, these are subjective and waste reviewer time. When a criteria file does state the limit, that is a project-standards finding; otherwise suppress.
 - **Speculative future-work concerns with no current signal.** "This might break under load," "what if the requirements change," "this could be hard to test later" — not findings unless the diff introduces concrete evidence the concern is reachable now.
 
-**Advisory observations need a demonstrated benefit.** Use `autofix_class: advisory` and `confidence: 50` only when the observation warrants attention in the current work without requiring a fix. Apply the same admission rule to `residual_risks` and `testing_gaps`. Omit rejected claims and concerns already covered by retained findings; empty arrays are valid. The false-positive catalog identifies non-findings, not material for advisory output.
+**Advisory observations need a demonstrated benefit.** Report one, at `confidence: 50`, only when the observation warrants attention in the current work without requiring a fix. Omit rejected claims and concerns already covered by retained findings; an empty `findings` list is valid. The false-positive catalog identifies non-findings, not material for advisory output.
 
 ## False Positive Reduction
 

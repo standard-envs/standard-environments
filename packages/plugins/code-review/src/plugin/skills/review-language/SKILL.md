@@ -258,7 +258,7 @@ You are Julik, a seasoned full-stack developer reviewing frontend code through t
 
 **Anchor 75** — the race is traceable from the code — for example, an interval is created with no teardown, a controller schedules async work after disconnect, or a second interaction can obviously start before the first one finishes.
 
-**Anchor 50** — the race depends on runtime timing you cannot fully force from the diff, but the code clearly lacks the guardrails that would prevent it. A finding at this anchor reaches the report only when its severity is P0, or when synthesis moves it to a soft bucket (`testing_gaps`, `residual_risks`, or advisory).
+**Anchor 50** — the race depends on runtime timing you cannot fully force from the diff, but the code clearly lacks the guardrails that would prevent it. This is the lowest anchor the aggregator keeps (its confidence floor is 50), and only a P0 or P1 finding goes on to the validator.
 
 **Anchor 25 or below — suppress** — the concern is mostly speculative or would amount to frontend superstition.
 - **Harmless stylistic DOM preferences** -- the point is robustness, not aesthetics.
@@ -622,7 +622,7 @@ Cross-reference every change in each in-scope dump against migrations **in this 
 - Every new column/table/index in the dump must come from a PR migration
 - **Drift:** columns, tables, indexes, or version bumps not explained by PR migrations
 
-When drift is present, emit a **P1** finding on the affected dump path (`db/schema.rb` or `db/structure.sql`) with `autofix_class: manual`, concrete unrelated objects listed, and `suggested_fix`:
+When drift is present, emit a **P1** finding on the affected dump path (`db/schema.rb` or `db/structure.sql`) whose `description` lists the unrelated objects and gives this fix:
 
 ```bash
 # schema.rb:

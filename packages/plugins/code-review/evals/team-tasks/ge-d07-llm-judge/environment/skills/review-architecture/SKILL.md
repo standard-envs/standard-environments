@@ -1527,7 +1527,7 @@ These are judgment-heavy checks: require the repeated or misplaced shape to be v
 - **P2** — meaningful maintainability trap with a concrete fix path (extract module, collapse branches, reuse helper, tighten type boundary).
 - **P3** — low-signal style or discretionary improvements with minimal practical impact.
 
-Structural findings need a **concrete reframe** in `suggested_fix` when possible (what to delete, split, or move — not "consider refactoring").
+Structural findings need a **concrete reframe** in `description` when possible (what to delete, split, or move — not "consider refactoring").
 
 ## Confidence calibration
 

@@ -13,8 +13,8 @@ runner row names, and builds the session command from `agent-cli.toml`, one comm
 card offers (`agent_cli.py` fills in the card's effort). After the review, `report-unreviewed.sh`
 names each file the review left unreviewed and warns on the run, and `keep-traces.sh` copies each
 session's trace (its turns, tool calls and token counts) from the files each `agent-cli.toml` row
-names in `traces`, with this job's credentials blanked, for the
-`open-code-review-traces-<run id>-<attempt>` artifact.
+names in `traces` and from the fork's own `.opencodereview/sessions`, with this job's credentials
+blanked, for the `open-code-review-traces-<run id>-<attempt>` artifact.
 
 `action.yml` runs the same steps for another repository on the review runners. GitHub lets
 another repository download this private action only while general-environments' Actions access

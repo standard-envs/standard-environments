@@ -2,12 +2,16 @@
 Fixtures: ge-x599 trial 2f15c9fa's correctness P1 and language P2, two problems on one quote."""
 
 import json
+import re
 from pathlib import Path
 
+import pytest
 from code_review_fixtures import PACKAGE
 
 from review_core.aggregator.gates import GitReader
 from review_core.aggregator.pipeline import finalize, first_pass, rebuild
+from review_core.aggregator.validate import VALIDATED_SEVERITIES
+from review_core.contracts.models import REVIEWERS, ContractError, load_findings, salvage_findings
 
 SKILL_CORE = PACKAGE / "src/plugin/skills/review-orchestrator/scripts/review_core"
 META = {"runner": "t", "model": "t", "effort": "t", "cli_version": "t", "sandbox_mode": "t"}
@@ -88,3 +92,42 @@ def test_the_skill_bundles_review_core_unchanged():
         rel = path.relative_to(SKILL_CORE)
         source: Path = PACKAGE / "src" / "review_core" / rel
         assert path.read_bytes() == source.read_bytes(), rel
+
+
+def _finding(**changes: object) -> dict:
+    """One security finding as the contract has it, with `changes` applied."""
+    return {"file": "calc.py", "line_start": 1, "line_end": 1, "side": "new", "quote": "x",
+            "title": "t", "description": "d", "severity": "P2", "confidence": 75,
+            "category": "security", "reviewer": "security", "scope": "in_diff",
+            "fingerprint": None, **changes}  # fmt: skip
+
+
+def test_a_finding_filed_under_another_reviewers_category_is_dropped() -> None:
+    """The report files a finding under its category, so one must name its own reviewer."""
+    wrong = _finding(category="tests")
+    doc, dropped = salvage_findings({"findings": [wrong, _finding()]}, "security")
+    assert dropped == 1
+    assert [f.category for f in doc.findings] == ["security"]
+    with pytest.raises(ContractError, match="category"):
+        load_findings({"schema_version": 1, "reviewer": "security", "findings": [wrong]})
+
+
+def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> None:
+    """These fields come from the format the skills were ported from; a file using one fails."""
+    absent = ("suggested_fix", "autofix_class", "residual_risks", "testing_gaps")
+    for skill in sorted((PACKAGE / "src/plugin/skills").glob("review-*/SKILL.md")):
+        text = skill.read_text(encoding="utf-8")
+        assert not [name for name in absent if name in text], skill.parent.name
+
+
+def test_a_reviewer_skill_names_the_severities_the_validator_checks() -> None:
+    """The validator checks only the severities `validator_input` passes on, as the skills say;
+    the two skills that make the claim must still make it, so the check cannot go empty."""
+    claims = set()
+    for name in REVIEWERS:
+        skill = PACKAGE / f"src/plugin/skills/review-{name.replace('_', '-')}/SKILL.md"
+        for sentence in re.split(r"(?<=[.;?!])\s+", skill.read_text(encoding="utf-8")):
+            if re.search(r"\bthe validator\b", sentence) and "finding" in sentence:
+                assert all(s in sentence for s in VALIDATED_SEVERITIES), (name, sentence[:120])
+                claims.add(name)
+    assert claims >= {"tests", "language"}
