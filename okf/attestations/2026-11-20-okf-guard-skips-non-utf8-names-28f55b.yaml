@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/okf-guard-skips-non-utf8-names"
+  at: "2026-11-20T16:37:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Findings at one place bullet against review_core/ci/comments.py commentable_lines and review_payload; the rest of the note was not re-read."
+  details: "A quoted file name that does not decode as UTF-8 gets no commentable lines, so its findings are listed in the review body."
