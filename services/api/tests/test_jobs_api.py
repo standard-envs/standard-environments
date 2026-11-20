@@ -7733,6 +7733,33 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
         ):
             kwargs(None, agent, {"reasoning_effort": "bogus value"})
 
+    grok = MODEL_PROVIDERS["grok"]
+    grok_47 = CatalogModel(
+        provider_model_id="grok-4.7",
+        harbor_model_name="xai/grok-4.7",
+        display_name="Grok 4.7",
+        context_length=256_000,
+        context_windows=(256_000, 500_000),
+        efforts=("low", "medium", "high", "xhigh"),
+        default_effort="high",
+    )
+    assert kwargs(grok, "grok-build", catalog_models=[grok_47]) == {}
+    assert kwargs(
+        grok,
+        "grok-build",
+        {"reasoning_effort": "high", "context_window": 500_000},
+        catalog_models=[grok_47],
+    ) == {"reasoning_effort": "high", "context_window": 500_000}
+    with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
+        kwargs(
+            grok,
+            "grok-build",
+            {"reasoning_effort": "high", "context_window": 300_000},
+            catalog_models=[grok_47],
+        )
+    with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
+        kwargs(grok, "grok-build", {"context_window": 256_000})
+
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
     client, api_app, session, task, tmp_path, fake_catalogs

@@ -567,3 +567,71 @@ describe("pass-through reasoning (mini-swe-agent, swe-agent)", () => {
     expect(rebuilt.options).toEqual(previous.options);
   });
 });
+
+/** Grok Build context_window binds to catalog context_windows and stays optional. */
+describe("catalog-bound context_window (grok-build)", () => {
+  const contextWindow: LaunchOption = {
+    name: "context_window",
+    kind: "int",
+    choices: [],
+    source: "agent_option",
+    catalogField: "context_windows",
+    required: false,
+  };
+  const grokModel: AgentCatalogModel = {
+    ...catalogModel("grok-4.7", ["low", "medium", "high", "xhigh"]),
+    harborModelName: "xai/grok-4.7",
+    contextLength: 256_000,
+    contextWindows: [256_000, 500_000],
+  };
+  const grok: AgentRosterEntry = {
+    ...codex,
+    name: "grok-build",
+    credentialProvider: "xai",
+    credentialKinds: ["oauth_subscription"],
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["grok-4.7"],
+      freshness: "fresh",
+      models: [grokModel],
+    },
+    launchOptions: [{ ...effort, required: true }, contextWindow, maxTurns],
+  };
+  const grokTarget: RunTargetSelection = {
+    harness: "grok-build",
+    providerModelId: "grok-4.7",
+    credentialId: "cred-1",
+    options: { reasoning_effort: "high" },
+  };
+
+  /** Choices and default come from contextWindows and contextLength, never a constant. */
+  it("derives choices from contextWindows and default from contextLength", () => {
+    expect(launchOptionChoices(contextWindow, grokModel)).toEqual(["256000", "500000"]);
+    expect(launchOptionDefault(contextWindow, grokModel)).toBe(256_000);
+    expect(launchOptionDefault(contextWindow, { ...grokModel, contextLength: 128_000 })).toBe(128_000);
+    expect(launchOptionRequired(contextWindow, grokModel)).toBe(false);
+    expect(offeredLaunchOptions(grok, grokTarget, { ...grokModel, contextWindows: [] }).map((o) => o.name)).toEqual([
+      "reasoning_effort",
+      "max_turns",
+    ]);
+  });
+
+  /** Admits listed integers or omission, and refuses unlisted or non-integer values. */
+  it("admits omitted or listed windows and refuses unlisted values", () => {
+    expect(launchOptionRefusal(grok, grokTarget, grokModel)).toBeNull();
+    expect(
+      launchOptionRefusal(
+        grok,
+        { ...grokTarget, options: { reasoning_effort: "high", context_window: 500_000 } },
+        grokModel,
+      ),
+    ).toBeNull();
+    expect(
+      launchOptionRefusal(
+        grok,
+        { ...grokTarget, options: { reasoning_effort: "high", context_window: 300_000 } },
+        grokModel,
+      ),
+    ).toBe("context_window 300000 is not offered for grok-4.7.");
+  });
+});

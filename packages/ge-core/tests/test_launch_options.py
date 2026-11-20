@@ -127,31 +127,55 @@ def test_claude_code_options_come_straight_from_harbor() -> None:
     assert "max_budget_usd" not in options  # cost limits wait for the meter rule
 
 
-def test_grok_build_offers_a_context_window_in_whole_tokens(tmp_path) -> None:
-    """The pinned grok-build adapter declares `context_window` (harbor-patches#103,
-    GE#2361), writes it into the picked model's config, and needs a model for it."""
+def test_grok_build_binds_context_window_to_catalog_context_windows(tmp_path) -> None:
+    """grok-build binds optional int `context_window` to catalog `context_windows`."""
     import tomllib
 
     from harbor.agents.installed.grok_build import GrokBuild
 
     options = {o.name: o for o in user_facing_launch_options("grok-build")}
-
     window = options["context_window"]
     assert (window.kind, window.source) == ("int", "agent_option")
+    assert window.catalog_field == "context_windows"
+    assert window.choices == ()
     assert window.default is None
     assert window.required is False
-    assert window.catalog_field is None
-    assert admit_launch_options("grok-build", {"context_window": 200_000}) == {
-        "context_window": 200_000
-    }
-    for refused in (0, True):
-        with pytest.raises(LaunchOptionRefused):
-            admit_launch_options("grok-build", {"context_window": refused})
+    assert window.gateway_providers == ()
 
-    admitted = admit_launch_options("grok-build", {"context_window": 200_000})
+    catalog = {"context_windows": [256_000, 500_000]}
+    assert admit_launch_options("grok-build", {}, catalog_choices=catalog) == {}
+    assert admit_launch_options(
+        "grok-build", {"context_window": 256_000}, catalog_choices=catalog
+    ) == {"context_window": 256_000}
+    assert admit_launch_options(
+        "grok-build", {"context_window": "500000"}, catalog_choices=catalog
+    ) == {"context_window": 500_000}
+    for refused in (0, True, 300_000):
+        with pytest.raises(LaunchOptionRefused):
+            admit_launch_options(
+                "grok-build", {"context_window": refused}, catalog_choices=catalog
+            )
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options(
+            "grok-build",
+            {"context_window": 256_000},
+            catalog_choices={"context_windows": []},
+        )
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options(
+            "grok-build",
+            {"context_window": 256_000},
+            catalog_choices=catalog,
+            gateway_provider="openrouter",
+        )
+
+    admitted = admit_launch_options(
+        "grok-build", {"context_window": 500_000}, catalog_choices=catalog
+    )
     agent = GrokBuild(logs_dir=tmp_path, model_name="xai/grok-4.7", **admitted)
-    config = tomllib.loads(agent._build_config_toml())
-    assert config["model"]["grok-4.7"]["context_window"] == 200_000
+    assert tomllib.loads(agent._build_config_toml())["model"] == {
+        "grok-4.7": {"context_window": 500_000}
+    }
     with pytest.raises(ValueError, match="context_window requires model_name"):
         GrokBuild(logs_dir=tmp_path, **admitted)
 

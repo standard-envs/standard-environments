@@ -775,8 +775,13 @@ def test_a_stored_listing_keeps_each_model_s_context_length() -> None:
         harbor_model_name="xai/grok-4.7",
         display_name="Grok 4.7",
         context_length=256_000,
+        context_windows=(256_000, 500_000),
     )
-    assert model_from_json(model_to_json(model)).context_length == 256_000
+    restored = model_from_json(model_to_json(model))
+    assert restored.context_length == 256_000
+    assert restored.context_windows == (256_000, 500_000)
+    legacy = {k: v for k, v in model_to_json(model).items() if k != "context_windows"}
+    assert model_from_json(legacy).context_windows == ()
 
 
 # Captured from `agent models` on 2026-11-16 (header, two ids, the closing tip).
