@@ -949,14 +949,19 @@ function Meta({
   step: TranscriptStep;
   config: TranscriptViewerConfig;
 }) {
+  const tokenParts: string[] = [];
+  if (config.showTokens && step.tokens) {
+    if (step.tokens.input != null) tokenParts.push(`${step.tokens.input}↓`);
+    if (step.tokens.output != null) tokenParts.push(`${step.tokens.output}↑`);
+    if (step.tokens.thinking != null && step.tokens.thinking > 0) {
+      tokenParts.push(`${step.tokens.thinking} thinking`);
+    }
+  }
   return (
     <>
-      {config.showTokens && step.tokens ? (
+      {tokenParts.length > 0 ? (
         <span className="shrink-0 font-mono text-[10.5px] text-faint">
-          {step.tokens.input}↓ {step.tokens.output}↑
-          {step.tokens.thinking != null && step.tokens.thinking > 0
-            ? ` ${step.tokens.thinking} thinking`
-            : ""}
+          {tokenParts.join(" ")}
         </span>
       ) : null}
       {config.showTimings ? (

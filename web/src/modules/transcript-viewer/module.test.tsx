@@ -1143,6 +1143,23 @@ describe("thinking tokens and thinking row button affordance", () => {
     expect(screen.queryByText(/0 thinking/)).not.toBeInTheDocument();
   });
 
+  it("renders thinking-only step tokens without fabricating zero input or output counts", () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "s-only",
+          kind: "think",
+          name: "Agent",
+          detail: "thinking only",
+          tokens: { thinking: 43 },
+        }),
+      ]),
+      { showTokens: true },
+    );
+    expect(screen.getByText("43 thinking")).toBeInTheDocument();
+    expect(screen.queryByText(/0↓|0↑/)).not.toBeInTheDocument();
+  });
+
   it("renders a visibly styled button to expand collapsed reasoning rows", async () => {
     const user = userEvent.setup();
     renderViewer(

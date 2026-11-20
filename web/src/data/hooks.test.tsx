@@ -5403,4 +5403,26 @@ describe("thinking tokens in transcript projection and merges", () => {
     expect(current.costUsd).toBe(0.25);
     expect(current.steps.some((s) => s.detail === "streamed-final")).toBe(true);
   });
+
+  it("omits missing input and output subtotals on thinking-only steps instead of fabricating zero", () => {
+    const projected = transcriptFromAtif(
+      "trial-thinking-only",
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "claude-code" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            message: "only thinking count reported",
+            tool_calls: [{ tool_call_id: "c1", function_name: "Bash", arguments: {} }],
+            metrics: { extra: { reasoning_tokens: 43 } },
+          },
+        ],
+      },
+      "complete",
+    );
+    expect(projected.tokens.thinking).toBe(43);
+    expect(projected.steps[0]?.tokens).toEqual({ thinking: 43 });
+  });
 });

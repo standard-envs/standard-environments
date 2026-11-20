@@ -2028,8 +2028,12 @@ function transcriptFromAtifView(
         step.metrics.completion_tokens != null ||
         stepThinking !== null)
         ? {
-            input: step.metrics.prompt_tokens ?? 0,
-            output: step.metrics.completion_tokens ?? 0,
+            ...(step.metrics.prompt_tokens != null
+              ? { input: step.metrics.prompt_tokens }
+              : {}),
+            ...(step.metrics.completion_tokens != null
+              ? { output: step.metrics.completion_tokens }
+              : {}),
             ...(stepThinking !== null ? { thinking: stepThinking } : {}),
           }
         : undefined;

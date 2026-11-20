@@ -1136,7 +1136,11 @@ export interface TranscriptStep {
   readonly name: string;
   readonly detail: string;
   readonly durationMs: number;
-  readonly tokens?: { readonly input: number; readonly output: number; readonly thinking?: number };
+  readonly tokens?: {
+    readonly input?: number;
+    readonly output?: number;
+    readonly thinking?: number;
+  };
   readonly payload?: string;
   /** The ATIF step this row came from; several rows can share one (414). */
   readonly stepId?: number;
