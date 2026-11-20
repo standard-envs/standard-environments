@@ -199,13 +199,14 @@ def _marked(item: object) -> bool:
 
 
 def _markers_in(node: object) -> int:
-    """Cache markers anywhere inside *node*, as Anthropic counts them for its limit."""
+    """Markers on messages, blocks and tools in *node*, `content` and `function` too;
+    a schema or a tool input is data, not read."""
     count, pending = 0, [node]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
             count += _marked(item)
-            pending.extend(item.values())
+            pending.extend((item.get("content"), item.get("function")))
         elif isinstance(item, list):
             pending.extend(item)
     return count
@@ -214,13 +215,12 @@ def _markers_in(node: object) -> int:
 def _marked_end(message: object) -> object:
     """*message* with a marker on its last block, as a new dict; the same object when
     it holds a marker anywhere or has no block to carry one."""
-    # LiteLLM's own end pass marks the last block of any type and writes nothing when
-    # any block is marked, and its transform fills an empty end first, so the wire is
-    # the same (probe 2026-11-20, pinned 1.100.4).
+    # LiteLLM's own end pass marks the last block of any type and none when any block is
+    # marked (probe 2026-11-20, 1.100.4); a blank string would make a blank text part.
     if not isinstance(message, dict) or _markers_in(message):
         return message
     content = message.get("content")
-    if isinstance(content, str):
+    if isinstance(content, str) and content.strip():
         end = {"type": "text", "text": content, "cache_control": dict(END_MARKER)}
         return {**message, "content": [end]}
     if isinstance(content, list) and content and isinstance(content[-1], dict):

@@ -979,10 +979,12 @@ of these hold:
   model that takes the breakpoint, on OpenAI's own API or with `prompt_cache_options`
   set; such a call goes as sent, and no production deployment carries the end point
   there.
-- The client's markers number 1 to 3. `_markers_in` counts every `cache_control` and
-  `prompt_cache_breakpoint` in the messages, system and tools, a marker nested in a
-  `tool_result`'s own content included, because Anthropic counts those toward its limit
-  of 4.
+- The client's markers number 1 to 3. `_markers_in` counts a `cache_control` or
+  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block
+  and on a tool (or its `function`), a marker nested in a block's own `content`
+  included, because Anthropic counts those toward its limit of 4. It reads no tool
+  schema and no `tool_use` input, so a property called `cache_control` there is the
+  client's data and counts for nothing.
 - The last message holds no marker anywhere: on the message, on any of its blocks, or
   inside a block's own content. Such a marker is the client's end marker; it stays as
   sent, TTL included, and the fill adds no second one.
@@ -1013,7 +1015,12 @@ The fill leaves these calls as sent. A request with no assistant turn goes as se
 because a conversation's first turn has no later request to read its end marker, and a
 one-shot request (a RewardKit judge, a task verifier) gains from an end marker only when
 it is resent unchanged. A request that already carries 4 markers, or marks its own end,
-goes as sent. `aresponses` goes as sent too, because LiteLLM does not stand its points
+goes as sent. So does one whose last message is a blank string, such as a tool that
+printed nothing: a text part must hold text, and LiteLLM's own end pass sends a tool
+message's blank string as the tool result's content (probe 2026-11-20, LiteLLM
+1.100.4). A blank user message goes as sent too, so it lacks the marker LiteLLM's own
+pass would give it; Anthropic's reaction to a blank text part was not measured (no paid
+request). `aresponses` goes as sent too, because LiteLLM does not stand its points
 down at the Responses layer. A localhost stub provider (2026-11-20, LiteLLM 1.100.4, no
 paid call) received 3 markers from a Responses call whose list `input` the client marked
 on its first item only: the client's, the end and the system one. It received 1 from a

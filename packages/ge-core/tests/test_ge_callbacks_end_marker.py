@@ -57,6 +57,22 @@ def _short_of_its_end() -> dict:
     )
 
 
+def _after_a_tool_call(last: dict) -> dict:
+    """A chat call whose system prompt is marked, whose assistant called a tool, and
+    whose last message is *last*."""
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "f", "arguments": "{}"},
+    }
+    return _chat(
+        _msg("system", marked=True),
+        _msg("user"),
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        last,
+    )
+
+
 async def _filled(kwargs: dict, call_type: object = "acompletion") -> dict:
     """What the router's deployment hook returns for *kwargs*."""
     hook = _callbacks().proxy_handler_instance
@@ -206,17 +222,84 @@ async def test_a_call_marked_short_of_its_end_gets_the_end_marker() -> None:
     assert _sent_markers(sent) == 2
 
 
-async def test_a_deeply_nested_tool_schema_still_gets_the_end_marker() -> None:
-    """The marker count walks the request without recursion, so a client schema nested
+async def test_a_deeply_nested_tool_result_still_gets_the_end_marker() -> None:
+    """The marker count walks nested content without recursion, so a tool result nested
     past Python's recursion limit does not turn the fill into a 500."""
-    schema: dict = {"type": "string"}
+    nested: dict = _text("o")
     for _ in range(5000):
-        schema = {"type": "object", "properties": {"k": schema}}
-    tool = {"type": "function", "function": {"name": "f", "parameters": schema}}
+        nested = {"type": "tool_result", "tool_use_id": "t1", "content": [nested]}
+    kwargs = _short_of_its_end()
+    kwargs["messages"][1] = {"role": "user", "content": [nested]}
 
-    sent = await _filled(_short_of_its_end() | {"tools": [tool]})
+    sent = await _filled(kwargs)
 
     assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
+
+
+def _tool_with_a_property(name: str, *, chat: bool) -> dict:
+    """A tool whose input schema has a property called *name*, in the chat shape or
+    Anthropic's."""
+    schema = {"type": "object", "properties": {name: {"type": "string"}}}
+    if chat:
+        return {"type": "function", "function": {"name": "f", "parameters": schema}}
+    return {"name": "f", "input_schema": schema}
+
+
+MARKER_NAMED_PROPERTIES = [
+    pytest.param(
+        _tool_with_a_property("cache_control", chat=True), id="a chat tool's parameter"
+    ),
+    pytest.param(
+        _tool_with_a_property("prompt_cache_breakpoint", chat=False),
+        id="an Anthropic tool's schema property",
+    ),
+]
+
+
+@pytest.mark.parametrize("tool", MARKER_NAMED_PROPERTIES)
+async def test_a_schema_property_named_like_a_marker_does_not_make_a_client_marker(
+    tool: dict,
+) -> None:
+    """Only a marker on the tool itself counts, so a request marking nothing is left to
+    LiteLLM, whose system marker the fill would otherwise make it drop."""
+    kwargs = _chat(
+        _msg("system"), _msg("user"), _msg("assistant"), _msg("user"), tools=[tool]
+    )
+    before = copy.deepcopy(kwargs)
+
+    assert await _filled(kwargs) == before
+
+
+@pytest.mark.parametrize("tool", MARKER_NAMED_PROPERTIES)
+async def test_a_schema_property_named_like_a_marker_takes_none_of_the_four(
+    tool: dict,
+) -> None:
+    """Three client markers and such a property still leave room for the end marker."""
+    kwargs = _chat(
+        _msg("system", marked=True),
+        _msg("user", marked=True),
+        _msg("assistant", marked=True),
+        _msg("user"),
+        tools=[tool],
+    )
+
+    sent = await _filled(kwargs)
+
+    assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
+
+
+async def test_a_tool_use_input_named_like_a_marker_is_no_client_marker() -> None:
+    """A `tool_use` input is the tool's arguments, so a key in it is no marker."""
+    use = {"type": "tool_use", "id": "t1", "name": "f", "input": {"cache_control": "x"}}
+    kwargs = _chat(
+        _msg("system"),
+        _msg("user"),
+        {"role": "assistant", "content": [use]},
+        _msg("user"),
+    )
+    before = copy.deepcopy(kwargs)
+
+    assert await _filled(kwargs, "anthropic_messages") == before
 
 
 @pytest.mark.parametrize("call_type", ["acompletion", CallTypes.acompletion])
@@ -505,22 +588,26 @@ async def test_a_marked_tool_is_the_clients_only_marker(tool: dict) -> None:
 async def test_an_end_holding_a_string_becomes_one_marked_text_part(last: dict) -> None:
     """A string has nowhere to carry the marker, so it becomes one text block that does,
     and Anthropic receives it."""
-    call = {
-        "id": "c1",
-        "type": "function",
-        "function": {"name": "f", "arguments": "{}"},
-    }
-    kwargs = _chat(
-        _msg("system", marked=True),
-        _msg("user"),
-        {"role": "assistant", "content": None, "tool_calls": [call]},
-        last,
-    )
-
-    sent = await _filled(kwargs)
+    sent = await _filled(_after_a_tool_call(last))
 
     assert sent["messages"][-1]["content"] == [_text("second", marked=True)]
     assert _sent_markers(sent) == 2
+
+
+@pytest.mark.parametrize("role", ["user", "tool"])
+@pytest.mark.parametrize("blank", ["", " \n"], ids=["empty", "whitespace"])
+async def test_a_blank_string_end_is_left_as_the_client_sent_it(
+    role: str, blank: str
+) -> None:
+    """A text part must hold text, and LiteLLM sends a tool result's blank string as it
+    is, so the fill builds no part from one."""
+    last = {"role": role, "content": blank}
+    kwargs = _after_a_tool_call(
+        last | ({"tool_call_id": "c1"} if role == "tool" else {})
+    )
+    before = copy.deepcopy(kwargs)
+
+    assert await _filled(kwargs) == before
 
 
 async def test_the_clients_request_is_not_edited_in_place() -> None:
