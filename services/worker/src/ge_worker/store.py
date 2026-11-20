@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.batch_handle_sql import batch_handle_parked
 from ge_api.db.tables import (
     Campaign,
     GcpZoneStockout,
@@ -36,6 +37,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
     RunGroupPlacementDecision,
 )
 from ge_api.services.job_env import build_job_env
@@ -98,6 +100,22 @@ def _held_by_a_paused_group() -> sa.Exists:
         RunGroupAttemptExecution.job_id == JobSubmission.job_id,
         RunGroup.group_id == RunGroupAttemptExecution.group_id,
         RunGroup.paused_at.is_not(None),
+    )
+
+
+def current_group_pause_at() -> sa.ColumnElement[datetime | None]:
+    """The latest pause of a group whose current execution is this job."""
+    return (
+        sa.select(sa.func.max(RunGroup.paused_at))
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+        .where(RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
     )
 
 
@@ -573,7 +591,7 @@ async def quota_waiting_count(
     include_runner_preparation: bool = False,
     job_ids: Sequence[UUID] | None = None,
 ) -> int:
-    """Count no-VM quota waits, optionally including runner preparation holds."""
+    """Count no-VM quota waits and optionally preparation and user pause holds."""
     handle = sa.cast(JobSubmission.external_ref, JSONB)
     # fsSLK: the live phase's record carries the wait -- grader after the agent.
     live = sa.type_coerce(
@@ -592,7 +610,11 @@ async def quota_waiting_count(
                 live["reservation_state"].astext.is_(None),
                 live["reservation_state"].astext == "released",
             ),
-            sa.or_(held, live["runner_preparation_held_at"].astext.is_not(None)),
+            sa.or_(
+                held,
+                live["runner_preparation_held_at"].astext.is_not(None),
+                batch_handle_parked(handle),
+            ),
         )
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,

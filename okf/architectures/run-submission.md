@@ -1358,18 +1358,25 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 - **A run-group pause holds the queue** (principal, 2026-11-03, waiting out a
   subscription's five-hour limit). `POST /run-groups/{id}/pause` sets
   `run_groups.paused_at` (revision `7c4e2a91b5d3`); `claim_readiness_conditions` then
-  claims none of the group's jobs on any lane, so queued trials and retries wait while
-  launched ones finish and grade; a claim made just before the pause returns to the
-  queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
-  after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
-  dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
+  claims none of the group's jobs on any lane. A claim made just before the pause returns
+  to the queue at `_stopped_before_launch`, which checks operator intent before submit.
+  Local Docker trials already submitted finish and grade. GCP Batch can also hold an
+  unstarted trial after submit. Pause and Resume commit the group's timestamp and
+  wake the dispatcher. Its full pass reads owned Batch handles for unobserved pauses
+  and parks awaiting Resume. An unused Batch reservation is released before the
+  trial parks. The same job and trial continue with fresh capacity on Resume, and quota
+  waits show **acquiring capacity**. A running agent and its grader finish during Pause.
+  A cancellation sent before RUNNING can land after Batch starts the agent. That ends
+  only the Batch attempt and keeps the same trial for Resume without a failure or retry
+  charge. For a run whose platform gateway key expired 16 days after issuance, cancel
+  and use **Run again** to get a fresh key.
+  `POST /run-groups/{id}/resume` clears `paused_at` and also wakes queued admission. Both authorize like cancel; a cancelled group cannot be paused, and there
   is no timed resume. Since a pause has no deadline, a paused group's queued jobs no longer
-  count as going for Analyze boards and the public listing (2026-11-17), so only a job it
-  launched keeps it going. The pause locks the group's current jobs after its row, as a
-  cancel does. When a job was still open and nothing it launched is still going, the
-  pause's commit builds what the boards held for the run and asks each listed benchmark's
-  listing pass. Otherwise one later event asks once, as a run's end does: the last launched
-  job's end or return to the queue, or the automatic retry decision on a failed one. A resume holds them again until the run ends ("A pause ends a run for
+  count as going for Analyze boards and the public listing (2026-11-17). An owned Batch
+  job keeps the run open until the worker confirms that it parked or finished. The
+  run-group summary consumer rechecks committed state and releases the held results
+  when the group has no claimed job still going. Resume holds them again until the
+  run ends ("A pause ends a run for
   its boards" in `okf/architectures/analyze-board.md`). A held row keeps its runner-image proof while paused: the
   admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
   `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a

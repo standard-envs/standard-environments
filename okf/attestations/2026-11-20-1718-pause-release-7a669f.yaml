@@ -1,0 +1,107 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:37Z"
+  kind: reread
+  status: pass
+  method: "Read the pause and resume sections against the run-group API, settlement query, Batch runner and worker capacity accounting. Other sections were outside this check."
+  details: "An idle Batch agent releases its reservation during Pause and resumes the same trial through existing dispatch and capacity handling."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:37Z"
+  kind: reread
+  status: pass
+  method: "Read the pause and resume sections against the run-group API, settlement query, Batch runner and worker capacity accounting. Other sections were outside this check."
+  details: "An idle Batch agent releases its reservation during Pause and resumes the same trial through existing dispatch and capacity handling."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:37Z"
+  kind: reread
+  status: pass
+  method: "Read the pause and resume sections against the run-group API, settlement query, Batch runner and worker capacity accounting. Other sections were outside this check."
+  details: "An idle Batch agent releases its reservation during Pause and resumes the same trial through existing dispatch and capacity handling."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:37Z"
+  kind: reread
+  status: pass
+  method: "Read the pause and resume sections against the run-group API, settlement query, Batch runner and worker capacity accounting. Other sections were outside this check."
+  details: "An idle Batch agent releases its reservation during Pause and resumes the same trial through existing dispatch and capacity handling."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pause, reservations, runner ports, guide targets and retry authority. Read the matching campaign admission, phase admission, guide import and credential retry passages. Other sections were outside this check."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pause, reservations, runner ports, guide targets and retry authority. Read the matching campaign admission, phase admission, guide import and credential retry passages. Other sections were outside this check."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pause, reservations, runner ports, guide targets and retry authority. Read the matching campaign admission, phase admission, guide import and credential retry passages. Other sections were outside this check."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pause, reservations, runner ports, guide targets and retry authority. Read the matching campaign admission, phase admission, guide import and credential retry passages. Other sections were outside this check."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:11:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pause, reservations, runner ports, guide targets and retry authority. Read the matching campaign admission, phase admission, guide import and credential retry passages. Other sections were outside this check."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
+  details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
+  details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T05:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the revised Pause and Resume passages against the group services, summary ask consumer, dispatcher activity and Batch handle. Other sections were outside this check."
+  details: "Group controls commit without child job locks. The dispatcher recovers from the stored pause and handle state, and the summary consumer rechecks held boards after commit."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T06:32:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause placement and handle-version sections against _place, _park_for_pause and _parse_handle. Checked the schema-7 parser and capacity guard on the two schema-8 Pause states. Other sections were outside this check."
+  details: "Resume uses the existing quota wait after a confirmed reservation release. The schema guard protects Pause cancellation and parking, with the worker rollback boundary documented."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T08:07:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause, Resume and placement clock section against the group observer, Batch park and Resume paths, and the delayed-wake and preparation-overlap tests. Other sections were outside this check."
+  details: "The committed Pause timestamp preserves the remaining placement and quota budgets when a workflow sees the update late."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T08:39:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause and reservation cleanup section against the placement deadlines, factory client setup, and the park cleanup path. Other sections were outside this check."
+  details: "Pause is rechecked at a crossed placement deadline. Orphan cleanup opens a temporary client with the same project and credentials and checks only this attempt's hold."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T08:53:12Z"
+  kind: reread
+  status: pass
+  method: "Read the sibling sizing section against siblings_needing_vms, PostgresHandleStore.save, and the two-sibling stored-state regression. Other sections were outside this check."
+  details: "Existing Batch handle rows qualify the provider phase projection, including Resume before the worker poll returns."

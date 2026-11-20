@@ -13,13 +13,16 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.batch_handle_sql import batch_phase_job_name
 from ge_api.db.tables import (
     JobLaunchNeed,
     JobProviderPhase,
     JobSubmission,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
+    RunnerHandle,
 )
+from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import RunStatus
@@ -28,10 +31,24 @@ from ge_core.ports.runner import RunStatus
 def siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
     """*columns* over a group's current sibling jobs still needing a VM: pending, or
     running with no secured one (quota usage counts it), and not cancelled."""
+    batch = RunnerHandle.provider == RunnerEnvironment.GCPBATCH.value
+    batch_handle = sa.cast(sa.case((batch, RunnerHandle.handle)), JSONB)
+    replaced = (
+        sa.exists()
+        .where(
+            RunnerHandle.job_id == JobProviderPhase.job_id,
+            batch,
+            batch_phase_job_name(batch_handle, JobProviderPhase.phase).is_distinct_from(
+                JobProviderPhase.external_job_name
+            ),
+        )
+        .correlate(JobProviderPhase)
+    )
     holds_vm = sa.exists().where(
         JobProviderPhase.job_id == JobSubmission.job_id,
         JobProviderPhase.capacity_acquired_at.is_not(None),
         JobProviderPhase.ended_at.is_(None),
+        ~replaced,
     )
     return (
         sa.select(*columns)

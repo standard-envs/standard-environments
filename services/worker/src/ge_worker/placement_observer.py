@@ -66,7 +66,7 @@ def _settled(
 
 
 class PlacementDecisionObserver:
-    """The worker's `PlacementObserver`: cancel intent in, group decision out."""
+    """Read operator intent and settle placement for the group."""
 
     def __init__(
         self,
@@ -98,6 +98,15 @@ class PlacementDecisionObserver:
                 )
             )
         return requested is not None
+
+    async def group_paused_at(self) -> datetime | None:
+        """Read the current pause time for this job's group."""
+        async with self._sessionmaker() as session:
+            return await session.scalar(
+                sa.select(store.current_group_pause_at())
+                .select_from(JobSubmission)
+                .where(JobSubmission.job_id == self._job_id)
+            )
 
     async def attempt_started(
         self,

@@ -2585,6 +2585,7 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     group_id = created.json()["group_id"]
     assert created.json()["paused_at"] is None
 
+    monkeypatch.setattr(db_session, "_waker", wake)
     stranger = await client.post(
         f"/run-groups/{group_id}/pause", headers=as_user("dev-reviewer")
     )
@@ -2596,7 +2597,6 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     stored = await session.get(RunGroup, UUID(group_id))
     assert stored is not None and stored.paused_at is not None
 
-    monkeypatch.setattr(db_session, "_waker", wake)
     refused = await client.post(
         f"/run-groups/{group_id}/resume", headers=as_user("dev-reviewer")
     )
@@ -2606,7 +2606,50 @@ async def test_pause_holds_a_group_until_its_owner_resumes_it(
     assert refused.status_code == 404, refused.text
     assert resumed.status_code == 200, resumed.text
     assert resumed.json()["paused_at"] is None
-    assert wakes == [True]
+    assert wakes == [True, True]
+
+
+@pytest.mark.parametrize("action", ["pause", "resume"])
+async def test_group_control_commits_while_the_worker_holds_its_job(
+    isolated_engine, action
+) -> None:
+    """A writer holding a Batch job row cannot block a group control commit."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_analyze_hold_pause_cancel import OWNER, _job, _launch, _submitter
+    from test_custom_benchmark_rounds_api import _benchmark as comparison_benchmark
+
+    from ge_api.db.tables import User
+    from ge_core.ports.identity import Role
+    from ge_worker.store import fail_unstarted_launch
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await comparison_benchmark(seed, 1)
+        group = await _launch(seed, benchmark, tasks, tasks)
+        job = await _job(seed, group, tasks[0], RunStatus.RUNNING)
+        job.environment = "gcpbatch"
+        job.workflow_run_id = "batch-owner"
+        job.attempts = 1
+        if action == "resume":
+            group.paused_at = datetime.now(UTC)
+        await seed.commit()
+
+    async with factory() as worker, factory() as control:
+        held = await worker.get_one(JobSubmission, job.job_id)
+        await fail_unstarted_launch(
+            worker, held, error="required task secret missing", failure_retryable=False
+        )
+        await control.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+        change = {
+            "pause": run_groups_service.pause_run_group,
+            "resume": run_groups_service.resume_run_group,
+        }[action]
+        read = await change(control, group.group_id, _submitter(group))
+        assert (read.paused_at is not None) == (action == "pause")
+        assert worker.in_transaction()
+        await worker.rollback()
 
 
 async def test_a_cancelled_group_cannot_be_paused(client, session, users) -> None:

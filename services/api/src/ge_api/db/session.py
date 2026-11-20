@@ -60,20 +60,12 @@ def wake_dispatcher_on_commit(session: Session) -> None:
 
 #: The jobs of runs a cancel may end in this transaction; its commit asks.
 SETTLED_KEY = "ge_watched_settled_jobs"
-#: The runs this transaction paused; its commit builds what their boards held.
-PAUSED_KEY = "ge_watched_paused_runs"
 
 
 def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
     """Ask as `ask_after_retry_decisions` does for these *jobs* when this transaction
     commits, once its caller holds every row lock it takes and no board mark yet."""
     session.sync_session.info.setdefault(SETTLED_KEY, set()).update(jobs)
-
-
-def release_at_commit(session: AsyncSession, run: UUID) -> None:
-    """Build what the boards of this paused *run* held for it when this transaction
-    commits, once its caller holds every row lock it takes and no board mark yet."""
-    session.sync_session.info.setdefault(PAUSED_KEY, set()).add(run)
 
 
 @cache
@@ -173,7 +165,7 @@ def _project_scores(session: Session) -> None:
 
 @event.listens_for(Session, "before_commit")
 def _ask_for_settled_runs(session: Session) -> None:
-    """Ask for the runs this transaction's cancels and pauses ended, once it holds every
+    """Ask for the runs this transaction's cancels ended, once it holds every
     row lock it takes: a loop of cancels never waits on a job row holding a mark."""
     from ge_api.services.watched_groups import ask_settled_on_commit
 
@@ -182,11 +174,10 @@ def _ask_for_settled_runs(session: Session) -> None:
 
 @event.listens_for(Session, "after_rollback")
 def _forget_settled_runs(session: Session) -> None:
-    """A rolled-back transaction settled and paused nothing, so it asks for no run."""
+    """A rolled-back transaction settled nothing, so it asks for no run."""
     # A rolled-back savepoint also fires after_rollback: the outer cancel still stands.
     if session.get_nested_transaction() is None:
         session.info.pop(SETTLED_KEY, None)
-        session.info.pop(PAUSED_KEY, None)
 
 
 # Registered after `_project_scores` and `_ask_for_settled_runs`, so a pass that either

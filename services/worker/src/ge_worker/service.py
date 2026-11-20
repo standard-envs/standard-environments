@@ -166,6 +166,7 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
+from ge_api.services.score_projection import queue_parked_batch_trial
 from ge_api.services.se_key_access import wake_for_waiting_syncs
 from ge_api.services.skill_refinement import (
     collect_finished,
@@ -2315,9 +2316,8 @@ class JobService:
             # after it: nothing awaits between this read and the submit.
             if await self._stopped_before_launch(session, job):
                 return job
-            # Review finding shown invalid: a pause committing during `runner.submit`
-            # counts this trial as launched, and a pause never stops a launched trial;
-            # fencing the submit would hold a row lock across it, which this avoids.
+            # Batch can still park an unstarted trial on its next status look.
+            # Local Docker has no reservation and continues once submit begins.
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise
@@ -5727,6 +5727,8 @@ class JobService:
         if current.external_ref and current.external_ref != job.external_ref:
             job.external_ref = current.external_ref
             await self._record_provider_metadata(job)
+            if current.parked_for_pause:
+                await queue_parked_batch_trial(session, job.job_id)
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
             # A moved placement handle is durable before the next look.
             await session.flush()

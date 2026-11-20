@@ -84,6 +84,8 @@ class RunHandle(BaseModel):
     next_look_at: datetime | None = None
     #: Running but holding no provider job: it waits for capacity or a runner image.
     placement_held: bool = False
+    #: Confirmed paused with no provider job or reservation.
+    parked_for_pause: bool = False
 
 
 class JobSpec(BaseModel):
@@ -175,9 +177,13 @@ class SettledPlacement(NamedTuple):
 
 @runtime_checkable
 class PlacementObserver(Protocol):
-    """Cancel intent in, placement attempt events out (164 KTD6); optional."""
+    """Operator intent in, placement attempt events out."""
 
     async def cancel_requested(self) -> bool: ...
+
+    async def group_paused_at(self) -> datetime | None:
+        """Return the group's pause timestamp if it is paused."""
+        ...
 
     async def attempt_started(
         self,

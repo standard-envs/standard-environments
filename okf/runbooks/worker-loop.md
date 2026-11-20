@@ -655,8 +655,10 @@ both on the group's machine type. The sibling set, `siblings_needing_vms` in
 `ge_worker.launch_needs`, is the pending siblings and the running ones with no provider
 phase whose VM is secured and not yet released (`capacity_acquired_at` set, `ended_at`
 null); quota usage already holds that VM, so counting it too asks headroom for it twice.
-Each launch, preparation checkpoint and handle move persists the phase rows, so a VM
-secured or released within the last poll is still read as it was before.
+Each launch, preparation checkpoint and handle move persists the phase rows. If a Batch
+runner handle exists, it must still name the phase's job for sizing to count its VM as
+secured. A park saved during the same poll can therefore restore the sibling's launch
+need before the projected phase row changes.
 
 The pick and the waiting verdict require each eligible zone to offer every
 distinct type the siblings would launch there (#2157). The quota wave estimates
@@ -709,6 +711,14 @@ short of the much longer 4-hour hold ceiling. A capacity expiry that does
 happen while still globally paced is recorded as
 `capacity_unavailable_quota_paced` and stays retryable, the one exception to
 `_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
+
+A paused GCP Batch agent that has confirmed release of its unused reservation frees its
+shared VM slot. The runner stores the parked state in its handle. It stays out of the
+held-head placement queue and has no due time. The Pause and Resume commits signal
+the dispatcher. Its full pass compares the stored Batch handle with the group's
+pause state. The worker records the pause timestamp it acted on, and a successful
+Resume clears the park. The deployment reconcile's existing dispatcher wake recovers
+a missed signal. Resume reacquires a slot through the normal preparation path.
 
 When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
 creates an unbound Batch job to wait SCHEDULED (ticket 183, removing

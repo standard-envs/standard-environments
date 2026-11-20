@@ -59,3 +59,44 @@ async def test_quota_waits_are_counted_apart_from_running_jobs(session) -> None:
     waiting = await store.quota_waiting_count(session, environments=["gcpbatch"])
     assert running == 5
     assert waiting == 3
+
+
+async def test_parked_batch_trials_free_and_reclaim_the_shared_vm_slot(session) -> None:
+    """The parked handle counts as idle only through the existing capacity check."""
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+
+    row = await store.enqueue(session, harbor_job_config={"jobs": []})
+    row.status = RunStatus.RUNNING
+    row.environment = "gcpbatch"
+    paused_at = datetime(2026, 11, 20, tzinfo=UTC)
+    row.external_ref = GcpBatchHandle(
+        job_id=row.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(),
+        user_paused_at=paused_at,
+    ).model_dump_json()
+    await session.flush()
+
+    async def idle_count() -> int:
+        """Count idle Batch jobs through the shared waiting query."""
+        return await store.quota_waiting_count(
+            session,
+            environments=["gcpbatch"],
+            include_runner_preparation=True,
+        )
+
+    assert (await idle_count()) == 1
+    slot = GcpBatchRunner.inspect_preparation_slot(row.external_ref)
+    assert slot.idle and slot.acquired_at is None
+
+    row.external_ref = GcpBatchRunner.claim_preparation_slot(
+        row.external_ref, paused_at
+    )
+    await session.flush()
+    assert (await idle_count()) == 0
+    assert (
+        GcpBatchRunner.inspect_preparation_slot(row.external_ref).acquired_at
+        == paused_at
+    )

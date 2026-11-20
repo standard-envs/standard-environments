@@ -217,6 +217,18 @@ def build_gcp_batch_runner(
         capacity = GoogleCapacityClient(project=project, credentials=credentials)
         images = RegistryImageResolver(credentials=credentials)
 
+        async def release_pause_reservation(name: str) -> bool:
+            """Inspect and delete one Pause hold when reserve-first is disabled."""
+            client = GoogleReservationClient(project=project, credentials=credentials)
+            try:
+                hold = await client.find(name)
+                if hold is None:
+                    return False
+                await client.release(name, zone=hold.zone)
+                return True
+            finally:
+                await client.close()
+
         async def close() -> None:
             results = await asyncio.gather(
                 batch_client.close(),
@@ -240,6 +252,7 @@ def build_gcp_batch_runner(
             capacity=capacity,
             images=images,
             close=close,
+            release_pause_reservation=release_pause_reservation,
         )
 
     return GcpBatchRunner(

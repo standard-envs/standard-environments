@@ -25,6 +25,7 @@ from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
+    RunGroupAttemptExecution,
     ScoreRefreshQueue,
     Task,
     Trial,
@@ -800,6 +801,23 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
 def _is_bulk(queued: Sequence[Any]) -> bool:
     """Whether these rows span several families, which the drain projects later."""
     return len({(row.task_org, row.task_name) for row in queued}) > 1
+
+
+async def queue_parked_batch_trial(session: AsyncSession, job_id: UUID) -> None:
+    """Send the parked trial through the same score refresh as a requeued trial."""
+    source = (
+        sa.select(Task.org, Task.name, RunGroupAttemptExecution.job_id)
+        .join(
+            RunGroupAttemptExecution, RunGroupAttemptExecution.task_id == Task.task_id
+        )
+        .where(RunGroupAttemptExecution.job_id == job_id)
+        .distinct()
+    )
+    await session.execute(
+        sa.insert(ScoreRefreshQueue).from_select(
+            ("task_org", "task_name", "job_id"), source
+        )
+    )
 
 
 async def project_pending(session: AsyncSession) -> None:

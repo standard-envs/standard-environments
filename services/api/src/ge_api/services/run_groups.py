@@ -25,7 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api import custom_benchmark_limits
 from ge_api.db.session import (
     ask_at_commit,
-    release_at_commit,
     wake_dispatcher_on_commit,
 )
 from ge_api.db.tables import (
@@ -1764,7 +1763,7 @@ async def cancel_run_group(
 async def pause_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
-    """Hold the group's queued trials and retries; launched trials finish and grade."""
+    """Hold queued trials and retries. Started trials finish and grade."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
@@ -1782,16 +1781,9 @@ async def pause_run_group(
     # queued behind a `max_concurrency` of 1, which admission already rules out each
     # pass, so a pause adds no new growth and gets no per-user quota.
     if group.paused_at is None:
-        _, was_open = await _lock_for_run_end(session, group)
+        # The run-group summary trigger queues this change in the same commit.
         group.paused_at = datetime.now(UTC)
-        # A pause holds only the queue, so with no launched job unsettled the run has
-        # ended for its boards (`_unsettled`); its commit builds only what they held.
-        if was_open:
-            # Production's session does not autoflush, and `unsettled` reads the
-            # pause's `paused_at` from the database.
-            await session.flush()
-            if not await unsettled(session, [group.group_id], paused=False):
-                release_at_commit(session, group.group_id)
+        wake_dispatcher_on_commit(session.sync_session)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
@@ -1799,7 +1791,7 @@ async def pause_run_group(
 async def resume_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
-    """Release a paused group's queued trials to the next admission pass."""
+    """Release paused trials to the dispatcher and admission pass."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
@@ -1807,7 +1799,6 @@ async def resume_run_group(
         raise RunGroupNotFound(f"no run group {group_id}")
     if group.paused_at is not None:
         group.paused_at = None
-        # The held jobs wait on admission, so the commit that resumes asks for a pass.
         wake_dispatcher_on_commit(session.sync_session)
     await session.commit()
     return await read_run_group(session, group_id, principal)

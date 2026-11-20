@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
+import sqlalchemy as sa
 from test_group_launch_needs import _two_regions
 from test_placement_decision import (
     FakeCapacity,
@@ -16,6 +18,14 @@ from test_placement_decision import (
     _service,
 )
 
+from ge_api.db.tables import (
+    JobProviderPhase,
+    JobSubmission,
+    RunGroup,
+    RunnerHandle,
+    ScoreRefreshQueue,
+)
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import PlacementObserver, RunHandle, RunStatus
 from ge_worker import store
 
@@ -89,6 +99,60 @@ async def test_a_poll_move_records_a_secured_vm_and_stops_counting_the_sibling(
     assert await store.run_group_vm_count(session, group_id) == 1
 
 
+async def test_quota_sizing_reads_the_park_before_the_resume_poll_returns(
+    session,
+    users,
+) -> None:
+    """Count the freed VM even if the projection still describes the old attempt."""
+    group_id, (job, _) = await _seed_group(session, count=2)
+    acquired = datetime.now(UTC)
+    typed = GcpBatchHandle(
+        job_id=job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(job_name="old-agent", capacity_acquired_at=acquired),
+    )
+    job.status = RunStatus.RUNNING
+    job.external_ref = typed.model_dump_json()
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            provider="gcpbatch",
+            phase="agent",
+            external_job_name="old-agent",
+            capacity_acquired_at=acquired,
+        )
+    )
+    await session.flush()
+    assert await store.run_group_vm_count(session, group_id) == 1
+
+    durable = RunnerHandle(
+        job_id=job.job_id, provider="gcpbatch", handle=job.external_ref
+    )
+    session.add(durable)
+    await session.flush()
+    assert await store.run_group_vm_count(session, group_id) == 1
+
+    # The park is durable before an early Resume places within the same status pass.
+    typed.agent = PhaseRecord(attempt=1, reservation_state="released")
+    typed.user_paused_at = acquired
+    durable.handle = typed.model_dump_json()
+    await session.flush()
+    assert await store.run_group_vm_count(session, group_id) == 2
+
+    typed.user_paused_at = None
+    durable.handle = typed.model_dump_json()
+    await session.flush()
+    assert (
+        GcpBatchHandle.model_validate_json(job.external_ref).agent.job_name
+        == "old-agent"
+    )
+    assert await store.run_group_vm_count(session, group_id) == 2
+    unkept, kept = await store.run_group_launch_needs(session, group_id)
+    assert unkept + sum(count for _, _, count in kept) == 2
+
+
 async def test_a_checkpoint_records_provider_metadata(
     session, users, monkeypatch
 ) -> None:
@@ -113,3 +177,61 @@ async def test_a_checkpoint_records_provider_metadata(
         session, job, "secured", preparing=True
     )
     assert recorded == [job.job_id]
+
+
+async def test_poll_queues_score_refresh_once_with_the_newly_parked_handle(
+    session, users, monkeypatch
+) -> None:
+    """Persist the changed handle and its refresh together, once per park."""
+    group_id, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    runner = PlacementFakeRunner()
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    group = await session.get_one(RunGroup, group_id)
+    group.paused_at = datetime.now(UTC)
+    typed = GcpBatchHandle(
+        job_id=job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="bucket",
+        agent=PhaseRecord(job_name="agent", state="SCHEDULED"),
+    )
+    job.external_ref = typed.model_dump_json()
+    await session.commit()
+
+    typed.agent = PhaseRecord()
+    typed.user_paused_at = group.paused_at
+    parked = typed.model_dump_json()
+    monkeypatch.setattr(
+        runner,
+        "status",
+        AsyncMock(
+            return_value=RunHandle(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                external_ref=parked,
+                parked_for_pause=True,
+            )
+        ),
+    )
+    queued = sa.select(ScoreRefreshQueue.xact_id).where(
+        ScoreRefreshQueue.job_id == job.job_id
+    )
+    assert (await session.scalars(queued)).all() == []
+
+    await service.poll(session, job)
+    assert (
+        await session.scalar(
+            sa.select(JobSubmission.external_ref).where(
+                JobSubmission.job_id == job.job_id
+            )
+        )
+        == parked
+    )
+    assert (await session.scalars(queued)).all() == [
+        await session.scalar(sa.select(sa.func.txid_current()))
+    ]
+    await service.poll(session, job)
+    assert len((await session.scalars(queued)).all()) == 1

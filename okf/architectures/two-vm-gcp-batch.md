@@ -912,6 +912,26 @@ Ordinary non-quota advances persist the cancelled phase's recorded reservation u
 
 A queued agent or grader with an unused reservation releases it during a quota wait. The runner records an advance intent before requesting Batch cancellation. When Batch reports RUNNING, the job keeps its reservation and the runner waits for the outcome of the request. Success and failure settle normally unless a budget expiry was already recorded. A recorded expiry still settles as a retryable capacity failure. If the runner's quota-release request ends the attempt as CANCELLED before expiry, the runner releases the reservation and resumes placement. Once Compute confirms deletion, the waiting phase keeps its quota deadline but holds no Batch job, reservation or VM slot. It waits even when different quotas block different candidates. Existing sibling wakes and held-head recovery check eligibility and take a fresh reservation for the next attempt. A same-candidate quota-check retry can still use the bypass label. Recovery can adopt an older retry that was already created against its prior hold.
 
+A group Pause parks an unstarted agent phase. The worker reads the stored group flag before
+reserving capacity and before creating a Batch job. If a Batch job is still queued and its
+reservation is unused, the runner saves a pause cancellation intent before asking Batch
+to stop it. It confirms the job is gone or CANCELLED, then confirms reservation deletion
+before clearing the attempt. Pause checks for the attempt's exact unrecorded reservation
+even when the replacement worker has reserve-first disabled. An in-use reservation stays
+with the VM. A RUNNING observation prevents further pause cancellation requests and the
+agent can finish and grade.
+Batch cancellation has no state precondition. If a cancel sent for an idle job lands after
+RUNNING, it ends only that Batch attempt. The worker records no trial failure or retry-budget
+charge and keeps the same job for Resume. A parked trial has no placement deadline and
+holds no worker VM slot. Resume keeps the placement and quota time remaining at the
+committed group Pause. After releasing a reservation, a trial stays in **acquiring capacity**
+while regional or project quota blocks Resume and reacquires a reservation for the same
+job when quota returns.
+
+Resume reuses the private payload from submit. Platform gateway keys last 16 days from
+issuance (`VIRTUAL_KEY_DAYS` in `litellm_proxy.py`). The job's route stores no key expiry,
+so after expiry cancel and use **Run again** to get a fresh key.
+
 When Compute reports a reservation in use before Batch reports RUNNING, the runner skips the short scheduling timeout and keeps the existing total placement deadline. If Batch starts the job before that deadline, the runner clears the placement wake. If the deadline passes first, the runner requests cancellation and waits for a Batch event before settling the retryable capacity failure.
 
 Runner preparation saves its provisional phase hold in the shared HandleStore before a probe or build wait. It saves the cleared hold and resumed placement clock there before publishing the optional checkpoint, then allocates capacity. A replacement host reads the same row without its predecessor's disk; a stale external_ref cannot replace that row. The checkpoint is task-local and optional; stack layer 6 binds it to the owning SQL job row, alongside production preparation, publication verification and permanent-failure settlement. Layer 4 alone does not activate those worker policies.
@@ -922,7 +942,9 @@ Intended-job recovery resumes a candidate handle before provider reads, without 
 
 When no reservation preceded the wait, cleanup preserves the intentional quota-skip target. This covers reserve-first disabled, an absent reservation client and SPOT; publication recovery resumes the same retry with its skip-quota label and placement clock.
 
-New handles use schema 7 so older workers cannot resume a quota release as a reservation-reusing retry. Current readers upgrade earlier schemas while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
+Schema 7 prevents older workers from resuming a quota release as a reservation-reusing retry. Schema 8 uses the same guard to protect a Pause cancellation in flight and a parked trial. Current readers upgrade earlier schemas while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
+
+Roll back to a schema-7 worker only after all live Batch jobs with schema-8 handles have settled. A schema-7 reader refuses every schema-8 handle. Restore a schema-8-capable worker to continue any jobs with these handles.
 
 ## State changes arrive as events (2026-10-30)
 
