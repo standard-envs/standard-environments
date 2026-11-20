@@ -19,6 +19,21 @@ import {
 } from "@/data/skill2env-client";
 import { canSelectTrial, MAX_SELECTED_TRIALS, toggleTrialSelection } from "./skill2env-trial-selection";
 
+/** Select a trial while keeping the sharing limit and deselection available. */
+export function TrialSelectionCheckbox({ trialId, ids, setIds }: {
+  trialId: string; ids: string[]; setIds: (update: (ids: string[]) => string[]) => void;
+}) {
+  return <input
+    type="checkbox"
+    checked={ids.includes(trialId)}
+    disabled={!canSelectTrial(ids, trialId)}
+    onChange={/** Apply the requested selection change. */ (event) => {
+      const checked = event.target.checked;
+      setIds(/** Toggle against the current selection. */ (current) => toggleTrialSelection(current, trialId, checked));
+    }}
+  />;
+}
+
 /** Adds an exact owned task version to a benchmark or requests explicitly selected trial sharing. */
 export function Skill2EnvTaskActions({
   taskId,
@@ -248,15 +263,7 @@ export function Skill2EnvTaskActions({
                       {completedTrials.map((run) => (
                         <li key={run.trialId}>
                           <label className="flex gap-2">
-                            <input
-                              type="checkbox"
-                              checked={trialIds.includes(run.trialId)}
-                              disabled={!canSelectTrial(trialIds, run.trialId)}
-                              onChange={(event) => {
-                                const checked = event.target.checked;
-                                setTrialIds((ids) => toggleTrialSelection(ids, run.trialId, checked));
-                              }}
-                            />
+                            <TrialSelectionCheckbox trialId={run.trialId} ids={trialIds} setIds={setTrialIds} />
                             {run.agent} · {displayModelName(run.model)} ·{" "}
                             {run.reward ?? "unscored"}
                           </label>

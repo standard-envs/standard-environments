@@ -18,8 +18,8 @@ afterEach(() => {cleanup(); fakes.zero = undefined; fakes.read.mockReset();});
 /** Open Details once and wait for the browser's toggle event. */
 async function openDetails(container: HTMLElement) {
   const details = container.querySelector("details")!;
-  const toggled = new Promise<void>((resolve) => details.addEventListener("toggle", () => resolve(), {once: true}));
-  await act(async () => {fireEvent.click(details.querySelector("summary")!); await toggled;});
+  const toggled = new Promise<void>(/** Wait for the native toggle. */ (resolve) => details.addEventListener("toggle", /** Signal the opening. */ () => resolve(), {once: true}));
+  await act(/** Open the panel and let React process its toggle. */ async () => {fireEvent.click(details.querySelector("summary")!); await toggled;});
 }
 
 /** A split row and a disconnected client whose live part has not arrived. */

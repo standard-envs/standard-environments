@@ -583,8 +583,8 @@ it("offers a plugin pick no platform-key route", async () => {
   const roster = stubAgentRoster({ items: [codex] });
   const respond = roster.verdicts.getMockImplementation()!;
   let releaseRoster!: () => void;
-  const pendingRoster = new Promise<void>((resolve) => { releaseRoster = resolve; });
-  roster.verdicts.mockImplementation(async (...args) => { await pendingRoster; return respond(...args); });
+  const pendingRoster = new Promise<void>(/** Hold the roster until the loading state appears. */ (resolve) => { releaseRoster = resolve; });
+  roster.verdicts.mockImplementation(/** Answer the roster after it is released. */ async (...args) => { await pendingRoster; return respond(...args); });
   nav.go(`/settings?section=plugins&plugin=${UNSET.plugin}`);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -595,7 +595,7 @@ it("offers a plugin pick no platform-key route", async () => {
   const harness = await screen.findByRole("combobox", { name: "Harness" });
   expect(within(harness).getByRole("option", { name: "loading harnesses…" })).toBeInTheDocument();
   const codexOption = within(harness).findByRole("option", { name: "codex" });
-  await act(async () => releaseRoster());
+  await act(/** Let the roster populate the select. */ async () => releaseRoster());
   await codexOption;
   await user.selectOptions(harness, "codex");
   const route = await screen.findByRole("combobox", { name: "codex route" });

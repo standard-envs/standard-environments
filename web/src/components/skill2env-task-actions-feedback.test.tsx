@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import * as skill from "@/data/skill2env-client";
-import { Skill2EnvTaskActions } from "./skill2env-task-actions";
+import { Skill2EnvTaskActions, TrialSelectionCheckbox } from "./skill2env-task-actions";
 
 vi.mock("@/data/real", () => ({ listTrials: () => [{
   id: "corpus-trial", taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3", taskDigest: null,
@@ -165,9 +166,9 @@ it("aborts an in-flight later page when task actions unmount", async () => {
   expect(later?.aborted).toBe(true);
 });
 
-it("selects across pages and submits a replacement", async () => {
-  const api = apiPages(async (offset) => page(
-    Array.from({ length: Math.min(50, 51 - offset) }, (_, n) => trial(offset + n)), offset, 51));
+it("selects across pages and submits a replacement", /** Retain and replace selections across page boundaries. */ async () => {
+  const api = apiPages(/** Serve the requested page of completed trials. */ async (offset) => page(
+    Array.from({ length: Math.min(50, 51 - offset) }, /** Build the trial at this offset. */ (_, n) => trial(offset + n)), offset, 51));
   renderActions();
   const user = await openSelection();
   await screen.findByRole("checkbox", { name: /^agent-0 ·/ });
@@ -178,7 +179,35 @@ it("selects across pages and submits a replacement", async () => {
   await user.click(checkbox(0));
   await user.click(checkbox(50));
   await user.click(screen.getByRole("button", { name: "Submit sharing request" }));
-  await waitFor(() => expect(api.posted).toHaveLength(1));
+  await waitFor(/** Wait for the sharing request to reach the API. */ () => expect(api.posted).toHaveLength(1));
   expect(api.posted[0]).toEqual([id(1), id(50)]);
   expect(api.offsets).toEqual([0, 50]);
+});
+
+it("disables another trial at the limit until a selected trial is removed", /** Exercise the checkbox at the server limit without a thousand UI clicks. */ () => {
+  const submit = vi.fn();
+  const full = Array.from({length: 1000}, /** Name each selected trial. */ (_, index) => id(index));
+  /** Render the same checkbox the sharing form uses with an existing selection. */
+  function SelectionAtLimit() {
+    const [ids, setIds] = useState(full);
+    return <>
+      <label>Selected trial<TrialSelectionCheckbox trialId={id(0)} ids={ids} setIds={setIds} /></label>
+      <label>Next trial<TrialSelectionCheckbox trialId={id(1000)} ids={ids} setIds={setIds} /></label>
+      <button onClick={/** Capture the chosen IDs after replacement. */ () => submit(ids)}>Capture selection</button>
+    </>;
+  }
+  render(<SelectionAtLimit />);
+  const selected = screen.getByRole("checkbox", { name: "Selected trial" });
+  const next = screen.getByRole("checkbox", { name: "Next trial" });
+  expect(selected).toBeChecked();
+  expect(next).toBeDisabled();
+  fireEvent.click(selected);
+  expect(next).toBeEnabled();
+  fireEvent.click(next);
+  expect(next).toBeChecked();
+  fireEvent.click(screen.getByRole("button", {name: "Capture selection"}));
+  expect(submit).toHaveBeenCalledOnce();
+  expect(submit.mock.calls[0][0]).toHaveLength(1000);
+  expect(submit.mock.calls[0][0]).toContain(id(1000));
+  expect(submit.mock.calls[0][0]).not.toContain(id(0));
 });

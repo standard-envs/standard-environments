@@ -12,3 +12,10 @@
   status: pass
   method: "Read the sharing and portfolio controls sections against the trial picker, selection helper and boundary and page tests; did not re-read the remaining sections."
   details: "The picker shares its existing selection limit and toggle rule with the boundary test; the UI test covers cross-page selection."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/t86-web-load-flakes"
+  at: "2026-11-20T04:46:03Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing and portfolio controls sections against the picker, checkbox, selection helper and boundary and page tests; did not re-read the remaining sections."
+  details: "The picker uses its existing selection limit and toggle in the checkbox; tests cover the 1,000-trial boundary and cross-page selection."

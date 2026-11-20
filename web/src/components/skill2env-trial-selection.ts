@@ -8,6 +8,6 @@ export function canSelectTrial(ids: string[], id: string): boolean {
 
 /** Add or remove one selected trial while preserving the existing limit. */
 export function toggleTrialSelection(ids: string[], id: string, checked: boolean): string[] {
-  if (!checked) return ids.filter((item) => item !== id);
+  if (!checked) return ids.filter(/** Retain every other trial. */ (item) => item !== id);
   return canSelectTrial(ids, id) && !ids.includes(id) ? [...ids, id] : ids;
 }

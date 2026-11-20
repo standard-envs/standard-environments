@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { canSelectTrial, toggleTrialSelection } from "./skill2env-trial-selection";
 
-it("enforces the selection limit while allowing deselection and replacement", () => {
-  const full = Array.from({length: 1000}, (_, index) => `trial-${index}`);
+it("enforces the selection limit while allowing deselection and replacement", /** Check the existing server limit and replacement path. */ () => {
+  const full = Array.from({length: 1000}, /** Give each selection a distinct ID. */ (_, index) => `trial-${index}`);
   expect(canSelectTrial(full, "trial-1000")).toBe(false);
   expect(canSelectTrial(full, "trial-0")).toBe(true);
   expect(toggleTrialSelection(full, "trial-1000", true)).toEqual(full);
