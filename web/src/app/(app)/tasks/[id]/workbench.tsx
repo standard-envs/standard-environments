@@ -354,7 +354,7 @@ export function Workbench({
         <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
         <ForkOriginChip origin={task.forkOrigin} />
-        <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />
+        <ForkUpdateButton task={task} />
         {task.domain ? <Chip tone="taxonomy">Domain · {task.domain}</Chip> : null}
         {task.category ? <Chip tone="taxonomy">Category · {task.category}</Chip> : null}
 

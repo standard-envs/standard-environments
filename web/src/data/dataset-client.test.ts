@@ -970,14 +970,16 @@ describe("fetchCorpusTaskPage", () => {
     expect(page.items.map((task) => task.sourceBenchmark)).toEqual(["acme/suite", null]);
   });
 
-  it("maps a fork's origin versions, and null when the API sends none", async () => {
+  it("identifies forks separately from origin versions", async () => {
+    const forked_from_digest = `sha256:${"b".repeat(64)}`;
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
         json(
-          taskPageWire(3, [
-            taskWire({ fork_origin: { version: 1, latest_version: 3, can_update: true } }),
-            taskWire({ fork_origin: { version: 2, latest_version: null, can_update: false } }),
+          taskPageWire(4, [
+            taskWire({ forked_from_digest, fork_origin: { version: 1, latest_version: 3, can_update: true } }),
+            taskWire({ forked_from_digest, fork_origin: { version: 2, latest_version: null, can_update: false } }),
+            taskWire({ forked_from_digest, fork_origin: null }),
             taskWire(),
           ]),
         ),
@@ -986,9 +988,11 @@ describe("fetchCorpusTaskPage", () => {
 
     const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
 
+    expect(page.items.map((task) => task.isFork)).toEqual([true, true, true, false]);
     expect(page.items.map((task) => task.forkOrigin)).toEqual([
       { version: 1, latestVersion: 3, canUpdate: true },
       { version: 2, latestVersion: null, canUpdate: false },
+      null,
       null,
     ]);
   });

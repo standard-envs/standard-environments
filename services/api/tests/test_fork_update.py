@@ -265,9 +265,18 @@ async def test_a_current_fork_and_a_task_that_is_no_fork_have_no_update(
     """Update needs an origin with a newer accepted version, and only a fork has one."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, _ = await _fork_into_benchmark(client, origin)
+    preview = await client.get(_path(fork_id), headers=as_user(FORKER))
+    assert preview.status_code == 409, preview.text
+    assert preview.json()["code"] == "fork_up_to_date", preview.text
+    assert "current" in preview.json()["detail"], preview.text
+
     current = await _update(client, fork_id)
     assert current.status_code == 409, current.text
     assert "current" in current.json()["detail"], current.text
+
+    other_preview = await client.get(_path(str(origin.task_id)), headers=as_user(OWNER))
+    assert other_preview.status_code == 409, other_preview.text
+    assert "code" not in other_preview.json(), other_preview.text
 
     not_a_fork = await _update(client, str(origin.task_id), OWNER)
     assert not_a_fork.status_code == 409, not_a_fork.text

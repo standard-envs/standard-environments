@@ -32,7 +32,15 @@ afterEach(() => {
 /** Member `index` as a fork its reader may update from origin v1 to v2. */
 function behindMember(index: number): CustomBenchmarkMember {
   const row = member(index);
-  return { ...row, task: { ...row.task, forkOrigin: { version: 1, latestVersion: 2, canUpdate: true } } };
+  return {
+    ...row,
+    task: {
+      ...row.task,
+      isFork: true,
+      contributorId: identityStore.PRESETS.contributor.userId,
+      forkOrigin: { version: 1, latestVersion: 2, canUpdate: true },
+    },
+  };
 }
 
 /** The behind-forks row the API lists for member `index`. */
@@ -108,27 +116,37 @@ it("keeps the inline Update on rows that have no menu", async () => {
   );
   renderDetail();
 
-  expect(await screen.findByRole("button", { name: "Update to v2" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Update fork" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();
 });
 
-it("offers Update to latest version on behind rows only and stays on the benchmark after it", async () => {
-  serve([behindMember(1), member(2)]);
+it("offers Update fork in a current or behind fork's row menu and stays on the benchmark after save", async () => {
+  const current = behindMember(2);
+  serve([behindMember(1), { ...current, task: { ...current.task, forkOrigin: null } }, member(3)]);
   vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
-  vi.spyOn(customBenchmarksApi, "fetchForkUpdatePlan").mockResolvedValue({ fromVersion: 1, toVersion: 2, files: [] });
+  const preview = vi.spyOn(customBenchmarksApi, "fetchForkUpdatePlan")
+    .mockRejectedValueOnce(new customBenchmarksApi.CustomBenchmarkRequestError("Current", 409, "fork_up_to_date"))
+    .mockResolvedValue({ fromVersion: 1, toVersion: 2, files: [] });
   const update = vi
     .spyOn(customBenchmarksApi, "updateFork")
     .mockResolvedValue({ id: UPDATED, version: 2, state: "accepted" });
   const user = userEvent.setup();
   renderDetail();
 
-  await user.click(await screen.findByRole("button", { name: "Actions for task-2-fork" }));
-  expect(screen.queryByRole("menuitem", { name: "Update to latest version" })).toBeNull();
-  // One control per row: the menu item, with no inline Update beside the chip.
-  expect(screen.queryByRole("button", { name: "Update to v2" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Actions for task-3-fork" }));
+  expect(screen.queryByRole("menuitem", { name: "Update fork" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update fork" })).toBeNull();
   await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Actions for task-2-fork" }));
+  await user.click(screen.getByRole("menuitem", { name: "Update fork" }));
+  const currentDialog = screen.getByRole("dialog", { name: "Update fork" });
+  expect(await within(currentDialog).findByText("This fork is up to date. There’s nothing to update.")).toBeVisible();
+  expect(preview).toHaveBeenCalledWith(current.task.id, expect.any(AbortSignal));
+  await user.click(within(currentDialog).getByRole("button", { name: "Close" }));
+  expect(update).not.toHaveBeenCalled();
+
   await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
-  await user.click(screen.getByRole("menuitem", { name: "Update to latest version" }));
+  await user.click(screen.getByRole("menuitem", { name: "Update fork" }));
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   await user.click(await within(dialog).findByRole("button", { name: "Update to v2" }));
 
@@ -150,9 +168,9 @@ it("keeps the inline Update for a reader who may edit the benchmark but does not
 
   await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
   expect(screen.getByRole("menuitem", { name: "Move to top" })).toBeInTheDocument();
-  expect(screen.queryByRole("menuitem", { name: /Update to latest version/ })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /Update fork/ })).toBeNull();
   await user.keyboard("{Escape}");
-  expect(screen.getByRole("button", { name: "Update to v2" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Update fork" })).toBeVisible();
 });
 
 // An update repoints a member to its new version while an unsaved order still holds the old
@@ -171,6 +189,6 @@ it("holds both updates while the order is unsaved, as Archive is held", async ()
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
   expect(
-    screen.getByRole("menuitem", { name: "Update to latest version (save or discard the order first)" }),
+    screen.getByRole("menuitem", { name: "Update fork (save or discard the order first)" }),
   ).toBeDisabled();
 });

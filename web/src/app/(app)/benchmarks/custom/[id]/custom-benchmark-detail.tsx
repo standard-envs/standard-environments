@@ -671,7 +671,7 @@ function MemberTable({
   const [base, setBase] = useState<readonly string[]>(saved);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-  // The behind member whose Update to latest version opened the single-fork dialog.
+  // The member whose Update fork opened the dialog.
   const [updating, setUpdating] = useState<string | null>(null);
   // One row at a time previews deleting its task version; the preview counts what goes.
   const removal = useTaskDeletion(dropDeleted);
@@ -1039,13 +1039,13 @@ function MemberTable({
                             onSelect: () => moveRow(task.id, order.length - 1),
                           },
                           // A new version would leave an unsaved order holding the old id.
-                          ...(task.forkOrigin?.canUpdate && updateInMenu
+                          ...(task.isFork && updateInMenu
                             ? [
                                 {
                                   label: dirty
-                                    ? "Update to latest version (save or discard the order first)"
-                                    : "Update to latest version",
-                                  disabled: dirty,
+                                    ? "Update fork (save or discard the order first)"
+                                    : "Update fork",
+                                  disabled: dirty || task.contributorId !== devUserId,
                                   onSelect: () => setUpdating(task.id),
                                 },
                               ]

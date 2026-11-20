@@ -234,10 +234,14 @@ it("carries the gate's rung rewards and canary for the task page's gate section"
   const { task } = await loadTaskPreviewWorkspace(TASK_ID);
 
   expect(task.gateEvidence).toEqual({ nopReward: 0, oracleReward: 0.5, canaryPresent: true });
+  expect(task.isFork).toBe(false);
   expect(task.forkOrigin).toBeNull();
 });
 
-it("carries a fork's origin versions for the task page header", async () => {
+it.each([
+  { version: 1, latest_version: 4, can_update: true },
+  null,
+])("identifies a fork even when its origin data is %j", async (origin) => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -248,7 +252,9 @@ it("carries a fork's origin versions for the task page header", async () => {
           visibility: "private", contributor_id: "dev-contributor", title: "Ledger",
           domain: null, task_format_version: "1.4", profile_version: null, app_slugs: [],
           created_at: "2026-11-14T12:00:00Z", validity_gate: null,
-          author_run_status: "not_applicable", fork_origin: { version: 1, latest_version: 4, can_update: true },
+          author_run_status: "not_applicable",
+          forked_from_digest: `sha256:${"b".repeat(64)}`,
+          fork_origin: origin,
         },
         validity_gate: null,
         instruction: "Reconcile the ledger.",
@@ -263,7 +269,8 @@ it("carries a fork's origin versions for the task page header", async () => {
 
   const { task } = await loadTaskPreviewWorkspace(TASK_ID);
 
-  expect(task.forkOrigin).toEqual({ version: 1, latestVersion: 4, canUpdate: true });
+  expect(task.isFork).toBe(true);
+  expect(task.forkOrigin).toEqual(origin ? { version: 1, latestVersion: 4, canUpdate: true } : null);
 });
 
 it("maps every gate rung and the retained quality report the task page shows", async () => {

@@ -61,7 +61,10 @@ a run carrying a private skill's instructions is owner-only even for an admin. R
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
 SE analyze report opens; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
-slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip. `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
+slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip.
+The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
+describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
+`test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
 the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMIN_ROLES`), that the Run on row names
