@@ -40,9 +40,8 @@ class RebuildAskFrame:
     owners: set[Owner] = field(default_factory=set)
     run_finished: set[Owner] = field(default_factory=set)
     causes: dict[Owner, set[str]] = field(default_factory=dict)
-    # PR 2409 round 1's "cause tracking has no production consumer" is invalid: cause
-    # sets in the frame are the shared prerequisite Sol's spec asks for, and Analyze 1a
-    # owns cause transport and is the consumer built on this branch.
+    # Causes ride in the frame so a released savepoint's labels merge into its parent
+    # and a rolled-back one's are dropped with the asks they describe.
 
     def merge(self, child: RebuildAskFrame) -> None:
         """Union a released savepoint's asks, run-end flags, and causes into self."""
@@ -93,9 +92,8 @@ def _frames(
     session: Session, *, create: bool = False
 ) -> dict[SessionTransaction, RebuildAskFrame]:
     """Pending ask frames on *session* keyed by innermost SessionTransaction."""
-    # PR 2409 round 1's "savepoint asks lost when the root frame is pruned or mirrored"
-    # is invalid: only the root frame is ever pruned, a savepoint's asks sit in its own
-    # frame, and a released savepoint re-mirrors the root on commit.
+    # Only the root frame is ever pruned; a savepoint's asks sit in its own frame, and a
+    # released savepoint re-mirrors the root on commit.
     frames: dict[SessionTransaction, RebuildAskFrame] | None = session.info.get(
         _FRAMES_KEY
     )
@@ -106,9 +104,8 @@ def _frames(
         session.info[_FRAMES_KEY] = frames
     root = session.get_transaction()
     if root is not None and (root_frame := frames.get(root)) is not None:
-        # PR 2409 round 1's "stop reconciling mirrored ask sets" is invalid: in
-        # production REBUILD_KEY holds this frame's own set or nothing, so this runs
-        # only when a test replaces the key, whose rewrite is its own change.
+        # In production the mirror is this frame's own set or absent; this restores the
+        # sets after the one outside writer, a test's reset between steps.
         if root_frame.owners and session.info.get(REBUILD_KEY) is not root_frame.owners:
             ext = set(session.info.get(REBUILD_KEY) or ())
             root_frame.owners.clear()
