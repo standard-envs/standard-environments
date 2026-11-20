@@ -192,10 +192,10 @@ backups belongs in this flow until that policy is defined.
   within its agreed scope and limits. State this near active-run sign-out if needed.
 - Signing back in returns the owner to durable progress and results.
 - **Cancel run** stops that run. **Cancel group** stops trials that have yet
-  to start and separate Batch graders that have yet to start. Work already
-  running can finish. The group reports "cancelling — N finishing" while it
-  drains. Retrying another slot keeps the original Batch grader's Cancel in
-  effect.
+  to start. Outside campaigns, it also stops separate Batch graders that have
+  yet to start. Work already running can finish. The group reports
+  "cancelling — N finishing" while it drains. Retrying another slot keeps the
+  original Batch grader's Cancel in effect.
 - Account suspension, credential disablement and run cancellation remove authority;
   they do not silently move execution to the owner's keys or another user's key.
 

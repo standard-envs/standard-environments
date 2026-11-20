@@ -2871,10 +2871,11 @@ async def test_retry_of_another_slot_preserves_an_unobserved_grader_cancel(
     typed = GcpBatchHandle.model_validate_json(waiting.external_ref)
     assert typed.phase is BatchPhase.GRADER and typed.live().job_name is None
     assert len(h.batch.requests) == 1
-    grader.external_ref = waiting.external_ref
+    assert agent.external_ref and agent.external_ref != waiting.external_ref
+    grader.external_ref = agent.external_ref
     session.add(
         RunnerHandle(
-            job_id=grader.job_id, provider="gcpbatch", handle=grader.external_ref
+            job_id=grader.job_id, provider="gcpbatch", handle=waiting.external_ref
         )
     )
     await session.commit()
@@ -2887,6 +2888,9 @@ async def test_retry_of_another_slot_preserves_an_unobserved_grader_cancel(
     await session.refresh(group)
     requested_at = group.cancel_requested_at
     assert requested_at is not None
+    await session.refresh(grader)
+    assert grader.cancel_requested_at is None
+    assert grader.batch_grader_cancel_requested_at == requested_at
 
     retried = await client.post(
         f"/run-groups/{group_id}/retry",

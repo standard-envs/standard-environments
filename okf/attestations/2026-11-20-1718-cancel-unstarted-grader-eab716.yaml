@@ -104,3 +104,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the cancellation review sequence and decisions D06 and D07. They concern credential authority and do not describe the grader-only intent. The review ledger was not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."

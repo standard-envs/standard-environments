@@ -929,9 +929,10 @@ committed group Pause. After releasing a reservation, a trial stays in **acquiri
 while regional or project quota blocks Resume and reacquires a reservation for the same
 job when quota returns.
 
-Ordinary run-group Cancel stops an unstarted separate grader, including one waiting
-for capacity, and retains the agent output already saved. The existing dispatcher wake
-delivers the committed group control. The runner checks group Cancel after the usage
+Explicit Cancel on a run group outside a campaign stops an unstarted separate grader,
+including one waiting for capacity, and retains the agent output already saved.
+Campaigns and benchmark deletion let started trials finish grading. The existing
+dispatcher wake delivers the committed group control. The runner checks group Cancel after the usage
 write and immediately before creating the grader. It adopts a grader whose create may have
 succeeded and checks its Batch state and reservation use before sending a cancel.
 Group Cancel leaves a grader running once Batch reports RUNNING or Compute confirms

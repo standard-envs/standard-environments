@@ -1758,7 +1758,9 @@ async def cancel_run_group(
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
-    await request_group_cancel(session, group)
+    await request_group_cancel(
+        session, group, cancel_unstarted_graders=group.campaign_id is None
+    )
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
@@ -1823,7 +1825,11 @@ async def operator_cancel_run_group(
 
 
 async def request_group_cancel(
-    session: AsyncSession, group: RunGroup, *, include_running: bool = False
+    session: AsyncSession,
+    group: RunGroup,
+    *,
+    include_running: bool = False,
+    cancel_unstarted_graders: bool = False,
 ) -> None:
     """Record group cancellation; operators may also stop current running children.
     The caller holds the group lock, authorizes the request and commits."""
@@ -1833,7 +1839,7 @@ async def request_group_cancel(
     # Read before the stamps below, which settle a failed job awaiting its retry.
     jobs, was_open = await _lock_for_run_end(session, group)
     requested_at = datetime.now(UTC)
-    wake_grader = group.cancel_requested_at is None and not include_running
+    wake_grader = group.cancel_requested_at is None and cancel_unstarted_graders
     group_cancel_at = group.cancel_requested_at or requested_at
     group.cancel_requested_at = group_cancel_at
     unstarted = {
@@ -1870,7 +1876,7 @@ async def request_group_cancel(
         ):
             job.cancel_requested_at = job.cancel_requested_at or requested_at
         elif (
-            not include_running
+            cancel_unstarted_graders
             and job.environment == RunnerEnvironment.GCPBATCH.value
             and job.status not in _TERMINAL
             and job.terminal_status is None

@@ -1266,8 +1266,9 @@ and launches only its own job.
 
 ## Batch grader cancellation
 
-Ordinary run-group Cancel wakes the dispatcher after commit. The full dispatch pass
-signals current owned Batch graders that may still be unstarted. It checks the
+Explicit Cancel on a run group outside a campaign wakes the dispatcher after commit.
+The full dispatch pass signals current owned Batch graders that may still be
+unstarted. It checks the
 durable phase first, since a worker can save the grader handle before publishing it
 to the job row. Started graders and requests already sent need no repeat signal.
 The dispatcher and placement observer read the same grader-only intent on the job,

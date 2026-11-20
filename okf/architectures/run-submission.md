@@ -1334,13 +1334,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 - **A run-group cancel drains.** `cancel_run_group` sets
   `run_groups.cancel_requested_at` and flags current jobs that have not started
   plus failed ones. A local Harbor process and a running Batch agent can finish.
-  GCP Batch stops separate graders that have yet to start and preserves the saved
-  agent output. Ordinary Cancel saves the group request time in
-  `job_submissions.batch_grader_cancel_requested_at` for live Batch jobs it leaves to
-  finish the agent. This controls grading across a Retry that reopens the group.
+  On GCP Batch groups outside campaigns, explicit Cancel stops separate graders
+  that have yet to start and preserves the saved agent output. It saves the request
+  time in `job_submissions.batch_grader_cancel_requested_at` for live Batch jobs it
+  leaves to finish the agent. This controls grading across a Retry that reopens the group.
   The worker uses current Batch and reservation state to let already running graders
   finish. Once it proves a grader stopped, it copies the request time to the job's
-  cancellation stamp so the stopped slot remains eligible for Retry.
+  cancellation stamp so the stopped slot remains eligible for Retry. Campaign end,
+  giving back campaign work, and benchmark deletion let started trials finish grading.
   While the group stays cancelled the scheduler retries nothing and lineage reports no
   pending automatic retry. Retrying a cancelled group (principal, 2026-11-03) is the
   one way back: `_operator_retry_candidates`
