@@ -3116,7 +3116,7 @@ def launch_option_kwargs(
         return {}
     catalog_choices: dict[str, Sequence[str | int]] | None = None
     if catalog_models:
-        # Every fanned-out model must offer a bound value; no tiers means none.
+        # Every fanned-out model must offer a bound value; no entries means none.
         offered_efforts = set.intersection(*(set(m.efforts) for m in catalog_models))
         offered_windows = set.intersection(
             *(set(m.context_windows) for m in catalog_models)
@@ -3127,11 +3127,12 @@ def launch_option_kwargs(
         }
     elif not catalog_evidence:
         # An exact target carries no catalog row here: a bound option has no
-        # measured tiers to admit against, so it is refused (PR 387 r3).
+        # measured catalog values to admit against, so it is refused (PR 387 r3).
         catalog_choices = {CATALOG_EFFORTS: [], CATALOG_CONTEXT_WINDOWS: []}
     try:
         if catalog_choices is None and _names_a_passthrough_option(agent, options):
-            # Its only vocabulary is a model's tiers, and no catalog model is in hand.
+            # Its only vocabulary is the picked model's catalog values, and no catalog
+            # model is in hand.
             catalog_choices = {CATALOG_EFFORTS: [], CATALOG_CONTEXT_WINDOWS: []}
         return admit_launch_options(
             agent,
@@ -3149,9 +3150,11 @@ def launch_option_kwargs(
 
 
 def _names_a_passthrough_option(agent: str, options: Mapping[str, Any]) -> bool:
-    """Whether `options` sets a catalog-bound option that has no static vocabulary."""
+    """Whether `options` sets a catalog-bound effort with no static vocabulary."""
     return any(
-        option.name in options and option.catalog_field and not option.choices
+        option.name in options
+        and option.catalog_field == CATALOG_EFFORTS
+        and not option.choices
         for option in user_facing_launch_options(agent)
     )
 
