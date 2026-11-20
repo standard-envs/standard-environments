@@ -405,8 +405,8 @@ class TaskImageBuilder:
     def tool_proxied(self, recipe: ImageRecipe) -> tuple[Path, list[str]]:
         """The recipe and its `tool_proxy_variables` arguments: a copy whose stages
         default each to its TOOL_PROXY_ARG argument; none offline."""
-        # Synchronous on purpose: a few-KB recipe read and copy, beside the synchronous
-        # save() and record() build_recipe makes before a build that runs for minutes.
+        # A plain `def` for build_recipe's `to_thread` hop: the stage rewrite parses the
+        # Dockerfile, which async code reaches only through a worker thread.
         variables = {} if self.offline_runs else self.network.tool_proxy_variables()
         if not variables:
             return recipe.dockerfile, []
@@ -432,7 +432,7 @@ class TaskImageBuilder:
         self.images[recipe.key] = tag
         self.save()
         started = time.monotonic()
-        dockerfile, proxy_args = self.tool_proxied(recipe)
+        dockerfile, proxy_args = await asyncio.to_thread(self.tool_proxied, recipe)
         self.record(recipe=recipe.key, status="building", image=tag)
         args = [
             "buildx",
