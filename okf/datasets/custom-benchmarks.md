@@ -1137,8 +1137,7 @@ applies (Code rule 12). There is no text merge. The save reads and prepares the 
 including the catch-up entry comparison, before taking its write locks. It then rereads the sources,
 access and draft under those locks; a changed source is prepared again after its savepoint releases
 the attempt's locks, while a newer accepted target is refused for a fresh preview. `prepare_update`
-and `apply_prepared_update` expose those steps; a caller deferring board marks must mark the returned
-benchmark ids. The ordinary Update marks them in its own transaction. The save locks both identities (sorted), reads the
+and `apply_prepared_update` expose those steps; Update marks moved boards in its transaction. The save locks both identities (sorted), reads the
 origin the fork follows again once they are held (an Update that held them first may have recorded a
 catch-up, below), then locks the fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
 benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications

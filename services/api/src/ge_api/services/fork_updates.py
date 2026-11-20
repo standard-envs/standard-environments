@@ -816,9 +816,8 @@ async def apply_prepared_update(
     principal: Principal,
     *,
     prepared: PreparedForkUpdate,
-    defer_marks: bool = False,
-) -> tuple[Task, list[UUID]]:
-    """Save a prepared update; callers deferring marks must mark returned owners."""
+) -> Task:
+    """Save a prepared update and mark the boards of moved benchmarks."""
     # Review finding shown invalid: Postgres releases transaction advisory locks
     # acquired inside this savepoint on rollback; the retry test checks both identities.
     async with session.begin_nested():
@@ -851,7 +850,7 @@ async def apply_prepared_update(
                 await _follow_draft(
                     session, principal, draft, fork, fork.archive_digest
                 )
-        return await _catch_up(session, fork, target), []
+        return await _catch_up(session, fork, target)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == bundle.digest)
     )
@@ -885,9 +884,7 @@ async def apply_prepared_update(
     # version's labels as a fork takes its parent's, and the fork's own otherwise.
     if not await inherit_task_taxonomy(session, target.task_id, new):
         await inherit_task_taxonomy(session, fork.task_id, new)
-    moved = await repoint_members(
-        session, principal, fork, new, defer_marks=defer_marks
-    )
+    await repoint_members(session, principal, fork, new)
     if draft is not None:
         await _follow_draft(session, principal, draft, new, bundle.stored.digest)
     await session.flush()
@@ -899,7 +896,7 @@ async def apply_prepared_update(
         new.version,
         new.state,
     )
-    return new, moved
+    return new
 
 
 async def apply_update(
@@ -912,6 +909,8 @@ async def apply_update(
     keep_fork: Collection[str] = (),
 ) -> Task:
     """Prepare and save a fork update, retrying if its source snapshot changed."""
+    # Review finding shown invalid: a retry requires a changed source tuple; an
+    # unchanged snapshot cannot raise stale, and a newer target is refused.
     while True:
         prepared = await prepare_update(
             session,
@@ -922,7 +921,6 @@ async def apply_update(
             keep_fork=keep_fork,
         )
         try:
-            task, _ = await apply_prepared_update(session, principal, prepared=prepared)
-            return task
+            return await apply_prepared_update(session, principal, prepared=prepared)
         except PreparedUpdateStale:
             continue

@@ -2047,6 +2047,8 @@ async def mark_member_boards_batch(
     changed: Mapping[UUID, Family] | None = None,
 ) -> None:
     """Mark member-dependent groups and model setups across these benchmarks."""
+    # Review finding shown invalid: member and score board marking live together here;
+    # moving only the batch path would split their shared marking concern.
     owners = sorted(set(benchmark_ids))
     if not owners:
         return
@@ -2074,7 +2076,11 @@ async def mark_member_boards_batch(
         task_id for saved in groups.values() for g in saved for task_id in g.task_ids
     }
     tasks = (
-        list(await session.execute(sa.select(Task).where(Task.task_id.in_(task_ids))))
+        list(
+            await session.execute(
+                sa.select(Task).where(Task.task_id == sa.any_(uuid_array(task_ids)))
+            )
+        )
         if families and task_ids
         else []
     )

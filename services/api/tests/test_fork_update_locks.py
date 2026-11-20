@@ -22,7 +22,6 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import fork_updates
-from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.authoring import create_or_resume_draft, write_draft_file
 from ge_api.services.benchmark_sharing import grant_benchmark
 from ge_api.services.bundles import ingest_bundle
@@ -201,53 +200,6 @@ async def test_a_new_origin_during_preparation_refuses_the_old_choice(
             await author.rollback()
 
 
-async def test_prepared_update_returns_benchmarks_for_deferred_marking(
-    isolated_engine, bundle_storage, tmp_path: Path
-) -> None:
-    """A later transaction can apply the prepared content and record moved owners."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    _, editor, _, fork_id = await _seed(factory, bundle_storage, tmp_path)
-    async with factory() as db, db.begin():
-        fork = await db.get_one(Task, fork_id)
-        benchmark = CustomBenchmark(
-            owner_id=editor.user_id,
-            name="Deferred marking",
-            domain_keys=["software_computing"],
-            capability_keys=["coding_software_maintenance"],
-            taxonomy_version="v1",
-        )
-        db.add(benchmark)
-        await db.flush()
-        benchmark_id = benchmark.benchmark_id
-        db.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark_id,
-                task_id=fork_id,
-                task_digest=fork.digest,
-                ordinal=0,
-            )
-        )
-    async with factory() as prepare_session:
-        prepared = await prepare_update(
-            prepare_session, bundle_storage, editor, fork_id, to_version=2
-        )
-        await prepare_session.commit()
-    async with factory() as update_session:
-        updated, moved = await apply_prepared_update(
-            update_session, editor, prepared=prepared, defer_marks=True
-        )
-        assert moved == [benchmark_id]
-        assert updated.version == 2
-        assert not update_session.sync_session.info.get(REBUILD_KEY)
-        pinned = await update_session.scalar(
-            sa.select(CustomBenchmarkTask.task_id).where(
-                CustomBenchmarkTask.benchmark_id == benchmark_id
-            )
-        )
-        assert pinned == updated.task_id
-        await update_session.rollback()
-
-
 async def test_stale_preparation_releases_its_locks_without_losing_caller_writes(
     isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
 ) -> None:
@@ -292,7 +244,7 @@ async def test_stale_preparation_releases_its_locks_without_losing_caller_writes
         refreshed = await prepare_update(
             updater, bundle_storage, editor, fork_id, to_version=2
         )
-        updated, _ = await apply_prepared_update(updater, editor, prepared=refreshed)
+        updated = await apply_prepared_update(updater, editor, prepared=refreshed)
         assert updated.version == 2
         assert user.display_name == "Pending edit"
         await updater.rollback()
@@ -715,3 +667,125 @@ async def test_an_update_waiting_on_a_catch_up_reads_the_origin_it_now_follows(
                     await pending
             await second.rollback()
             await first.rollback()
+
+
+async def test_repoint_and_score_campaign_recount_finish_without_deadlock(
+    isolated_engine,
+):
+    """A score recount and a repoint both commit their marks and campaign changes."""
+    from test_custom_benchmark_rounds_api import OWNER
+    from test_fork_update_batch_marks import _memberships
+
+    from ge_api.db.tables import (
+        AnalyzeModelStats,
+        Campaign,
+        CampaignTask,
+        LeaderboardModelSettings,
+    )
+    from ge_api.services import analyze_stats
+    from ge_api.services.analyze_parts import DEFINITION, SCORE, marks_of
+    from ge_api.services.campaign_cells import recount_campaigns
+    from ge_api.services.custom_benchmarks import repoint_members
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        old, new, benchmarks = await _memberships(seed, 1)
+        benchmark_id = benchmarks[0].benchmark_id
+        setting = await seed.scalar(
+            sa.select(LeaderboardModelSettings).where(
+                LeaderboardModelSettings.custom_benchmark_id == benchmark_id
+            )
+        )
+        assert setting is not None
+        board_id = uuid4()
+        seed.add(
+            AnalyzeModelStats(
+                settings_id=setting.id,
+                benchmark_id=benchmark_id,
+                board_id=board_id,
+                trial_ids=[],
+                run_group_ids=[],
+            )
+        )
+        campaign = Campaign(
+            custom_benchmark_id=benchmark_id,
+            started_by=OWNER,
+            status="open",
+            setup={},
+            harness="codex",
+            harness_version="1",
+            provider="openai",
+            model="model-a",
+            task_total=1,
+            running_count=3,
+        )
+        seed.add(campaign)
+        await seed.flush()
+        seed.add(
+            CampaignTask(
+                campaign_id=campaign.campaign_id,
+                task_id=old.task_id,
+                ordinal=0,
+                task_name=old.name,
+                state="open",
+            )
+        )
+        old_id, new_id = old.task_id, new.task_id
+        campaign_id, family = campaign.campaign_id, (old.org, old.name)
+        await seed.commit()
+
+    marked, release = asyncio.Event(), asyncio.Event()
+    async with factory() as score, factory() as fork, factory() as observer:
+        pid = await fork.scalar(sa.text("SELECT pg_backend_pid()"))
+
+        async def score_and_recount():
+            """Hold the real score mark until the competing repoint waits."""
+            await analyze_stats.mark_family_boards(score, {family}, SCORE)
+            marked.set()
+            await release.wait()
+            await recount_campaigns(score, [campaign_id])
+            await score.commit()
+
+        async def move_and_commit():
+            """Move the member through the production repoint path and commit."""
+            before, after = (
+                await fork.get_one(Task, old_id),
+                await fork.get_one(Task, new_id),
+            )
+            await repoint_members(
+                fork, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), before, after
+            )
+            await fork.commit()
+
+        grading = asyncio.create_task(score_and_recount())
+        moving = None
+        try:
+            await asyncio.wait_for(marked.wait(), 20)
+            moving = asyncio.create_task(move_and_commit())
+            await _wait_locked(observer, pid, moving)
+            release.set()
+            await asyncio.wait_for(asyncio.gather(grading, moving), 30)
+            membership = await observer.scalar(
+                sa.select(CustomBenchmarkTask.task_id).where(
+                    CustomBenchmarkTask.benchmark_id == benchmark_id
+                )
+            )
+            tile = await observer.get_one(CampaignTask, (campaign_id, new_id))
+            counted = await observer.get_one(Campaign, campaign_id)
+            assert membership == new_id and tile.state == "open"
+            assert counted.running_count == 0
+            assert (await marks_of(observer, [board_id]))[board_id][1] == DEFINITION
+        finally:
+            release.set()
+            for task in (grading, moving):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                *(task for task in (grading, moving) if task is not None),
+                return_exceptions=True,
+            )
+            await score.rollback()
+            await fork.rollback()
+            await observer.rollback()

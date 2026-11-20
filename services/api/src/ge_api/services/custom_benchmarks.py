@@ -784,9 +784,8 @@ async def repoint_members(
     new: Task,
     *,
     keep: Collection[UUID] = (),
-    defer_marks: bool = False,
-) -> list[UUID]:
-    """Move editable live benchmarks and open tiles; return ids for deferred marking.
+) -> None:
+    """Move editable live benchmarks and open tiles, then mark their boards.
     Archived, deleting and non-admin published benchmarks stay on the old version."""
     # Local: the campaign modules import this one.
     from ge_api.services.campaign_cells import PINNED_STATUSES, follow_new_versions
@@ -809,7 +808,7 @@ async def repoint_members(
         )
     ).all()
     if not moved:
-        return []
+        return
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
@@ -838,9 +837,7 @@ async def repoint_members(
         .with_for_update()
     )
     await follow_new_versions(session, [(c, old.task_id) for c in campaigns])
-    if not defer_marks:
-        await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
-    return list(moved)
+    await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

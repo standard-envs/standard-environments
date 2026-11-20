@@ -1,9 +1,13 @@
 """Moving a fork marks each affected benchmark without per-benchmark query growth."""
 
-from uuid import uuid4
+import asyncio
+from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_marks import _statements
+from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest
 
 from ge_api.db.tables import (
@@ -16,11 +20,14 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
     Task,
+    User,
 )
 from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.schemas import LeaderboardComparisonGroup
-from ge_api.services.analyze_parts import DATA, DEFINITION, marks_of
+from ge_api.services import analyze_stats
+from ge_api.services.analyze_parts import DATA, DEFINITION, SCORE, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_stats import mark_member_boards_batch
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_core.ports.identity import Principal, Role
 
@@ -113,6 +120,88 @@ async def _memberships(session, count):
     return old, new, benchmarks
 
 
+async def test_repoint_and_score_mark_two_owners_without_deadlock(
+    isolated_engine, monkeypatch
+):
+    """A score's owner order cannot cross a repoint's model-board order."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        old, new, benchmarks = await _memberships(seed, 2)
+        owners = sorted(benchmark.benchmark_id for benchmark in benchmarks)
+        for owner, board_id in zip(owners, (UUID(int=2), UUID(int=1)), strict=True):
+            setting = await seed.scalar(
+                sa.select(LeaderboardModelSettings).where(
+                    LeaderboardModelSettings.custom_benchmark_id == owner
+                )
+            )
+            assert setting is not None
+            seed.add(
+                AnalyzeModelStats(
+                    settings_id=setting.id,
+                    benchmark_id=owner,
+                    board_id=board_id,
+                    trial_ids=[],
+                    run_group_ids=[],
+                )
+            )
+        old_id, new_id = old.task_id, new.task_id
+        family = (old.org, old.name)
+        await seed.commit()
+
+    reached_second, continue_score = asyncio.Event(), asyncio.Event()
+    original = analyze_stats.mark_model_group_settings
+    score_session = None
+
+    async def paused(session, kind, owner_id, *args, **kwargs):
+        """Pause the score after its first owner and before its second."""
+        if session is score_session and kind == "benchmark" and owner_id == owners[1]:
+            reached_second.set()
+            await continue_score.wait()
+        return await original(session, kind, owner_id, *args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, "mark_model_group_settings", paused)
+    async with factory() as score_session, factory() as fork, factory() as observer:
+        pid = await fork.scalar(sa.text("SELECT pg_backend_pid()"))
+
+        async def mark_score():
+            """Commit the score after marking its owners."""
+            owners_marked = await analyze_stats.mark_family_boards(
+                score_session, {family}, SCORE
+            )
+            await score_session.commit()
+            return owners_marked
+
+        score = asyncio.create_task(mark_score())
+        pending = None
+        try:
+            await asyncio.wait_for(reached_second.wait(), 20)
+            old = await fork.get_one(Task, old_id)
+            new = await fork.get_one(Task, new_id)
+            pending = asyncio.create_task(
+                repoint_members(
+                    fork, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), old, new
+                )
+            )
+            await _wait_locked(observer, pid, pending)
+            continue_score.set()
+            marked, _ = await asyncio.wait_for(asyncio.gather(score, pending), 20)
+            assert {("benchmark", owner) for owner in owners}.issubset(marked)
+        finally:
+            continue_score.set()
+            for task in (score, pending):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                *(task for task in (score, pending) if task is not None),
+                return_exceptions=True,
+            )
+            await score_session.rollback()
+            await fork.rollback()
+            await observer.rollback()
+
+
 async def test_repoint_batches_board_marks_and_preserves_each_owner(session, users):
     """Five equivalent benchmarks need a fixed query budget and every expected mark."""
     counts = []
@@ -177,6 +266,40 @@ async def test_repoint_batches_board_marks_and_preserves_each_owner(session, use
         assert all(marked[board][1] == DATA for board in judge_boards)
     print(f"repoint statements for 1 and 5 benchmarks: {counts}")
     assert counts[1] <= counts[0] + 8, counts
+
+
+async def test_batch_marks_a_group_with_more_task_ids_than_asyncpg_bind_limit(
+    session, users
+):
+    """Retained task identities can exceed the driver's expanded-parameter limit."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(),
+        name="Large saved group",
+        task_ids=[task.task_id, *(uuid4() for _ in range(32768))],
+    )
+    session.add(
+        LeaderboardGroup(
+            group_id=group.group_id,
+            custom_benchmark_id=benchmark.benchmark_id,
+            kind="benchmark",
+            position=0,
+            definition=group.model_dump(mode="json"),
+        )
+    )
+    await session.flush()
+    await mark_member_boards_batch(
+        session, [benchmark.benchmark_id], {task.task_id: (task.org, task.name)}
+    )
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id == group.group_id,
+        )
+    )
+    assert board is not None
+    assert (await marks_of(session, [board]))[board][1] == DEFINITION
 
 
 async def test_repoint_keeps_unrelated_saved_group_boards_unmarked(session, users):
