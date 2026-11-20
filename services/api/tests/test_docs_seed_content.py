@@ -430,7 +430,7 @@ def test_plugins_guide_says_how_skill_refinement_is_reached():
 
 
 def test_plugins_guide_names_the_open_code_review_traces_artifact():
-    """Its name, days and name words match the workflow and keep-traces.sh."""
+    """Its name, days and name words match the workflow and keep_traces.py."""
     import yaml
 
     workflow = yaml.safe_load(
@@ -438,7 +438,7 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
     )
     steps = workflow["jobs"]["review"]["steps"]
     upload = next(s for s in steps if "upload-artifact" in s.get("uses", ""))["with"]
-    script = (ROOT / "packages/plugins/open-code-review/keep-traces.sh").read_text()
+    script = (ROOT / "packages/plugins/open-code-review/keep_traces.py").read_text()
     words = re.search(r're\.compile\(r"([A-Z|]+)"', script).group(1).split("|")
     text = _section("settings-plugins", "settings-plugins-external")
 

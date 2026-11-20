@@ -12,3 +12,17 @@
   status: pass
   method: "Checked the installed-repositories sentence against the App's installations (macmanage installed and SE_API_KEY set 2026-11-20)"
   details: "Adds macmanage to the repositories the review runners serve."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/settle-copy-findings"
+  at: "2026-11-20T21:39:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Open Code Review paragraph and the Its traces bullet against keep_traces.py's import line and guard.py's public names (PR 2460 round 1, Devin)"
+  details: "Names the public guard helpers keep_traces.py imports and the Python file keep-traces.sh runs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/settle-copy-findings"
+  at: "2026-11-20T21:39:31Z"
+  kind: reread
+  status: pass
+  method: "Checked the Plugins guide sentence against test_docs_seed_content.py, which now reads the credential words from keep_traces.py"
+  details: "Names keep_traces.py as the file whose credential words the guide matches."
