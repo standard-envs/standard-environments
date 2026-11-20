@@ -5,3 +5,17 @@
   status: pass
   method: "Re-read the lane-slot paragraphs (lines 294-312) and the Merge-result check section against scripts/suite_lock.py (slot_environment, main), scripts/lanes/bounded_suite.py run(), scripts/run_zero_tests.py lines 16-34 and cli/tests/test_merge_check.py; did not re-read the rest of the note."
   details: "Lane slots now export ge_test_slot with the gw<n> worker id, so a slot holder's database is ge_test_slot_gw<n>; the Zero gate uses it inside a slot, and the Merge-result check's lanes use it too."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-gate-db-ownership"
+  at: "2026-11-20T07:57:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lane-slot paragraphs and Merge-result check of pre-push-reviews.md and the slot sentence of agent-and-review.md against scripts/suite_lock.py (slot_environment, main), scripts/lanes/bounded_suite.py run() and cli/tests/test_bounded_suite_lock.py; did not re-read the rest of either note."
+  details: "A slot holder runs on ge_test_slot on the caller's database server (ge_test_slot_gw<n>); the gate ignores the caller's database name."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/eq-gate-db-ownership"
+  at: "2026-11-20T07:57:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lane-slot paragraphs and Merge-result check of pre-push-reviews.md and the slot sentence of agent-and-review.md against scripts/suite_lock.py (slot_environment, main), scripts/lanes/bounded_suite.py run() and cli/tests/test_bounded_suite_lock.py; did not re-read the rest of either note."
+  details: "A slot holder runs on ge_test_slot on the caller's database server (ge_test_slot_gw<n>); the gate ignores the caller's database name."

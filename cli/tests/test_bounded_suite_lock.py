@@ -1183,6 +1183,13 @@ def test_a_python_without_pidfd_open_watches_proc_instead(
 
 SLOT_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot"
 CALLER_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_2339_x"
+OTHER_SERVER = "postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup_t123"
+OTHER_SERVER_SLOT = "postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_slot"
+CALLERS = [
+    (CALLER_DATABASE, SLOT_DATABASE),
+    (None, SLOT_DATABASE),
+    (OTHER_SERVER, OTHER_SERVER_SLOT),
+]
 PROBE = (
     "import os\n\n\ndef test_probe():\n"
     "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
@@ -1191,9 +1198,9 @@ PROBE = (
 )
 
 
-@pytest.mark.parametrize("caller", [CALLER_DATABASE, None])
+@pytest.mark.parametrize(("caller", "slot"), CALLERS)
 def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str | None, slot: str
 ) -> None:
     """The gate's real lane process sees the slot database and its own worker id."""
     probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
@@ -1213,23 +1220,35 @@ def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
         monkeypatch.setenv("GE_API_TEST_DATABASE_URL", caller)
     monkeypatch.chdir(Path(__file__).resolve().parents[2])
     assert bounded_suite.main() == 0
-    assert log.read_text().split("\n") == [SLOT_DATABASE, "gw0"]
+    assert log.read_text().split("\n") == [slot, "gw0"]
 
 
+@pytest.mark.parametrize(("caller", "slot"), CALLERS[::2])
 def test_the_wrapper_gives_its_command_the_slot_database(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    caller: str,
+    slot: str,
 ) -> None:
     """`suite_lock.py --` runs its command on the slot database and worker id."""
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
     monkeypatch.setattr(suite_lock, "make_gate_temp_dir", lambda: str(tmp_path))
-    monkeypatch.setenv("GE_API_TEST_DATABASE_URL", CALLER_DATABASE)
+    monkeypatch.setenv("GE_API_TEST_DATABASE_URL", caller)
     names = "os.environ['GE_API_TEST_DATABASE_URL'], os.environ['PYTEST_XDIST_WORKER']"
     show = f"import os; print({names})"
     monkeypatch.setattr(
         sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", show]
     )
     assert suite_lock.main() == 0
-    assert capfd.readouterr().out.split() == [SLOT_DATABASE, "gw0"]
+    assert capfd.readouterr().out.split() == [slot, "gw0"]
+
+
+def test_the_default_server_is_the_one_the_test_helpers_default_to() -> None:
+    """A caller naming no test database gets the server `ge_api.testing` defaults to."""
+    from ge_api import testing
+
+    assert suite_lock.DEFAULT_TEST_URL == testing.DEFAULT_TEST_DSN
 
 
 def test_a_run_holding_no_slot_keeps_the_callers_database(

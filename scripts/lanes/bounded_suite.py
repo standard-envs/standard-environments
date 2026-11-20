@@ -673,8 +673,12 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
+                    # `environment` names the server only; a held slot takes the
+                    # slot's database name.
                     identity = (
-                        slot_environment(lane)
+                        slot_environment(
+                            lane, environment.get("GE_API_TEST_DATABASE_URL")
+                        )
                         if holders and lane in holders
                         else {"PYTEST_XDIST_WORKER": f"gw{lane}"}
                     )

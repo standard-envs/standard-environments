@@ -15,6 +15,7 @@ import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
 _CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
@@ -30,15 +31,20 @@ def lock_path(*, uid: int | None = None) -> str:
 
 #: How many lanes may run at once. A gate takes one, and more when they are free.
 SLOT_COUNT = 10
-#: The test database every slot holder runs on, so holding slot n owns its `_gw<n>`.
-SLOT_DATABASE_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot"
+#: The database every slot holder runs on, so holding slot n owns its `_gw<n>`;
+#: `main` here and `bounded_suite.run` are the only slot holders, and both export it.
+SLOT_DATABASE = "ge_test_slot"
+#: The server a caller that names none gets: the default of `ge_api.testing`.
+DEFAULT_TEST_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
 
 
-def slot_environment(index: int) -> dict[str, str]:
-    """What the holder of slot *index* exports: its worker id and the slot database."""
+def slot_environment(index: int, url: str | None = None) -> dict[str, str]:
+    """What the holder of slot *index* exports: its worker id and the slot database
+    on the server of *url*, the caller's `GE_API_TEST_DATABASE_URL`."""
+    server = urlsplit(url or DEFAULT_TEST_URL)
     return {
         "PYTEST_XDIST_WORKER": f"gw{index}",
-        "GE_API_TEST_DATABASE_URL": SLOT_DATABASE_URL,
+        "GE_API_TEST_DATABASE_URL": server._replace(path=f"/{SLOT_DATABASE}").geturl(),
     }
 
 
@@ -832,7 +838,8 @@ def main() -> int:
     temp = make_gate_temp_dir()
     slots = acquire_slots(1)
     try:
-        env = os.environ | {"TMPDIR": temp} | slot_environment(slots.indexes[0])
+        caller = os.environ.get("GE_API_TEST_DATABASE_URL")
+        env = os.environ | {"TMPDIR": temp} | slot_environment(slots.indexes[0], caller)
         if "PYTEST_ADDOPTS" in env:
             env["PYTEST_ADDOPTS"] = serial_options(env["PYTEST_ADDOPTS"])
         return subprocess.run(
