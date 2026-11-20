@@ -35,7 +35,7 @@ SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
 BLANK = b"[credential removed]"
 # Go's json.Marshal, which the fork's session writer uses, escapes these three; Python's does not.
 GO_ESCAPES = str.maketrans({"&": "\\u0026", "<": "\\u003c", ">": "\\u003e"})
-# A JSON string escape, which the check reads back: `<` as Go writes `<`, `\n` a line break.
+# A JSON string escape, which the check reads back: `\u003c` as Go writes `<`, `\n` a line break.
 JSON_ESCAPE = re.compile(r'\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))')
 SHORT_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
@@ -96,20 +96,20 @@ def holds_secret(run):
     return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
 
 
-# Twice the deepest nesting in 400 local Claude Code and Codex sessions (8 levels, 2026-11-20); a
+# Readings, over twice the most in 400 local Claude Code and Codex sessions (7, 2026-11-20); a
 # crafted run of backslash escapes reveals one escape per reading, so a deeper file is left out.
 ESCAPE_LEVELS = 16
 
 
 class TooDeep(Exception):
-    """A text whose JSON escapes nest more than ESCAPE_LEVELS deep."""
+    """A text whose JSON escapes still change after ESCAPE_LEVELS readings."""
 
 
 def escape_levels(text):
-    """`text`, then each reading of its JSON escapes, one nesting level at a time, holding only the
+    """`text`, then each of up to ESCAPE_LEVELS readings of its JSON escapes, holding only the
     current one; a surrogate pair (`\\ud83d\\udc96`) is read as the one character it writes."""
     view = text
-    for _ in range(ESCAPE_LEVELS):
+    for _ in range(ESCAPE_LEVELS + 1):
         yield view
         if (read := JSON_ESCAPE.sub(read_escape, view)) == view:
             return

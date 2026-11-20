@@ -1,0 +1,14 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/escape-level-boundary"
+  at: "2026-11-20T20:08:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces sentences on the 16-reading cap and Go's escapes against keep-traces.sh ESCAPE_LEVELS, escape_levels (ESCAPE_LEVELS + 1 views) and GO_ESCAPES; checked the escape bytes with od."
+  details: "Cap counted in readings (most seen 7); restored the \\\\u0026/\\\\u003c/\\\\u003e text the note had lost (PR 2455 round 5 follow-up)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/escape-level-boundary"
+  at: "2026-11-20T20:08:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Plugins guide sentence after removing the edit date."
+  details: "Timeless wording per CLAUDE.md (PR 2455 round 5 follow-up)."

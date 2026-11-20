@@ -780,7 +780,7 @@ def test_a_credential_whole_only_midway_through_its_nested_escapes_is_left_out(t
 
 def test_a_file_whose_escapes_nest_past_the_cap_is_left_out_quickly(tmp_path):
     """`\\u005cu005c...` reveals one escape per reading (20,000 levels, a gigabyte held), so past 16
-    levels it is left out; a key with a `\\n` and an `é`, whole only 12 levels down, is still found."""
+    levels it is left out; a key with a `\\n` and an `é`, whole after 11 readings, is still found."""
     import json
 
     key = "ge-sk-a1B2\\nc3D4é"
@@ -801,6 +801,33 @@ def test_a_file_whose_escapes_nest_past_the_cap_is_left_out_quickly(tmp_path):
     assert f"{file}/deep.jsonl not kept: its JSON escapes nest over 16 levels" in done.stdout
     assert f"{file}/nested.jsonl not kept: it holds a credential" in done.stdout
     assert not (out / "claude-code/.claude/projects/-ws").exists()
+
+
+def test_a_file_is_kept_at_16_escape_readings_and_left_out_at_17(tmp_path):
+    """A line break encoded 16 times is kept and 17 times left out; a key spelled one character a
+    line and encoded 16 times shows only on the 16th reading, which is still checked."""
+    import json
+
+    key = "ge-sk-a1B2c3D4e5F6"
+
+    def encoded(text, times):
+        for _ in range(times):
+            text = json.dumps(text)
+        return text + "\n"
+
+    sessions = tmp_path / "home/.claude/projects/-ws"
+    sessions.mkdir(parents=True)
+    (sessions / "sixteen.jsonl").write_text(encoded("a\nb", 16))
+    (sessions / "seventeen.jsonl").write_text(encoded("a\nb", 17))
+    (sessions / "key.jsonl").write_text(encoded("\n".join(key), 16))
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {"ANTHROPIC_API_KEY": key})
+
+    assert done.returncode == 0, done.stderr
+    file = "claude-code file .claude/projects/-ws"
+    assert (out / "claude-code/.claude/projects/-ws/sixteen.jsonl").exists()
+    assert f"{file}/seventeen.jsonl not kept: its JSON escapes nest over 16 levels" in done.stdout
+    assert f"{file}/key.jsonl not kept: it holds a credential" in done.stdout
 
 
 def test_a_non_ascii_credential_is_blanked_as_json_holds_it_and_as_go_escapes_it(tmp_path):
