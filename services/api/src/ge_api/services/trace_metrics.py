@@ -794,48 +794,6 @@ async def refresh_stale(
     return outcomes
 
 
-async def refresh_stale_metrics(
-    sessions: async_sessionmaker[AsyncSession],
-    *,
-    storage: ObjectStorage | None,
-    lane_output_storage: LaneOutputStorage | None,
-    original_storage: ObjectStorage | None = None,
-) -> Counter[str]:
-    """The worker's start-up pass: re-read every saved trace that is stale or from an
-    older extractor; an unsaved trace is left to cold reads, not retried per start."""
-
-    async def stale(session: AsyncSession) -> list[UUID]:
-        """The saved traces this pass re-reads."""
-        return await trials_missing_metrics(session, stored_only=True)
-
-    async def save(
-        session: AsyncSession, trial_id: UUID, **stores: Any
-    ) -> dict[str, Any] | None:
-        """Save one stale trace; a read that stores nothing leaves it listed at the
-        next start, so it is named here with its run and the tree read."""
-
-        def unsaved(run: UUID, tree: str) -> None:
-            """Name the trial whose read stored nothing."""
-            logger.info(
-                "trace metrics refresh unsaved trial=%s run=%s tree=%s",
-                trial_id,
-                run,
-                tree,
-            )
-
-        return await save_trial_metrics(session, trial_id, unsaved=unsaved, **stores)
-
-    return await refresh_stale(
-        sessions,
-        label="trace metrics",
-        find=stale,
-        saver=save,
-        storage=storage,
-        lane_output_storage=lane_output_storage,
-        original_storage=original_storage,
-    )
-
-
 async def stale_trial_ids(
     session: AsyncSession,
     stored: Any,

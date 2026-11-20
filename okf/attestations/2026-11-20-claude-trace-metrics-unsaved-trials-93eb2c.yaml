@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the start-pass paragraph against every return of _project_metrics after the read begins (resolve None, the revision-moved pending return, no document without a stored refusal, a document not stored) and the unsaved callback in refresh_stale_metrics; the rest of the runbook was not re-read."
   details: "After a review finding on PR 2447: the unsaved line now also names a re-read during which a regrade moved the trial's revision (counted pending, nothing stored)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trace-metrics-unsaved-trials"
+  at: "2026-11-20T17:37:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-pass paragraph's tree labels against job_output_reference in ge_api/services/run_outputs.py (a CLI import's snapshot is a stored tree read from the default store), the stored-tree load in trial_artifacts.py and stored_nothing in _project_metrics, and the pass's new home in ge_api/services/trace_metrics_refresh.py; the rest of the runbook was not re-read."
+  details: "After review round 3 on PR 2447: 'stored' is described as any tree read from storage (the shipped phase tree or a CLI import's snapshot), not only the shipped tree, and the paragraph names trace_metrics_refresh.py, where refresh_stale_metrics moved so trace_metrics.py stays under 1,000 lines."

@@ -723,10 +723,8 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
     from test_score_projection import _sessions
 
     from ge_api.db.tables import JobProviderPhase
-    from ge_api.services.trace_metrics import (
-        refresh_stale_metrics,
-        save_trial_metrics,
-    )
+    from ge_api.services.trace_metrics import save_trial_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_core.adapters.local_storage import LocalFileStorage
 
     task = await _task(
@@ -778,7 +776,7 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
         """The job's lane bucket."""
         return lane_bucket
 
-    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics_refresh"):
         outcomes = await refresh_stale_metrics(
             _sessions(session), storage=store, lane_output_storage=lane_output_storage
         )
@@ -797,10 +795,8 @@ async def test_the_start_pass_names_a_saved_trace_whose_re_read_is_partial(
     counts as available, so the pass names it the same way."""
     from test_score_projection import _sessions
 
-    from ge_api.services.trace_metrics import (
-        refresh_stale_metrics,
-        save_trial_metrics,
-    )
+    from ge_api.services.trace_metrics import save_trial_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
 
     task = await _task(session, name="unread-part", visibility=TaskVisibility.BENCHMARK)
     trial = await _run(session, tmp_path, task=task)
@@ -821,7 +817,7 @@ async def test_the_start_pass_names_a_saved_trace_whose_re_read_is_partial(
     )
     await session.flush()
 
-    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics_refresh"):
         outcomes = await refresh_stale_metrics(
             _sessions(session), storage=None, lane_output_storage=None
         )
@@ -843,6 +839,7 @@ async def test_the_start_pass_names_a_saved_trace_regraded_during_its_re_read(
     from test_score_projection import _sessions
 
     from ge_api.services import trace_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
 
     task = await _task(session, name="moved-read", visibility=TaskVisibility.BENCHMARK)
     trial = await _run(session, tmp_path, task=task)
@@ -867,8 +864,8 @@ async def test_the_start_pass_names_a_saved_trace_regraded_during_its_re_read(
 
     monkeypatch.setattr(trace_metrics, "extract_async", extract)
 
-    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
-        outcomes = await trace_metrics.refresh_stale_metrics(
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics_refresh"):
+        outcomes = await refresh_stale_metrics(
             _sessions(session), storage=None, lane_output_storage=None
         )
 

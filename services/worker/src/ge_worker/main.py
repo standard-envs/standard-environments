@@ -459,7 +459,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.run_list_rows import run_list_rows
     from ge_api.services.score_projection import project_queued
     from ge_api.services.se_key_access import run_gateway_sync
-    from ge_api.services.trace_metrics import refresh_stale_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
 
     stop = asyncio.Event()
