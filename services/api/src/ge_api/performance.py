@@ -214,6 +214,10 @@ def _record_query(
     interval.started_at = started_at
     interval.backend_pid = _backend_pid(connection) if connection is not None else None
     interval.sqlstate = sqlstate
+    # Review finding shown invalid: no count cap, because this buffer is the request,
+    # it empties at freeze and folds once db_ms reaches STATEMENT_LEDGER_DB_MS.
+    # A held clause is the compiled cache's one statement for that shape, so each
+    # interval is one small record, counted by that threshold over the per-query floor.
     if timings.db_ms >= STATEMENT_LEDGER_DB_MS:
         _fold_finished(timings)
 

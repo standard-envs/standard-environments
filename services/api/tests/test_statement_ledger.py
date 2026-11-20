@@ -346,6 +346,32 @@ async def test_an_ordinary_request_keeps_a_raw_interval_and_omits_the_ledger(
     assert held["names"] == set()
 
 
+async def test_two_executions_of_one_select_share_the_cached_statement(engine):
+    """Two executions of one select with different binds hold one statement.
+    The compiled cache returns that same clause for the shape."""
+    left = sa.select(User.user_id).where(User.user_id == "cached-bind-one")
+    right = sa.select(User.user_id).where(User.user_id == "cached-bind-two")
+    assert left is not right
+    held: dict = {}
+
+    async def app(scope, receive, send):
+        """Run both binds, then keep the raw intervals."""
+        async with AsyncSession(engine) as session:
+            await session.execute(left)
+            await session.execute(right)
+            timings = _timings.get()
+            assert timings is not None
+            held["queries"] = timings.db_queries
+            held["statements"] = [item.statement for item in timings.intervals]
+        await _ok(send)
+
+    await _one_request(app)
+    assert held["queries"] == 2
+    assert len(held["statements"]) == 2
+    assert held["statements"][0] is not None
+    assert held["statements"][0] is held["statements"][1]
+
+
 async def test_many_queries_hold_one_tally_per_shape(engine):
     """Finished calls stay raw until the threshold, then one tally per shape."""
     users = _users_shape()
