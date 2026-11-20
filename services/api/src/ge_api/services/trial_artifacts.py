@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import codecs
 import io
+import itertools
 import json
 import logging
 import os
@@ -122,6 +123,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import (
+    canonical_json_length,
     credential_key_name,
     is_sensitive_key,
     scrub,
@@ -3082,40 +3084,92 @@ class _ScrubFrame:
     next_rank: int = 1  # the first collision name not yet tried in this object
 
 
+@dataclass(slots=True)
+class _CompositeCandidate:
+    """An open container a streamed scrub holds while it may equal a JSON credential."""
+
+    start: int  # its opener's index among the events read
+    weight: int  # the hold weight read before its opener
+    length: int  # the canonical characters read before its opener
+    members: dict[str, int] | None  # an object's canonical member lengths by key
+    member_start: int = 0  # the canonical characters read before its current member
+    key: str | None = None  # an object's current member key
+
+
 def _composite_events(
     events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
 ) -> Iterator[tuple[str, str, Any]]:
-    """*events*, with each container equal to a registered JSON credential as one
-    ``masked`` event; at most that credential's size is held while one may match."""
-    span_of = getattr(scrubber, "composite_span", None)
+    """*events*, with each outermost container equal to a registered JSON credential as
+    one ``masked`` event; each event is read once and at most the longest one held."""
+    lengths_of = getattr(scrubber, "composite_lengths", None)
     match = getattr(scrubber, "scrub_composite", None)
-    if not callable(span_of) or not callable(match) or not (span := span_of()):
+    if not callable(lengths_of) or not callable(match) or not (lengths := lengths_of()):
         yield from events
         return
-    replay: deque[tuple[str, str, Any]] = deque()
-    while (event := replay.popleft() if replay else next(events, None)) is not None:
-        if event[0] != "open":
-            yield event
-            continue
-        held, depth, weight = [event], 1, 1
-        while depth and weight <= span:
-            following = replay.popleft() if replay else next(events, None)
-            if following is None:
-                break
-            role, token, value = following
-            # Kept without its raw text, which can be any length for the same value.
-            held.append((role, token if role in ("open", "close") else "", value))
-            depth += (role == "open") - (role == "close")
-            # No canonical text is shorter than this: a string's is its length quoted.
-            weight += len(value) + 2 if isinstance(value, str) else 1
-        closed = not depth and weight <= span
-        marker = match(_held_value(held)) if closed else None
-        if marker is None:
-            # Not this container: its contents are read again, each one a candidate.
-            yield held[0]
-            replay.extendleft(reversed(held[1:]))
+    span = max(lengths)
+    held: deque[tuple[str, str, Any]] = deque()  # read and not yet yielded
+    first = weight = length = 0  # `first` is the index of `held[0]`
+    candidates: deque[_CompositeCandidate] = deque()  # open, outermost first
+    masked: dict[int, tuple[int, str]] = {}  # a held match: start -> (end, marker)
+
+    def end_member(top: _CompositeCandidate) -> None:
+        """Count *top*'s finished member once: a repeated key keeps only its last."""
+        nonlocal length
+        if top.members is None or top.key is None:
+            return
+        if (earlier := top.members.get(top.key)) is not None:
+            length -= earlier + 1  # the dropped member and its comma
+        top.members[top.key] = length - top.member_start
+
+    for index, (role, token, value) in enumerate(events):
+        top = candidates[-1] if candidates else None
+        if role == "key":
+            size = len(json.dumps(value, ensure_ascii=False))
+        elif role == "value":
+            try:
+                size = canonical_json_length(value)
+            except (TypeError, ValueError):
+                size = span + 1  # no canonical text: no container around it matches
         else:
-            yield "masked", "", marker
+            size = 1
+        if top is not None and role in (",", "close"):
+            end_member(top)
+        if role == "open":
+            candidates.append(
+                _CompositeCandidate(index, weight, length, {} if token == "{" else None)
+            )
+        # The hold weight is a lower bound of the canonical text, as before this pass.
+        weight += len(value) + 2 if isinstance(value, str) else 1
+        length += size
+        # Kept without its raw text, which can be any length for the same value.
+        held.append((role, token if role in ("open", "close") else "", value))
+        if role == "key" and top is not None:
+            top.key = value
+        elif role in ("open", ",") and candidates:
+            candidates[-1].member_start = length
+        # The outermost open container is the heaviest, so it stops being one first.
+        while candidates and weight - candidates[0].weight > span:
+            candidates.popleft()
+        if role == "close" and candidates:
+            closed = candidates.pop()
+            # A nest's containers differ in length: one per length is canonicalised.
+            if length - closed.length in lengths:
+                text = itertools.islice(held, closed.start - first, None)
+                if (marker := match(_held_value(list(text)))) is not None:
+                    for inner in [start for start in masked if start > closed.start]:
+                        del masked[inner]
+                    masked[closed.start] = (index + 1, marker)
+        limit = candidates[0].start if candidates else index + 1
+        while first < limit:
+            if first in masked:
+                end, marker = masked.pop(first)
+                yield "masked", "", marker
+                for _ in range(end - first):
+                    held.popleft()
+                first = end
+            else:
+                yield held.popleft()
+                first += 1
 
 
 def _held_value(held: list[tuple[str, str, Any]]) -> Any:

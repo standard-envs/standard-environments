@@ -1100,6 +1100,35 @@ def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
         assert "someone@example.com" not in masked and "[redacted:" in masked
 
 
+def test_a_streamed_trajectory_reads_a_deep_nest_once_with_a_json_login_saved():
+    """Review (Codex security, PR 1899): a nest under a saved JSON login was re-read per
+    level, so four times the depth costs about four times the CPU, both on one host."""
+    import time
+
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 500}}
+    run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+
+    def spent(depth: int) -> float:
+        """The least CPU, over three runs, streaming a nest *depth* levels deep."""
+        text = "[" * depth + json.dumps(login) + "]" * depth
+        runs = []
+        for _ in range(3):
+            start = time.process_time()
+            tokens = trial_artifacts._JsonTokens([text])
+            masked = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+            runs.append(time.process_time() - start)
+        assert "someone@example.com" not in masked and "[redacted:" in masked
+        return min(runs)
+
+    # Linear work grows about 4 times here and the replaced matcher about 16 times.
+    shallow, deep = spent(1500), spent(6000)
+    assert deep < 8 * shallow, (shallow, deep)
+
+
 def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():
     """With a JSON login saved, a large trajectory still streams in bounded memory: a
     container is held only while it is no larger than that login."""
