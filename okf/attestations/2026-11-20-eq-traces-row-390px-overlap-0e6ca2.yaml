@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/traces-row-390px-overlap"
+  at: "2026-11-20T11:53:38Z"
+  kind: reread
+  status: pass
+  method: "Read the new trace filename passage against Traces in trial-review.tsx and the 390 px and desktop browser walks; the rest of the note was not re-read."
+  details: "Trace filenames wrap within their column to avoid overlapping metadata."

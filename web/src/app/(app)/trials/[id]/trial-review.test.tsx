@@ -899,6 +899,20 @@ it("shows no thinking total in Traces while the prepared trajectory has pages le
   expect(screen.queryByText("43 thinking")).not.toBeInTheDocument();
 });
 
+// Review: jsdom has no layout and this repo has no browser test harness; this
+// class check failed before the fix, and the 390 px walk is in the PR body.
+it("allows trace filenames to wrap without overlapping their labels", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Traces trialId={TRIAL} devUserId="dev-contributor" rows={[ROW]} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText("agent/trajectory.json")).toHaveClass("min-w-0", "break-all");
+  expect(screen.getByText(/recorded trajectory/)).toHaveClass("shrink-0");
+  expect(screen.getByRole("button", { name: "download" })).toBeInTheDocument();
+});
+
 it("keeps an unparseable trace as raw text", async () => {
   const row: TrialTrace = {
     ...ROW,
