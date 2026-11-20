@@ -64,6 +64,8 @@ the guides say and runs without the database. It checks the Round row, that the 
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
 the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMIN_ROLES`), that the Run on row names
 every lane in `EXECUTION_LANES`, and the report location.
+The Runs guide explains why a quota-paced agent or grader can show acquiring capacity after
+an unused Google Cloud reservation has been released and where to find the quota limit.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
