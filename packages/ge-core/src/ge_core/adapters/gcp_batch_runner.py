@@ -1670,6 +1670,7 @@ class GcpBatchRunner:
         released: set[str] = set()
 
         def skip_quota_at(position: _Position) -> bool:
+            """Keep the bypass label when acquiring a fresh hold at the retry target."""
             return (
                 target is not None
                 and target.release_for_quota
@@ -3395,6 +3396,8 @@ class GcpBatchRunner:
                 chosen.candidate_index != target.candidate_index
                 or (chosen.machine_type or target.machine_type) != target.machine_type
             ):
+                # The group sized the move for every sibling: this runner follows
+                # it too, index and machine type alike (Macroscope r6).
                 retargeted = await self._target_from_candidate(typed, chosen)
                 if retargeted is not None:
                     target = retargeted
@@ -4528,6 +4531,7 @@ def _live_job_name(typed: GcpBatchHandle) -> str:
 
 
 def _idle_reservation(record: PhaseRecord) -> bool:
+    """Return whether the phase holds a reservation and has yet to report running."""
     return (
         record.reservation is not None
         and record.reservation_state == "held"
