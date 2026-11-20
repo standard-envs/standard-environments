@@ -41,6 +41,79 @@ def test_unrecognized_source_failure_marker_is_not_assumed_safe() -> None:
     )
 
 
+def test_recorded_agent_failure_overrides_a_counted_error_shape() -> None:
+    """A failed source is refused even when its raw result contains a reward."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = {
+        "finished_at": "2026-11-20T06:00:00Z",
+        "agent_result": {"n_input_tokens": 10},
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.5}},
+        "_ge_attempt_failure": {"phase": "agent", "code": "agent_environment_error"},
+    }
+    assert source_agent_refusal(payload) == "source agent failed; rerun the agent"
+
+
+def test_a_multi_step_counted_error_requires_a_grade() -> None:
+    """A counted step error is regradable only when its trial earned a grade."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = {
+        "finished_at": "2026-11-20T06:00:00Z",
+        "step_results": [
+            {
+                "step_name": "reviewer",
+                "agent_result": {"n_input_tokens": 10},
+                "exception_info": {"exception_type": "AgentSafetyRefusalError"},
+            }
+        ],
+        "verifier_result": {"rewards": {"reward": 0.5}},
+    }
+    assert source_agent_refusal(payload) is None
+    payload["verifier_result"] = {"rewards": {}}
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_markerless_agent_step_failure_is_refused() -> None:
+    """A retained multi-step source with an agent exception is not regraded."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = {
+        "step_results": [
+            {
+                "step_name": "reviewer",
+                "agent_result": {"completed": True},
+                "exception_info": {"exception_type": "AgentAuthenticationError"},
+            }
+        ]
+    }
+    assert agent_outputs_recorded(payload)
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_markerless_agent_without_model_calls_is_refused() -> None:
+    """A finished source with zero calls is not presumed to have succeeded."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-20T06:00:00Z"},
+    }
+    assert agent_outputs_recorded(payload)
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
 # The code-review team task as published before 2026-10-15: reviewer steps inherit
 # the task-level shared verifier, only the validator grades in its own container.
 _SHARED_REVIEWERS = """

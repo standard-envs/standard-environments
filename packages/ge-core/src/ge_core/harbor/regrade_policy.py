@@ -10,9 +10,11 @@ from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
     classify_agent_phase,
     exception_detail,
     recorded_agent_failure,
+    scored_agent_error,
 )
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
@@ -42,6 +44,12 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
         ):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         if marker is None:
+            if (
+                payload.get(ATTEMPT_OUTCOME_KEY) != "failed"
+                and payload.get("_ge_evidence_authority") != "absent"
+                and scored_agent_error(payload)
+            ):
+                return None
             steps = payload.get("step_results")
             if (
                 _unclassified_exception(payload.get("exception_info"))
@@ -53,6 +61,8 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
                         for step in steps
                     )
                 )
+                # Review (PR 2440): stored payloads omit gateway call evidence;
+                # #2436 will use source-specific proof for zero-counter agents.
                 or classify_agent_phase(payload) is not None
             ):
                 return SOURCE_AGENT_OUTCOME_UNAVAILABLE

@@ -102,8 +102,8 @@ from ge_api.services.evaluation_config_lineage import (
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
+    source_agent_trial_failure,
     source_agent_trial_payloads,
-    source_agent_trial_refusal,
 )
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
@@ -242,7 +242,6 @@ from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     HARBOR_COMMIT_KEY,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
-    agent_outputs_recorded,
     source_agent_refusal,
 )
 from ge_core.harbor.reward_details import (
@@ -1616,6 +1615,50 @@ class _TrialIngestionContext:
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
 
 
+async def _regrade_source_failure(
+    session: AsyncSession,
+    *,
+    retry_of_trial_id: UUID | None,
+    source_agent_job_id: UUID | None,
+    source_payload: Mapping[str, Any] | None,
+    agent_record: Mapping[str, Any] | None,
+    trial_result: Mapping[str, Any],
+    reward_errors: Mapping[str, Any] | None,
+) -> AttemptFailure | None:
+    """Resolve the retained source failure before classifying a new grade."""
+    failure = recorded_agent_failure(source_payload or {})
+    if (
+        failure is None
+        and source_payload is not None
+        and source_agent_refusal(source_payload)
+    ):
+        failure = AttemptFailure(
+            "agent",
+            SOURCE_AGENT_OUTCOME_UNKNOWN,
+            "retained source agent outcome is unavailable; grade withheld",
+            False,
+        )
+    if retry_of_trial_id is None and source_agent_job_id is not None:
+        rows = await source_agent_trial_payloads(session, {source_agent_job_id})
+        failure = source_agent_trial_failure(
+            rows.get(source_agent_job_id, []), agent_record=agent_record
+        )
+    if failure is not None or agent_record is None:
+        return failure
+    # Review (PR 2428): ignoring a failed source agent step could count its answer.
+    # Keep agent failures; only earlier verifier failures yield to the new grader.
+    step_failure = classify_step_failures(
+        {**trial_result, "step_results": []},
+        agent_record=agent_record,
+        reward_errors=reward_errors,
+    )
+    return (
+        step_failure
+        if step_failure is not None and step_failure.phase == "agent"
+        else None
+    )
+
+
 async def ingest_trial_result(
     session: AsyncSession,
     trial_result: dict[str, Any],
@@ -1792,64 +1835,18 @@ async def ingest_trial_result(
         reward_errors=reward_errors,
     )
     source_failure = (
-        recorded_agent_failure(lineage.source_payload or {})
+        await _regrade_source_failure(
+            session,
+            retry_of_trial_id=lineage.retry_of_trial_id,
+            source_agent_job_id=lineage.source_agent_job_id,
+            source_payload=lineage.source_payload,
+            agent_record=evidence.agent_record,
+            trial_result=scrubbed_trial,
+            reward_errors=reward_errors,
+        )
         if grading_only and lineage is not None
         else None
     )
-    if (
-        source_failure is None
-        and grading_only
-        and lineage is not None
-        and lineage.source_payload is not None
-        and source_agent_refusal(lineage.source_payload)
-    ):
-        source_failure = AttemptFailure(
-            "agent",
-            SOURCE_AGENT_OUTCOME_UNKNOWN,
-            "retained source agent outcome is unavailable; grade withheld",
-            False,
-        )
-    if (
-        grading_only
-        and lineage is not None
-        and lineage.retry_of_trial_id is None
-        and lineage.source_agent_job_id is not None
-    ):
-        source_rows = await source_agent_trial_payloads(
-            session, {lineage.source_agent_job_id}
-        )
-        payloads = source_rows.get(lineage.source_agent_job_id, [])
-        refusal = source_agent_trial_refusal(payloads)
-        if len(payloads) == 1:
-            source_failure = recorded_agent_failure(payloads[0])
-        if (
-            source_failure is None
-            and refusal
-            and (
-                len(payloads) == 1
-                or evidence.agent_record is None
-                or not agent_outputs_recorded(evidence.agent_record)
-            )
-        ):
-            source_failure = AttemptFailure(
-                "agent",
-                SOURCE_AGENT_OUTCOME_UNKNOWN,
-                "retained source agent outcome is unavailable; grade withheld",
-                False,
-            )
-    # Review (PR 2428): ignoring a failed source agent step could count its answer.
-    # Keep agent failures; only earlier verifier failures yield to the new grader.
-    source_step_failure = (
-        classify_step_failures(
-            {**scrubbed_trial, "step_results": []},
-            agent_record=evidence.agent_record,
-            reward_errors=reward_errors,
-        )
-        if grading_only and evidence.agent_record is not None
-        else None
-    )
-    if source_step_failure is not None and source_step_failure.phase != "agent":
-        source_step_failure = None
     source_no_calls = (
         classify_agent_phase(
             evidence.agent_record,
@@ -1866,7 +1863,6 @@ async def ingest_trial_result(
     )
     attempt_failure = (
         source_failure
-        or source_step_failure
         or (None if scored_error else classify_agent_record(evidence.agent_record))
         or source_no_calls
         or classify_step_failures(

@@ -18,9 +18,11 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.bundle import read_bundle_files
+from ge_core.harbor.attempt_outcome import AttemptFailure, recorded_agent_failure
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
+    SOURCE_AGENT_OUTCOME_UNKNOWN,
     agent_outputs_recorded,
     harbor_regrade_refusal,
     recorded_regrade_refusal,
@@ -53,13 +55,34 @@ async def source_agent_trial_payloads(
 
 def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
     """Refuse an unknown, ambiguous or failed source agent before regrading."""
-    if len(payloads) != 1:
+    failure = source_agent_trial_failure(payloads)
+    if failure is None:
+        return None
+    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
         return SOURCE_AGENT_OUTCOME_UNAVAILABLE
-    if refusal := source_agent_refusal(payloads[0]):
-        return refusal
-    if not agent_outputs_recorded(payloads[0]):
-        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
-    return None
+    return "source agent failed; rerun the agent"
+
+
+def source_agent_trial_failure(
+    payloads: Sequence[Mapping[str, Any]],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+) -> AttemptFailure | None:
+    """Resolve a source failure, allowing ingest's retained record as fallback."""
+    if len(payloads) == 1:
+        payload = payloads[0]
+        if failure := recorded_agent_failure(payload):
+            return failure
+        if not source_agent_refusal(payload) and agent_outputs_recorded(payload):
+            return None
+    elif agent_record is not None and agent_outputs_recorded(agent_record):
+        return None
+    return AttemptFailure(
+        "agent",
+        SOURCE_AGENT_OUTCOME_UNKNOWN,
+        "retained source agent outcome is unavailable; grade withheld",
+        False,
+    )
 
 
 def config_regrade_reasons(config: Mapping[str, Any]) -> list[str]:

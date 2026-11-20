@@ -1628,6 +1628,34 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
     assert refused.json()["skipped_details"] == {expected: 1}
 
 
+async def test_trial_regrade_refuses_a_source_only_replacement_without_source(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A direct trial regrade cannot bypass an unavailable CAS source agent."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="direct-cas-source", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, "direct-cas-source-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    assert replacement.retry_of_trial_id is None
+    assert replacement.source_agent_job_id == jobs[0].job_id
+    _fail(replacement, stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "retained source agent outcome is unavailable"
+
+
 async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
     client, session, users
 ) -> None:
