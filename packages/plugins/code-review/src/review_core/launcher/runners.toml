@@ -32,10 +32,8 @@ sandbox = "workspace-write"
 writable_roots = ["{workdir}"]
 network = false
 
-# The same agent, with network for the commands it runs. For runs on a developer's machine, where
-# the vector arm's search command must reach the embedding service. Every arm of a comparison
-# uses the same row, so the arms differ in their store and nothing else. Container runs do not
-# use this: there the task's allowlist decides what is reachable.
+# The same agent with network, for a developer's machine (in a container the allowlist decides).
+# Every arm of a comparison uses one row, so the arms differ only in how they gather context.
 [codex-net]
 argv = [
   "codex", "exec", "--json", "--ignore-user-config", "--skip-git-repo-check",
@@ -268,6 +266,8 @@ network = true
 
 # Antigravity on a platform sign-in, started as Harbor's adapter starts it (probed 2026-11-12 on
 # 1.4.2). agy has no sandbox of its own here: the GitHub runner is the boundary.
+# Review (teleprompter PR 5), shown invalid by the owner's ruling of 2026-11-19: this session runs
+# with no sandbox and full access by design (Codex rows keep their own sandbox).
 [agy-ci]
 argv = [
   "agy", "--dangerously-skip-permissions", "--print-timeout", "24h",

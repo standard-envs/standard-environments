@@ -1,0 +1,48 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T20:41:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Other repositories bullet against packages/plugins/copy-to-repos.sh, test_copy_to_repos.py, a copy made by the script from ebbef73f8 (both workflows and all 127 plugin files byte-identical to teleprompter PR 5's plugins/, read through the GitHub API) and the live Actions access (gh api repos/davidbzyk/general-environments/actions/permissions/access: none on 2026-11-19). Re-read the posting bullet and the What is skipped guard pointer against review_core/ci/{github,comments,guard}.py and the three new tests in test_ci_github.py. Searched the note for vector, providers, context store and arm after the providers.toml change: no hits. The review-team, evals and OCR sections were not re-read."
+  details: "Other repositories: the three repos run their own copies from plugins/, made by copy-to-repos.sh; GE's Actions access is none (2026-11-19). The guard and payload builders are named in their new modules, and the guard also refuses a credential spelled by the words of all comments together."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T20:41:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the route-serves paragraph against the live Actions access (none on 2026-11-19) and the teleprompter PR 5 workflows, which run ./plugins/code-review from their own checkout; the rest of the note was not re-read."
+  details: "The three other installed repos run their own copies of the plugins, and none calls this repository's actions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T20:41:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read row TM-37's Actions-access sentence against the live setting (none on 2026-11-19) and copy-to-repos.sh; no other row was re-read."
+  details: "TM-37 says the other three repos run copies and GE's Actions access is none, replacing the step to set it to user."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T20:41:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because security-threat-model.md changed row TM-37. Searched this note for TM-37, Actions access, access_level, copy-to-repos and review runner: no hits; the note was not re-read."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T21:20:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Other repositories bullet against copy-to-repos.sh's new git-common-dir refusal and test_another_worktree_of_this_repository_is_refused, and the posting bullet against guard.py's alphabet-run pieces and test_a_credential_split_into_labelled_pieces_is_never_posted. Searched the note for arm, store and vector after _store_identity began refusing stores of arms with no command: no hits. The rest of the note was not re-read."
+  details: "Headless review fixes: the copy script refuses any checkout of this repository, not only its own folder; the guard's piece check also finds pieces with a label glued on."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T22:12:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Other repositories bullet, the covers list and TM-37's copy sentence after the script moved to scripts/copy-review-plugins.sh (the pre-push gate maps no test to a file directly in packages/plugins/); test_copy_to_repos.py passes at the new path. Nothing else was re-read."
+  details: "The copy script's path is now scripts/copy-review-plugins.sh."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/plugins-teleprompter-findings"
+  at: "2026-11-19T22:12:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Other repositories bullet, the covers list and TM-37's copy sentence after the script moved to scripts/copy-review-plugins.sh (the pre-push gate maps no test to a file directly in packages/plugins/); test_copy_to_repos.py passes at the new path. Nothing else was re-read."
+  details: "The copy script's path is now scripts/copy-review-plugins.sh."

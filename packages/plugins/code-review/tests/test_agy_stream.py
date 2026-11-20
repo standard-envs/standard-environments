@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from review_core.ci.github import _footer  # noqa: E402
+from review_core.ci.comments import _footer  # noqa: E402
 from review_core.launcher.rollout import AgyActivity, parse_agy_stream  # noqa: E402
 from review_core.launcher.runners import RegistryError, load_registry, row_for  # noqa: E402
 from review_core.launcher.team import _problems  # noqa: E402

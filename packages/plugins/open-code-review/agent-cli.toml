@@ -20,6 +20,8 @@ command = """DISABLE_AUTOUPDATER=1 claude --print --permission-mode bypassPermis
 traces = [".claude/projects/**/*.jsonl"]
 
 # As the `agy-ci` row and Harbor's adapter start it (probed 2026-11-12 on agy 1.4.2).
+# Review (teleprompter PR 5), shown invalid by the owner's ruling of 2026-11-19: this session runs
+# with no sandbox and full access by design (Codex rows keep their own sandbox).
 [antigravity-cli]
 command = """GEMINI_CLI_TRUST_WORKSPACE=true AGY_CLI_DISABLE_AUTO_UPDATE=true \
 agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json \

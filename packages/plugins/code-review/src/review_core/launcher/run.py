@@ -23,6 +23,7 @@ from review_core.aggregator.pipeline import rebuild
 from review_core.aggregator.report import render_report
 from review_core.aggregator.validate import VALIDATOR
 from review_core.context.providers import load_registry as load_providers
+from review_core.contracts.models import ARMS as MANIFEST_ARMS
 from review_core.contracts.models import Finding, load_manifest, load_run_envelope
 from review_core.hashing import tree_sha256
 from review_core.launcher.render import (
@@ -68,9 +69,6 @@ CODEX_TMP_OPT_OUTS = {
 }
 # The folder that holds this package, for the search command's import path.
 SRC = Path(__file__).resolve().parents[2]
-# Arms a store can declare, and every arm a run can be of.
-STORE_ARMS = ("vector", "okf")
-ARMS = ("plain", *STORE_ARMS)
 # Where a repository under review keeps its knowledge notes, for the okf kind.
 NOTES_FOLDER = "okf"
 # The change as a diff, which a case folder keeps beside the project folder.
@@ -181,6 +179,13 @@ def _launch(argv, env, workdir, run_dir, timeout_sec, on_event, idle_sec=None, a
     return events, proc.returncode, stopped
 
 
+def arms() -> tuple[str, ...]:
+    """Every arm a run can be of: plain, and each arm of the manifest contract with a providers.toml
+    row; a row with a command takes a store (`_store_identity`), so a new row needs no code edit."""
+    rows = load_providers().providers
+    return tuple(a for a in MANIFEST_ARMS if a == "plain" or a in rows)
+
+
 def _store_identity(store: Path) -> tuple[str, str]:
     """The arm and hash a built context store declares; ValueError when it declares neither."""
     try:
@@ -188,8 +193,9 @@ def _store_identity(store: Path) -> tuple[str, str]:
         arm, store_hash = manifest["provider"], manifest["store_sha256"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{store} is not a context store: {exc}") from None
-    if arm not in STORE_ARMS or not isinstance(store_hash, str) or not store_hash:
-        raise ValueError(f"{store} is not a context store of a known arm")
+    row = load_providers().providers.get(arm) if arm in arms() else None
+    if not (row and row.command) or not isinstance(store_hash, str) or not store_hash:
+        raise ValueError(f"{store} is not a context store of an arm with a search command")
     return arm, store_hash
 
 
@@ -293,6 +299,9 @@ def _agent_writable(entry: RunnerEntry, start: Path) -> list[Path]:
     return roots
 
 
+# Review (teleprompter PR 5), shown invalid: grouping these keywords into config objects would add
+# types for one caller, the review command, which passes its flags straight through; each is
+# keyword-only with a default, and run_team takes the ones it needs by name.
 def run_review(
     *,
     workdir: Path | str,
@@ -384,15 +393,15 @@ def run_review(
     start = Path(start_in).resolve() if start_in is not None else workdir
     if start != workdir and not (start.is_dir() and workdir.is_relative_to(start)):
         raise ValueError(f"start_in must be the repository or a folder that holds it: {start}")
-    wanted, store_hash = arm, None
-    if wanted is not None and wanted not in ARMS:
-        raise ValueError(f"arm must be one of {', '.join(ARMS)}, not {wanted!r}")
+    wanted, store_hash, known, rows = arm, None, arms(), load_providers().providers
+    if wanted is not None and wanted not in known:
+        raise ValueError(f"arm must be one of {', '.join(known)}, not {wanted!r}")
     if store is not None:
         store = Path(store).resolve()
         arm, store_hash = _store_identity(store)
         if wanted is not None and wanted != arm:
             raise ValueError(f"arm {wanted!r} does not match the store, which is of arm {arm!r}")
-    elif wanted in ("plain", "okf", None):
+    elif wanted is None or not rows["none" if wanted == "plain" else wanted].command:
         arm = wanted or "plain"
     else:
         raise ValueError(f"arm {wanted!r} needs a store")
