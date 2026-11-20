@@ -1124,32 +1124,68 @@ def test_a_streamed_trajectory_masks_a_login_spelled_with_repeated_keys():
     assert len(streamed) == 1 and isinstance(streamed[0], str)
 
 
-def test_a_streamed_trajectory_reads_a_deep_nest_once_with_a_json_login_saved():
-    """Review (Codex security, PR 1899): a nest under a saved JSON login was re-read per
-    level, so four times the depth costs about four times the CPU, both on one host."""
-    import time
-
+def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypatch):
+    """A nested login is materialized once; unrelated container lengths are skipped."""
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
 
     ((scope, entry),) = SAVED_LOGIN.items()
     login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 500}}
     run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+    materialize = trial_artifacts._held_value
+    materialized = 0
 
-    def spent(depth: int) -> float:
-        """The least CPU, over three runs, streaming a nest *depth* levels deep."""
-        text = "[" * depth + json.dumps(login) + "]" * depth
-        runs = []
+    def count_materialized(events):
+        """Count candidate containers that the matcher reconstructs."""
+        nonlocal materialized
+        materialized += 1
+        return materialize(events)
+
+    monkeypatch.setattr(trial_artifacts, "_held_value", count_materialized)
+    depth = 6000
+    text = "[" * depth + json.dumps(login) + "]" * depth
+    tokens = trial_artifacts._JsonTokens([text])
+    masked = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+
+    assert "someone@example.com" not in masked and "[redacted:" in masked
+    assert materialized == 1
+
+
+def test_a_streamed_trajectory_matches_wide_siblings_in_linear_time():
+    """Four times as many sibling logins stay below eight times the CPU work."""
+    import time
+
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import Scrubber
+
+    small = {"abc": "xy"}
+    small_secret = json.dumps(small) + (" " * 40)
+    large = {"large": "abc123XYZ-" * 30_000}
+    large_secret = json.dumps(large, separators=(",", ":"))
+    run = Scrubber([small_secret, large_secret])
+
+    def spent(siblings: int) -> float:
+        """Return the median CPU time for a trajectory with *siblings* matches."""
+        document = "[" + ",".join([json.dumps(small)] * siblings + [large_secret]) + "]"
+
+        def streamed() -> str:
+            """Run the saved-login matcher over the same buffered document."""
+            tokens = trial_artifacts._JsonTokens([document])
+            return "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+
+        output = streamed()
+        samples = []
         for _ in range(3):
             start = time.process_time()
-            tokens = trial_artifacts._JsonTokens([text])
-            masked = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
-            runs.append(time.process_time() - start)
-        assert "someone@example.com" not in masked and "[redacted:" in masked
-        return min(runs)
+            output = streamed()
+            samples.append(time.process_time() - start)
+        parsed = json.loads(output)
+        assert len(parsed) == siblings + 1
+        assert parsed == ["[redacted:credential]"] * (siblings + 1)
+        return sorted(samples)[1]
 
-    # Linear work grows about 4 times here and the replaced matcher about 16 times.
-    shallow, deep = spent(1500), spent(6000)
+    shallow, deep = spent(2000), spent(8000)
+
     assert deep < 8 * shallow, (shallow, deep)
 
 

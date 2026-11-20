@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import codecs
 import io
-import itertools
 import json
 import logging
 import os
@@ -3107,10 +3106,11 @@ def _composite_events(
         yield from events
         return
     span = max(lengths)
-    held: deque[tuple[str, str, Any]] = deque()  # read and not yet yielded
-    first = weight = length = 0  # `first` is the index of `held[0]`
+    held: list[tuple[str, str, Any]] = []  # buffered events, indexed from held_start
+    held_start = first = weight = length = 0  # absolute index of `held[0]`
     candidates: deque[_CompositeCandidate] = deque()  # open, outermost first
     masked: dict[int, tuple[int, str]] = {}  # a held match: start -> (end, marker)
+    masked_starts: deque[int] = deque()  # match starts in document order
 
     def end_member(top: _CompositeCandidate) -> None:
         """Count *top*'s finished member once: a repeated key keeps only its last."""
@@ -3125,7 +3125,7 @@ def _composite_events(
     for index, (role, token, value) in enumerate(events):
         top = candidates[-1] if candidates else None
         if role == "key":
-            size = len(json.dumps(value, ensure_ascii=False))
+            size = canonical_json_length(value)
         elif role == "value":
             try:
                 size = canonical_json_length(value)
@@ -3139,9 +3139,8 @@ def _composite_events(
             candidates.append(
                 _CompositeCandidate(index, weight, length, {} if token == "{" else None)
             )
-        # Review (pre-push), shown invalid: a repeated key's dropped members weigh too.
-        # Taking them off would hold `{"a": x, "a": x, ...}` unbounded, so a container
-        # whose raw text passes the longest login is never held, as before this pass.
+        # Dropped duplicate members still count toward the hold bound, or
+        # `{"a": x, "a": x, ...}` could keep an arbitrarily large container held.
         weight += len(value) + 2 if isinstance(value, str) else 1
         length += size
         # Kept without its raw text, which can be any length for the same value.
@@ -3157,22 +3156,27 @@ def _composite_events(
             closed = candidates.pop()
             # A nest's containers differ in length: one per length is canonicalised.
             if length - closed.length in lengths:
-                text = itertools.islice(held, closed.start - first, None)
-                if (marker := match(_held_value(list(text)))) is not None:
-                    for inner in [start for start in masked if start > closed.start]:
-                        del masked[inner]
+                start = closed.start - held_start
+                end = index + 1 - held_start
+                if (marker := match(_held_value(held[start:end]))) is not None:
+                    while masked_starts and masked_starts[-1] > closed.start:
+                        del masked[masked_starts.pop()]
                     masked[closed.start] = (index + 1, marker)
+                    masked_starts.append(closed.start)
         limit = candidates[0].start if candidates else index + 1
         while first < limit:
             if first in masked:
                 end, marker = masked.pop(first)
+                masked_starts.popleft()
                 yield "masked", "", marker
-                for _ in range(end - first):
-                    held.popleft()
                 first = end
             else:
-                yield held.popleft()
+                yield held[first - held_start]
                 first += 1
+        consumed = first - held_start
+        if consumed and consumed * 2 >= len(held):
+            del held[:consumed]
+            held_start = first
 
 
 def _held_value(held: list[tuple[str, str, Any]]) -> Any:

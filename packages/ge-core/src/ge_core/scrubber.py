@@ -696,6 +696,16 @@ def _canonical_json(value: Any) -> str:
 def canonical_json_length(value: Any) -> int:
     """The length of *value*'s canonical JSON, the text `Scrubber.scrub_composite`
     compares; ``ValueError`` or ``TypeError`` where it has none."""
+    if isinstance(value, str):
+        length = 2
+        for character in value:
+            if character in '"\\\b\f\n\r\t':
+                length += 2
+            elif ord(character) < 0x20:
+                length += 6
+            else:
+                length += 1
+        return length
     return len(_canonical_json(value))
 
 
