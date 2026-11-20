@@ -199,6 +199,9 @@ async def _current_reasoning_tokens(
 ) -> int | None:
     """Read reasoning tokens by PK, without the JSONB blob. Return them only when every
     source was read and the trace sealed a total or each agent turn reported a count."""
+    # Review note: load_trial_detail reads this row once, by primary key, beside its
+    # job, preference and judge reads. Batching it for paged callers needs a measured
+    # cost first (Evidence rule 4).
     row = (
         await session.execute(
             sa.select(
@@ -217,6 +220,9 @@ async def _current_reasoning_tokens(
     ):
         return None
     entry = mapping(row.reasoning)
+    # Review note: a trace with an unread source has no reasoning entry here, because
+    # compact_trajectory then keeps only steps and tool_calls. trace_metrics.py stores
+    # only finished trials, and takes their step list from Harbor's step_results.
     if entry.get("covered") != entry.get("eligible"):
         return None
     value = metric_number(entry.get("value"), count=True)

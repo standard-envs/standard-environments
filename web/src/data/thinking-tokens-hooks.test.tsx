@@ -493,15 +493,16 @@ describe("thinking tokens in transcript projection and merges", () => {
   });
 
   it.each([
-    [1, null],
-    [2, 43],
-  ])("shows a combined playback's step sum only when every trajectory was read (%i of 2)", (observed, expected) => {
+    ["1 of 2 read", { total_trajectories: 2, observed_trajectories: 1 }, null],
+    ["2 of 2 read", { total_trajectories: 2, observed_trajectories: 2 }, 43],
+    ["2 of 2 read, inventory unknown", { total_trajectories: 2, observed_trajectories: 2, missing_trajectory_inventory: true }, null],
+  ])("shows a combined playback's step sum only when every trajectory was read (%s)", (_label, retained, expected) => {
     const projected = transcriptFromAtif(
       "t-combined",
       {
         schema_version: "ATIF-v1.7",
         agent: { name: "claude-code", model_name: "claude-sonnet-5" },
-        extra: { _ge_retained_metrics: { total_trajectories: 2, observed_trajectories: observed } },
+        extra: { _ge_retained_metrics: retained },
         steps: [
           {
             step_id: 1,

@@ -823,7 +823,15 @@ describe("thinking token extraction", () => {
     );
     expect(sealed).toEqual({ total: 900, sealed: true });
 
-    const step = { step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } } as const;
+    // Codex seals `reasoning_output_tokens`; a turn without a count still yields that total.
+    const bare = { step_id: 1, source: "agent", metrics: {} } as const;
+    const alias = extractFinalThinkingTokens(
+      { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { reasoning_output_tokens: 900 } }, steps: [bare] },
+      [bare],
+    );
+    expect(alias).toEqual({ total: 900, sealed: true });
+
+    const step ={ step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } } as const;
     const unknownKey = extractFinalThinkingTokens(
       { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { total_thinking_tokens: 900 } }, steps: [step] },
       [step],
