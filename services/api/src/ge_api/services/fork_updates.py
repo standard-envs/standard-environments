@@ -819,7 +819,8 @@ async def apply_prepared_update(
     defer_marks: bool = False,
 ) -> tuple[Task, list[UUID]]:
     """Save a prepared update; callers deferring marks must mark returned owners."""
-    # A savepoint releases only this attempt's locks if its sources moved.
+    # Review finding shown invalid: Postgres releases transaction advisory locks
+    # acquired inside this savepoint on rollback; the retry test checks both identities.
     async with session.begin_nested():
         fork, base, target = await _sources(
             session, principal, prepared.fork_task_id, lock=True

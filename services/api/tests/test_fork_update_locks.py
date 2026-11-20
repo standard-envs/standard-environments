@@ -249,7 +249,7 @@ async def test_prepared_update_returns_benchmarks_for_deferred_marking(
 
 
 async def test_stale_preparation_releases_its_locks_without_losing_caller_writes(
-    isolated_engine, bundle_storage, tmp_path: Path
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
 ) -> None:
     """A changed manifest rejects stale preparation but keeps the outer transaction."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -296,6 +296,76 @@ async def test_stale_preparation_releases_its_locks_without_losing_caller_writes
         assert updated.version == 2
         assert user.display_name == "Pending edit"
         await updater.rollback()
+
+    entered, proceed, retry, release = (asyncio.Event() for _ in range(4))
+    prepare, merge = fork_updates._prepare, fork_updates._merge
+    identities = []
+    merge_calls = 0
+
+    async def pause_prepare(*args):
+        """Let a writer change the fork after the first preparation."""
+        result = await prepare(*args)
+        if not entered.is_set():
+            entered.set()
+            await proceed.wait()
+        return result
+
+    async def pause_retry(storage, fork, base, target):
+        """Pause the retry's merge before it reads storage."""
+        nonlocal merge_calls
+        merge_calls += 1
+        if merge_calls == 2:
+            identities.extend(sorted({(fork.org, fork.name), (base.org, base.name)}))
+            retry.set()
+            await release.wait()
+        return await merge(storage, fork, base, target)
+
+    monkeypatch.setattr(fork_updates, "_prepare", pause_prepare)
+    monkeypatch.setattr(fork_updates, "_merge", pause_retry)
+    async with factory() as updater, factory() as changer, factory() as other:
+        user = await updater.get_one(User, editor.user_id)
+        user.display_name = "Pending edit"
+        await updater.flush()
+        pending = asyncio.create_task(
+            apply_update(updater, bundle_storage, editor, fork_id, to_version=2)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            fork = await changer.get_one(Task, fork_id)
+            entries = await bundle_entries(bundle_storage, fork.archive_digest)
+            changed = [
+                replace(entry, mode=0o644 if entry.mode == 0o755 else 0o755)
+                if entry.path == "tests/test.sh"
+                else entry
+                for entry in entries
+            ]
+            stored, _ = await derive_bundle(bundle_storage, changed, {})
+            assert stored.digest != fork.archive_digest
+            fork.archive_digest = stored.digest
+            await changer.commit()
+            proceed.set()
+            await asyncio.wait_for(retry.wait(), 10)
+            assert len(identities) == 2
+            for org, name in identities:
+                assert await other.scalar(
+                    sa.text(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"
+                    ),
+                    {"key": f"ge:task:{org}/{name}"},
+                )
+            assert user.display_name == "Pending edit"
+            await other.rollback()
+            release.set()
+            updated = await asyncio.wait_for(pending, 10)
+            assert updated.version == 2
+            assert user.display_name == "Pending edit"
+        finally:
+            proceed.set()
+            release.set()
+            await asyncio.gather(pending, return_exceptions=True)
+            await updater.rollback()
+            await changer.rollback()
+            await other.rollback()
 
 
 @pytest.mark.parametrize("existing_draft", [False, True])
