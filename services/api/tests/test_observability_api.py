@@ -714,7 +714,7 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     assert never.trial_id in await trials_missing_metrics(session)
 
 
-@pytest.mark.parametrize("tree", ["stored", "local"])
+@pytest.mark.parametrize("tree", ["stored", "local", "none"])
 async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
     session, users, tmp_path, monkeypatch, caplog, tree
 ):
@@ -740,10 +740,24 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
     job = await session.get(JobSubmission, trial.job_id)
     local_output = Path(job.output_dir)
     lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
-    # A Batch run: its files were never on this host, and its row moved off the
-    # revision the trace was saved at.
-    job.environment = "gcpbatch"
-    job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+
+    class Unreachable(LocalFileStorage):
+        """A store whose reads fail as they do while it cannot be reached."""
+
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Fail the read of a snapshot's file list."""
+            raise ConnectionError("store unreachable")
+
+    store = None
+    if tree == "none":
+        # A CLI import: its files are one snapshot in the store, which is down.
+        job.output_dir = f"/other-host/cli-cache/sha256-{'0' * 64}"
+        store = Unreachable(tmp_path / "store")
+    else:
+        # A Batch run: its files were never on this host. Either way the row moved
+        # off the revision the trace was saved at.
+        job.environment = "gcpbatch"
+        job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
     if tree == "stored":
         # The shipped tree holds the trial, with no trace in it.
         shutil.rmtree(local_output / trial.trial_name / "agent")
@@ -766,7 +780,7 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
 
     with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
         outcomes = await refresh_stale_metrics(
-            _sessions(session), storage=None, lane_output_storage=lane_output_storage
+            _sessions(session), storage=store, lane_output_storage=lane_output_storage
         )
 
     assert outcomes == {"unavailable": 1}
