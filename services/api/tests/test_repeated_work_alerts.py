@@ -119,9 +119,9 @@ def test_the_warning_metric_counts_a_warning_line_under_its_logger() -> None:
         )
         return formatter.format(record)
 
-    assert "local.level_match.WARNING" in _block(
-        'resource "google_logging_metric" "warning_lines"'
-    )
+    metric = _block('resource "google_logging_metric" "warning_lines"')
+    assert "local.level_match.WARNING" in metric
+    assert re.search(r"\blogger\s*=\s*local\.logger_label\b", metric)
     assert warning.search(line(logging.WARNING))
     assert logger.search(line(logging.WARNING))[1] == "ge_api.services.job_logs"
     assert not warning.search(line(logging.INFO))
