@@ -110,8 +110,10 @@ AGY_EFFORT_BASE_PATTERN = r"^(gemini|gpt-oss)-"
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
 #: A Muse Code model id, entered free-form: Muse has no catalog, so the run
-#: name is a bounded lowercase slug the CLI takes as one argv element.
-MUSE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9._:-]{0,64}$"
+#: name is a lowercase slug the CLI takes as one argv element. No length cap
+#: (rule 12): the listing that day was all lowercase, and a longer id must
+#: still be offered, as cursor's pattern does.
+MUSE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9._:-]*$"
 CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
 #: One bounded lowercase slug (460), as DeepSeek's live `/models` lists them.

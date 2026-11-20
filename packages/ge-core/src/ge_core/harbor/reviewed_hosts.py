@@ -120,5 +120,12 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
             # holds no xAI session for the proxy to serve.
             inference=("cli-chat-proxy.grok.com", "auth.x.ai"),
         ),
+        "muse-code": HarnessHosts(
+            # The installer fetches install.sh here (muse_code.py _INSTALL_SCRIPT_URL).
+            setup=("dev.meta.ai",),
+            # Native runs speak the Responses API at the pinned default endpoint
+            # (muse_code.py resolve_model_connection_config).
+            inference=("api.meta.ai",),
+        ),
     }
 )

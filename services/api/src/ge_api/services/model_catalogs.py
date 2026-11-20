@@ -382,6 +382,7 @@ async def surface_catalogs(
             and provider.id not in exclude
             and provider.id not in listed
             and provider.catalog_source is not CatalogSource.USER_LISTED
+            and provider.catalog_source is not CatalogSource.SHAPE_ADMITTED
         ),
     )
     catalogs.update(skipped)
