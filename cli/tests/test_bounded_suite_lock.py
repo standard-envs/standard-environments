@@ -1365,6 +1365,28 @@ def test_a_database_query_key_cannot_move_a_slot_holder_to_another_database(
     assert options.get("ssl") == ssl
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "dbname=ge_test_agent&sslmode=disable",
+        "sslmode=disable&dbname=ge_test_agent",
+        "%64bname=ge_test_agent&sslmode=disable",
+        "database=ge_test_agent&dbname=ge_test_agent&sslmode=disable",
+    ],
+)
+def test_a_dbname_query_key_cannot_move_a_psycopg_slot_holder_to_another_database(
+    query: str,
+) -> None:
+    """The psycopg dialect applies the query after the path, as sync setup uses it, so
+    the slot URL carries no `dbname` and still connects to the slot database."""
+    caller = f"postgresql+psycopg://ge:ge@localhost:5432/ge_test_agent?{query}"
+    slot = suite_lock.slot_environment(0, caller, uid=501)["GE_API_TEST_DATABASE_URL"]
+    url = make_url(slot)
+    options = url.get_dialect()().create_connect_args(url)[1]
+    assert options["dbname"] == "ge_test_slot_u501"
+    assert options.get("sslmode") == "disable"
+
+
 def test_two_accounts_on_one_server_get_two_slot_databases() -> None:
     """The slot database follows the lock's owner, so accounts sharing a server never
     share a slot's `_gw<n>` database."""

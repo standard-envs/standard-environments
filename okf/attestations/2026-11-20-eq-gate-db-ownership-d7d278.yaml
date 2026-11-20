@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the lane-slot paragraph (lines 299-309) against scripts/suite_lock.py slot_environment and the asyncpg dialect's create_connect_args in the pinned SQLAlchemy 2.0.52; did not re-read the rest of the note."
   details: "A slot URL keeps the caller's server and query but drops a database key, which the dialect applies over the path; the test connects through the real dialect's connect args."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-gate-db-ownership"
+  at: "2026-11-20T10:50:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lane-slot paragraph (lines 299-309) against scripts/suite_lock.py slot_environment and DATABASE_KEYS, and the psycopg dialect's create_connect_args (_psycopg_common.py:133-142) in the pinned SQLAlchemy; did not re-read the rest of the note."
+  details: "A slot URL drops a database or dbname query key, which the asyncpg and psycopg dialects apply over the path; the test connects through the psycopg dialect's connect args."

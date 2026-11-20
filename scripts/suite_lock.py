@@ -37,6 +37,8 @@ SLOT_DATABASE = "ge_test_slot"
 #: The server a caller that names none gets: the default of `ge_api.testing`.
 #: This file imports only the standard library, so it holds a copy that a test pins.
 DEFAULT_TEST_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
+#: The query keys that name a database: asyncpg reads `database`, psycopg `dbname`.
+DATABASE_KEYS = frozenset({"database", "dbname"})
 #: SQLAlchemy's URL grammar, as `ge_api.testing` parses it: server, /database, ?query.
 #: A password may hold `#` or `?`, so the server part is kept exactly as written.
 _URL = re.compile(r"([\w+]+://(?:[^:/]*(?::[^@]*)?@)?[^/?]*)(?:/[^?]*)?(\?.*)?", re.S)
@@ -51,10 +53,12 @@ def slot_environment(
     match = _URL.fullmatch(DEFAULT_TEST_URL if url is None else url)
     if match is None:
         raise ValueError("GE_API_TEST_DATABASE_URL is not a database URL")
-    # asyncpg applies the query after the path, so drop a `database` key from it.
+    # The dialects apply the query after the path, so drop every key naming a database.
     pairs = (match[2] or "?")[1:].split("&")
     kept = [
-        pair for pair in pairs if unquote_plus(pair.partition("=")[0]) != "database"
+        pair
+        for pair in pairs
+        if unquote_plus(pair.partition("=")[0]) not in DATABASE_KEYS
     ]
     query = "&".join(kept)
     slot = f"{match[1]}/{SLOT_DATABASE}_u{owner}{'?' + query if query else ''}"
