@@ -3978,9 +3978,8 @@ class GcpBatchRunner:
                     }
                 )
 
-        # Pause shares this phase's Batch view and durable cancel decision.
-        # Its park waits for the same terminal event as placement cancellation.
-        # The phase keeps ownership of its reservation until that event.
+        # Review finding shown invalid: Pause uses this phase's Batch view and
+        # durable cancel intent. The phase keeps its hold until Batch settles.
         pause_at = (
             await _group_pause_at(typed, observer)
             if view.state in LIVE_STATES

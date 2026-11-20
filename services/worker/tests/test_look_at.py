@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -387,7 +388,7 @@ async def test_a_grader_cancel_checkpoint_records_its_original_group_request(ses
 async def test_group_control_dispatch_pages_past_failed_wake(
     sessions, monkeypatch: pytest.MonkeyPatch, action: str
 ) -> None:
-    """One failed wake leaves room for every later group-control page."""
+    """Close each page's read before signaling and continue past a failed wake."""
     from test_run_group_concurrency import _seed_capped_group
 
     from ge_api.db.tables import RunGroup, RunnerHandle
@@ -441,12 +442,23 @@ async def test_group_control_dispatch_pages_past_failed_wake(
     activities = _activities(sessions, client)
     signal = activities._signal
     pages: list[list[UUID]] = []
+    closed_reads = 0
+
+    @asynccontextmanager
+    async def read_page() -> AsyncIterator[AsyncSession]:
+        """Count the read only after its real database session exits."""
+        nonlocal closed_reads
+        async with sessions() as session:
+            yield session
+        closed_reads += 1
 
     async def record_page(rows):
         """Record the delivered batch and send its real workflow wakes."""
+        assert closed_reads == len(pages) + 1
         pages.append([job_id for job_id, _ in rows])
         return await signal(rows)
 
+    monkeypatch.setattr(activities._service, "sessionmaker", read_page)
     monkeypatch.setattr(activities, "_signal", record_page)
     assert await activities._wake_group_controls() == 4
     assert pages == [job_ids[:2], job_ids[2:4], job_ids[4:]]
