@@ -715,9 +715,8 @@ def test_a_short_sign_in_variable_is_blanked_as_order_py_masks_it(tmp_path):
 
 
 def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
-    """As the review poster checks each text with backslashes and whitespace removed, then bare of
-    marks, a file holding a credential spaced out, split by backslashes or marked is left out, also
-    when JSON writes the mark as an escape: a line break as `\\n`, `<` as Go's `\\u003c`."""
+    """A file holding a credential spaced out, split by backslashes or marked is left out, as the
+    poster refuses it, also when JSON writes the mark as an escape (`\\n`, Go's `\\u003c`, nested)."""
     import json
 
     key = "ge-sk-" + "a1B2c3D4" * 4
@@ -742,6 +741,23 @@ def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
     for name in ("spaced", "split", "marked", "lines", "go", "nested"):
         assert f"claude-code file .claude/projects/-ws/{name}.jsonl not kept: it holds a credential" in done.stdout
     assert "traces kept: claude-code 1 file(s)" in done.stdout
+
+
+def test_a_spaced_credential_with_a_character_json_writes_as_a_surrogate_pair_is_left_out(tmp_path):
+    """JSON writes 💖 as the pair `\\ud83d\\udc96`; read as one character, a 17-character key with
+    14 letters and digits, below the bare check's floor, is still found spaced out."""
+    import json
+
+    key = "ge-sk-a1B2c3D4e5💖"
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text(json.dumps({"out": " ".join(key)}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {"ANTHROPIC_API_KEY": key})
+
+    assert done.returncode == 0, done.stderr
+    assert "claude-code file .claude/projects/-ws/s1.jsonl not kept: it holds a credential" in done.stdout
+    assert not (out / "claude-code/.claude/projects/-ws/s1.jsonl").exists()
 
 
 def test_a_non_ascii_credential_is_blanked_as_json_holds_it_and_as_go_escapes_it(tmp_path):

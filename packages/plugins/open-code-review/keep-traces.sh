@@ -97,18 +97,20 @@ def holds_secret(run):
 
 
 def read_escapes(text):
-    """`text` with its JSON string escapes read, a nested string's too, until none is left."""
+    """`text` with its JSON string escapes read, a nested string's too, until none is left; a
+    surrogate pair (`\\ud83d\\udc96`) becomes the one character it writes."""
     while True:
-        read = JSON_ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else SHORT_ESCAPES.get(m[2], m[2]), text)
+        read = JSON_ESCAPE.sub(
+            lambda m: chr(int(m[1], 16)) if m[1] else SHORT_ESCAPES.get(m[2], m[2]), text
+        )
         if read == text:
-            return text
+            return text.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
         text = read
 
 
 def holds_credential(text):
-    """Whether `text`, as written or with its JSON escapes read, holds a credential as the poster
-    checks it: with backslashes and whitespace removed, then bare of marks. Only credentials of its
-    16-character floor count, as shorter runs match by chance once the text is joined."""
+    """Whether `text`, as written or with JSON escapes read, holds a credential of 16 characters
+    or more (shorter ones match by chance) without backslashes and whitespace, or bare of marks."""
     for view in {text, read_escapes(text)}:
         if any(e in form for form in _forms(view) for e in checked) or _held_bare([view], checked):
             return True
