@@ -13,6 +13,9 @@ import httpx
 import litellm
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
+
+# LiteLLM internals like the credential accessor below; the image, infra/litellm and the
+# test venv all pin 1.100.4, and test_ge_callbacks.py imports these names at load.
 from litellm.integrations.anthropic_cache_control_hook import (
     CACHE_BREAKPOINT_KEYS,
     MAX_CACHE_CONTROL_BLOCKS,
@@ -197,16 +200,23 @@ def _marked(item: object) -> bool:
 
 def _markers_in(node: object) -> int:
     """Cache markers anywhere inside *node*, as Anthropic counts them for its limit."""
-    if isinstance(node, dict):
-        return _marked(node) + sum(_markers_in(value) for value in node.values())
-    if isinstance(node, list):
-        return sum(_markers_in(item) for item in node)
-    return 0
+    count, pending = 0, [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            count += _marked(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return count
 
 
 def _marked_end(message: object) -> object:
     """*message* with a marker on its last block, as a new dict; the same object when
     it holds a marker anywhere or has no block to carry one."""
+    # LiteLLM's own end pass marks the last block of any type and writes nothing when
+    # any block is marked, and its transform fills an empty end first, so the wire is
+    # the same (probe 2026-11-20, pinned 1.100.4).
     if not isinstance(message, dict) or _markers_in(message):
         return message
     content = message.get("content")

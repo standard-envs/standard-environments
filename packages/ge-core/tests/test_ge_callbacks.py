@@ -929,6 +929,19 @@ async def test_a_call_marked_short_of_its_end_gets_the_end_marker() -> None:
     assert _sent_markers(sent) == 2
 
 
+async def test_a_deeply_nested_tool_schema_still_gets_the_end_marker() -> None:
+    """The marker count walks the request without recursion, so a client schema nested
+    past Python's recursion limit does not turn the fill into a 500."""
+    schema: dict = {"type": "string"}
+    for _ in range(5000):
+        schema = {"type": "object", "properties": {"k": schema}}
+    tool = {"type": "function", "function": {"name": "f", "parameters": schema}}
+
+    sent = await _filled(_short_of_its_end() | {"tools": [tool]})
+
+    assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
+
+
 @pytest.mark.parametrize("call_type", ["acompletion", CallTypes.acompletion])
 async def test_the_call_type_may_be_a_string_or_litellms_enum(call_type) -> None:
     """LiteLLM's wrapper hands the hook a `CallTypes` member, which is a `str` Enum."""
@@ -1039,9 +1052,12 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("system", marked=True),
                 _msg("user"),
                 _msg("assistant"),
-                {"role": "user", "content": [_text("a", marked=True), _text("b")]},
+                {
+                    "role": "user",
+                    "content": [{**_text("a"), "cache_control": HOUR}, _text("b")],
+                },
             ),
-            id="an earlier block of the end message is marked",
+            id="the end message's first block holds a 1h marker, its last none",
         ),
         pytest.param(
             _chat(_msg("system"), _msg("user"), _msg("assistant"), _msg("user")),
