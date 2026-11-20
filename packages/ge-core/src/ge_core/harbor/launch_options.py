@@ -19,6 +19,8 @@ from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 
 __all__ = [
+    "CATALOG_CONTEXT_WINDOWS",
+    "CATALOG_EFFORTS",
     "LAUNCH_OPTION_POLICY",
     "spelled_scalar",
     "LaunchOption",
@@ -34,8 +36,9 @@ __all__ = [
 LaunchOptionKind = Literal["str", "int", "bool", "enum"]
 Scalar = str | int | bool
 
-#: The catalog field a bound option's choices come from (the only one today).
+#: Catalog fields a bound launch option's choices may come from.
 CATALOG_EFFORTS = "efforts"
+CATALOG_CONTEXT_WINDOWS = "context_windows"
 #: The launch option that names a run's reasoning level.
 EFFORT_OPTION = "reasoning_effort"
 #: Gateway providers accepting each harness-declared launch option.
@@ -65,7 +68,7 @@ class LaunchOption:
     default: Scalar | None = None
     #: `agent_option`: an `options_model` field the adapter reads itself.
     source: Literal["cli_flag", "env_var", "agent_option"] = "cli_flag"
-    #: Set when the provider row binds the option to a catalog field (`efforts`).
+    #: Set when the provider row binds the option to a catalog field.
     catalog_field: str | None = None
     #: A model listing tiers runs only at a level the launch names; no CLI default.
     required: bool = False
@@ -246,7 +249,7 @@ def _own_levels_required(option: LaunchOption) -> LaunchOption:
 @cache
 def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     """Declared options of a pinned agent, with the provider row's catalog
-    bindings applied (a bound option becomes an enum over the row's vocabulary)."""
+    bindings applied."""
     agent_class = _agent_class(harness)
     declared = list(declared_launch_options(agent_class))
     row = provider_row_for_harness(harness)
@@ -262,11 +265,14 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     accepted |= set(
         getattr(getattr(agent_class, "options_model", None), "model_fields", {})
     )
-    for name in bindings:
+    for name, target_field in bindings.items():
         if name not in names and name in accepted:
             # A constructor kwarg Harbor renders as a flag itself (agy's
             # `reasoning_effort` becomes `--effort`), so CLI_FLAGS never lists it.
-            declared.append(LaunchOption(name=name, kind="enum", source="cli_flag"))
+            kind: LaunchOptionKind = (
+                "int" if target_field == CATALOG_CONTEXT_WINDOWS else "enum"
+            )
+            declared.append(LaunchOption(name=name, kind=kind, source="cli_flag"))
     bound: list[LaunchOption] = []
     for option in declared:
         field = bindings.get(option.name)
@@ -274,15 +280,16 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
             bound.append(_own_levels_required(option))
             continue
         assert row is not None
+        is_effort = field == CATALOG_EFFORTS
         bound.append(
             LaunchOption(
                 name=option.name,
-                kind="enum",
-                choices=tuple(sorted(row.effort_values)),
+                kind="enum" if is_effort else option.kind,
+                choices=tuple(sorted(row.effort_values)) if is_effort else (),
                 default=None,
                 source=option.source,
                 catalog_field=field,
-                required=field == CATALOG_EFFORTS,
+                required=is_effort,
             )
         )
     return tuple(bound)
@@ -375,12 +382,12 @@ def admit_launch_options(
     harness: str,
     values: Mapping[str, Any],
     *,
-    catalog_choices: Mapping[str, Sequence[str]] | None = None,
+    catalog_choices: Mapping[str, Sequence[Scalar]] | None = None,
     policy: LaunchOptionPolicy = LAUNCH_OPTION_POLICY,
     gateway_provider: str | None = None,
 ) -> dict[str, Scalar]:
     """Admit ``agents[].kwargs`` for one harness or refuse. ``catalog_choices`` narrows
-    a bound option to the picked model's tiers: empty = none, absent = unknown."""
+    a bound option to the model's tiers or windows (empty = none, absent = unknown)."""
     offered = {o.name: o for o in user_facing_launch_options(harness, policy)}
     admitted: dict[str, Scalar] = {}
     for name, value in values.items():
@@ -398,10 +405,10 @@ def admit_launch_options(
                     f"launch option {name} is not offered for the picked model"
                 )
         coerced = _coerce(option, value, policy)
-        # A catalog-bound option's values come from the model catalog, not Harbor's.
-        if option.catalog_field is None and _options_model_refuses(
-            harness, name, coerced
-        ):
+        # Enum bindings replace Harbor's vocabulary; scalar bounds (ge=1) still hold.
+        if (
+            option.catalog_field is None or option.kind != "enum"
+        ) and _options_model_refuses(harness, name, coerced):
             raise LaunchOptionRefused(
                 f"launch option {name} does not accept this value"
             )

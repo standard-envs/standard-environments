@@ -178,7 +178,7 @@ def test_a_per_slug_effort_rule_needs_the_effort_selector() -> None:
 def test_catalog_option_bindings_are_one_fact_with_the_effort_kwarg() -> None:
     """Launch options (2026-09-14): a binding may target only `efforts`, needs the
     vocabulary, and the legacy effort kwarg must be the bound option."""
-    with pytest.raises(ValueError, match="only to the catalog's efforts"):
+    with pytest.raises(ValueError, match="catalog efforts or context_windows"):
         _row(catalog_option_bindings=(("reasoning_effort", "models"),))
     with pytest.raises(ValueError, match="needs the provider's effort vocabulary"):
         _row(catalog_option_bindings=(("reasoning_effort", "efforts"),))

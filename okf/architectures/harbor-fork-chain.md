@@ -873,16 +873,17 @@ tests, and `packages/rewardkit` is identical at both commits.
   baseline and exactly one phase, the shared step's verifier phase (`pypi.org` and `judge.example`).
   It fails on `7f93db4f`, where the agent environment gets no network policy, and passes on
   `64d7feea`.
-- `test_grok_build_offers_a_context_window_in_whole_tokens` in
+- `test_grok_build_binds_context_window_to_catalog_context_windows` in
   `packages/ge-core/tests/test_launch_options.py` asserts `user_facing_launch_options("grok-build")`
-  carries `context_window` as an `int` the adapter reads itself (`agent_option`, no default, not
-  catalog-bound), and that `admit_launch_options` refuses `0` and a boolean. It fails on `7f93db4f`,
-  whose adapter lacks the option, and passes on `64d7feea`.
+  binds `context_window` to the catalog's `context_windows` (`agent_option`, no default, optional),
+  and that `admit_launch_options` admits only the picked model's listed sizes (`256000`/`500000`)
+  and refuses `0`, a boolean and an unlisted size. It fails on `7f93db4f`, whose adapter lacks the
+  option, and passes on `64d7feea`.
 - The Run setup guide (`services/api/src/ge_api/docs_seed/run-setup.json`, "Harness options" under
   Agent) lists every pinned harness's user-facing launch options with their values, read from
-  `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` takes a whole
-  number of tokens and needs a picked model. A later pin move that changes a harness's options
-  updates that table.
+  `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` is a select of
+  the picked model's catalog sizes (such as 256k and 500k) on a native xAI route. A later pin move
+  that changes a harness's options updates that table.
 
 ## 2026-11-19 pin move for judge requests that share a cached prefix
 

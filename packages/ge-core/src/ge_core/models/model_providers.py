@@ -226,6 +226,7 @@ class ModelProvider:
     static_prices: tuple[ProviderPrice, ...] = ()
 
     def __post_init__(self) -> None:
+        """Enforce cross-field invariants on a provider registry row."""
         if not self.id or not self.id.isascii():
             raise ValueError("provider id must be nonempty ASCII")
         frozen = self.catalog_source is CatalogSource.FROZEN_PROBED
@@ -254,9 +255,13 @@ class ModelProvider:
         for spec in self.effort_log_fields:
             effort_log_field(spec)
         bindings = dict(self.catalog_option_bindings)
-        if any(field != "efforts" for field in bindings.values()):
-            raise ValueError("a launch option may bind only to the catalog's efforts")
-        if bindings and not self.effort_values:
+        if any(
+            field not in {"efforts", "context_windows"} for field in bindings.values()
+        ):
+            raise ValueError(
+                "a launch option may bind only to catalog efforts or context_windows"
+            )
+        if "efforts" in bindings.values() and not self.effort_values:
             raise ValueError(
                 "an efforts binding needs the provider's effort vocabulary"
             )
@@ -564,7 +569,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_agent_kwarg="reasoning_effort",
                 #: Seen on an explicit run; no default-effort trial kept its logs.
                 effort_log_fields=("assistant:reasoning_effort",),
-                catalog_option_bindings=(("reasoning_effort", "efforts"),),
+                catalog_option_bindings=(
+                    ("reasoning_effort", "efforts"),
+                    ("context_window", "context_windows"),
+                ),
             ),
             ModelProvider(
                 id="cursor",

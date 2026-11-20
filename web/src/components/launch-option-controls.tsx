@@ -8,6 +8,8 @@ import type {
   RunTargetSelection,
 } from "@/contracts";
 import {
+  CATALOG_CONTEXT_WINDOWS,
+  formatContextWindow,
   launchOptionChoices,
   launchOptionDefault,
   launchOptionRequired,
@@ -62,6 +64,18 @@ export function LaunchOptionControls({
   );
 }
 
+/** The typed value a `<select>` spelling stands for, or undefined for the default. */
+function selectSpellingValue(
+  option: LaunchOption,
+  raw: string,
+): LaunchOptionValue | undefined {
+  if (raw === "") return undefined;
+  if (option.kind === "bool") return raw === "true";
+  if (option.kind === "int") return Number(raw);
+  return raw;
+}
+
+/** Render one launch option as a select when choices exist or an input otherwise. */
 function LaunchOptionControl({
   option,
   target,
@@ -80,15 +94,24 @@ function LaunchOptionControl({
   const ariaLabel = `${target.harness} ${label}`;
   const value = target.options?.[option.name];
   const fallback = launchOptionDefault(option, model);
-  const defaultText = target.gateway ? "Harness default" : `${option.catalogField ? "model default" : "default"}${
-    fallback === undefined ? "" : ` (${String(fallback)})`
-  }`;
+  const fallbackLabel =
+    option.catalogField === CATALOG_CONTEXT_WINDOWS && typeof fallback === "number"
+      ? formatContextWindow(fallback)
+      : fallback === undefined
+        ? undefined
+        : String(fallback);
+  const defaultText = target.gateway
+    ? "Harness default"
+    : `${option.catalogField ? "model default" : "default"}${
+        fallbackLabel === undefined ? "" : ` (${fallbackLabel})`
+      }`;
+  /** Apply or clear this option on the target selection. */
   const set = (next: LaunchOptionValue | undefined) =>
     onChange(withLaunchOption(target, option.name, next));
   const choices =
     option.kind === "bool" ? ["true", "false"] : launchOptionChoices(option, model);
   const required = launchOptionRequired(option, model);
-  if (option.kind === "int" || option.kind === "str") {
+  if ((option.kind === "int" || option.kind === "str") && choices.length === 0) {
     const isInt = option.kind === "int";
     return (
       <label className={classes.label}>
@@ -123,15 +146,18 @@ function LaunchOptionControl({
         aria-label={ariaLabel}
         className={classes.control}
         value={value === undefined ? "" : String(value)}
-        onChange={(event) => {
-          const raw = event.target.value;
-          set(raw === "" ? undefined : option.kind === "bool" ? raw === "true" : raw);
-        }}
+        onChange={(event) => set(selectSpellingValue(option, event.target.value))}
       >
         {required ? <option value="" disabled>{`select ${label}`}</option> : <option value="">{defaultText}</option>}
         {choices.map((choice) => (
           <option key={choice} value={choice}>
-            {option.kind === "bool" ? (choice === "true" ? "on" : "off") : choice}
+            {option.kind === "bool"
+              ? choice === "true"
+                ? "on"
+                : "off"
+              : option.catalogField === CATALOG_CONTEXT_WINDOWS
+                ? formatContextWindow(Number(choice))
+                : choice}
           </option>
         ))}
       </select>

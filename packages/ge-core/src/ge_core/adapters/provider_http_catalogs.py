@@ -460,7 +460,7 @@ def openai_shaped_model_ids(document: object) -> list[str]:
 
 class GrokModelsCatalog(_CachedHttpCatalog):
     """The chat proxy's `GET /v1/models` with a `grok login` session's access token:
-    the list `grok models` prints, each with its reasoning efforts (2026-10-18)."""
+    the list `grok models` prints, with reasoning efforts and `context_windows`."""
 
     ENDPOINT = "https://cli-chat-proxy.grok.com/v1/models"
 
@@ -499,12 +499,21 @@ class GrokModelsCatalog(_CachedHttpCatalog):
             )
             default = item.get("reasoning_effort")
             window = item.get("context_window")
+            raw_windows = item.get("context_windows")
+            windows = tuple(
+                dict.fromkeys(
+                    entry
+                    for entry in (raw_windows if isinstance(raw_windows, list) else ())
+                    if type(entry) is int and entry > 0
+                )
+            )
             models.append(
                 replace(
                     model,
                     efforts=efforts,
                     default_effort=default if default in efforts else None,
                     context_length=window if type(window) is int else None,
+                    context_windows=windows,
                 )
             )
         return tuple(models)

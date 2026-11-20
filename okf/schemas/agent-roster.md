@@ -362,9 +362,14 @@ default, the roster no longer hides the native path. Each item carries:
   agent's user-facing tunables, read from its `options_model` fields (since Harbor
   0.24) and `CLI_FLAGS` / `ENV_VARS` declarations and filtered by
   `LAUNCH_OPTION_POLICY`, each as `{name, kind (str|int|bool|enum), choices, default,
-  source (cli_flag|env_var|agent_option), catalog_field, gateway_providers}`. A row with
+  source (cli_flag|env_var|agent_option), catalog_field, required, gateway_providers}`. A row with
   `catalog_field: "efforts"` takes its choices from the picked catalog model's
-  `efforts` (codex `reasoning_effort`); every other row carries Harbor's
+  `efforts` (codex and grok-build `reasoning_effort`, `required: true`), and a row with
+  `catalog_field: "context_windows"` keeps `kind: "int"` with empty `choices` and `required: false`,
+  taking its selectable whole-token sizes from `AgentCatalogModelRead.context_windows`
+  (`grok-build` `context_window` from `GrokModelsCatalog`'s `cli-chat-proxy.grok.com/v1/models`,
+  2026-11-19) and its default display
+  label from `context_length`; every other row carries Harbor's
   declared choices (claude-code `reasoning_effort` up to `max`; Harbor 0.24 dropped `ultracode`,
   `max_turns`). Since 2026-10-28 a `reasoning_effort` Harbor declares as a free string
   on an agent with no provider row (mini-swe-agent, swe-agent, openhands, openhands-sdk,
