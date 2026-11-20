@@ -37,6 +37,7 @@ from ge_api.services.analyze_parts import (
 # at load too, and it loads only leaf modules, so no import order cycles.
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.leaderboard_model_groups import store_model_group_settings
+from ge_api.services.lock_order import reach
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
     lock_setup,
@@ -114,6 +115,7 @@ async def mark_setups(
     """Mark these setups for their owner's rebuild and their boards stale (a definition
     mark when the groups changed); a going run's score marks only the boards, held."""
     ids = list(settings_ids)
+    reach(session, "marks")
     # Review (score means held, said in three places) does not hold: that is `SCORE`'s
     # own meaning, a job scored in a run still going, which only the drain's going
     # branch writes; this and `mark_boards` act on that one reason.

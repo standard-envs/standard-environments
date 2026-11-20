@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.evaluation_config import same_judge
+from ge_api.services.lock_order import LockOrderError, lock_campaigns
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
@@ -500,6 +501,11 @@ async def recount_campaigns(
 ) -> None:
     """Recount *campaign_ids*: keep the first scored digest, fire a full filling
     campaign, complete one with no task left; a racing miss is the sweep's to repair."""
+    # Imported here because the projection imports this module's step.
+    from ge_api.services.score_projection import project_before_locks
+
+    await project_before_locks(session)
+    await lock_campaigns(session, campaign_ids)
     ids = uuid_array(campaign_ids)
     finished = CampaignTask.state == "finished"
     tally = (
@@ -590,17 +596,25 @@ async def recount_campaigns(
         wake_dispatcher_on_commit(session.sync_session)
 
 
-async def follow_queued_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> None:
-    """The step `drain` runs after its loop, each half in a savepoint of its own: a
-    campaign failure leaves the scores written, and the sweep picks a live cell up."""
-    if not job_ids:
+async def follow_queued_jobs(
+    session: AsyncSession, job_ids: Collection[UUID], extra: Collection[UUID] = ()
+) -> None:
+    """The step `drain` runs after its loop, each half in a savepoint of its own, so a
+    campaign failure leaves the scores written; *extra* campaigns are locked with it."""
+    if not job_ids and not extra:
         return
     try:
-        async with session.begin_nested():
-            campaigns = await follow_jobs(session, job_ids)
-        if campaigns:
+        campaigns: set[UUID] = set()
+        if job_ids:
             async with session.begin_nested():
-                await recount_campaigns(session, campaigns)
+                campaigns = await follow_jobs(session, job_ids)
+        if campaigns or extra:
+            async with session.begin_nested():
+                await lock_campaigns(session, campaigns | set(extra))
+                if campaigns:
+                    await recount_campaigns(session, campaigns)
+    except LockOrderError:
+        raise
     except Exception as exc:
         logger.warning(
             "campaign cells failed for %d jobs type=%s",

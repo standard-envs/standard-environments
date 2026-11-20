@@ -798,7 +798,9 @@ task-identity lock, then the task, then the draft, then benchmark rows in id
 order. Ingest, authoring's edits, the save and approval all take it (approval
 takes the identity lock before its base task, and a fork draft's parent before
 the identity, as resuming that fork draft does), and the save's repoint locks the
-owner's benchmarks sorted by id whatever the query plan. The save locks the task
+owner's benchmarks sorted by id whatever the query plan, after projecting the transaction's
+queued scores so no score-family lock is asked once a board is marked (stage order in
+analyze-board.md). The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
@@ -826,7 +828,7 @@ is superseded, whatever that version's visibility. The pushed version copies the
 owner in the contributor role, so a published benchmark keeps the old version until an admin saves);
 dataset publication indexes without following, and a whole import still replaces its own
 benchmark's members when it finishes. `repoint_members` also moves the old version's open tiles in each
-starting, filling or open campaign on a moved benchmark, after taking those campaigns `FOR UPDATE` (`follow_new_versions`); claimed, running and finished tiles keep theirs. A version superseded by another org member's push moves nothing: only the
+starting, filling or open campaign on a moved benchmark, after taking those campaigns `FOR UPDATE` (`follow_new_versions`); claimed, running and finished tiles keep theirs. The comparison step (`follow_comparisons`) runs after that lock, since it is the one step that locks an issue. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,
 the push first binds the new version to the superseded one's images it still names
 (`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.

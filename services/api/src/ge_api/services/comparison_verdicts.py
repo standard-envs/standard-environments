@@ -31,6 +31,7 @@ from ge_api.schemas import ComparisonOriginRequest
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.analyze_statistics import family_p, holm, pair
 from ge_api.services.improvement_issues import readable_issue_on
+from ge_api.services.lock_order import LockOrderError, reach
 from ge_api.services.metric_registry import (
     PASS_MEASURE,
     REWARD_MEASURE,
@@ -345,6 +346,7 @@ async def _move_issue(
         return
     if await _superseded(session, comparison_id, origin.issue_id, origin.created_at):
         return
+    reach(session, "issues")
     issue = await session.get(ImprovementIssue, origin.issue_id, with_for_update=True)
     if issue is None or issue.state == IssueState.DISMISSED:
         return
@@ -455,6 +457,8 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
         try:
             async with session.begin_nested():
                 await measure_comparison(session, comparison_id)
+        except LockOrderError:
+            raise
         except Exception as exc:
             logger.warning(
                 "comparison %s verdict failed type=%s",

@@ -13,6 +13,7 @@ import sqlalchemy as sa
 import test_custom_benchmark_rounds_api as rounds
 
 from ge_api.db.tables import (
+    Campaign,
     CustomBenchmark,
     Job,
     JobSubmission,
@@ -27,6 +28,7 @@ from ge_api.db.tables import (
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunPurge,
+    ScoreRefreshQueue,
 )
 from ge_api.services import benchmark_deletion, owned_run_deletion
 from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
@@ -1078,3 +1080,36 @@ async def test_purge_fence_survives_commits_and_releases(
             release.set()
             deletion.cancel()
             await asyncio.gather(deletion, return_exceptions=True)
+
+
+async def test_deleting_a_public_benchmark_projects_its_runs_families_first(
+    client, session, users
+) -> None:
+    """The group delete queues each family its runs counted under; the delete projects
+    them before the campaign lock its end took, so the commit crosses no lock order."""
+    benchmark, group, jobs = await _seeded(session, submitted_by=ADMIN)
+    benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
+    session.add(
+        Campaign(
+            custom_benchmark_id=benchmark.benchmark_id,
+            started_by=ADMIN,
+            status="open",
+            setup={},
+            task_total=2,
+            harness="codex",
+            harness_version="0.155.0",
+            provider="openai",
+            model="gpt-5.4-mini",
+        )
+    )
+    await session.flush()
+
+    preview = (await _preview(client, benchmark, ADMIN)).json()
+    done = await _confirm(client, benchmark, preview["preview_token"], ADMIN)
+
+    assert done.status_code == 200, done.text
+    assert done.json()["outcome"] == "deleted"
+    queued = await session.scalar(
+        sa.select(sa.func.count()).select_from(ScoreRefreshQueue)
+    )
+    assert queued == 0

@@ -70,6 +70,7 @@ from ge_api.services.evaluation_config import (
     same_options,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
+from ge_api.services.lock_order import lock_campaigns, note_key_shares
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
     RunGroupForbidden,
@@ -474,6 +475,7 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
         .where(Campaign.campaign_id == join.campaign_id)
         .with_for_update(read=True, key_share=True)
     )
+    note_key_shares(session, [join.campaign_id])
     if status not in PINNED_STATUSES:
         raise CampaignRefused(f"this campaign is {status}")
 
@@ -671,6 +673,14 @@ async def _claim_launch_bind(
             raise CampaignRefused(
                 f"this campaign's setup is locked; {', '.join(differ)} differ"
             )
+        # Imported here because the projection reaches this module through the boards.
+        from ge_api.services.score_projection import project_before_locks
+
+        # Review finding shown invalid: no repoint holds a family while it waits on this
+        # campaign, since the launch's run group key-share locks the benchmark row to
+        # commit and the repoint's first FOR UPDATE waits on it. An end takes no
+        # benchmark lock, so this join projects its families before the key share.
+        await project_before_locks(session)
         await _hold_open(session, join)
         if await _bind(session, join, principal, group.group_id) != len(tasks):
             raise CampaignRefused("this join lost its claims; try the range again")
@@ -922,12 +932,13 @@ async def hold_campaigns(
             Campaign.status.in_(PINNED_STATUSES),
         )
     )
-    await session.execute(
+    held = await session.scalars(
         sa.select(Campaign.campaign_id)
         .where(scope)
         .order_by(Campaign.campaign_id)
         .with_for_update(read=True, key_share=True)
     )
+    note_key_shares(session, held)
     return scope
 
 
@@ -1327,36 +1338,60 @@ async def end_campaign(
 ) -> None:
     """End a live campaign for an admin, or the starter while filling or alone in it;
     waiting tasks stop by group cancel; running ones finish as public trials."""
-    campaign = await session.scalar(
-        sa.select(Campaign).where(Campaign.campaign_id == campaign_id).with_for_update()
-    )
+    campaign = await session.get(Campaign, campaign_id)
     if campaign is None:
         raise CampaignNotFound(f"no campaign {campaign_id}")
+    await _require_may_end(session, campaign, principal)
+    if campaign.status not in LIVE_STATUSES:
+        raise CampaignRefused(f"this campaign is {campaign.status}")
+    if not await _end(session, [campaign], principal):
+        raise CampaignRefused(f"this campaign is {campaign.status}")
+
+
+async def _require_may_end(
+    session: AsyncSession, campaign: Campaign, principal: Principal
+) -> None:
+    """Refuse unless *principal* may end *campaign* as it stands now."""
     if not await _may_end(session, campaign, principal):
         raise RunGroupForbidden(
             "only an admin, or the starter while it fills or while they are its only "
             "contributor, can end a campaign"
         )
-    if campaign.status not in LIVE_STATUSES:
-        raise CampaignRefused(f"this campaign is {campaign.status}")
-    await _end(session, campaign)
 
 
-async def _end(session: AsyncSession, campaign: Campaign) -> None:
-    """Mark a live campaign ended and cancel its groups: waiting tasks stop, running
-    ones finish as public trials."""
-    now = datetime.now(UTC)
-    campaign.status = "ended"
-    campaign.ended_at = now
-    campaign.updated_at = now
+async def _end(
+    session: AsyncSession,
+    campaigns: Sequence[Campaign],
+    principal: Principal | None = None,
+) -> list[Campaign]:
+    """Cancel these campaigns' groups, then lock their rows last, FOR UPDATE, and mark
+    the ones still live ended; with a *principal*, who may end is rechecked under it."""
     groups = await session.scalars(
         sa.select(RunGroup)
-        .where(RunGroup.campaign_id == campaign.campaign_id)
+        .where(RunGroup.campaign_id.in_([c.campaign_id for c in campaigns]))
         .order_by(RunGroup.group_id)
         .with_for_update()
     )
     for group in groups:
         await request_group_cancel(session, group)
+    # Imported here because the projection reaches this module through the boards.
+    from ge_api.services.score_projection import project_before_locks
+
+    # Every earlier lock stage is taken before the first campaign row.
+    await project_before_locks(session)
+    await lock_campaigns(session, [c.campaign_id for c in campaigns], ending=True)
+    now = datetime.now(UTC)
+    ended = []
+    for campaign in campaigns:
+        await session.refresh(campaign)
+        if principal is not None:
+            await _require_may_end(session, campaign, principal)
+        if campaign.status in LIVE_STATUSES:
+            campaign.status = "ended"
+            campaign.ended_at = now
+            campaign.updated_at = now
+            ended.append(campaign)
+    return ended
 
 
 async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> None:
@@ -1369,10 +1404,9 @@ async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> 
             Campaign.status.in_(LIVE_STATUSES),
         )
         .order_by(Campaign.campaign_id)
-        .with_for_update()
     )
-    for campaign in campaigns:
-        await _end(session, campaign)
+    if live := list(campaigns):
+        await _end(session, live)
 
 
 async def _may_end(

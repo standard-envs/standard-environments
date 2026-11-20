@@ -787,8 +787,14 @@ async def repoint_members(
 ) -> None:
     """Move editable live benchmarks and open tiles, then mark their boards.
     Archived, deleting and non-admin published benchmarks stay on the old version."""
-    # Local: the campaign modules import this one.
-    from ge_api.services.campaign_cells import PINNED_STATUSES, follow_new_versions
+    # Local: the campaign and projection modules import this one.
+    from ge_api.services.campaign_cells import (
+        PINNED_STATUSES,
+        follow_new_versions,
+        follow_queued_jobs,
+    )
+    from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.score_projection import project_before_locks
 
     moved = (
         await session.scalars(
@@ -809,6 +815,9 @@ async def repoint_members(
     ).all()
     if not moved:
         return
+    # Queued scores project first (`lock_order.STAGES`): their families, turns and
+    # owners lock with the moved owners, so nothing below asks an earlier stage.
+    projected = await project_before_locks(session, moved, defer=True)
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
@@ -822,22 +831,23 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
+    pinned = sa.select(Campaign.campaign_id).where(
+        Campaign.custom_benchmark_id.in_(moved), Campaign.status.in_(PINNED_STATUSES)
+    )
+    # The projection's campaigns and the pinned ones lock in one id order, then its
+    # campaign step runs; its comparisons come last, as the drain's issues do.
+    await follow_queued_jobs(session, projected, list(await session.scalars(pinned)))
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
     # Review finding shown invalid: no cycle with a job's tile-then-recount order. This
     # updates only tiles committed open, and job and reconcile paths lock only tiles
     # with a group or carried trial, never open ones, so it never waits on their tiles.
     campaigns = await session.scalars(
-        sa.select(Campaign.campaign_id)
-        .where(
-            Campaign.custom_benchmark_id.in_(moved),
-            Campaign.status.in_(PINNED_STATUSES),
-        )
-        .order_by(Campaign.campaign_id)
-        .with_for_update()
+        pinned.order_by(Campaign.campaign_id).with_for_update()
     )
     await follow_new_versions(session, [(c, old.task_id) for c in campaigns])
-    await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
+    await follow_comparisons(session, projected)
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

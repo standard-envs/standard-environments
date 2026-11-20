@@ -55,14 +55,14 @@ from ge_api.services.analyze_parts import clear_mark, mark_boards, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY, RUN_FINISHED_KEY
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
-from ge_api.services.score_projection import QUEUE_COLUMNS, drain
+from ge_api.services.score_projection import QUEUE_COLUMNS, project_pending
 from ge_api.services.watched_groups import (
     finished_watched_owners,
     launch_watched_groups,
     set_watched,
 )
 from ge_api.settings import get_api_settings
-from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_api.testing import as_user, drain_queued, drain_score_queue, worker_sessions
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -192,7 +192,7 @@ async def _asked(session, job) -> set:  # noqa: ANN001
         )
     ).all()
     assert queued, "the job's change queued nothing"
-    await drain(session, queued)
+    await drain_queued(session, queued)
     return set(info.pop(RUN_FINISHED_KEY, set()))
 
 
@@ -1003,6 +1003,9 @@ async def test_two_last_jobs_committing_together_ask_once(isolated_engine) -> No
             .where(JobSubmission.job_id == job.job_id)
             .values(status=RunStatus.SUCCEEDED)
         )
+        # `before_commit` (`db/session.py:171`) projects the change before any ask, so
+        # a commit takes its families before its run turns.
+        await project_pending(job_session)
         return await finished_watched_owners(job_session, families, {job.job_id})
 
     async with sessions() as first, sessions() as second:

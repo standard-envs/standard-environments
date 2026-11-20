@@ -284,6 +284,7 @@ async def test_stale_preparation_releases_its_locks_without_losing_caller_writes
         try:
             await asyncio.wait_for(entered.wait(), 10)
             fork = await changer.get_one(Task, fork_id)
+            assert fork.archive_digest is not None
             entries = await bundle_entries(bundle_storage, fork.archive_digest)
             changed = [
                 replace(entry, mode=0o644 if entry.mode == 0o755 else 0o755)
@@ -383,7 +384,7 @@ async def test_an_update_serializes_with_a_downgrade_of_the_grant_that_runs_its_
         factory, bundle_storage, tmp_path
     )
     email = f"{editor.user_id}@example.com"
-    pending = None
+    pending: asyncio.Task[object] | None = None
     async with factory() as changer, factory() as updater, factory() as observer:
         try:
             if update_first:
@@ -669,6 +670,88 @@ async def test_an_update_waiting_on_a_catch_up_reads_the_origin_it_now_follows(
             await first.rollback()
 
 
+async def _open_campaign(seed, benchmark_id: UUID, old: Task, owner: str) -> UUID:
+    """An open campaign over *benchmark_id* holding one open tile of *old*; its id."""
+    from ge_api.db.tables import Campaign, CampaignTask
+
+    campaign = Campaign(
+        custom_benchmark_id=benchmark_id,
+        started_by=owner,
+        status="open",
+        setup={},
+        harness="codex",
+        harness_version="1",
+        provider="openai",
+        model="model-a",
+        task_total=1,
+        running_count=3,
+    )
+    seed.add(campaign)
+    await seed.flush()
+    seed.add(
+        CampaignTask(
+            campaign_id=campaign.campaign_id,
+            task_id=old.task_id,
+            ordinal=0,
+            task_name=old.name,
+            state="open",
+        )
+    )
+    return campaign.campaign_id
+
+
+async def test_a_repoint_holds_its_campaigns_for_update_before_it_locks_an_issue(
+    isolated_engine, monkeypatch
+):
+    """A drain takes campaigns, then issues; the repoint must hold the campaign row FOR
+    UPDATE before `follow_comparisons` can take an issue, or the two deadlock."""
+    from test_custom_benchmark_rounds_api import OWNER
+    from test_fork_update_batch_marks import _memberships
+
+    from ge_api.db.tables import Campaign
+    from ge_api.services import comparison_verdicts
+    from ge_api.services.custom_benchmarks import repoint_members
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        old, new, benchmarks = await _memberships(seed, 1)
+        campaign_id = await _open_campaign(seed, benchmarks[0].benchmark_id, old, OWNER)
+        old_id, new_id = old.task_id, new.task_id
+        await seed.commit()
+
+    refused: list[bool] = []
+    original = comparison_verdicts.follow_comparisons
+
+    async def watched(session, job_ids):
+        """Record whether a join's key share is refused as issues come into reach."""
+        async with factory() as probe:
+            try:
+                await probe.execute(
+                    sa.select(sa.literal(1))
+                    .select_from(Campaign)
+                    .where(Campaign.campaign_id == campaign_id)
+                    .with_for_update(read=True, key_share=True, nowait=True)
+                )
+                refused.append(False)
+            except sa.exc.DBAPIError:
+                refused.append(True)
+        await original(session, job_ids)
+
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", watched)
+    async with factory() as fork:
+        before, after = (
+            await fork.get_one(Task, old_id),
+            await fork.get_one(Task, new_id),
+        )
+        await repoint_members(
+            fork, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), before, after
+        )
+        await fork.commit()
+    assert refused == [True]
+
+
 async def test_repoint_and_score_campaign_recount_finish_without_deadlock(
     isolated_engine,
 ):
@@ -709,31 +792,9 @@ async def test_repoint_and_score_campaign_recount_finish_without_deadlock(
                 run_group_ids=[],
             )
         )
-        campaign = Campaign(
-            custom_benchmark_id=benchmark_id,
-            started_by=OWNER,
-            status="open",
-            setup={},
-            harness="codex",
-            harness_version="1",
-            provider="openai",
-            model="model-a",
-            task_total=1,
-            running_count=3,
-        )
-        seed.add(campaign)
-        await seed.flush()
-        seed.add(
-            CampaignTask(
-                campaign_id=campaign.campaign_id,
-                task_id=old.task_id,
-                ordinal=0,
-                task_name=old.name,
-                state="open",
-            )
-        )
+        campaign_id = await _open_campaign(seed, benchmark_id, old, OWNER)
         old_id, new_id = old.task_id, new.task_id
-        campaign_id, family = campaign.campaign_id, (old.org, old.name)
+        family = (old.org, old.name)
         await seed.commit()
 
     marked, release = asyncio.Event(), asyncio.Event()

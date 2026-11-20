@@ -37,6 +37,7 @@ from ge_api.services.owned_run_deletion import (
     preview_owned_deletion,
 )
 from ge_api.services.run_outputs import LiveRelayStore
+from ge_api.services.score_projection import project_before_locks
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -492,6 +493,8 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     )
     # Its runs went in their own commit, while it was still listed or pinned; the boards
     # that held it now compare without it, as a member removal recalculates.
+    # The queued family rows project before the first mark, as a repoint's do.
+    await project_before_locks(session, [b.benchmark_id for b in listed])
     for benchmark in listed:
         await mark_member_boards(session, benchmark, {task_id: family})
 

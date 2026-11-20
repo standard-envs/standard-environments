@@ -1070,14 +1070,26 @@ async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
     await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
 
 
+async def drain_queued(session: AsyncSession, queued: Sequence[Any]) -> None:
+    """Drain these queue rows in a transaction of their own, as the worker does."""
+    from ge_api.services.lock_order import forget_for_harness
+    from ge_api.services.score_projection import drain
+
+    # The worker drains in its own transaction, after the earlier work committed.
+    forget_for_harness(session)
+    await drain(session, queued)
+    forget_for_harness(session)
+
+
 async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> None:
     """Project every queued change as a commit does, then rebuild the boards it marked
     as the rebuild would; for tests whose session never commits."""
     from ge_api.services.analyze_rebuild import rebuild_all_marked
-    from ge_api.services.score_projection import QUEUE_COLUMNS, drain
+    from ge_api.services.score_projection import QUEUE_COLUMNS
 
-    queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
-    await drain(session, queued)
+    await drain_queued(
+        session, (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
+    )
     if rebuild:
         await session.flush()
         await rebuild_all_marked(worker_sessions(session))
@@ -1120,6 +1132,7 @@ def api_app(
     """
     from ge_api.deps import get_harness_registry, get_session
     from ge_api.main import create_app
+    from ge_api.services.lock_order import forget_for_harness
     from ge_core.adapters.factory import build_services
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -1151,9 +1164,11 @@ def api_app(
             # Close the transaction the drain opened, so the route starts without one.
             if fresh:
                 await session.commit()
+        forget_for_harness(session)
         yield SuiteSession(session)  # type: ignore[misc]
         # Production commits when the route succeeds, so its edits are written.
         await session.flush()
+        forget_for_harness(session)
 
     app.dependency_overrides[get_session] = _session_override
 

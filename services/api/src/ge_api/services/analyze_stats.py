@@ -126,6 +126,7 @@ from ge_api.services.leaderboard_model_refresh import (
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
 )
+from ge_api.services.lock_order import lock_owners
 from ge_api.services.metric_registry import (
     GRADER_PREFIXES,
     REWARD_PREFIX,
@@ -2052,6 +2053,9 @@ async def mark_member_boards_batch(
     owners = sorted(set(benchmark_ids))
     if not owners:
         return
+    # A score takes these owners' locks before its marks (`mark_family_boards`), so a
+    # repoint takes them before its first mark, whichever board order its marks use.
+    await lock_owners(session, owners)
     settings = (
         await session.execute(
             sa.select(
@@ -2097,20 +2101,6 @@ async def mark_member_boards_batch(
     if not affected:
         return
 
-    # The subquery's order fixes the advisory-lock order before the volatile call.
-    ordered = (
-        sa.select(sa.func.unnest(uuid_array(sorted(affected))).label("owner"))
-        .order_by(sa.text("owner"))
-        .offset(0)
-        .subquery()
-    )
-    await session.execute(
-        sa.select(
-            sa.func.pg_advisory_xact_lock(
-                sa.func.hashtext("analyze-judge:" + sa.cast(ordered.c.owner, sa.Text))
-            )
-        ).select_from(ordered)
-    )
     current = await _member_group_definitions(session, list(affected))
     positions = {
         (owner, group.group_id): position
@@ -2656,6 +2646,20 @@ async def family_owners(
     }
 
 
+async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) -> None:
+    """Take the owner locks of every owner holding these families or a returned fork's
+    parent, which is the set `mark_family_boards` marks, before any mark."""
+    changed = await _with_returned_parents(session, families)
+    await lock_owners(
+        session,
+        {
+            owner
+            for kind in BOARD_OWNERS
+            for owner in await kind.holdings(session, changed, None)
+        },
+    )
+
+
 async def _with_returned_parents(
     session: AsyncSession, families: Iterable[Family]
 ) -> set[Family]:
@@ -2692,11 +2696,16 @@ async def mark_family_boards(
     # this adds a few reads on each owner's own rows, and Evidence rule 4 asks for a
     # measured slow drain before an optimization; none is recorded.
     owners: list[tuple[str, UUID]] = []
+    holdings = [
+        (kind, await kind.holdings(session, changed, None)) for kind in BOARD_OWNERS
+    ]
+    # Every owner's lock comes before the first mark; a drain holds them already.
+    await lock_owners(session, {owner for _, held in holdings for owner in held})
     # Review (#1830, a stored trial on a family no longer held) does not hold: a save
     # that stops comparing a family marks the group's boards (`DEFINITION`), and
     # their rebuild stops storing its trials, so no board keeps serving one unmarked.
-    for kind in BOARD_OWNERS:
-        for owner_id, held in (await kind.holdings(session, changed, None)).items():
+    for kind, holders in holdings:
+        for owner_id, held in holders.items():
             counted = None if change is None else change.on(held)
             boards = await kind.affected(session, owner_id, changed, counted)
             if counted is not None:

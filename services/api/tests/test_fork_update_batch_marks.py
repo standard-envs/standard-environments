@@ -3,7 +3,6 @@
 import asyncio
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_marks import _statements
@@ -29,6 +28,7 @@ from ge_api.services.analyze_parts import DATA, DEFINITION, SCORE, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.analyze_stats import mark_member_boards_batch
 from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.testing import drain_score_queue
 from ge_core.ports.identity import Principal, Role
 
 
@@ -152,7 +152,6 @@ async def test_repoint_and_score_mark_two_owners_without_deadlock(
 
     reached_second, continue_score = asyncio.Event(), asyncio.Event()
     original = analyze_stats.mark_model_group_settings
-    score_session = None
 
     async def paused(session, kind, owner_id, *args, **kwargs):
         """Pause the score after its first owner and before its second."""
@@ -207,6 +206,8 @@ async def test_repoint_batches_board_marks_and_preserves_each_owner(session, use
     counts = []
     for count in (1, 5):
         old, new, benchmarks = await _memberships(session, count)
+        # The seed committed and its worker drain ran, so the window holds the repoint.
+        await drain_score_queue(session, rebuild=False)
         ids = {benchmark.benchmark_id for benchmark in benchmarks}
         session.sync_session.info.pop(REBUILD_KEY, None)
         with _statements(session) as statements:
@@ -316,6 +317,8 @@ async def test_repoint_keeps_unrelated_saved_group_boards_unmarked(session, user
     )
     session.add(unrelated)
     await session.flush()
+    # The seed committed and its worker drain ran, so only the repoint can mark.
+    await drain_score_queue(session, rebuild=False)
     untouched = []
     for benchmark in benchmarks:
         group = LeaderboardComparisonGroup(

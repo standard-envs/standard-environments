@@ -125,6 +125,7 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedObjectSnapshot,
 )
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
+from ge_api.services.score_projection import project_before_locks
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.models.task import TaskProvenance
@@ -1295,6 +1296,8 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        # The task inserts queued their family; it is projected before any mark.
+        await project_before_locks(session)
         await mark_dataset_boards(session, dataset.dataset_id)
         # A publication can become any listed fork's nearest source, which pages name.
         await refresh_listings(session, sa.true())

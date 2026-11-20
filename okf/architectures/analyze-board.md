@@ -1299,6 +1299,23 @@ group with no document yet, or a partition its rebuild has not stored, shows as 
 where it answered 404. A replica-served leaderboard shows updating while its board is marked and redraws when the
 rebuild lands.
 
+One lock order holds for every transaction that marks a board (`lock_order.py`): the
+request's own rows, score families, watched-run turns, board owners, board marks,
+campaigns, then issues. `reach` records each stage a session's transaction begins and
+raises `LockOrderError` for an earlier stage asked after a later one, since no retry
+makes the locks already held safe; the savepoints that swallow errors re-raise it. A
+repoint (`repoint_members`) and a score (`mark_family_boards`) both take every owner's
+advisory lock before their first mark, in sorted order, so two owners marked in opposite
+orders by a fork save and a score cannot deadlock. A repoint and a task-version delete
+(`remove_version`) also project the transaction's queued score rows before their first
+mark, so those marks land there and not at commit.
+A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
+stage, so a join projects the scores its launch queued before it takes the share
+(`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,
+and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint runs its comparison step, the only one that locks an issue, after
+its campaign locks.
+Only `testing.py` clears the record, where a test stands in for a commit.
+
 ## The pass's timing line
 
 Every pass logs one line, raised or not, from `timed_pass` in `pass_timing.py`: in the

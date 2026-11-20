@@ -26,3 +26,85 @@
   status: unknown
   method: "Dependency-only: Searched for repoint_members and campaign tile updates; did not reread the remainder of the campaign note."
   details: "The dependency note changed; campaign tile movement remains in the same per-benchmark transaction."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T11:51:13Z"
+  kind: reread
+  status: pass
+  method: "Read the new lock-order paragraph against lock_order.py reach and forget_for_harness, repoint_members, mark_member_boards_batch, mark_family_boards, remove_version and the seal tests; other sections were not reverified."
+  details: "One lock order for every board-marking transaction; repoint and task-version delete project queued scores first."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T11:51:14Z"
+  kind: reread
+  status: pass
+  method: "Read the changed End sentence against campaigns._end, end_campaign and end_benchmark_campaigns, and campaign_cells.follow_queued_jobs; the rest of the note was not reverified."
+  details: "Ending a campaign cancels groups, projects queued scores, locks campaign rows in id order, then marks live ones ended."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T11:51:15Z"
+  kind: reread
+  status: pass
+  method: "Read the changed follow_comparisons sentence against comparison_verdicts.follow_comparisons and the reach(issues) call; the rest of the note was not reverified."
+  details: "The issue row is locked last and a LockOrderError is re-raised, never logged as a failed comparison."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T11:51:17Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph and the repoint campaign sentence against repoint_members (project_before_locks, owner locks, campaigns FOR UPDATE, follow_new_versions) and fork_updates.apply_prepared_update; other sections were not reverified."
+  details: "The save's repoint projects queued scores before marking, then locks campaigns."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T11:51:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for custom_benchmarks, repoint, mark_member and lock; it only lists services/api/src/ge_api/services/custom_benchmarks.py among its sources and describes none of the changes. Not re-read otherwise."
+  details: "custom_benchmarks.py gained a projection call in repoint_members."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:21:08Z"
+  kind: reread
+  status: pass
+  method: "Read the new key-share paragraph against lock_order.note_key_shares, campaigns._hold_open and hold_campaigns, _claim_launch_bind (project_before_locks before the second _hold_open), _end (lock_campaigns ending=True) and repoint_members (follow_comparisons last); other sections were not reverified."
+  details: "Campaign key shares count as the campaigns stage; a join projects its launch's scores first; an end locks FOR UPDATE last; a repoint runs follow_comparisons after its campaign locks."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:21:09Z"
+  kind: reread
+  status: pass
+  method: "Read the changed End sentence against campaigns._end, _require_may_end, end_campaign, lock_order.lock_campaigns (ending) and _claim_launch_bind; the rest of the note was not reverified."
+  details: "End locks campaign rows FOR UPDATE, which waits out a join's key share, and rechecks who may end under that lock; a join projects its launch's scores before its key share."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:21:11Z"
+  kind: reread
+  status: pass
+  method: "Read the changed repoint sentence against repoint_members (campaigns FOR UPDATE, follow_new_versions, then follow_comparisons) and comparison_verdicts.measure_comparison's issue lock; other sections were not reverified."
+  details: "The repoint's comparison step runs after its campaign lock because it is the one step that locks an issue."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:21:12Z"
+  kind: reread
+  status: pass
+  method: "Read the changed follow_comparisons sentence against comparison_verdicts.follow_comparisons and repoint_members' call order; the rest of the note was not reverified."
+  details: "A repoint runs follow_comparisons after its campaign locks, as drain does."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:22:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for harbor_dataset_publish, project_before_locks, queued score, lock order and advisory; it lists harbor_dataset_publish.py as a governed resource at line 60 and describes none of the change. Not reread otherwise."
+  details: "harbor_dataset_publish.py gained a project_before_locks call before it marks the dataset's boards."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:42:51Z"
+  kind: reread
+  status: pass
+  method: "Reread the key-share paragraph in analyze-board and the reconcile_campaigns sentence in campaigns against campaign_reconcile.py reconcile_campaigns, where project_before_locks now runs before hold_campaigns; the reconcile pass shown by test_a_failed_projection_keeps_its_task_until_the_score_lands."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-20T13:42:51Z"
+  kind: reread
+  status: pass
+  method: "Reread the key-share paragraph in analyze-board and the reconcile_campaigns sentence in campaigns against campaign_reconcile.py reconcile_campaigns, where project_before_locks now runs before hold_campaigns; the reconcile pass shown by test_a_failed_projection_keeps_its_task_until_the_score_lands."

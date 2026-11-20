@@ -1,0 +1,130 @@
+"""One lock order for every transaction, and the seal that keeps a path in it."""
+
+from collections.abc import Iterable
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from ge_api.db.base import uuid_array
+
+#: The stages a transaction takes in order, each once: its own rows, score families,
+#: watched-run turns, owners, board marks, campaigns, then issues (the last lock).
+STAGES = ("rows", "families", "turns", "owners", "marks", "campaigns", "issues")
+
+#: The locks this session's open transactions took, as (stage, key, transaction).
+_LOCKS = "lock_order_locks"
+#: Owners a path asks the projection to lock with its own, in one sorted statement.
+PLAN_OWNERS = "lock_order_plan_owners"
+
+Family = tuple[str, str]
+
+
+class LockOrderError(RuntimeError):
+    """A path asked for a lock stage earlier than one its transaction already began."""
+
+
+def _open(session: AsyncSession | Session) -> list[Any]:
+    """The session's open transactions, the innermost savepoint first."""
+    sync = getattr(session, "sync_session", session)
+    chain: list[Any] = []
+    current: Any = sync.get_nested_transaction() or sync.get_transaction()
+    while current is not None:
+        chain.append(current)
+        current = current.parent
+    return chain
+
+
+def reach(session: AsyncSession | Session, stage: str, key: str = "") -> bool:
+    """Begin *stage* for lock *key*; False when the whole transaction holds it already.
+    A stage earlier than one begun raises, since no retry makes the held locks safe."""
+    chain = _open(session)
+    # A savepoint's locks count only while it is open: once it is released the stage is
+    # unchecked, never falsely raised, and once rolled back the lock is asked again.
+    locks = [lock for lock in session.info.get(_LOCKS, ()) if lock[2] in chain]
+    session.info[_LOCKS] = locks
+    if key and any(lock[:2] == (stage, key) and lock[2] is chain[-1] for lock in locks):
+        return False
+    began = max((STAGES.index(lock[0]) for lock in locks), default=0)
+    if STAGES.index(stage) < began:
+        raise LockOrderError(
+            f"lock stage {stage!r} asked for {key or 'a lock'} after {STAGES[began]!r} "
+            f"began; a transaction takes {', '.join(STAGES)} in that order"
+        )
+    record = (stage, key, chain[0] if chain else None)
+    if record not in locks:
+        locks.append(record)
+    return True
+
+
+def forget_for_harness(session: AsyncSession | Session) -> None:
+    """Forget the lock records where a test stands in for a commit; only `testing.py`
+    calls it, and production clears them only when its transaction ends."""
+    session.info.pop(_LOCKS, None)
+
+
+async def _lock_sorted(session: AsyncSession, stage: str, keys: Iterable[str]) -> None:
+    """Take the advisory locks of the *keys* not yet held, sorted, in one statement."""
+    new = sorted(key for key in set(keys) if reach(session, stage, key))
+    if not new:
+        return
+    # The subquery's order fixes the lock order before the volatile call.
+    ordered = (
+        sa.select(sa.func.unnest(sa.literal(new, sa.ARRAY(sa.Text))).label("k"))
+        .order_by(sa.text("k"))
+        .offset(0)
+        .subquery()
+    )
+    number = (
+        sa.func.hashtextextended(ordered.c.k, 0)
+        if stage == "turns"
+        else sa.func.hashtext(ordered.c.k)
+    )
+    await session.execute(
+        sa.select(sa.func.pg_advisory_xact_lock(number)).select_from(ordered)
+    )
+
+
+async def lock_families(session: AsyncSession, families: Iterable[Family]) -> None:
+    """Take the score locks of these families, sorted; one held is not asked again."""
+    await _lock_sorted(session, "families", (f"score:{o}/{n}" for o, n in families))
+
+
+async def lock_runs(session: AsyncSession, runs: Iterable[UUID]) -> None:
+    """Take the watched-run turns of these runs, sorted."""
+    await _lock_sorted(session, "turns", (f"watched-run:{run}" for run in runs))
+
+
+async def lock_owners(session: AsyncSession, owners: Iterable[UUID]) -> None:
+    """Take the owner locks of these benchmarks or datasets and the plan's, sorted."""
+    planned = session.info.get(PLAN_OWNERS, ())
+    await _lock_sorted(
+        session, "owners", (f"analyze-judge:{o}" for o in {*owners, *planned})
+    )
+
+
+def note_key_shares(session: AsyncSession, campaigns: Iterable[UUID]) -> None:
+    """Record campaign rows the caller key-share locked as begun, so a family asked for
+    after them raises; the caller's own statement takes the lock."""
+    for campaign in campaigns:
+        reach(session, "campaigns", f"campaign-hold:{campaign}")
+
+
+async def lock_campaigns(
+    session: AsyncSession, campaigns: Iterable[UUID], *, ending: bool = False
+) -> None:
+    """Lock these campaign rows in id order, FOR UPDATE when *ending*, which waits out a
+    join's key share; a row already held in that mode is not asked again."""
+    from ge_api.db.tables import Campaign
+
+    kind = "campaign-end" if ending else "campaign"
+    new = sorted({c for c in campaigns if reach(session, "campaigns", f"{kind}:{c}")})
+    if new:
+        await session.execute(
+            sa.select(Campaign.campaign_id)
+            .where(Campaign.campaign_id == sa.any_(uuid_array(new)))
+            .order_by(Campaign.campaign_id)
+            .with_for_update(key_share=not ending)
+        )

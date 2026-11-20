@@ -812,6 +812,8 @@ async def test_a_score_committing_as_a_whole_build_clears_is_kept(isolated_engin
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
         await seed.flush()
         benchmark, _ = await _benchmark(seed, 1)
+        # The task commits first, so its queued score projects before the mark.
+        await seed.commit()
         [board] = await analyze_stats._group_boards(
             seed, benchmark.benchmark_id, [uuid4()]
         )

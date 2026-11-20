@@ -5,13 +5,25 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import (
+    admin_principal,
+    valid_storage,
+    validated_import,
+    write_unique_fixture,
+)
+from run_groups_api_support import USER
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_benchmark_sharing_authoring_locks import _wait_locked
+from test_campaigns_api import _other_run, _range
+from test_campaigns_custom_api import _community, _seed_committed, _start
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
 from test_live_run_group_retry_writes import _retry_group
+from test_round_completion_api import OTHER
+from test_z_harbor_dataset_concurrency import committed_session_scope
 
 from ge_api.db.tables import (
     AnalyzeModelStats,
@@ -26,10 +38,14 @@ from ge_api.db.tables import (
     TrialReward,
     User,
 )
+from ge_api.deps import get_session
 from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
-from ge_api.services import campaign_cells, score_projection
-from ge_api.services.analyze_parts import marks_of
+from ge_api.services import campaign_cells, campaigns, score_projection
+from ge_api.services.analyze_parts import mark_boards, marks_of
 from ge_api.services.campaigns import end_campaign
+from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
+from ge_api.services.lock_order import LockOrderError, reach
+from ge_api.testing import as_user
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -151,7 +167,7 @@ def _grade(world, dimension: str, value: float) -> TrialReward:
 
 
 async def _settled(observer, world) -> None:
-    """Require the campaign ended and the grade projected, whichever commit was first."""
+    """Require the campaign ended and the grade projected, in either commit order."""
     campaign = await observer.get_one(Campaign, world.campaign.campaign_id)
     outcome = await observer.scalar(
         sa.select(TrialOutcome)
@@ -323,3 +339,198 @@ async def test_a_drain_skipping_a_family_and_a_grade_finish_without_deadlock(
             )
             assert left == 0
             assert (await marks_of(observer, [world.board_id])).get(world.board_id)
+
+
+@pytest.mark.parametrize(
+    ("later", "earlier"),
+    [("marks", "families"), ("campaigns", "owners"), ("issues", "campaigns")],
+)
+async def test_an_earlier_lock_stage_asked_after_a_later_one_raises_naming_both(
+    isolated_engine, later, earlier
+):
+    """A transaction that began *later* and then asks *earlier* raises, naming both."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin():
+        reach(session, later, "first")
+        with pytest.raises(LockOrderError, match=rf"'{earlier}'.*'{later}'"):
+            reach(session, earlier, "second")
+
+
+async def test_marks_then_a_drain_in_one_transaction_raises_naming_both(
+    isolated_engine,
+):
+    """With no harness boundary, a transaction that marked boards cannot then project
+    a family: the drain's family lock is an earlier stage than the marks."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        session.add(ScoreRefreshQueue(task_org="seal", task_name="guard"))
+        await session.flush()
+        await mark_boards(session, [])
+        rows = (await session.execute(sa.select(*score_projection.QUEUE_COLUMNS))).all()
+        with pytest.raises(LockOrderError, match=r"'families'.*'marks'"):
+            await score_projection.drain(session, rows)
+
+
+async def test_publishing_a_one_task_dataset_projects_its_family_before_the_marks(
+    isolated_engine, tmp_path
+):
+    """The publish inserts its task, which queues one family, then marks the dataset's
+    boards; the commit must find that family projected, not drain it after the marks."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as seed:
+        seed.add(User(user_id="publisher", role=Role.ADMIN, display_name="Publisher"))
+        await seed.commit()
+    fixture = write_unique_fixture(tmp_path / "dataset", uuid4().hex[:12])
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal("publisher"),
+        storage=valid_storage(),
+        session_scope=committed_session_scope(isolated_engine),
+        allow_legacy_unclassified=True,
+    )
+    report = await publisher.publish(await validated_import(fixture, tmp_path / "keep"))
+    assert report.status == "accepted"
+    async with factory() as observer:
+        assert (
+            await observer.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
+            == 0
+        )
+
+
+async def _filling_community(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+):
+    """A campaign over three tasks, one claimed, on committed sessions; returns the
+    factory, the start, the joiner's run and the tasks."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as seed:
+        await _seed_committed(seed)
+        seed.add(User(user_id=OTHER, role=Role.CONTRIBUTOR, display_name="Joiner"))
+        await seed.commit()
+        benchmark_id, run, tasks = await _community(
+            client, seed, fake_catalogs, count=3
+        )
+        started = await _start(client, benchmark_id, run, first=0, last=0)
+        joiner = await _other_run(client, seed, run)
+        await seed.commit()
+    return factory, started, joiner, tasks
+
+
+def _join(client, started: dict, joiner: dict):
+    """The joiner's request for the two tasks the start left open."""
+    return client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(joiner, 1, 2, "join"),
+        headers=as_user(OTHER),
+    )
+
+
+def _hold_the_join(monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """Stop a join's launch transaction right after it holds its campaign's key share;
+    the first event says it arrived, the second lets it go on."""
+    arrived, release = asyncio.Event(), asyncio.Event()
+    original = campaigns._hold_open
+    holds = 0
+
+    async def held(session, join):
+        """Take the key share; the call after the launch waits for the release."""
+        nonlocal holds
+        await original(session, join)
+        holds += 1
+        # The first call is the claim's, whose commit ends its key share.
+        if holds == 2:
+            arrived.set()
+            await release.wait()
+
+    monkeypatch.setattr(campaigns, "_hold_open", held)
+    return arrived, release
+
+
+async def _waits_on_a_lock(observer, pending: asyncio.Task) -> None:
+    """Require *pending* to wait in PostgreSQL on a lock, not to finish first."""
+    for _ in range(500):
+        if pending.done():
+            break
+        waiting = await observer.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+            )
+        )
+        # A new transaction reads a fresh activity snapshot.
+        await observer.rollback()
+        if waiting:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the request did not wait on a PostgreSQL lock")
+
+
+async def test_a_join_holds_its_launch_families_before_its_campaign_key_share(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+):
+    """An end takes families, then the campaign row FOR UPDATE, so a join's launch must
+    take the families its jobs queued before it key-share locks that row."""
+    _, started, joiner, tasks = await _filling_community(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    families_held: list[int] = []
+    original = campaigns._hold_open
+
+    async def watched(session, join):
+        """Take the key share, then count the join's family locks held with it."""
+        await original(session, join)
+        families_held.append(
+            await session.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_locks l, tasks t "
+                    "WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid() "
+                    "AND t.task_id = ANY(CAST(:ids AS uuid[])) "
+                    "AND l.objid::bigint = (hashtext('score:' || t.org || '/' "
+                    "|| t.name)::bigint & 4294967295)"
+                ),
+                {"ids": tasks[1:]},
+            )
+        )
+
+    monkeypatch.setattr(campaigns, "_hold_open", watched)
+    joined = await _join(client, started, joiner)
+    assert joined.status_code == 202, joined.text
+    # The claim's hold comes first, with no family queued; the launch's hold is last.
+    assert families_held[-1] == 2, families_held
+
+
+async def test_an_end_waits_out_a_join_and_is_refused_once_the_join_filled_the_campaign(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+):
+    """The starter's end passed its filling check before a join filled the campaign; it
+    must wait for that join and then be refused, not end the campaign under its bind."""
+    factory, started, joiner, _ = await _filling_community(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    arrived, release = _hold_the_join(monkeypatch)
+    join = asyncio.create_task(_join(client, started, joiner))
+    await asyncio.wait_for(arrived.wait(), 60)
+    end = asyncio.create_task(
+        client.post(f"/campaigns/{started['campaign_id']}/end", headers=as_user(USER))
+    )
+    async with factory() as observer:
+        try:
+            await _waits_on_a_lock(observer, end)
+        finally:
+            release.set()
+            joined, ended = await asyncio.wait_for(
+                asyncio.gather(join, end, return_exceptions=True), 120
+            )
+    assert not isinstance(joined, BaseException) and joined.status_code == 202, joined
+    assert not isinstance(ended, BaseException) and ended.status_code == 403, ended
+    async with factory() as check:
+        campaign = await check.get(Campaign, UUID(started["campaign_id"]))
+    assert campaign is not None and campaign.status == "open"
