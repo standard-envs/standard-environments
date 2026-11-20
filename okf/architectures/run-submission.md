@@ -3102,7 +3102,8 @@ routes answer 503 rather than serve pattern-only text. Trial records are copied 
 too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale; a copy whose
 scrubber an outage stops (the vault or database unreachable) keeps its incomplete record, so
 the next refresh retries it. A copy the run's stored rows refuse (a revoked or erased key, a
-revoked capture, a binding that no longer holds, a blob gone from the vault) is marked
+revoked or uncertified capture, more than 128 captures or 16 MiB of them for one job, a
+binding that no longer holds, a blob gone from the vault) is marked
 `trial_records.refused` instead (`build_run_scrubber` raises `ScrubberRefused`): the save
 answers `withheld`, the older copy's rows stay, no reader uses either, and the refresh and
 `trial-records-backfill` skip the trial until a regrade or a new version moves it. Until

@@ -27,6 +27,8 @@ class TrialRecord(Base):
             postgresql_where=sa.text("complete"),
         ),
         sa.Index("ix_trial_records_trial_id", "trial_id"),
+        # Readers pick a copy by `complete` alone, so a refused one is never complete.
+        sa.CheckConstraint("NOT (complete AND refused)", name="refused_not_complete"),
     )
 
     record_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)

@@ -159,8 +159,8 @@ async def credential_scrubber(
     return scrubber_for_materials(materials)
 
 
-#: What the stored rows decide, as against an outage: a revoked or erased key, a
-#: capture marked revoked, a binding that no longer holds, a blob the vault lost.
+#: What the stored rows decide, as against an outage: a revoked or erased key, a capture
+#: revoked, uncertified or over the job's limits, a broken binding, a lost vault blob.
 # Review, shown invalid: `SecretNotFound` is no transient error to refuse on. The vault
 # raises it only for an object it does not hold, `live_secrets` skips it, and so it
 # reaches here only from the run's own key or route blob (`_vault_material`).

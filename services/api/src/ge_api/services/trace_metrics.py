@@ -857,30 +857,30 @@ async def stale_trial_ids(
         .execution_options(yield_per=500)
     )
     missing: list[UUID] = []
-    settled: UUID | None = None
+    reading: UUID | None = None
+    # The trial being read while none of its rows is current; its rows arrive together.
+    stale: UUID | None = None
     async for row in await session.stream(query):
-        if row.trial_id == settled:
-            continue
-        listed = bool(missing) and missing[-1] == row.trial_id
-        if not listed and limit is not None and len(missing) >= limit:
-            break
-        if any(
-            getattr(row, name) != version for name, version in versions.items()
-        ) or row.source_revision != (
-            revision_of(
+        if row.trial_id != reading:
+            if stale is not None:
+                missing.append(stale)
+            if limit is not None and len(missing) >= limit:
+                return missing
+            reading = stale = row.trial_id
+        if (
+            stale is not None
+            and all(getattr(row, name) == version for name, version in versions.items())
+            and row.source_revision
+            == revision_of(
                 row.artifacts_digest,
                 row.output_dir,
                 row.finished_at,
                 row.harbor_payload,
             )
         ):
-            if not listed:
-                missing.append(row.trial_id)
-            continue
-        # The order keeps a trial's rows together; one current row settles its others.
-        settled = row.trial_id
-        if listed:
-            missing.pop()
+            stale = None
+    if stale is not None:
+        missing.append(stale)
     return missing
 
 

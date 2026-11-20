@@ -12,3 +12,10 @@
   status: pass
   method: "Read the trial-record copy passage of run-submission.md (worker start refresh, SCRUB_VERSION 2, unbuilt scrubber) and the refresh_stale_records paragraph of worker-loop.md against save_trial_records, trials_missing_records, stale_trial_ids, build_run_scrubber and their tests; the rest of both notes was not re-read."
   details: "A copy the run's stored rows refuse is marked trial_records.refused and skipped by the refresh and backfill until a regrade or version bump; an outage still keeps its retry."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/gcp-costs-bigquery-670d7c"
+  at: "2026-11-20T16:10:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the refused-copy sentence of run-submission.md against _REFUSALS in job_logs.py and load_job_log_redaction_materials in job_log_redaction.py (MAX_CONTEXTS 128, MAX_JOB_CONTEXT_BYTES 16 MiB, MAX_CONTEXT_BYTES 1 MiB); the rest of the note was not re-read."
+  details: "The refusal list now names an uncertified capture and a job over 128 captures or 16 MiB of them; one capture over 1 MiB is still retried."

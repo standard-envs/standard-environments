@@ -11,14 +11,23 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add one boolean with a constant default, a catalog change with no table rewrite.
-    Every copy kept before it reads false, so the next worker start tries it once."""
+    """Add one boolean with a constant default (no table rewrite) and the check that a
+    refused copy is never complete; every copy kept before it reads false and passes."""
     op.add_column(
         "trial_records",
         sa.Column("refused", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
+    op.create_check_constraint(
+        op.f("ck_trial_records_refused_not_complete"),
+        "trial_records",
+        "NOT (complete AND refused)",
+    )
 
 
 def downgrade() -> None:
-    """Drop the column; the older code retries a refused copy at every worker start."""
+    """Drop the check and the column; the older code retries a refused copy at every
+    worker start."""
+    op.drop_constraint(
+        op.f("ck_trial_records_refused_not_complete"), "trial_records", type_="check"
+    )
     op.drop_column("trial_records", "refused")

@@ -931,6 +931,55 @@ async def test_a_refused_copy_is_tried_again_only_when_the_trial_is_regraded(
         assert await _copies(session, trial.trial_id) == 2
 
 
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [(trial_records, "RECORD_VERSION"), (file_scrub, "SCRUB_VERSION")],
+    ids=["record-version", "scrub-version"],
+)
+async def test_a_refused_copy_is_tried_again_when_a_version_moves(
+    session, users, tmp_path, api_app, monkeypatch, module, name
+):
+    """A refusal holds only at the versions it was made under: a new extractor or new
+    scrub rules list the trial again, and that attempt leaves a mark at the new one."""
+    secrets = api_app.state.services.secrets
+    storage = api_app.state.services.storage
+    trial, _first_id = await _revoked_capture_trial(session, tmp_path, secrets, storage)
+    for step in (1, 2):
+        monkeypatch.setattr(module, name, getattr(module, name) + step)
+        assert await trials_missing_records(session, stored_only=True) == [
+            trial.trial_id
+        ]
+
+        saved = await save_trial_records(
+            session, trial.trial_id, secrets=secrets, storage=storage
+        )
+
+        assert saved == {"state": "withheld"}
+        assert await trials_missing_records(session, stored_only=True) == []
+
+
+async def test_a_refused_copy_cannot_also_be_the_complete_one(
+    session, users, tmp_path, api_app
+):
+    """Readers pick a copy by `complete` alone, so the table refuses a row with both."""
+    trial, _job = await _local_trial(session, tmp_path)
+    trial_id = trial.trial_id
+    session.add(
+        TrialRecord(
+            trial_id=trial_id,
+            source_revision="r",
+            extractor_version=RECORD_VERSION,
+            scrub_version=file_scrub.SCRUB_VERSION,
+            complete=True,
+            refused=True,
+        )
+    )
+
+    with pytest.raises(sa.exc.IntegrityError, match="refused_not_complete"):
+        await session.commit()
+    await session.rollback()
+
+
 async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api_app):
     """A half-written trajectory leaves no partial steps, and the reader falls back."""
     broken = tmp_path / "broken.json"
