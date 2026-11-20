@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-gate-db-ownership"
+  at: "2026-11-20T07:46:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lane-slot paragraphs (lines 294-312) and the Merge-result check section against scripts/suite_lock.py (slot_environment, main), scripts/lanes/bounded_suite.py run(), scripts/run_zero_tests.py lines 16-34 and cli/tests/test_merge_check.py; did not re-read the rest of the note."
+  details: "Lane slots now export ge_test_slot with the gw<n> worker id, so a slot holder's database is ge_test_slot_gw<n>; the Zero gate uses it inside a slot, and the Merge-result check's lanes use it too."

@@ -35,6 +35,7 @@ from scripts.suite_lock import (
     make_gate_temp_dir,
     note_holder,
     serial_options,
+    slot_environment,
 )
 
 
@@ -634,6 +635,7 @@ def run(
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
     # A slot index is the worker id. Callers that hold no slot keep gw0, gw1, ...
+    # and their own database, since only a slot's holder may use the slot's.
     free = list(range(budget.lanes) if workers is None else workers)
     codes: set[int] = set()
     fatal = started = 0
@@ -671,6 +673,11 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
+                    identity = (
+                        slot_environment(lane)
+                        if holders and lane in holders
+                        else {"PYTEST_XDIST_WORKER": f"gw{lane}"}
+                    )
                     with stops.starting_lane():
                         process = subprocess.Popen(
                             [
@@ -682,7 +689,8 @@ def run(
                             stdout=log.open("wb"),
                             stderr=subprocess.STDOUT,
                             env=environment
-                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path}
+                            | identity
+                            | {"PYTHONPATH": path}
                             | {SKIP_FILE: str(log.with_suffix(".skips"))},
                             start_new_session=True,
                             pass_fds=slot_fds,

@@ -1179,3 +1179,70 @@ def test_a_python_without_pidfd_open_watches_proc_instead(
     monkeypatch.setattr(suite_lock, "_inotify_add", add)
     assert suite_lock._arm_linux("/stamp", [123]) is not None
     assert added == ["/proc/123"]
+
+
+SLOT_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot"
+CALLER_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_2339_x"
+PROBE = (
+    "import os\n\n\ndef test_probe():\n"
+    "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
+    "        log.write(os.environ.get('GE_API_TEST_DATABASE_URL', 'unset')\n"
+    "                  + '\\n' + os.environ['PYTEST_XDIST_WORKER'])\n"
+)
+
+
+@pytest.mark.parametrize("caller", [CALLER_DATABASE, None])
+def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str | None
+) -> None:
+    """The gate's real lane process sees the slot database and its own worker id."""
+    probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
+    probe.write_text(PROBE)
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    monkeypatch.setattr(bounded_suite, "make_gate_temp_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(bounded_suite, "enter", lambda _budget: None)
+    monkeypatch.setattr(
+        sys, "argv", ["bounded_suite.py", "gate", "--suite-lock", str(probe)]
+    )
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("PROBE_LOG", str(log))
+    monkeypatch.delenv("GE_TEST_MAX_LANES", raising=False)
+    if caller is None:
+        monkeypatch.delenv("GE_API_TEST_DATABASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("GE_API_TEST_DATABASE_URL", caller)
+    monkeypatch.chdir(Path(__file__).resolve().parents[2])
+    assert bounded_suite.main() == 0
+    assert log.read_text().split("\n") == [SLOT_DATABASE, "gw0"]
+
+
+def test_the_wrapper_gives_its_command_the_slot_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`suite_lock.py --` runs its command on the slot database and worker id."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    monkeypatch.setattr(suite_lock, "make_gate_temp_dir", lambda: str(tmp_path))
+    monkeypatch.setenv("GE_API_TEST_DATABASE_URL", CALLER_DATABASE)
+    names = "os.environ['GE_API_TEST_DATABASE_URL'], os.environ['PYTEST_XDIST_WORKER']"
+    show = f"import os; print({names})"
+    monkeypatch.setattr(
+        sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", show]
+    )
+    assert suite_lock.main() == 0
+    assert capfd.readouterr().out.split() == [SLOT_DATABASE, "gw0"]
+
+
+def test_a_run_holding_no_slot_keeps_the_callers_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker id the run does not hold stays off the slot database, so no holder's
+    database is reachable without its slot."""
+    probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
+    probe.write_text(PROBE)
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    monkeypatch.setenv("PROBE_LOG", str(log))
+    monkeypatch.setenv("GE_API_TEST_DATABASE_URL", CALLER_DATABASE)
+    budget = bounded_suite.Budget("t", 1, 512, 1)
+    planned = [[str(probe)]]
+    assert bounded_suite.run(planned, budget, [], cwd=tmp_path, workers=[4]) == 0
+    assert log.read_text().split("\n") == [CALLER_DATABASE, "gw4"]

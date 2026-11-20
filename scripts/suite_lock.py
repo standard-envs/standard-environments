@@ -30,6 +30,16 @@ def lock_path(*, uid: int | None = None) -> str:
 
 #: How many lanes may run at once. A gate takes one, and more when they are free.
 SLOT_COUNT = 10
+#: The test database every slot holder runs on, so holding slot n owns its `_gw<n>`.
+SLOT_DATABASE_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot"
+
+
+def slot_environment(index: int) -> dict[str, str]:
+    """What the holder of slot *index* exports: its worker id and the slot database."""
+    return {
+        "PYTEST_XDIST_WORKER": f"gw{index}",
+        "GE_API_TEST_DATABASE_URL": SLOT_DATABASE_URL,
+    }
 
 
 def _directory() -> str:
@@ -822,8 +832,7 @@ def main() -> int:
     temp = make_gate_temp_dir()
     slots = acquire_slots(1)
     try:
-        worker = f"gw{slots.indexes[0]}"
-        env = os.environ | {"TMPDIR": temp, "PYTEST_XDIST_WORKER": worker}
+        env = os.environ | {"TMPDIR": temp} | slot_environment(slots.indexes[0])
         if "PYTEST_ADDOPTS" in env:
             env["PYTEST_ADDOPTS"] = serial_options(env["PYTEST_ADDOPTS"])
         return subprocess.run(
