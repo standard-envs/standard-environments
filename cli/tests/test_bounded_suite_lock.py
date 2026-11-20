@@ -1386,6 +1386,13 @@ def test_the_default_server_is_the_one_the_test_helpers_default_to() -> None:
     assert suite_lock.DEFAULT_TEST_URL == testing.DEFAULT_TEST_DSN
 
 
+def test_an_empty_database_url_is_refused_not_replaced_by_the_default() -> None:
+    """A set but empty `GE_API_TEST_DATABASE_URL` fails like `ge_api.testing` reads it,
+    never naming the default server."""
+    with pytest.raises(ValueError, match="not a database URL"):
+        suite_lock.slot_environment(0, "", uid=501)
+
+
 def test_a_run_holding_no_slot_keeps_the_callers_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

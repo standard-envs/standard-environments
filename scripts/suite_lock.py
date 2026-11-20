@@ -48,7 +48,7 @@ def slot_environment(
     """What the holder of slot *index* exports: its worker id and the slot database of
     account *uid* (the lock's owner) on the server of the caller's *url*."""
     owner = os.geteuid() if uid is None else uid
-    match = _URL.fullmatch(url or DEFAULT_TEST_URL)
+    match = _URL.fullmatch(DEFAULT_TEST_URL if url is None else url)
     if match is None:
         raise ValueError("GE_API_TEST_DATABASE_URL is not a database URL")
     # asyncpg applies the query after the path, so drop a `database` key from it.
