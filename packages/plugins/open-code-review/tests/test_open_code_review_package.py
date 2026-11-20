@@ -715,8 +715,8 @@ def test_a_short_sign_in_variable_is_blanked_as_order_py_masks_it(tmp_path):
 
 
 def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
-    """The review poster also checks each text with backslashes and whitespace removed, so a file
-    that holds a credential spaced out or split by backslashes is left out with a warning."""
+    """As the review poster checks each text with backslashes and whitespace removed, then bare of
+    marks, a file holding a credential spaced out, split by backslashes or marked is left out."""
     import json
 
     key = "ge-sk-" + "a1B2c3D4" * 4
@@ -724,6 +724,7 @@ def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
     claude.mkdir(parents=True)
     (claude / "spaced.jsonl").write_text(json.dumps({"out": " ".join(key)}) + "\n")
     (claude / "split.jsonl").write_text("\\".join(key) + "\n")
+    (claude / "marked.jsonl").write_text(json.dumps({"out": "/".join(key)}) + "\n")
     (claude / "clean.jsonl").write_text(json.dumps({"out": key}) + "\n")
     env = {"ANTHROPIC_API_KEY": key}
 
@@ -733,7 +734,7 @@ def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
     kept = out / "claude-code/.claude/projects/-ws"
     assert [p.name for p in kept.iterdir()] == ["clean.jsonl"]
     assert key not in (kept / "clean.jsonl").read_text()
-    for name in ("spaced", "split"):
+    for name in ("spaced", "split", "marked"):
         assert f"claude-code file .claude/projects/-ws/{name}.jsonl not kept: it holds a credential" in done.stdout
     assert "traces kept: claude-code 1 file(s)" in done.stdout
 

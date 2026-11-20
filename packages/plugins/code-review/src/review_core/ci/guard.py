@@ -213,6 +213,19 @@ def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
     return False
 
 
+def _held_bare(texts: list[str], needles: list[str]) -> bool:
+    """Whether the texts, joined in order and bare of marks, hold a credential form stripped alike
+    (the poster's check, and keep-traces.sh's on each trace)."""
+    for marks in _NOT_LETTERS:
+        # A mark between each character leaves no piece of two; shorter forms match joined words.
+        bare = [b for needle in needles if len(b := marks.sub("", needle)) >= MIN_CREDENTIAL]
+        # Texts are joined in order, as marked characters may run on into the next one.
+        joined = "".join(marks.sub("", text) for text in texts)
+        if any(b in joined for b in bare):
+            return True
+    return False
+
+
 def _check(texts: list[str], secrets: list[str]) -> None:
     """Raise CredentialInOutput when any text, as sent, as shown or bare of marks, holds a form of
     a secret, or the words of all the texts together spell one out."""
@@ -221,13 +234,8 @@ def _check(texts: list[str], secrets: list[str]) -> None:
         for form in _forms(text):
             if any(needle in form for needle in needles):
                 raise CredentialInOutput("the review output holds a credential of this run")
-    for marks in _NOT_LETTERS:
-        # A mark between each character leaves no piece of two; shorter forms match joined words.
-        bare = [b for needle in needles if len(b := marks.sub("", needle)) >= MIN_CREDENTIAL]
-        # Texts are joined in order, as marked characters may run on into the next one.
-        joined = "".join(marks.sub("", text) for text in texts)
-        if any(b in joined for b in bare):
-            raise CredentialInOutput("the review output holds a credential of this run")
+    if _held_bare(texts, needles):
+        raise CredentialInOutput("the review output holds a credential of this run")
     by_alphabet = {}
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)

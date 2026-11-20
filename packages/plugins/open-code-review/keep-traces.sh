@@ -28,7 +28,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from review_core.ci.guard import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, credentials
+from review_core.ci.guard import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, _held_bare, credentials
 
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
@@ -116,10 +116,11 @@ for label, patterns in sources.items():
             # A short credential base64-encoded with its neighbours (`Basic` + `user:pw`) gives no
             # run of its own, so a run that decodes to text holding one goes whole.
             data = B64_RUN.sub(lambda m: b"\0" if holds_secret(m.group()) else m.group(), data)
-            # The poster also checks a text with backslashes and whitespace removed, but only for
-            # credentials of its 16-character floor, as shorter runs match by chance once joined.
+            # As the poster: with backslashes and whitespace removed, then bare of marks, for
+            # credentials of its 16-character floor only, as shorter runs match by chance joined.
             text = data.replace(b"\0", b"").decode("utf-8", errors="replace")
-            if any(e in form for form in _forms(text) for e in checked):
+            forms = _forms(text)
+            if any(e in form for form in forms for e in checked) or _held_bare([text], checked):
                 warn(f"{label} file {rel} not kept: it holds a credential")
                 continue
             target = out / label / rel

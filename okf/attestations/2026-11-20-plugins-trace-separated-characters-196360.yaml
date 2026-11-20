@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/trace-separated-characters"
+  at: "2026-11-20T18:26:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Its traces bullet's check sentence against keep-traces.sh and review_core/ci/guard.py _held_bare; the rest of the note was not re-read."
+  details: "keep-traces.sh also leaves out a trace that holds a credential bare of marks, as the poster refuses such text."
