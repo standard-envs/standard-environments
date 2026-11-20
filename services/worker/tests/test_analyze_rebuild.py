@@ -272,15 +272,17 @@ async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> No
 async def test_a_run_past_the_history_bound_before_the_change_still_replays(
     monkeypatch,
 ) -> None:
-    """A run open at deploy, past `HISTORY_BOUND` (its 65 events, with the bound lowered
-    to 40 here), replays its passes and does not hand over: the history check is
-    patched per pass, and the recorded run has no marker for it."""
+    """A run open at deploy, past a lowered `HISTORY_BOUND` of 40, replays its passes
+    and does not hand over: its history check is patched per pass, so no marker here."""
     monkeypatch.setattr(rebuild_workflow, "HISTORY_BOUND", 40)
     recorded = (
         Path(__file__).parent / "data" / "analyze_rebuild_past_suggestion_history.json"
     )
     history = WorkflowHistory.from_json("analyze-rebuild", recorded.read_text())
-    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
+    await Replayer(
+        workflows=[AnalyzeBoardRebuildWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history)
 
 
 async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:

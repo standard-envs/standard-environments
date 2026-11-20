@@ -430,10 +430,9 @@ async def test_a_stalled_sweep_does_not_hold_back_the_dispatcher_signal(
     assert DISPATCHER_EVENTS.count("wake") >= 3
 
 
-def test_the_production_loop_bounds_its_history_to_forty_ticks() -> None:
-    """The registry the deployment starts bounds each run to 40 ticks, so a run's
-    history stays short (2026-11-20: a reconcile run at 217 KB of history beside a
-    rebuild run's deadlocks)."""
+def test_the_production_input_runs_forty_ticks_per_run() -> None:
+    """The input the deployment starts runs 40 ticks before continuing as new, so a
+    run's history stays short (2026-11-20: a reconcile run at 217 KB)."""
     request = reconcile_input(ALL_ROWS, "prod", 120.0)
     assert request.iterations_per_run == 40
 
