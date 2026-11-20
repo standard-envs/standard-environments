@@ -50,8 +50,8 @@ def _blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _yes(name: str) -> str:
-    """The fake judge's verdict: yes for part1's criteria, no for part2's."""
-    return "yes" if name in {"r001", "r002"} else "no"
+    """The fake judge's verdict: yes for r001, r002 and r003, no for r004."""
+    return "yes" if name in {"r001", "r002", "r003"} else "no"
 
 
 def _reply(kwargs: dict[str, Any]) -> SimpleNamespace:
@@ -72,7 +72,11 @@ def _reply(kwargs: dict[str, Any]) -> SimpleNamespace:
     else:
         reply = {n: {"score": _yes(n), "reasoning": n} for n in props}
     message = SimpleNamespace(content=json.dumps(reply))
-    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message)],
+        usage=SimpleNamespace(prompt_tokens=123, completion_tokens=45),
+        _hidden_params={"response_cost": 0.125},
+    )
 
 
 def _run(tests: Path, tmp_path: Path) -> tuple[dict[str, float], list[list[dict]]]:
@@ -105,7 +109,19 @@ def test_the_pin_grades_parts_that_share_a_judge_in_one_request(
     assert len(requests) == 1
     rubric = re.findall(r"^- '([^']+)':", requests[0][0]["text"], re.MULTILINE)
     assert sorted(rubric) == ["r001", "r002", "r003", "r004"]
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}
+    details = json.loads((tmp_path / "reward-details.json").read_text())
+    usage = {
+        "input_tokens": 123,
+        "output_tokens": 45,
+        "total_tokens": 168,
+        "cost_usd": 0.125,
+    }
+    assert details["part1"]["usage"] == {
+        **usage,
+        "models": {"anthropic/claude-haiku-4-5": usage},
+    }
+    assert "usage" not in details["part2"]
 
 
 @pytest.mark.parametrize(
@@ -133,7 +149,7 @@ def test_the_pin_groups_guarded_parts_only_when_their_guards_read_the_same_files
         for r in requests
     }
     assert seen == rubrics
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}
 
 
 def test_the_pin_sends_individual_criteria_one_cached_prefix(
@@ -159,4 +175,4 @@ def test_the_pin_sends_individual_criteria_one_cached_prefix(
     closings = [r[-1]["text"] for r in requests]
     named = [re.findall(r"Score only criterion '([^']+)'", c) for c in closings]
     assert sorted(n for (n,) in named) == ["r001", "r002", "r003", "r004"]
-    assert scores == {"part1": 1.0, "part2": 0.0}
+    assert scores == {"part1": 1.0, "part2": 0.5}

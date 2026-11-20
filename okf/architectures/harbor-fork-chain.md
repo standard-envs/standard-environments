@@ -917,8 +917,8 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
 - `packages/ge-core/tests/test_harbor_pin_judge_cache.py` runs RewardKit's `run` on two parts of
   two criteria on one Claude judge against a fake model:
   - `test_the_pin_grades_parts_that_share_a_judge_in_one_request` expects one batched request
-    whose rubric names all four criteria. A part left out of that request would still score
-    0.0, because RewardKit totals a part with no scores as 0.0.
+    whose rubric names all four criteria and whose part2 score is 0.5. A part left out of
+    that request scores 0.0, so the test fails.
   - `test_the_pin_sends_individual_criteria_one_cached_prefix` expects four individual requests
     whose prefix is byte-identical and names all four criteria.
   - `test_the_pin_groups_guarded_parts_only_when_their_guards_read_the_same_files` runs a guarded
