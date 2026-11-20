@@ -2892,6 +2892,66 @@ async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models
     assert by_name["claude-code"]["state"] == "unavailable"
 
 
+async def test_the_roster_serves_grok_context_windows_from_the_stored_list(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The roster carries each grok model's `context_windows` from its stored list."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.user_cli_models import record_listing
+    from ge_core.cli_listing import model_to_json
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogModel
+
+    grok_login = {
+        "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.sig",
+        "refresh_token": "rt-" + "x" * 83,
+        "expires_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+    credential_id = await _register(
+        client,
+        users,
+        provider="xai",
+        kind="oauth_subscription",
+        label="grok_subscription",
+        secret=json.dumps({"https://auth.x.ai::b1a00492": grok_login}),
+    )
+    credential = await session.get(UserCredential, UUID(credential_id))
+    provider = MODEL_PROVIDERS["grok"]
+    await record_listing(
+        session,
+        user_id=credential.user_id,
+        harness="grok-build",
+        kind=credential.kind,
+        version="*",
+        models=[
+            model_to_json(
+                CatalogModel(
+                    provider_model_id="grok-4.7",
+                    harbor_model_name=provider.harbor_model_name("grok-4.7"),
+                    display_name="Grok 4.7",
+                    context_length=256_000,
+                    context_windows=(256_000, 500_000),
+                    efforts=("low", "medium", "high", "xhigh"),
+                    default_effort="high",
+                )
+            )
+        ],
+        reason=None,
+        reported_version=None,
+        listed_with=credential.credential_id,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    grok = {entry["name"]: entry for entry in response.json()["items"]}["grok-build"]
+    models = {m["provider_model_id"]: m for m in grok["model_catalog"]["models"]}
+    assert models["grok-4.7"]["context_windows"] == [256_000, 500_000]
+    assert models["grok-4.7"]["context_length"] == 256_000
+
+
 def test_grok_build_takes_an_xai_session_only() -> None:
     """grok-build declares no MODEL_CONNECTION; a native xAI slug signs in with a
     `grok login` session, its only vault path for now."""

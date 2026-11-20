@@ -387,7 +387,8 @@ def admit_launch_options(
     gateway_provider: str | None = None,
 ) -> dict[str, Scalar]:
     """Admit ``agents[].kwargs`` for one harness or refuse. ``catalog_choices`` narrows
-    a bound option to the picked model's tiers: empty = none, absent = unknown."""
+    a bound option to the picked model's tiers or context-window sizes: empty = none,
+    absent = unknown."""
     offered = {o.name: o for o in user_facing_launch_options(harness, policy)}
     admitted: dict[str, Scalar] = {}
     for name, value in values.items():
