@@ -273,6 +273,18 @@ def test_a_word_read_whole_or_bare_of_marks_is_one_piece():
         _check(["abcdefgh!", "abcdefgh"], ["abcdefgh!abcdefgh"])
 
 
+def test_an_escaped_word_is_one_place_as_sent_and_as_shown():
+    """`abcdefgh\\!` reads as `abcdefgh` as sent and as `abcdefgh!` or `abcdefgh` as shown; each
+    reading is searched alone, so the one word never gives a piece twice. Two such words do."""
+    from review_core.ci.guard import _check
+
+    _check(["abcdefgh\\!"], ["abcdefgh!abcdefgh"])
+    _check(["\\abcdefgh!"], ["abcdefgh!abcdefgh!"])
+    _check(["abcdefgh\\!", "XYZ!"], ["abcdefghabcdefghXYZ!"])
+    with pytest.raises(CredentialInOutput):
+        _check(["abcdefgh\\!", "abcdefgh\\!"], ["abcdefgh!abcdefgh"])
+
+
 def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
     """The search keeps its own stack, so 1500 pieces spelling a 3000-character token are refused
     by the guard; a recursive search raised RecursionError there and the post failed unexplained."""
@@ -323,16 +335,18 @@ def test_a_file_whose_name_git_quotes_keeps_its_commentable_lines(tmp_path):
 
 def test_a_quoted_name_that_is_not_utf8_leaves_the_other_files_commentable():
     """A Latin-1 name (`caf\\351.py`, which macOS cannot store, so written as git prints it on
-    Linux) has no inline place, and every other file of the diff keeps its lines."""
+    Linux) has no inline place, not even under `caf\ufffd.py`, which a lossy decode would give
+    it: that name is a real file here and keeps only its own lines."""
     from review_core.ci.comments import commentable_lines
 
     diff = (
         'diff --git "a/caf\\351.py" "b/caf\\351.py"\nnew file mode 100644\n--- /dev/null\n'
-        '+++ "b/caf\\351.py"\n@@ -0,0 +1 @@\n+x\n'
-        "diff --git a/ok.py b/ok.py\n--- a/ok.py\n+++ b/ok.py\n@@ -1 +1,2 @@\n x\n+y\n"
+        '+++ "b/caf\\351.py"\n@@ -0,0 +5 @@\n+x\n'
+        'diff --git "a/caf\\357\\277\\275.py" "b/caf\\357\\277\\275.py"\n'
+        '--- "a/caf\\357\\277\\275.py"\n+++ "b/caf\\357\\277\\275.py"\n@@ -1 +1,2 @@\n x\n+y\n'
     )
 
-    assert commentable_lines(diff)["ok.py"] == {1, 2}
+    assert commentable_lines(diff) == {"caf\ufffd.py": {1, 2}}
 
 
 def test_one_character_words_never_spell_a_credential(same_lines):

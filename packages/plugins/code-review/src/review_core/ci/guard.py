@@ -83,11 +83,13 @@ def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
     return found
 
 
-def _pieces(texts: list[str], alphabet: str) -> Counter[tuple[str, ...]]:
-    """Each place in a word, as sent or shown, that can hold a piece: a stretch of the alphabet's
-    characters (`1/ab` gives `ab`, `ab-ab` gives it twice), read whole or bare of marks (`ab.`)."""
+def _pieces(texts: list[str], alphabet: str) -> list[Counter[tuple[str, ...]]]:
+    """Each place in a word that can hold a piece, counted once for the texts as sent and once as
+    shown (escapes removed): a stretch of the alphabet's characters (`1/ab` gives `ab`, `ab-ab`
+    gives it twice), read whole or bare of marks (`ab.`). The two are kept apart, as an escape can
+    change a word's readings and one printed word is not a place in each."""
     stretch = re.compile(f"[{re.escape(alphabet)}]+")
-    found: Counter[tuple[str, ...]] = Counter()
+    found: list[Counter[tuple[str, ...]]] = []
     for form in (texts, [text.replace("\\", "") for text in texts]):
         counted: Counter[tuple[str, ...]] = Counter()
         for word in (w for t in form for w in t.split()):
@@ -97,7 +99,8 @@ def _pieces(texts: list[str], alphabet: str) -> Counter[tuple[str, ...]]:
                 ways = {run.group(), bare} if inside else {run.group()}
                 if kept := tuple(sorted(w for w in ways if len(w) >= MIN_PIECE)):
                     counted[kept] += 1
-        found |= counted
+        if counted not in found:  # a text with no escapes reads the same both ways
+            found.append(counted)
     return found
 
 
@@ -146,6 +149,5 @@ def _check(texts: list[str], secrets: list[str]) -> None:
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)
     for alphabet, group in by_alphabet.items():
-        places = _pieces(texts, alphabet)
-        if any(_pieced(needle, places) for needle in group):
+        if any(_pieced(needle, places) for places in _pieces(texts, alphabet) for needle in group):
             raise CredentialInOutput("the review output holds a credential of this run, in pieces")

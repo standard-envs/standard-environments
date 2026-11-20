@@ -44,10 +44,15 @@ def commentable_lines(diff: str) -> dict[str, set[int]]:
         if header and raw.startswith("+++ "):
             target = raw[4:]
             # git quotes a name's unusual bytes as octal escapes and doubles every backslash, all of
-            # which unicode_escape reads; bytes that are not UTF-8 give a name no finding names.
+            # which unicode_escape reads. A name that is not UTF-8 is left out: no finding names it,
+            # and a lossy decode could give it a valid name's lines.
             if target.startswith('"') and target.endswith('"'):
-                target = target[1:-1].encode().decode("unicode_escape").encode("latin-1")
-                target = target.decode(errors="replace")
+                try:
+                    target = (
+                        target[1:-1].encode().decode("unicode_escape").encode("latin-1").decode()
+                    )
+                except UnicodeError:
+                    target = ""
             path = target[2:] if target.startswith("b/") else None
             if path is not None:
                 lines.setdefault(path, set())
