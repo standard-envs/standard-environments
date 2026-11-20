@@ -401,12 +401,15 @@ transport all run as protocol callbacks. Nor does it log task steps that each st
 the threshold, however much CPU they add up to. A stall in `loop_cpu_ms` with no
 `loop_slow_step` record therefore came from those callbacks (or a GC pass one of them set
 off) or from many task steps that were each under 0.2 s. SQL text, parameters and actual
-URLs are not included in either record. When driver time reaches 1 s
+URLs are not included in either record. Rows and the 1 s threshold
 (`STATEMENT_LEDGER_DB_MS`; 2026-11-19 status 200 `db_ms` p50 110.08 ms against status 201
-`db_ms` p50 8094.92 ms), the line includes `db_statements` (shape, count, total_ms,
-longest_ms, the longest call's UTC interval and backend pid, and a lock-failure SQLSTATE
-only). Under the threshold the field is omitted. Shapes are safe projections. This
-measures and changes no behaviour. Streaming
+`db_ms` p50 8094.92 ms) freeze on the final body. At or over that threshold the line
+includes `db_statements` (shape, count, total_ms, longest_ms, the longest call's UTC
+interval and backend pid, and a lock-failure SQLSTATE only). Under the threshold at the
+final body the field is omitted, even when later SQL pushes `db_ms` over 1 s. SQL after
+the final body, including a response background task, cannot open or join those rows.
+Counters still include that later driver time. After the log the request keeps no shape
+rows. Shapes are safe projections. This measures and changes no behaviour. Streaming
 responses pass through without buffering; header timings exclude later stream
 work, while the completion log includes it. Failed driver executions count too.
 Admission tests use a controlled clock to separate principal and process slot

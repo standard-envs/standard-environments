@@ -17,6 +17,8 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
+from starlette.responses import Response
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import User
@@ -26,6 +28,7 @@ from ge_api.performance import (
     TimedFastAPI,
     _count_gc,
     _TimedSteps,
+    _timings,
     measure_stage,
     time_loop_steps,
 )
@@ -794,6 +797,16 @@ def _assert_timing_header(messages: list[dict]) -> None:
     assert "select" not in header
 
 
+def _header_db_ms(messages: list[dict]) -> float:
+    """The db duration captured when response headers were sent."""
+    header = dict(messages[0]["headers"])[b"server-timing"].decode()
+    for part in header.split(", "):
+        name, _, value = part.partition(";dur=")
+        if name == "db":
+            return float(value)
+    raise AssertionError(header)
+
+
 async def _ok(send) -> None:
     """Close a probe response."""
     await send({"type": "http.response.start", "status": 200, "headers": []})
@@ -1075,3 +1088,148 @@ async def test_a_lock_refusal_records_sqlstate_and_a_successful_wait_records_nei
     assert "sqlstate" not in waited_rows[advisory]
     assert "wait_ms" not in waited_record.message
     assert str(key) not in waited_record.message
+
+
+async def test_sql_after_the_final_body_cannot_open_the_statement_ledger(
+    engine, caplog
+):
+    """SQL after the final body cannot open a ledger; counters still include it."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def slow() -> None:
+        """Sleep after the response body has already been sent."""
+        async with AsyncSession(engine) as session:
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+
+    async def app(scope, receive, send):
+        """Read one user, answer, then let the background sleep run."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "post-body-user")
+            )
+        await Response(b"ok", background=BackgroundTask(slow))(scope, receive, send)
+
+    messages = await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 2
+    assert line["db_ms"] >= 1000
+    assert "db_statements" not in line
+    assert "db_statements" not in record.message
+    assert "SELECT" not in record.message
+    assert "pg_sleep" not in record.message
+    _assert_timing_header(messages)
+    assert _header_db_ms(messages) < 1000
+
+
+async def test_a_slow_response_freezes_its_ledger_before_later_sql(engine, caplog):
+    """Rows freeze on the final body; a background read cannot join them."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    users = _users_shape()
+
+    async def later() -> None:
+        """Read one more user after the body has been sent."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "frozen-user")
+            )
+
+    async def app(scope, receive, send):
+        """Sleep past the threshold, answer, then read once more in the background."""
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "frozen-user")
+            )
+            await session.execute(
+                sa.select(User.user_id).where(User.user_id == "frozen-user")
+            )
+            await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+        await Response(b"ok", background=BackgroundTask(later))(scope, receive, send)
+
+    messages = await _one_request(app)
+    (record, line) = _api_lines(caplog)[0]
+    assert line["db_queries"] == 4
+    assert line["db_ms"] >= 1000
+    assert "db_statements" in line
+    rows = {row["shape"]: row for row in line["db_statements"]}
+    assert rows[users]["count"] == 2
+    assert rows["unclassified"]["count"] == 1
+    assert set(rows) == {users, "unclassified"}
+    for row in line["db_statements"]:
+        _assert_ledger_row(row)
+    _assert_timing_header(messages)
+    assert _header_db_ms(messages) >= 1000
+    assert "SELECT" not in record.message
+    assert "pg_sleep" not in record.message
+
+
+async def test_a_detached_task_finds_the_statement_ledger_closed_and_empty(
+    engine, caplog
+):
+    """A task created during the request finds the ledger closed and empty."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    users = _users_shape()
+
+    async def phase(slow: bool) -> dict:
+        """Record two calls, detach a third, and return that request's log line."""
+        release = asyncio.Event()
+        box: dict = {}
+
+        async def later() -> None:
+            """Read once more only after the caller releases this task."""
+            await release.wait()
+            async with AsyncSession(engine) as session:
+                await session.execute(
+                    sa.select(User.user_id).where(User.user_id == "detach-user")
+                )
+            box["ran"] = True
+
+        async def app(scope, receive, send):
+            """Record two driver calls, detach the third read, then finish or abort."""
+            async with AsyncSession(engine) as session:
+                await session.execute(
+                    sa.select(User.user_id).where(User.user_id == "detach-user")
+                )
+                if slow:
+                    await session.execute(sa.text("SELECT pg_sleep(1.05)"))
+                else:
+                    await session.execute(
+                        sa.select(User.user_id).where(User.user_id == "detach-user")
+                    )
+            box["timings"] = _timings.get()
+            box["task"] = asyncio.create_task(later())
+            if slow:
+                raise RuntimeError("abort-ledger")
+            await _ok(send)
+
+        timings = None
+        try:
+            if slow:
+                with pytest.raises(RuntimeError, match="abort-ledger"):
+                    await _one_request(app)
+            else:
+                await _one_request(app)
+            timings = box["timings"]
+            assert getattr(timings, "ledger_closed", False) is True
+            assert timings.statements == {}
+        finally:
+            release.set()
+            await box["task"]
+        assert box["ran"] is True
+        assert timings is not None
+        assert timings.statements == {}
+        return _api_lines(caplog)[-1][1]
+
+    quiet = await phase(False)
+    assert quiet["db_queries"] == 2
+    assert quiet["db_ms"] < 1000
+    assert "db_statements" not in quiet
+
+    aborted = await phase(True)
+    assert aborted["db_queries"] == 2
+    assert aborted["db_ms"] >= 1000
+    assert "db_statements" in aborted
+    counts = {row["shape"]: row["count"] for row in aborted["db_statements"]}
+    assert counts[users] == 1
+    assert counts["unclassified"] == 1
+    for row in aborted["db_statements"]:
+        _assert_ledger_row(row)

@@ -86,7 +86,8 @@ class _StatementTally:
 
 @dataclass
 class RequestTimings:
-    """Counters shared only by tasks belonging to one HTTP request."""
+    """Counters shared only by tasks belonging to one HTTP request.
+    Shape rows freeze on the final body and are dropped after the log."""
 
     db_ms: float = 0.0
     db_queries: int = 0
@@ -95,6 +96,8 @@ class RequestTimings:
     queue_ms: float = 0.0
     user_id: str | None = None
     statements: dict[str, _StatementTally] = field(default_factory=dict)
+    ledger_closed: bool = False
+    ledger_rows: list[dict[str, Any]] | None = None
 
 
 _timings: ContextVar[RequestTimings | None] = ContextVar(
@@ -161,7 +164,8 @@ def _failed_query(context: Any) -> None:
 def _record_query(
     context: Any, connection: Any = None, sqlstate: str | None = None
 ) -> None:
-    """Finish a driver interval exactly once, then count its shape."""
+    """Finish a driver interval exactly once, then count its shape.
+    A closed ledger still adds driver time and skips the shape."""
     started = getattr(context, "_ge_query_started", None)
     timings = _timings.get()
     if started is None or timings is None:
@@ -172,6 +176,8 @@ def _record_query(
     timings.db_ms += elapsed
     context._ge_query_started = None
     context._ge_query_wall = None
+    if timings.ledger_closed or timings.ledger_rows is not None:
+        return
     _note_statement(timings, _shape(context), elapsed, started_at, connection, sqlstate)
 
 
@@ -296,7 +302,10 @@ def _note_statement(
     connection: Any,
     sqlstate: str | None,
 ) -> None:
-    """Add one finished interval; the first lock SQLSTATE on a shape stays."""
+    """Add one finished interval; the first lock SQLSTATE on a shape stays.
+    A closed ledger records nothing more."""
+    if timings.ledger_closed or timings.ledger_rows is not None:
+        return
     tally = timings.statements.get(shape)
     ended = datetime.now(UTC)
     if tally is None:
@@ -347,6 +356,26 @@ def _statement_rows(timings: RequestTimings) -> list[dict[str, Any]]:
         if tally.sqlstate is not None:
             row["sqlstate"] = tally.sqlstate
         rows.append(row)
+    return rows
+
+
+def _freeze_ledger(timings: RequestTimings) -> None:
+    """Freeze this response's threshold and rows so later SQL cannot join."""
+    if timings.ledger_closed or timings.ledger_rows is not None:
+        return
+    timings.ledger_closed = True
+    timings.ledger_rows = (
+        _statement_rows(timings) if timings.db_ms >= STATEMENT_LEDGER_DB_MS else []
+    )
+
+
+def _close_ledger(timings: RequestTimings) -> list[dict[str, Any]]:
+    """Freeze if still open, then drop the request's shape rows."""
+    _freeze_ledger(timings)
+    rows = list(timings.ledger_rows or [])
+    timings.statements.clear()
+    timings.ledger_rows = None
+    timings.ledger_closed = True
     return rows
 
 
@@ -440,6 +469,8 @@ class RequestTimingMiddleware:
                         (b"server-timing", timing.encode("ascii")),
                     ],
                 }
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                _freeze_ledger(timings)
             await send(message)
 
         try:
@@ -463,8 +494,9 @@ class RequestTimingMiddleware:
                 "page": _label(scope, b"x-ge-page", PAGE_SHAPE),
                 "view": _label(scope, b"x-ge-view", VIEW_SHAPE),
             }
-            if timings.db_ms >= STATEMENT_LEDGER_DB_MS:
-                payload["db_statements"] = _statement_rows(timings)
+            rows = _close_ledger(timings)
+            if rows:
+                payload["db_statements"] = rows
             logger.info("api_request %s", json.dumps(payload))
 
 
