@@ -5,3 +5,17 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md (131 lines), ignoring case, for seed_board_evidence, ANALYZE, planner, statistics, time_board_rebuild, test_rebuild_timing and leaderboard_groups_support. The only hits are the Analyze board's name (lines 12 and 49) and a link to ge-analyze-implementation.md (line 92); none is about seeding or planner statistics. Read the header and the text around those three hits, not the rest of the body."
   details: "analyze-board.md gained one sentence saying the timing script's seed analyzes the five tables the projection reads; the search found nothing in campaigns.md that sentence changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-m4-seed-slowdown"
+  at: "2026-11-20T22:56:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the timing-script paragraph (lines 1360-1370) against scripts/time_board_rebuild.py (imports and calls seed_board_evidence, lines 142 and 157) and services/api/tests/leaderboard_groups_support.py (EVIDENCE_TABLES and the ANALYZE before drain_score_queue). Did not re-read the rest of the note."
+  details: "The paragraph now says the timing script's seed analyzes the five EVIDENCE_TABLES before it drains, so its timed passes run with planner statistics."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-m4-seed-slowdown"
+  at: "2026-11-20T22:56:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the enable_nestloop paragraph (lines 1610-1622) against score_projection.py lines 204-209 (the family read's set_config), a search of services/ for test_a_large_new_family_projects_under_stale_planner_statistics (no hits; git log -S names #1458 as the commit that removed it), a search of services/api/tests for enable_nestloop (no hits), and leaderboard_groups_support.py's ANALYZE. Did not re-read the rest of the runbook."
+  details: "The paragraph drops the claim that a test covers the family read's enable_nestloop and says the seed helper analyzes EVIDENCE_TABLES before its drain, with the 354 s / 109 s seeding timings."

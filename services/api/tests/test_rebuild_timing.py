@@ -411,29 +411,38 @@ async def test_the_seeding_helper_writes_what_the_app_writes(session, users) -> 
 async def test_the_seeding_helper_analyses_the_tables_the_projection_reads(
     session, users, monkeypatch
 ) -> None:
-    """At the drain, pg_stats holds the five tables the projection reads whole.
-    Postgres 18+ test databases clear statistics (#2275); the helper analyzes first."""
+    """At the drain, the planner's row estimate for each table the projection reads
+    whole equals its seeded row count, so the ANALYZE ran after the seed's inserts."""
     # Spelled out, not EVIDENCE_TABLES: the helper's own list would pass whatever it
     # analyzes (review finding shown invalid, 2026-11-19).
     names = ["job_submissions", "jobs", "tasks", "trial_rewards", "trials"]
-    at_drain: list[list[str]] = []
+    at_drain: list[dict[str, tuple[int, int]]] = []
     drain = seed_support.drain_score_queue
 
     async def spy(sess: AsyncSession, **kwargs: Any) -> None:
-        """Record which of the five tables have statistics, then run the real drain."""
-        analysed = await sess.scalars(
+        """Record each table's (estimated, counted) rows, then run the real drain."""
+        estimates = await sess.execute(
             sa.text(
-                "SELECT DISTINCT tablename::text FROM pg_stats "
-                "WHERE schemaname = current_schema() AND tablename::text = ANY(:names)"
+                "SELECT relname::text, reltuples::bigint FROM pg_class "
+                "WHERE relnamespace = current_schema()::regnamespace "
+                "AND relname::text = ANY(:names)"
             ),
             {"names": names},
         )
-        at_drain.append(sorted(analysed))
+        rows = {}
+        for name, estimated in estimates.all():
+            counted = await sess.scalar(sa.text(f'SELECT count(*) FROM "{name}"'))
+            rows[name] = (estimated, counted)
+        at_drain.append(rows)
         await drain(sess, **kwargs)
 
     monkeypatch.setattr(seed_support, "drain_score_queue", spy)
     await seed_board_evidence(session, 2, 3)
-    assert at_drain == [names]
+    [rows] = at_drain
+    assert sorted(rows) == names
+    assert all(
+        counted > 0 and estimated == counted for estimated, counted in rows.values()
+    ), rows
 
 
 async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
