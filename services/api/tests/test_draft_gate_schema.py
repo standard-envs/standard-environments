@@ -267,11 +267,9 @@ async def test_draft_gate_result_model_parallels_task_gate_projection(session) -
 
     task_columns = set(db_tables.ValidityGateResult.__table__.columns.keys())
     draft_columns = set(draft_result.__table__.columns.keys())
-    assert task_columns - {"task_id"} == draft_columns - {
-        "revision_id",
-        "quality_check_job_id",
-    }
-    assert draft_columns - {"revision_id"} - task_columns == {"quality_check_job_id"}
+    draft_only = {"quality_check_job_id", "harbor_checks_job_id"}
+    assert task_columns - {"task_id"} == draft_columns - {"revision_id"} - draft_only
+    assert draft_columns - {"revision_id"} - task_columns == draft_only
     assert draft_result.__table__.c.revision_id.primary_key
     assert draft_result.__table__.c.passed.computed is not None
 
