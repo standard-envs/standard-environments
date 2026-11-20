@@ -245,8 +245,10 @@ async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
     network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(_answer_inspections)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    others = {other for _, other in _INSTALLER_DOWNLOADS} - {download}
     for bypass in proxy["bypasses"]:
         assert download in bypass["matchers"]
+        assert not others & set(bypass["matchers"])
         assert "storage.googleapis.com" not in bypass["matchers"]
         assert "registry.npmjs.org" not in bypass["matchers"]
     assert with_companions([installer]) == (installer,)

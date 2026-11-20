@@ -1,8 +1,5 @@
-"""The reviewed hosts each harness reaches, as plain data.
-
-The batch runner image imports this through `source_network`, so it imports no
-module that loads code: `runner_contract` refuses one in that closure.
-"""
+"""Each harness's reviewed hosts, as plain data: the batch runner image imports this
+via `source_network`, and `runner_contract` refuses a code loader in that closure."""
 
 from __future__ import annotations
 
