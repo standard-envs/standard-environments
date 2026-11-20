@@ -3462,8 +3462,10 @@ the row keeps `False`. It turns on `runnable_to(viewer)` and on who holds the cu
 revision, so a draft save would ask for every run its author has on the task. The server checks
 again at `POST /jobs/{job_id}/retry-agent` (`routers/jobs.py:552`, `retry_agent_job` in
 `services/jobs.py`: submitter at line 1488, `runnable_to` at line 1532). On every lane it
-refuses an ungrouped regrade job (`retry_of_trial_id`), which has no agent run to clone, and
-the runs table hides Retry agent on such a row; its trial page regrades it instead.
+refuses an ungrouped regrade job (`retry_of_trial_id`), which has no agent run to clone; a
+grouped one goes to `retry_run_group_job` first and reruns the run behind it through its slot,
+as the group's Retry failed does (`_agent_run_source`). The runs table hides Retry agent on any
+regrade row: its trial page regrades it, and the group's Retry failed reruns the agent.
 
 Asks follow the run-group design. Each `ASK_TABLES` row names a table, the SQL that finds the
 runs a written row reaches, and the columns the calculator reads there. An insert or a delete

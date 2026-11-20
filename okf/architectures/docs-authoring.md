@@ -72,7 +72,8 @@ every lane in `EXECUTION_LANES`, and the report location.
 The Runs guide explains why a quota-paced agent or grader can show acquiring capacity after
 an unused Google Cloud reservation has been released and where to find the quota limit.
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
-page grades that answer again.
+page grades that answer again; the trial guide says a regrade that failed at any stage can
+offer Regrade.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
