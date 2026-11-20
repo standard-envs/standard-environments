@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.direct_openrouter_gateway import (
+    CatalogTransport,
     DirectOpenRouterGateway,
     HttpResponse,
 )
@@ -81,7 +82,7 @@ def _credential() -> ModelCredentialRef:
 
 
 def _gateway(
-    transport: _RecordingTransport, *, secret_store: _SecretStore
+    transport: CatalogTransport, *, secret_store: _SecretStore
 ) -> DirectOpenRouterGateway:
     return DirectOpenRouterGateway(
         secret_store=secret_store,
