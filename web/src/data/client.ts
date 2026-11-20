@@ -353,6 +353,7 @@ const agentCatalogModelWireSchema = z.object({
   /* Null for subscription-CLI catalogs: the subscription pays, not the
      token, and requiring these emptied the whole picker (Devin, PR 103). */
   context_length: z.number().int().nonnegative().nullable().optional(),
+  context_windows: z.array(z.number().int().positive()).default([]),
   input_modalities: z.array(z.string()).default([]),
   output_modalities: z.array(z.string()).default([]),
   supported_parameters: z.array(z.string()).default([]),
@@ -1048,6 +1049,7 @@ export async function fetchJudgeCatalog(
   }));
 }
 
+/** Convert one wire catalog model row into the client contract. */
 function catalogModelFromWire(
   model: z.infer<typeof agentCatalogModelWireSchema>,
 ): AgentCatalogModel {
@@ -1056,6 +1058,7 @@ function catalogModelFromWire(
     harborModelName: model.harbor_model_name,
     displayName: model.display_name,
     contextLength: model.context_length ?? null,
+    contextWindows: model.context_windows,
     inputModalities: model.input_modalities,
     outputModalities: model.output_modalities,
     supportedParameters: model.supported_parameters,

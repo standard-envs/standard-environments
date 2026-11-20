@@ -3885,12 +3885,15 @@ class AgentModelPriceRead(BaseModel):
 
 
 class AgentCatalogModelRead(BaseModel):
+    """One model entry in an agent or credential model catalog."""
+
     #: Price and context length are null for subscription-CLI catalogs, which
     #: bill by subscription rather than by token (ticket 138.A).
     provider_model_id: str
     harbor_model_name: str
     display_name: str
     context_length: int | None = None
+    context_windows: list[int] = Field(default_factory=list)
     input_modalities: list[str] = Field(default_factory=list)
     output_modalities: list[str] = Field(default_factory=list)
     supported_parameters: list[str] = Field(default_factory=list)
@@ -4025,7 +4028,7 @@ class LaunchOptionRead(BaseModel):
     choices: list[str] = Field(default_factory=list)
     default: LaunchOptionValue | None = None
     source: Literal["cli_flag", "env_var", "agent_option"]
-    #: Set when the choices come from the picked catalog model (`efforts`).
+    #: Set when the choices come from the picked catalog model.
     catalog_field: str | None = None
     #: A tiered model runs only with a value; the catalog names no default for it.
     required: bool = False

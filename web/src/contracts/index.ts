@@ -516,6 +516,7 @@ export interface AgentCatalogModel {
   /* Null for subscription-CLI catalogs — the subscription pays, not the
      token (138.A). */
   readonly contextLength: number | null;
+  readonly contextWindows?: readonly number[];
   readonly inputModalities: readonly string[];
   readonly outputModalities: readonly string[];
   readonly supportedParameters: readonly string[];

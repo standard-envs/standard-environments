@@ -153,6 +153,8 @@ class CatalogModel:
     harbor_model_name: str
     display_name: str
     context_length: int | None = None
+    #: Selectable context-window token sizes the provider lists for this model.
+    context_windows: tuple[int, ...] = ()
     input_modalities: tuple[str, ...] = ()
     output_modalities: tuple[str, ...] = ()
     supported_parameters: tuple[str, ...] = ()
@@ -171,10 +173,13 @@ class CatalogModel:
     vendor: str | None = None
 
     def __post_init__(self) -> None:
+        """Validate effort and context-window invariants on construction."""
         if self.default_effort is not None and self.default_effort not in self.efforts:
             raise ValueError(
                 "a model's default effort must be one of its supported efforts"
             )
+        if any(type(w) is not int or w <= 0 for w in self.context_windows):
+            raise ValueError("context_windows must be positive integers")
 
     @property
     def is_free(self) -> bool:

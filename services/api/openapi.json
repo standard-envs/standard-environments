@@ -354,6 +354,7 @@
         "type": "object"
       },
       "AgentCatalogModelRead": {
+        "description": "One model entry in an agent or credential model catalog.",
         "properties": {
           "availability_reason": {
             "anyOf": [
@@ -379,6 +380,13 @@
               }
             ],
             "title": "Context Length"
+          },
+          "context_windows": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Context Windows",
+            "type": "array"
           },
           "default_effort": {
             "anyOf": [

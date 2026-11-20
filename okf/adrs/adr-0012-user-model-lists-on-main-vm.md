@@ -193,7 +193,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Harbor installs the picked release in the trial container. A `models_api` row
    lists each group through its provider's HTTP catalog instead of a CLI: claude-code
    through Anthropic's models API and, since 2026-10-19, grok-build through the Grok
-   chat proxy's `/v1/models`. cursor-cli's channel names a version and no linux
+   chat proxy's `/v1/models` (storing each model's `context_windows` in `user_cli_models`
+   since 2026-11-19). cursor-cli's channel names a version and no linux
    digest, so its listing binary stays the digest-pinned package in
    `pinned_clis.toml` and its list is stored under `*`. A version outside the
    catalog is refused, never listed.

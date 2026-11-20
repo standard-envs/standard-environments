@@ -10,12 +10,23 @@ import { isByokRoute } from "@/lib/harness-routing";
 /** The launch option a run's reasoning level rides on (`reasoning_effort_kwarg`). */
 export const EFFORT_OPTION = "reasoning_effort";
 
+/** Catalog field carrying discrete selectable context-window token sizes. */
+export const CATALOG_CONTEXT_WINDOWS = "context_windows";
+
+/** Render a whole-token context window in compact `k` form when divisible by 1000. */
+export function formatContextWindow(tokens: number): string {
+  return tokens >= 1000 && tokens % 1000 === 0 ? `${tokens / 1000}k` : String(tokens);
+}
+
 /** A catalog-bound option's vocabulary is the picked model's; the rest is Harbor's. */
 export function launchOptionChoices(
   option: LaunchOption,
   model?: AgentCatalogModel,
 ): readonly string[] {
   if (option.catalogField === "efforts") return model?.efforts ?? [];
+  if (option.catalogField === CATALOG_CONTEXT_WINDOWS) {
+    return (model?.contextWindows ?? []).map(String);
+  }
   return option.choices;
 }
 
@@ -34,6 +45,9 @@ export function launchOptionDefault(
   model?: AgentCatalogModel,
 ): LaunchOptionValue | undefined {
   if (option.catalogField === "efforts") return model?.defaultEffort;
+  if (option.catalogField === CATALOG_CONTEXT_WINDOWS) {
+    return model?.contextLength ?? undefined;
+  }
   return option.default;
 }
 
@@ -215,6 +229,12 @@ export function launchOptionRefusal(
     if (!option) return `${agent.name} does not accept launch option ${name}.`;
     if (option.kind === "int" && !Number.isInteger(value)) {
       return `Launch option ${name} needs a whole number.`;
+    }
+    if (option.kind === "int" && option.catalogField) {
+      const choices = launchOptionChoices(option, model);
+      if (model && !choices.includes(String(value))) {
+        return `${name} ${String(value)} is not offered for ${model.providerModelId}.`;
+      }
     }
     if (option.kind === "bool" && typeof value !== "boolean") {
       return `Launch option ${name} is on or off.`;

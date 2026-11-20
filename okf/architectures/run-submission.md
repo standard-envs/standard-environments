@@ -799,8 +799,10 @@ service admits it with `admit_launch_options` from
 agent, allowed by the policy table, fit its kind (enum choice, int, bool; JSON
 strings coerce by the one `spelled_scalar` rule: unpadded `true`/`false`,
 `-?[0-9]+`), sit inside the policy's `int_range` (`0..10_000_000`, so a
-`max_turns` cannot stretch a run without bound), and, when bound to the catalog (`efforts`), be offered by
-every picked catalog model (a present model with no tiers offers none). The
+`max_turns` cannot stretch a run without bound), obey any scalar bounds on the
+agent's `options_model` (`ge=1`), and, when bound to a catalog field (`efforts`
+or `context_windows`), be offered by every picked catalog model (a present model
+with no entries offers none). The
 options ride one agent with at most one model, or exactly one exact target
 (an OpenRouter-routed harness such as junie submits that way; PR 388's
 browser walkthrough found the gap). Gateway routes accept only explicit
@@ -853,7 +855,12 @@ of several targets is told to go through the gateway, one target per job, and th
 sends a tier-bound CLI on a direct OpenRouter target to the gateway the same way.
 The launcher's effort control offers no "model default" and picks no tier for the
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
-still admits through its base.
+still admits through its base. A catalog-bound context-window option (`grok-build`
+`context_window` -> `context_windows`, 2026-11-19) stays optional (`required: false`): when the
+picked model lists `context_windows` on a native route, the launcher renders a `<select>` whose
+default label reads `model default (<size>)` from `model.contextLength` and whose options display
+compact `k` labels (`256k`, `500k`) over whole-token integer wire values; models with empty
+`context_windows` hide the control.
 
 The launcher's effort control and its launch gate read the picked model's row through one lookup
 (`pickedCatalogModel`, 2026-11-11). It takes the row the pick carried, then the own-key route's
