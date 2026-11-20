@@ -1,0 +1,7 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/eq-pr2401-followup"
+  at: "2026-11-20T07:37:15Z"
+  kind: reread
+  status: pass
+  method: "Read the runner test bullet against test_harbor_pin_judge_cache.py and the score-only r003 mutant: the test expects part2 0.5 and the mutant produces 0.0, failing the score assertion; read RewardKit aggregate_scores, which totals an empty score set to 0.0. The remainder of the note was not re-read."
+  details: "Correct the runner test description to state its part2 score expectation and the result of a missing part."
