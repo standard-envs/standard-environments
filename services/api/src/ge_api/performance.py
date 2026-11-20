@@ -23,7 +23,12 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import AsyncAdaptedQueuePool, PoolProxiedConnection
 from sqlalchemy.sql.dml import Delete, Insert, Update
-from sqlalchemy.sql.elements import ColumnClause, TextClause
+from sqlalchemy.sql.elements import (
+    BindParameter,
+    ClauseElement,
+    ColumnClause,
+    TextClause,
+)
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.sql.schema import Table
 from sqlalchemy.sql.selectable import CompoundSelect, ForUpdateArg, Select
@@ -215,7 +220,7 @@ def _record_query(
     interval.backend_pid = _backend_pid(connection) if connection is not None else None
     interval.sqlstate = sqlstate
     # Review finding shown invalid: no count cap, because this buffer is the request,
-    # it empties at freeze and folds once db_ms reaches STATEMENT_LEDGER_DB_MS.
+    # it clears at close and folds once db_ms reaches STATEMENT_LEDGER_DB_MS.
     # A held clause is the compiled cache's one statement for that shape, so each
     # interval is one small record, counted by that threshold over the per-query floor.
     if timings.db_ms >= STATEMENT_LEDGER_DB_MS:
@@ -330,11 +335,27 @@ def _lock_features(clause: ForUpdateArg) -> set[str]:
     return features
 
 
+def _multi_row_hides_expression(statement: Insert) -> bool:
+    """True when a multi-row insert value is SQL rather than a bind.
+    iterate does not visit those cells, so the check reads them itself."""
+    for batch in statement._multi_values:
+        for row in batch:
+            cells = row.values() if isinstance(row, dict) else row
+            for value in cells:
+                if isinstance(value, ClauseElement) and not isinstance(
+                    value, BindParameter
+                ):
+                    return True
+    return False
+
+
 def _project(statement: Any) -> str:
     """Verb, known tables, and recognized features; unclassified on any raw SQL.
     An ORM annotated table matches the schema table it copies."""
     verb = _verb(statement)
     if verb is None:
+        return "unclassified"
+    if isinstance(statement, Insert) and _multi_row_hides_expression(statement):
         return "unclassified"
     tables: set[str] = set()
     features: set[str] = set()

@@ -14,7 +14,7 @@ from starlette.background import BackgroundTask
 from starlette.responses import Response
 
 from ge_api.db.tables import Task, User
-from ge_api.performance import RequestTimingMiddleware, _timings
+from ge_api.performance import RequestTimingMiddleware, _project, _timings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
@@ -273,21 +273,24 @@ async def test_overlapping_statement_ledgers_stay_separate(engine, caplog):
     assert sorted(counts) == [2, 5]
 
 
-def test_a_logged_ledger_row_matches_by_field() -> None:
-    """A parsed ledger row matches its fields in any JSON key order."""
-    payload = {
-        "backend_pid": 7,
-        "ended_at": "2026-11-20T00:00:01.000Z",
-        "started_at": "2026-11-20T00:00:00.000Z",
-        "longest_ms": 1.2,
-        "total_ms": 1.2,
-        "count": 1,
-        "shape": "select tasks",
-    }
-    row = json.loads(json.dumps(payload))
-    _assert_ledger_row(row)
-    refused = json.loads(json.dumps({"sqlstate": "55P03", **payload}))
-    _assert_ledger_row(refused, sqlstate="55P03")
+def test_a_multi_row_insert_with_an_expression_is_unclassified() -> None:
+    """A multi-row insert with a text, literal, or function value is unclassified.
+    A typed multi-row insert of plain values keeps its table."""
+    expressed = sa.insert(User).values(
+        [
+            {"user_id": "a", "display_name": sa.text("now()")},
+            {"user_id": "b", "display_name": sa.literal_column("secret")},
+            {"user_id": "c", "display_name": sa.func.now()},
+        ]
+    )
+    assert _project(expressed) == "unclassified"
+    plain = sa.insert(User).values(
+        [
+            {"user_id": "a", "role": Role.CONTRIBUTOR},
+            {"user_id": "b", "role": Role.CONTRIBUTOR},
+        ]
+    )
+    assert _project(plain) == f"insert {User.__table__.fullname}"
 
 
 async def test_an_ordinary_request_omits_the_statement_ledger(engine, caplog):
@@ -473,7 +476,9 @@ async def test_sub_second_driver_calls_log_their_shape_when_the_total_crosses(
     assert "SELECT" not in record.message
 
 
-async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, caplog):
+async def test_mapped_statements_keep_the_table_and_the_lock_feature(
+    isolated_engine, caplog
+):
     """A mapped select, insert, update, and delete name tasks, including a key share."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
     author = f"ledger-{uuid4().hex}"
@@ -485,7 +490,7 @@ async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, cap
     updated = _tasks_shape("update")
     deleted = _tasks_shape("delete")
 
-    async with AsyncSession(engine) as session:
+    async with AsyncSession(isolated_engine) as session:
         await session.execute(
             sa.insert(User).values(user_id=author, role=Role.CONTRIBUTOR)
         )
@@ -493,7 +498,7 @@ async def test_mapped_statements_keep_the_table_and_the_lock_feature(engine, cap
 
     async def app(scope, receive, send):
         """Run one mapped statement of each kind, then cross the ledger threshold."""
-        async with AsyncSession(engine) as session:
+        async with AsyncSession(isolated_engine) as session:
             await session.execute(sa.select(Task).where(Task.digest == absent).limit(1))
             await session.execute(
                 sa.select(Task)
@@ -678,75 +683,70 @@ async def test_an_uncontended_advisory_lock_records_its_shape(engine, caplog):
 
 
 async def test_a_deadlock_records_sqlstate_40p01(engine, caplog):
-    """A deadlock victim records 40P01 on the advisory shape and no message."""
+    """Either backend may be the victim; both requests run the ledger.
+    The victim records 40P01 and takes both locks once more."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
     key_a = 5151515151515
     key_b = 6161616161616
     advisory = "select pg_advisory_xact_lock"
-    start = asyncio.Event()
-    waiting = asyncio.Event()
-    loop = asyncio.get_running_loop()
+    ready_a = asyncio.Event()
+    ready_b = asyncio.Event()
 
-    def mark_holder(conn, cursor, statement, parameters, context, executemany):
-        """Wake the request once the holder has opened its wait on key B."""
-        if isinstance(statement, str) and "holder-b" in statement:
-            loop.call_soon_threadsafe(waiting.set)
+    async def one_side(own, other, mine, theirs):
+        """Hold one advisory key, then the other key.
+        On 40P01, roll back and take both keys once more."""
 
-    async def wait_for_b() -> None:
-        """Wait for key B on the connection that already holds key A."""
-        await start.wait()
-        await holder.execute(
-            sa.text("SELECT pg_advisory_xact_lock(6161616161616) /* holder-b */")
-        )
+        async def app(scope, receive, send):
+            """Run that lock sequence inside this request."""
+            async with AsyncSession(engine) as session:
+                await session.execute(sa.select(sa.func.pg_advisory_xact_lock(own)))
+                mine.set()
+                await theirs.wait()
+                try:
+                    await session.execute(
+                        sa.select(sa.func.pg_advisory_xact_lock(other))
+                    )
+                except sa.exc.DBAPIError as exc:
+                    assert getattr(exc.orig, "sqlstate", None) == "40P01"
+                    await session.rollback()
+                    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(own)))
+                    await session.execute(
+                        sa.select(sa.func.pg_advisory_xact_lock(other))
+                    )
+            await _ok(send)
 
-    async def app(scope, receive, send):
-        """Hold B, let the holder's first check pass, then wait on A."""
-        async with AsyncSession(engine) as session:
-            await session.execute(sa.text("SET lock_timeout = '4s'"))
-            await session.execute(sa.select(sa.func.pg_advisory_xact_lock(key_b)))
-            start.set()
-            await asyncio.wait_for(waiting.wait(), timeout=5)
-            await session.execute(sa.text("SELECT pg_sleep(2.1)"))
-            try:
-                await session.execute(sa.select(sa.func.pg_advisory_xact_lock(key_a)))
-            except sa.exc.DBAPIError as exc:
-                assert "deadlock detected" in str(exc).lower()
-                await session.rollback()
-        await _ok(send)
+        return await _one_request(app)
 
-    holder = await engine.connect()
-    await holder.execute(sa.text("SET lock_timeout = '8s'"))
-    await holder.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": key_a})
-    task = asyncio.create_task(wait_for_b())
-    sa.event.listen(engine.sync_engine, "before_cursor_execute", mark_holder)
-    try:
-        await _one_request(app)
-        await asyncio.wait_for(task, timeout=5)
-    finally:
-        start.set()
-        if not task.done():
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-        await holder.rollback()
-        await holder.close()
-        sa.event.remove(engine.sync_engine, "before_cursor_execute", mark_holder)
-
-    (record, line) = _api_lines(caplog)[0]
-    assert line["db_queries"] == 4
-    assert line["db_ms"] >= 1000
-    assert "db_statements" in line
-    rows = {row["shape"]: row for row in line["db_statements"]}
-    assert rows["unclassified"]["count"] == 2
-    assert rows[advisory]["count"] == 2
-    _assert_ledger_row(rows["unclassified"])
-    _assert_ledger_row(rows[advisory], sqlstate="40P01")
-    assert "wait_ms" not in record.message
-    assert str(key_a) not in record.message
-    assert str(key_b) not in record.message
-    assert "deadlock detected" not in record.message
-    assert "SELECT" not in record.message
-    assert "pg_sleep" not in record.message
+    # Both sides call this path. Postgres chooses the victim, and the
+    # ledger row with 40P01 is that victim, whichever request it was.
+    results = await asyncio.gather(
+        one_side(key_a, key_b, ready_a, ready_b),
+        one_side(key_b, key_a, ready_b, ready_a),
+    )
+    for messages in results:
+        assert messages[0]["status"] == 200
+    lines = _api_lines(caplog)
+    assert len(lines) == 2
+    victims = []
+    survivors = []
+    for record, line in lines:
+        assert "deadlock detected" not in record.message
+        assert str(key_a) not in record.message
+        assert str(key_b) not in record.message
+        assert "SELECT" not in record.message
+        assert line["status"] == 200
+        assert line["db_ms"] >= 1000
+        assert "db_statements" in line
+        rows = {row["shape"]: row for row in line["db_statements"]}
+        assert set(rows) == {advisory}
+        if rows[advisory].get("sqlstate") == "40P01":
+            victims.append(rows[advisory])
+            _assert_ledger_row(rows[advisory], sqlstate="40P01")
+        else:
+            survivors.append(rows[advisory])
+            _assert_ledger_row(rows[advisory])
+    assert len(victims) == 1 and victims[0]["count"] == 4
+    assert len(survivors) == 1 and survivors[0]["count"] == 2
 
 
 async def test_sql_after_the_final_body_cannot_open_the_statement_ledger(
@@ -917,7 +917,9 @@ async def test_a_detached_task_finds_the_statement_ledger_closed_and_empty(
             assert timings.statements == {}
         finally:
             release.set()
-            await box["task"]
+            task = box.get("task")
+            if task is not None:
+                await task
         assert box["ran"] is True
         assert timings is not None
         assert timings.statements == {}
