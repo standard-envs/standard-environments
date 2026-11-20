@@ -68,8 +68,8 @@ def _forms(text: str) -> tuple[str, str]:
 
 
 def _bare(text: str) -> str:
-    """The text with everything but ASCII letters and digits removed (`g/h/p` gives `ghp`)."""
-    return re.sub(r"[^A-Za-z0-9]+", "", text)
+    """The text with only its letters and digits, in any script, kept (`g/h/p` gives `ghp`)."""
+    return re.sub(r"[\W_]+", "", text)
 
 
 def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
@@ -223,8 +223,10 @@ def _check(texts: list[str], secrets: list[str]) -> None:
         for form in _forms(text):
             if any(needle in form for needle in needles):
                 raise CredentialInOutput("the review output holds a credential of this run")
-        if any(b in _bare(text) for b in bare):
-            raise CredentialInOutput("the review output holds a credential of this run")
+    # Texts are joined in order, as a credential's marked characters may run on into the next one.
+    joined = "".join(_bare(text) for text in texts)
+    if any(b in joined for b in bare):
+        raise CredentialInOutput("the review output holds a credential of this run")
     by_alphabet = {}
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)
