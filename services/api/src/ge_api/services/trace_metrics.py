@@ -90,6 +90,8 @@ FINAL_TOKEN_EXTRAS: dict[str, tuple[str, ...]] = {
 REFRESH_CONCURRENCY = 8
 #: What a refresh runs per trial: `save_trial_metrics`, `save_trial_records`.
 TrialSaver = Callable[..., Awaitable[dict[str, Any] | None]]
+#: Told the run and the tree (`stored`, `local`, `none`) of a read that stored nothing.
+Unsaved = Callable[[UUID, str], None]
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
@@ -664,42 +666,32 @@ async def save_trial_metrics(
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
+    unsaved: Unsaved | None = None,
 ) -> dict[str, Any] | None:
-    """Extract and save a finished trial's metrics so no viewer waits for them; a read
-    that found no trace also returns its `run` and the `tree` it looked in."""
-    looked: dict[str, Any] = {}
+    """Extract and save a finished trial's metrics so no viewer waits for them;
+    *unsaved* is told of a read that stored nothing."""
 
     async def locate() -> ResolvedTrialArtifacts | None:
         """Locate the trace tree of the trial loaded without a viewer."""
         loaded = await finished_trial(session, trial_id)
         if loaded is None:
             return None
-        resolved = await locate_trial_artifacts(
+        return await locate_trial_artifacts(
             session,
             loaded[0],
             storage=storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
         )
-        # `local` is `output_dir` on this host, read when the run shipped no tree.
-        tree = (
-            "stored" if resolved is not None and resolved.tree is not None else "local"
-        )
-        looked.update(run=loaded[1].job_id, tree=tree if resolved else "none")
-        return resolved
 
     async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
-        result = await _project_metrics(
+        return await _project_metrics(
             session,
             trial_id,
             lambda lock: finished_trial(session, trial_id, lock=lock),
             locate,
+            unsaved,
         )
-    # A refusal is stored and carries its own reason; only a miss that stored nothing
-    # says where it looked.
-    if result and result["state"] == "unavailable" and "reason" not in result:
-        result.update(looked)
-    return result
 
 
 async def refresh_trials(
@@ -819,17 +811,19 @@ async def refresh_stale_metrics(
     async def save(
         session: AsyncSession, trial_id: UUID, **stores: Any
     ) -> dict[str, Any] | None:
-        """Save one stale trace; one that stays unsaved is listed again at the next
-        start, so it is named here with its run and the tree that held no trace."""
-        result = await save_trial_metrics(session, trial_id, **stores)
-        if result is not None and "tree" in result:
+        """Save one stale trace; a read that stores nothing leaves it listed at the
+        next start, so it is named here with its run and the tree read."""
+
+        def unsaved(run: UUID, tree: str) -> None:
+            """Name the trial whose read stored nothing."""
             logger.info(
                 "trace metrics refresh unsaved trial=%s run=%s tree=%s",
                 trial_id,
-                result["run"],
-                result["tree"],
+                run,
+                tree,
             )
-        return result
+
+        return await save_trial_metrics(session, trial_id, unsaved=unsaved, **stores)
 
     return await refresh_stale(
         sessions,
@@ -921,12 +915,23 @@ async def _project_metrics(
     trial_id: UUID,
     load: Callable[[bool], Awaitable[tuple[Trial, JobSubmission] | None]],
     resolve: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
+    unsaved: Unsaved | None = None,
 ) -> dict[str, Any] | None:
-    """Cache terminal extraction outcomes while source identity and access agree."""
+    """Cache terminal extraction outcomes while source identity and access agree;
+    *unsaved* is told of a read that stored nothing."""
     authorized = await load(False)
     if authorized is None:
         return None
     trial, job = authorized
+
+    def stored_nothing(read: ResolvedTrialArtifacts | None) -> None:
+        """Tell *unsaved* the run and the tree read: `local` is this host's tree."""
+        if unsaved is not None:
+            tree = (
+                "none" if read is None else "local" if read.tree is None else "stored"
+            )
+            unsaved(job.job_id, tree)
+
     revision = source_revision(trial, job)
     step_names = [
         s["step_name"]
@@ -957,6 +962,7 @@ async def _project_metrics(
     await session.close()
     resolved = await resolve()
     if resolved is None:
+        stored_nothing(None)
         return {"state": "unavailable", "revision": revision}
     limit_refused = False
     try:
@@ -981,6 +987,8 @@ async def _project_metrics(
         if limit_refused and current[0].finished_at is not None:
             await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
             await session.commit()
+        else:
+            stored_nothing(resolved)
         return {
             "state": "unavailable",
             "revision": revision,
@@ -992,4 +1000,6 @@ async def _project_metrics(
         await store_metrics(session, trial_id, revision, document)
         # Publish the cache before releasing the stripe so waiting requests see it.
         await session.commit()
+    else:
+        stored_nothing(resolved)
     return {"state": "available", "revision": revision, "projection": document}

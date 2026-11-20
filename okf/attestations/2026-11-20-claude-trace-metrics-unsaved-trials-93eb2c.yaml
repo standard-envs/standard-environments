@@ -5,3 +5,10 @@
   status: pass
   method: "Read the start-pass paragraph (stale traces and trial records refreshed once per worker start) against refresh_stale, refresh_stale_metrics, save_trial_metrics and _project_metrics in ge_api/services/trace_metrics.py and the start passes in ge_worker/main.py; the rest of the runbook was not re-read."
   details: "The trace metrics start pass now logs one 'trace metrics refresh unsaved trial= run= tree=' line for each stale trace it reads no document for, naming the run and whether the shipped tree, output_dir on this host or nothing was read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trace-metrics-unsaved-trials"
+  at: "2026-11-20T16:42:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-pass paragraph against _project_metrics' three exits that store nothing (resolve None, no document without a stored refusal, a document that is partial or from an unfinished trial) and the unsaved callback in refresh_stale_metrics; the rest of the runbook was not re-read."
+  details: "After pre-push review: the unsaved line now also names a re-read that found only part of a trace (counted available, not stored), and the tree labels say which tree was read rather than what was in it."

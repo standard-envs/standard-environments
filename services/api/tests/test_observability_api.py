@@ -776,6 +776,51 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
     ) in caplog.text
 
 
+async def test_the_start_pass_names_a_saved_trace_whose_re_read_is_partial(
+    session, users, tmp_path, monkeypatch, caplog
+):
+    """A re-read that finds only part of the trace stores nothing either, though it
+    counts as available, so the pass names it the same way."""
+    from test_score_projection import _sessions
+
+    from ge_api.services.trace_metrics import (
+        refresh_stale_metrics,
+        save_trial_metrics,
+    )
+
+    task = await _task(session, name="unread-part", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, trial.trial_id)
+    saved = await session.get(TrialMetricProjection, trial.trial_id)
+    saved_revision = saved.source_revision
+    job = await session.get(JobSubmission, trial.job_id)
+    # A regrade moved the row, and the run's files now hold one trajectory of two.
+    trial.finished_at = datetime.now(UTC)
+    trajectory = Path(job.output_dir) / trial.trial_name / "agent" / "trajectory.json"
+    trajectory.write_text(
+        '{"schema_version":"ATIF-v1.7","agent":{"name":"antigravity-cli"},"steps":[],'
+        '"extra":{"_ge_retained_metrics":'
+        '{"total_trajectories":2,"observed_trajectories":1}}}'
+    )
+    await session.flush()
+
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics"):
+        outcomes = await refresh_stale_metrics(
+            _sessions(session), storage=None, lane_output_storage=None
+        )
+
+    assert outcomes == {"available": 1}
+    await session.refresh(saved)
+    assert saved.source_revision == saved_revision
+    assert (
+        f"trace metrics refresh unsaved trial={trial.trial_id} run={job.job_id} "
+        "tree=local"
+    ) in caplog.text
+
+
 async def test_snapshot_jobs_carry_failure_class_and_regrade_lineage(
     client, session, users, tmp_path
 ):
