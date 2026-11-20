@@ -306,6 +306,85 @@ async def test_single_chain_sql_resolution_precedence(
     assert await fork_mode(bench_b_uuid) == "auto"
 
 
+async def test_benchmark_put_null_clears_override_and_inherits_owner_auto(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Clearing a benchmark override stores NULL and inherits the owner's auto mode."""
+    from ge_api.services.follow_origin import (
+        resolved_benchmark_follow_origin,
+        resolved_follow_origin,
+    )
+
+    fork_id, bench_id, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    fork_uuid = UUID(fork_id)
+    bench_uuid = UUID(bench_id)
+
+    owner_auto = await client.put(
+        "/settings/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "auto"},
+    )
+    assert owner_auto.status_code == 200, owner_auto.text
+    assert owner_auto.json() == {
+        "follow_origin": "auto",
+        "effective_follow_origin": "auto",
+    }
+
+    bench_manual = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": "manual"},
+    )
+    assert bench_manual.status_code == 200, bench_manual.text
+    assert bench_manual.json() == {
+        "follow_origin": "manual",
+        "effective_follow_origin": "manual",
+    }
+    assert (
+        await session.scalar(
+            sa.select(CustomBenchmark.follow_origin).where(
+                CustomBenchmark.benchmark_id == bench_uuid
+            )
+        )
+        == "manual"
+    )
+
+    bench_cleared = await client.put(
+        f"/custom-benchmarks/{bench_id}/follow-origin",
+        headers=as_user(FORKER),
+        json={"follow_origin": None},
+    )
+    assert bench_cleared.status_code == 200, bench_cleared.text
+    assert bench_cleared.json() == {
+        "follow_origin": None,
+        "effective_follow_origin": "auto",
+    }
+    assert (
+        await session.scalar(
+            sa.select(CustomBenchmark.follow_origin).where(
+                CustomBenchmark.benchmark_id == bench_uuid
+            )
+        )
+        is None
+    )
+    assert (
+        await session.scalar(
+            sa.select(resolved_benchmark_follow_origin()).where(
+                CustomBenchmark.benchmark_id == bench_uuid
+            )
+        )
+        == "auto"
+    )
+    assert (
+        await session.scalar(
+            sa.select(resolved_follow_origin(bench_uuid)).where(
+                Task.task_id == fork_uuid
+            )
+        )
+        == "auto"
+    )
+
+
 async def test_put_routes_execute_without_advisory_or_row_locks(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
