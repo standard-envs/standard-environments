@@ -16,7 +16,10 @@ shared=$(git -C "$src" rev-parse --path-format=absolute --git-common-dir)
 plugins=(code-review open-code-review)
 workflows=(code-review.yml open-code-review.yml)
 # Every path a copy writes. A clone with uncommitted changes in any of them is refused untouched.
-owned=(plugins/README.md "${plugins[@]/#/plugins/}" "${workflows[@]/#/.github/workflows/}")
+owned=(plugins/README.md plugins/.gitignore "${plugins[@]/#/plugins/}" "${workflows[@]/#/.github/workflows/}")
+# Bytecode Python writes when a copy runs is rebuilt from the code and holds no one's work,
+# so it neither stops a copy nor outlives one.
+guarded=("${owned[@]}" ':(exclude,glob)**/__pycache__/**')
 
 for dir in "$@"; do
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || {
@@ -30,13 +33,13 @@ for dir in "$@"; do
   fi
   # Ignored files and ones a clone's status.showUntrackedFiles hides would go with `rm -rf` too.
   # A status git cannot read is no proof the clone is clean, so nothing is copied.
-  changes=$(git -C "$top" status --porcelain --ignored --untracked-files=all -- "${owned[@]}") || {
+  changes=$(git -C "$top" status --porcelain --ignored --untracked-files=all -- "${guarded[@]}") || {
     echo "copy-review-plugins: cannot read the status of $dir, so nothing is copied" >&2
     exit 1
   }
   if [ -n "$changes" ]; then
     echo "copy-review-plugins: $dir has uncommitted changes in the files a copy replaces:" >&2
-    git -C "$top" status --short --ignored --untracked-files=all -- "${owned[@]}" >&2
+    git -C "$top" status --short --ignored --untracked-files=all -- "${guarded[@]}" >&2
     exit 1
   fi
   # A link among the paths written could point out of the clone, and cp would write through it.
@@ -92,6 +95,8 @@ for dir in "$@"; do
   # and this README (read 2026-11-19), and whatever is replaced was committed (checked above), so
   # `git diff` shows it and `git checkout` brings it back.
   printf '%s\n' "# plugins" "" "The code-review and Open Code Review plugins, copied from \`davidbzyk/general-environments\` \`packages/plugins/\` at $commit (without \`evals/\`, \`generator/\` and \`tests/\`). Change them there, then copy them here again with its \`scripts/copy-review-plugins.sh\`." >"$top/plugins/README.md"
+  # Without it, a clone that does not ignore bytecode commits what a run of the copy writes.
+  printf '%s\n' "# Python writes bytecode beside the plugins' code when it runs here; none of it is committed." "__pycache__/" >"$top/plugins/.gitignore"
   for workflow in "${workflows[@]}"; do
     cp "$stage/$workflow" "$top/.github/workflows/$workflow"
   done

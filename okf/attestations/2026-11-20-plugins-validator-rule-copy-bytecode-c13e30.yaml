@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/validator-rule-copy-bytecode"
+  at: "2026-11-20T23:40:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Other repositories bullet against scripts/copy-review-plugins.sh, which now writes plugins/.gitignore ignoring __pycache__/ and leaves __pycache__ out of its uncommitted-changes check; test_copy_to_repos holds both"
+  details: "Records that a copy ignores the bytecode a run of it writes, and that bytecode neither stops a copy nor outlives one."
