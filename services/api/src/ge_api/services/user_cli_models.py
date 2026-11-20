@@ -418,8 +418,8 @@ async def request_sign_in_listings(
 async def request_unlisted_groups(
     session: AsyncSession, *, baked: Mapping[str, str]
 ) -> int:
-    """Queue each group with a live sign-in, no waiting request and no try at the
-    version `baked` maps its harness to (`*` when unversioned); returns how many."""
+    """Queue each group with a live sign-in and no waiting request or try at `baked`'s
+    version, and a grok group whose stored list predates `context_windows`; a count."""
     queued = 0
     for harness, version in sorted(baked.items()):
         listed = listing_row(harness)

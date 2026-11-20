@@ -17,31 +17,31 @@
   at: "2026-11-20T15:42:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched the note for normalize_context_windows and context_windows; the grok context-window normalization moved into one shared helper and changes no documented harness behavior."
+  method: "Dependency-only: searched the note for normalize_context_windows and context_windows; the grok context-window normalization moved into one shared helper and changes no documented harness behavior. Not re-read otherwise."
 - note: "okf/architectures/platform-gateway.md"
   by: "agy/2425-grok-legacy-relist"
   at: "2026-11-20T15:42:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched the note for normalize_context_windows and context_windows; the shared context-window normalization helper changes no documented gateway behavior."
+  method: "Dependency-only: searched the note for normalize_context_windows and context_windows; the shared context-window normalization helper changes no documented gateway behavior. Not re-read otherwise."
 - note: "okf/architectures/docs-authoring.md"
   by: "agy/2425-grok-legacy-relist"
   at: "2026-11-20T15:42:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: run-setup, settings-credentials and settings-plugins guide prose gained the removed context-window choice, the one-time grok relist and the Harbor checks save refusal; the docs authoring process this note describes is unchanged."
+  method: "Dependency-only: searched the note for the removed context-window choice, the one-time grok relist and the Harbor checks save refusal; the docs authoring process this note describes is unchanged. Not re-read otherwise."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "agy/2425-grok-legacy-relist"
   at: "2026-11-20T15:42:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: jobs.py's launch_option_kwargs signature changed only in its admission-mode parameter; skill2env authoring behavior is unchanged."
+  method: "Dependency-only: searched the note for launch_option_kwargs and catalog admission; the admission-mode parameter rename changes no skill2env authoring behavior. Not re-read otherwise."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "agy/2425-grok-legacy-relist"
   at: "2026-11-20T15:42:05Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: test_jobs_api.py gained launch-option admission-mode assertions; this runbook's setup steps are unchanged."
+  method: "Dependency-only: searched the note for launch_option_kwargs and the launch-option tests; this runbook's setup steps are unchanged. Not re-read otherwise."
 - note: "okf/architectures/ui-lab-consoles.md"
   by: "agy/2425-grok-legacy-relist"
   at: "2026-11-20T15:42:05Z"

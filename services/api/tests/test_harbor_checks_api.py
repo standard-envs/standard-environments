@@ -1157,3 +1157,35 @@ async def test_save_refuses_an_off_catalog_effort_for_the_picked_model(
         json={**pick, "agent_options": {"reasoning_effort": "high"}},
     )
     assert saved.status_code == 200, saved.text
+
+
+async def test_save_refuses_a_catalog_bound_option_without_a_fresh_list(
+    client, session, users
+) -> None:
+    """A catalog-bound option needs the picked model's fresh list to save, so a pick
+    with no list is refused instead of persisting an unvalidated value."""
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex-checks",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+
+    refused = await client.put(
+        "/settings/harbor-checks",
+        headers=as_user(users["contributor"]),
+        json={
+            "agent": "codex",
+            "model": "openai/gpt-5.6-sol",
+            "picked_model": "gpt-5.6-sol",
+            "credential_id": str(credential.credential_id),
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+    assert refused.status_code == 409, refused.text
+    assert "fresh list" in refused.json()["detail"]

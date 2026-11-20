@@ -259,7 +259,7 @@ async def _check_catalog_bound_options(
     session: AsyncSession, pick: PluginPick, credential: UserCredential | None
 ) -> None:
     """Refuse an off-catalog value for a catalog-bound option at save, naming the
-    option and its allowed values; a pick with no fresh list is let through."""
+    option and its allowed values, or the fresh list the option needs."""
     if (
         pick.agent is None
         or not pick.agent_options
@@ -282,14 +282,23 @@ async def _check_catalog_bound_options(
     if provider is None:
         return
     catalog = await user_listed_catalog(session, provider, credential, version=None)
-    if catalog.freshness is not CatalogFreshness.FRESH:
-        return
-    picked = next(
-        (model for model in catalog.models if model.harbor_model_name == pick.model),
-        None,
+    picked = (
+        next(
+            (
+                model
+                for model in catalog.models
+                if model.harbor_model_name == pick.model
+            ),
+            None,
+        )
+        if catalog.freshness is CatalogFreshness.FRESH
+        else None
     )
     if picked is None:
-        return
+        names = ", ".join(option.name for option in bound)
+        raise HarborChecksRefused(
+            f"{names} needs the picked model's fresh list; refresh the model list"
+        )
     for option in bound:
         allowed = (
             picked.efforts
