@@ -117,4 +117,30 @@ describe("LaunchOptionControls context_window select", () => {
     fireEvent.change(updatedSelect, { target: { value: "" } });
     expect(onChange).toHaveBeenLastCalledWith(target);
   });
+
+  /** A retained size a refresh removed stays visible and disabled, so the refusal names what is seen. */
+  it("keeps a saved size a refresh removed, disabled, labeled 'no longer offered'", () => {
+    const target: RunTargetSelection = {
+      harness: "grok-build",
+      providerModelId: "grok-4.7",
+      credentialId: "cred-1",
+      options: { context_window: 500_000 },
+    };
+    render(
+      <LaunchOptionControls
+        agent={grokAgent}
+        target={target}
+        model={{ ...grokModel, contextWindows: [256_000] }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const select = screen.getByRole("combobox", { name: "grok-build context window" });
+    expect(select).toHaveValue("500000");
+    const stale = within(select).getByRole("option", {
+      name: "500k (no longer offered)",
+    });
+    expect(stale).toBeDisabled();
+    expect(within(select).getByRole("option", { name: "256k" })).toBeTruthy();
+  });
 });

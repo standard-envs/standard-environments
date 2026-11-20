@@ -7649,7 +7649,7 @@ async def test_a_cursor_api_key_launches_its_listed_model(
 def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> None:
     """Launch options (layer 2): kwargs are admitted against the pinned agent's
     declared options; `model_effort` is an alias for the row's effort kwarg."""
-    from ge_api.services.jobs import launch_option_kwargs
+    from ge_api.services.jobs import LaunchOptionAdmission, launch_option_kwargs
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
 
@@ -7762,15 +7762,27 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
             grok,
             "grok-build",
             {"context_window": 256_000},
-            catalog_evidence=False,
+            admission=LaunchOptionAdmission.EXACT_TARGET,
         )
     # A fresh native submission with no picked model is fail-closed.
     with pytest.raises(JobSubmissionRefused, match="not offered for the picked model"):
         kwargs(grok, "grok-build", {"context_window": 256_000})
     # Harbor Checks re-admits a saved native pick, already validated when saved.
     assert kwargs(
-        grok, "grok-build", {"context_window": 256_000}, catalog_required=False
+        grok,
+        "grok-build",
+        {"context_window": 256_000},
+        admission=LaunchOptionAdmission.SAVED_PICK,
     ) == {"context_window": 256_000}
+    # Only the current-catalog admission carries catalog rows.
+    with pytest.raises(ValueError, match="only the current-catalog admission"):
+        kwargs(
+            grok,
+            "grok-build",
+            {"context_window": 256_000},
+            admission=LaunchOptionAdmission.SAVED_PICK,
+            catalog_models=[grok_47],
+        )
 
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(

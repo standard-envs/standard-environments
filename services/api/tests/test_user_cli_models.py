@@ -742,6 +742,67 @@ async def test_start_pass_queues_a_migrated_refusal_only_with_a_live_untried_sig
     assert [request["version"] for request in row.requested] == ["0.159.3"] * expected
 
 
+async def test_a_grok_list_predating_context_windows_relists_once(session) -> None:
+    """A grok-build `*` list stored before `context_windows` existed (its models
+    carry no key) is relisted once; a relist that stores the key (even `[]`) stops
+    the next start pass from re-queuing it."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    legacy = [
+        {
+            "id": "grok-4.7",
+            "harbor_model_name": "xai/grok-4.7",
+            "display_name": "Grok 4.7",
+            "efforts": [],
+            "default_effort": None,
+        }
+    ]
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued == 1
+
+    # The relist stores the key even when the model lists no sizes.
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=[{**legacy[0], "context_windows": []}],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+
+    queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued_again == 0
+
+
 async def test_a_refused_sign_in_is_marked_unusable_until_it_lists_again(
     session,
 ) -> None:

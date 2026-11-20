@@ -75,6 +75,15 @@ function selectSpellingValue(
   return raw;
 }
 
+/** The text a select option shows for one spelling. */
+function selectOptionLabel(option: LaunchOption, choice: string): string {
+  if (option.kind === "bool") return choice === "true" ? "on" : "off";
+  if (option.catalogField === CATALOG_CONTEXT_WINDOWS) {
+    return formatContextWindow(Number(choice));
+  }
+  return choice;
+}
+
 /** Render one launch option as a select when choices exist or an input otherwise. */
 function LaunchOptionControl({
   option,
@@ -149,15 +158,15 @@ function LaunchOptionControl({
         onChange={(event) => set(selectSpellingValue(option, event.target.value))}
       >
         {required ? <option value="" disabled>{`select ${label}`}</option> : <option value="">{defaultText}</option>}
+        {/* A pick a catalog refresh removed stays shown, so the refusal names what is seen. */}
+        {value !== undefined && !choices.includes(String(value)) ? (
+          <option value={String(value)} disabled>
+            {selectOptionLabel(option, String(value))} (no longer offered)
+          </option>
+        ) : null}
         {choices.map((choice) => (
           <option key={choice} value={choice}>
-            {option.kind === "bool"
-              ? choice === "true"
-                ? "on"
-                : "off"
-              : option.catalogField === CATALOG_CONTEXT_WINDOWS
-                ? formatContextWindow(Number(choice))
-                : choice}
+            {selectOptionLabel(option, choice)}
           </option>
         ))}
       </select>

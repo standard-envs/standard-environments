@@ -159,6 +159,23 @@ def _checked(
     }
 
 
+def _context_windows_pending(
+    row: ModelProvider, held: UserCliModels, kind: str, version: str
+) -> bool:
+    """Whether `held`'s good `version` list predates the `context_windows` field
+    (its models carry no `context_windows` key) and was not re-tried at `version`
+    since: the one-time relist trigger, left off by a failed relist's backoff."""
+    if not any(field == "context_windows" for _, field in row.catalog_option_bindings):
+        return False
+    for listed, entry in group_entries(held.versions, kind).items():
+        if listed != version:
+            continue
+        models = entry.get("models", ())
+        if models and all("context_windows" not in model for model in models):
+            return entry.get("checked_version") != version
+    return False
+
+
 def _tried(
     versions: Mapping[str, Any], kind: str, version: str, live: set[str]
 ) -> bool:
@@ -429,9 +446,13 @@ async def request_unlisted_groups(
                 held = await read_listing(session, user_id=user_id, harness=harness)
                 # A migrated refusal can cover only some live sign-ins. The claim
                 # folds legacy per-sign-in requests into the group's request.
-                if held is not None and (
-                    _tried(held.versions, kind.value, version, live)
-                    or any(r.get("kind") == kind.value for r in held.requested)
+                if (
+                    held is not None
+                    and (
+                        _tried(held.versions, kind.value, version, live)
+                        or any(r.get("kind") == kind.value for r in held.requested)
+                    )
+                    and not _context_windows_pending(row, held, kind.value, version)
                 ):
                     continue
                 # Review (2026-11-18), shown invalid: the read above takes no lock,

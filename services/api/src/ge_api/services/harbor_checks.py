@@ -52,6 +52,7 @@ from ge_api.services.gate import (
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    LaunchOptionAdmission,
     _litellm_byok_intent,
     _own_key_routing,
     gateway_option_models,
@@ -60,6 +61,7 @@ from ge_api.services.jobs import (
     sandbox_columns,
     source_build_environment,
 )
+from ge_api.services.model_catalogs import user_listed_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
     _effort,
@@ -76,6 +78,11 @@ from ge_api.services.plugin_runs import (
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.launch_options import (
+    CATALOG_EFFORTS,
+    LaunchOptionRefused,
+    user_facing_launch_options,
+)
 from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor_checks import (
     CHECKS_CONFIG_KEY,
@@ -88,12 +95,13 @@ from ge_core.harbor_checks import (
 )
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import with_default_judge_effort
-from ge_core.models.model_providers import own_key_judge_row
+from ge_core.models.model_providers import own_key_judge_row, provider_for_harness
 from ge_core.models.task import GateRung
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.model_gateway import CatalogFreshness
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_judge import JUDGE_SELECTOR, harness_judges, pick_judge_env
@@ -243,6 +251,57 @@ async def _check_pick(
     )
     if pick.agent is not None:
         check_pick_credential(pick.agent, credential)
+        await _check_catalog_bound_options(session, pick, credential)
+
+
+async def _check_catalog_bound_options(
+    session: AsyncSession, pick: PluginPick, credential: UserCredential | None
+) -> None:
+    """Refuse a saved pick naming an off-catalog value for a catalog-bound option:
+    the press re-admits a saved pick without the catalog (rule 5), so the save must
+    hold the picked model's listed value. The refusal names the option and its
+    allowed values; a pick with no fresh list is not re-refused here."""
+    if (
+        pick.agent is None
+        or not pick.agent_options
+        or credential is None
+        or pick.model is None
+    ):
+        return
+    try:
+        options = user_facing_launch_options(pick.agent)
+    except (ImportError, ValueError, LaunchOptionRefused):
+        return
+    bound = [
+        option
+        for option in options
+        if option.catalog_field and option.name in pick.agent_options
+    ]
+    if not bound or picks_through_gateway(pick.agent, credential):
+        return
+    provider = provider_for_harness(pick.agent)
+    if provider is None:
+        return
+    catalog = await user_listed_catalog(session, provider, credential, version=None)
+    if catalog.freshness is not CatalogFreshness.FRESH:
+        return
+    picked = next(
+        (model for model in catalog.models if model.harbor_model_name == pick.model),
+        None,
+    )
+    if picked is None:
+        return
+    for option in bound:
+        allowed = (
+            picked.efforts
+            if option.catalog_field == CATALOG_EFFORTS
+            else picked.context_windows
+        )
+        if pick.agent_options[option.name] not in allowed:
+            raise HarborChecksRefused(
+                f"{option.name} is not offered for the picked model; "
+                f"choose {', '.join(map(str, allowed)) or 'none'}"
+            )
 
 
 async def _write_own_pick(
@@ -320,10 +379,13 @@ async def _checker_kwargs(
     if not pick.agent_options:
         return {}
     if gateway_model is None:
-        # A saved native pick was already validated when saved; no catalog rows are
-        # in hand here, so re-admit its values rather than refuse them.
+        # A saved native pick was validated when saved (`_check_pick`); no catalog
+        # rows are in hand here, so re-admit its values rather than refuse them.
         return launch_option_kwargs(
-            None, agent=agent, agent_options=pick.agent_options, catalog_required=False
+            None,
+            agent=agent,
+            agent_options=pick.agent_options,
+            admission=LaunchOptionAdmission.SAVED_PICK,
         )
     provider, _, _ = gateway_model.partition("/")
     served = await gateway_option_models(catalogs, agent, gateway_model)
