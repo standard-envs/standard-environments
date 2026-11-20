@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the guard sentence and the Findings at one place bullet against review_core/ci/guard.py credentials and review_core/ci/comments.py commentable_lines after the pre-push review's fixes; the rest of the note was not re-read."
   details: "Env values are checked as written and without one pair of matching quotes; a quoted file name in the diff is matched by its decoded name."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/plugins-guard-copy-followup"
+  at: "2026-11-20T07:59:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the guard sentence against review_core/ci/guard.py _pieces and _pieced after review round 2; the rest of the note was not re-read."
+  details: "A word an escape changes is read as sent or as shown, chosen per word; alike escaped words are counted as one group."

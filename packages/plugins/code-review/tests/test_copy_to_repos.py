@@ -198,8 +198,8 @@ def test_a_clone_whose_status_git_cannot_read_is_left_untouched(tmp_path: Path):
 
 
 def test_a_commit_landing_mid_copy_changes_neither_the_files_nor_the_commit_named(tmp_path: Path):
-    """Every read of the source is of the commit resolved first, so a commit made while the copy
-    runs (here just before its archive, by a `git` that makes it) is not what gets copied."""
+    """Every read of the source is of the commit resolved first: a commit made just before the
+    archive, ahead of both workflow reads, changes none of the files or the commit named."""
     src = _source(tmp_path / "src")
     first = _git(src, "rev-parse", "--short=9", "HEAD")
     real, moved, shim = shutil.which("git"), tmp_path / "moved", tmp_path / "bin" / "git"
@@ -209,6 +209,9 @@ def test_a_commit_landing_mid_copy_changes_neither_the_files_nor_the_commit_name
         f'if [ "$3" = archive ] && [ ! -e "{moved}" ]; then\n'
         f'  touch "{moved}"\n'
         '  echo v2 >"$2/packages/plugins/code-review/run-review.sh"\n'
+        "  for w in code-review open-code-review; do\n"
+        '    echo "# moved" >>"$2/.github/workflows/$w.yml"\n'
+        "  done\n"
         f'  "{real}" -C "$2" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false'
         " commit -qam moved\n"
         "fi\n"
@@ -223,6 +226,8 @@ def test_a_commit_landing_mid_copy_changes_neither_the_files_nor_the_commit_name
     assert done.returncode == 0, done.stderr
     assert moved.exists() and _git(src, "rev-parse", "--short=9", "HEAD") != first
     assert (clone / "plugins/code-review/run-review.sh").read_text() == "v1\n"
+    for workflow in ("code-review.yml", "open-code-review.yml"):
+        assert "# moved" not in (clone / ".github/workflows" / workflow).read_text()
     assert f"`packages/plugins/` at {first} " in (clone / "plugins/README.md").read_text()
 
 

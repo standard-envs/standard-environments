@@ -285,6 +285,29 @@ def test_an_escaped_word_is_one_place_as_sent_and_as_shown():
         _check(["abcdefgh\\!", "abcdefgh\\!"], ["abcdefgh!abcdefgh"])
 
 
+def test_each_escaped_word_takes_its_own_reading():
+    """A credential needing one word as sent and another as shown is refused, as on main: each
+    escaped word picks its reading, so the readings need not be the same across words."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput):
+        _check([r"abcd\efgh", r"ijkl\!mnop"], [r"abcd\efghijkl!mnop"])
+    with pytest.raises(CredentialInOutput):
+        _check(
+            [r"ghp_Ab12Cd\AA", r"3\4\E\f\5\6\G\h\7\8", "Ij90Kl12"],
+            ["ghp_Ab12Cd34Ef56Gh78Ij90Kl12"],
+        )
+
+
+def test_escaped_words_alike_are_one_group_however_many():
+    """200 copies of `ab\\.` are one group counted together; a reading kept per word made a review
+    of many alike escapes a search over which words to use, which ran for minutes."""
+    from review_core.ci.guard import _check, _pieces
+
+    assert _pieces([r"ab\."] * 200, "ab.q")[1] == [200]
+    _check([" ".join([r"ab\.", r"a\b"] * 200)], ["ab." * 100 + "q"])
+
+
 def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
     """The search keeps its own stack, so 1500 pieces spelling a 3000-character token are refused
     by the guard; a recursive search raised RecursionError there and the post failed unexplained."""
@@ -334,9 +357,8 @@ def test_a_file_whose_name_git_quotes_keeps_its_commentable_lines(tmp_path):
 
 
 def test_a_quoted_name_that_is_not_utf8_leaves_the_other_files_commentable():
-    """A Latin-1 name (`caf\\351.py`, which macOS cannot store, so written as git prints it on
-    Linux) has no inline place, not even under `caf\ufffd.py`, which a lossy decode would give
-    it: that name is a real file here and keeps only its own lines."""
+    """A Latin-1 name (`caf\\351.py`, written as git prints it on Linux) has no inline place, not
+    even as `caf\ufffd.py`, a real file here that keeps only its own lines."""
     from review_core.ci.comments import commentable_lines
 
     diff = (

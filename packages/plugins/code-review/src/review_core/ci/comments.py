@@ -43,9 +43,8 @@ def commentable_lines(diff: str) -> dict[str, set[int]]:
             continue
         if header and raw.startswith("+++ "):
             target = raw[4:]
-            # git quotes a name's unusual bytes as octal escapes and doubles every backslash, all of
-            # which unicode_escape reads. A name that is not UTF-8 is left out: no finding names it,
-            # and a lossy decode could give it a valid name's lines.
+            # git writes a name's unusual bytes as octal escapes, which unicode_escape reads; a name
+            # that is not UTF-8 is left out, as a lossy decode could give it a valid name's lines.
             if target.startswith('"') and target.endswith('"'):
                 try:
                     target = (

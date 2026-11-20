@@ -83,57 +83,107 @@ def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
     return found
 
 
-def _pieces(texts: list[str], alphabet: str) -> list[Counter[tuple[str, ...]]]:
-    """Each place in a word that can hold a piece, counted once for the texts as sent and once as
-    shown (escapes removed): a stretch of the alphabet's characters (`1/ab` gives `ab`, `ab-ab`
-    gives it twice), read whole or bare of marks (`ab.`). The two are kept apart, as an escape can
-    change a word's readings and one printed word is not a place in each."""
-    stretch = re.compile(f"[{re.escape(alphabet)}]+")
-    found: list[Counter[tuple[str, ...]]] = []
-    for form in (texts, [text.replace("\\", "") for text in texts]):
-        counted: Counter[tuple[str, ...]] = Counter()
-        for word in (w for t in form for w in t.split()):
-            bare, at = word.strip(_MARKS), len(word) - len(word.lstrip(_MARKS))
-            for run in stretch.finditer(word):
-                inside = bool(bare) and run.start() <= at and at + len(bare) <= run.end()
-                ways = {run.group(), bare} if inside else {run.group()}
-                if kept := tuple(sorted(w for w in ways if len(w) >= MIN_PIECE)):
-                    counted[kept] += 1
-        if counted not in found:  # a text with no escapes reads the same both ways
-            found.append(counted)
+def _places(word: str, stretch: re.Pattern[str]) -> list[tuple[str, ...]]:
+    """The places in one word that can hold a piece: each stretch of the alphabet's characters
+    (`1/ab` gives `ab`, `ab-ab` gives it twice), read whole or bare of marks (`ab.`)."""
+    bare, at = word.strip(_MARKS), len(word) - len(word.lstrip(_MARKS))
+    found = []
+    for run in stretch.finditer(word):
+        inside = bool(bare) and run.start() <= at and at + len(bare) <= run.end()
+        ways = {run.group(), bare} if inside else {run.group()}
+        if kept := tuple(sorted(w for w in ways if len(w) >= MIN_PIECE)):
+            found.append(kept)
     return found
 
 
-def _pieced(needle: str, places: Counter[tuple[str, ...]]) -> bool:
+# A kind of place: its readings, how many (per word, in an escaped group), and for words an escape
+# changes, their group and reading (1 as sent, 2 as shown with escapes removed).
+_Kind = tuple[tuple[str, ...], int, "tuple[int, int] | None"]
+
+
+def _pieces(texts: list[str], alphabet: str) -> tuple[list[_Kind], list[int]]:
+    """Each kind of place in the texts, and the size of each group of escaped words: words an
+    escape changes, grouped when they have the same places as sent and as shown."""
+    stretch = re.compile(f"[{re.escape(alphabet)}]+")
+    plain: Counter[tuple[str, ...]] = Counter()
+    alike: Counter[tuple[tuple, tuple]] = Counter()
+    for word in (w for t in texts for w in t.split()):
+        sent = Counter(_places(word, stretch))
+        shown = Counter(_places(word.replace("\\", ""), stretch))
+        if sent == shown:
+            plain.update(sent)
+        else:
+            alike[(tuple(sorted(sent.items())), tuple(sorted(shown.items())))] += 1
+    kinds: list[_Kind] = [(ways, n, None) for ways, n in plain.items()]
+    for g, readings in enumerate(alike):
+        for r, places in enumerate(readings, start=1):
+            kinds += [(ways, n, (g, r)) for ways, n in places]
+    return kinds, list(alike.values())
+
+
+def _pieced(needle: str, places: tuple[list[_Kind], list[int]]) -> bool:
     """Whether the needle is pieces of the texts run together in any order, each place read one way
-    and used once: a credential cut up across comments, each piece too short to check alone."""
-    kinds = [ways for ways in places if any(way in needle for way in ways)]
+    and used once, each escaped word read one way (as sent or as shown) for all its places."""
+    every, words = places
+    relevant = [kind for kind in every if any(way in needle for way in kind[0])]
+    readings: dict[int, set[int]] = {}
+    for _, _, group in relevant:
+        if group:
+            readings.setdefault(group[0], set()).add(group[1])
+    plain: Counter[tuple[str, ...]] = Counter()
+    kinds: list[_Kind] = []
+    for ways, n, group in relevant:
+        if group and len(readings[group[0]]) == 2:
+            kinds.append((ways, n, group))
+        else:  # a group whose other reading holds nothing of the needle is its words read this way
+            plain[ways] += n * (words[group[0]] if group else 1)
+    kinds = [(ways, n, None) for ways, n in plain.items()] + kinds
+    held = [frozenset(ways) for ways, _, _ in kinds]
+    of_group: dict[tuple[int, int], list[int]] = {}
+    for i, (_, _, group) in enumerate(kinds):
+        if group:
+            of_group.setdefault(group, []).append(i)
+
+    def fits(used: tuple[int, ...], g: int) -> bool:
+        """Whether group g's words, each read one way, hold its uses: the fewest each reading
+        needs (its most used place over that place's count per word) total at most its size."""
+        need = (
+            max((-(-used[j] // kinds[j][1]) for j in of_group.get((g, r), ())), default=0)
+            for r in (1, 2)
+        )
+        return sum(need) <= words[g]
+
     of_way: dict[str, list[int]] = {}
-    # A place read only as `ab` comes first for `ab`: whatever an `ab`-or-`ab.` place would have
-    # spelled instead, it still can, so trying the wider place too only multiplies the states.
-    for i, ways in sorted(enumerate(kinds), key=lambda kind: len(kind[1])):
-        for way in ways:
+    # Plain places with the fewest readings come first: once one gives a piece, a place holding all
+    # its readings is not tried for it too, as that place stays free for whatever the first would.
+    for i in sorted(range(len(kinds)), key=lambda i: (kinds[i][2] is not None, len(kinds[i][0]))):
+        for way in kinds[i][0]:
             of_way.setdefault(way, []).append(i)
     sizes = sorted({len(way) for way in of_way})
-    first = (0, tuple(places[ways] for ways in kinds))
+    first = (0, (0,) * len(kinds))
     seen, todo = {first}, [first]
     while todo:  # a stack: a long needle in short pieces is deeper than Python's recursion limit
-        start, left = todo.pop()
+        start, used = todo.pop()
         if start == len(needle):
             return True
         for size in sizes:  # ascending, so the first that overruns ends the search from here
             end = start + size
             if end > len(needle):
                 break
+            took: list[frozenset[str]] = []
             for i in of_way.get(needle[start:end], ()):
-                if not left[i]:
+                n, group = kinds[i][1:]
+                more = (*used[:i], used[i] + 1, *used[i + 1 :])
+                if any(t <= held[i] for t in took):
                     continue
-                step = (end, (*left[:i], left[i] - 1, *left[i + 1 :]))
+                if more[i] > n if group is None else not fits(more, group[0]):
+                    continue
+                step = (end, more)
                 if step not in seen:
                     seen.add(step)
                     todo.append(step)
-                if len(kinds[i]) == 1:
-                    break
+                if group is None:
+                    took.append(held[i])
     return False
 
 
@@ -149,5 +199,6 @@ def _check(texts: list[str], secrets: list[str]) -> None:
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)
     for alphabet, group in by_alphabet.items():
-        if any(_pieced(needle, places) for places in _pieces(texts, alphabet) for needle in group):
+        places = _pieces(texts, alphabet)
+        if any(_pieced(needle, places) for needle in group):
             raise CredentialInOutput("the review output holds a credential of this run, in pieces")
