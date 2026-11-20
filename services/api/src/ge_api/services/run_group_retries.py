@@ -128,6 +128,7 @@ from ge_core.retry_policy import (
     SystemErrorKind,
     classify_retry_outcome,
     decide_retry_schedule,
+    retry_policy_row,
 )
 
 logger = logging.getLogger(__name__)
@@ -1906,6 +1907,51 @@ async def _regrade_trial_id(
     return own or source.retry_of_trial_id
 
 
+async def _source_only_regrade_refusal(
+    session: AsyncSession, source: JobSubmission, *, automatic: bool
+) -> str | None:
+    """Check retained trials, allowing a pre-start automatic retry without one."""
+    assert source.source_agent_job_id is not None
+    rows = await source_agent_trial_payloads(
+        session, {source.source_agent_job_id, source.job_id}
+    )
+    own = rows.get(source.job_id, [])
+    if own and (refusal := source_agent_trial_refusal(own)):
+        return refusal
+    retained = rows.get(source.source_agent_job_id, [])
+    refusal = source_agent_trial_refusal(retained)
+    if refusal and automatic and not retained and not own:
+        original = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == source.source_agent_job_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        row = (
+            retry_policy_row(original.failure_reason, original.failure_stage)
+            if original is not None and original.failure_stage == "grader"
+            else None
+        )
+        ref = original.retained_output_ref if original is not None else None
+        digest, _, owner = (ref or "").rpartition(":")
+        if (
+            original is not None
+            and original.purged_at is None
+            and (
+                original.status is RunStatus.FAILED
+                or original.terminal_status is RunStatus.FAILED
+            )
+            and digest.startswith("cas:")
+            and len(digest) > len("cas:")
+            and owner == str(original.job_id)
+            and ref == source.retained_output_ref
+            and row is not None
+            and row.pre_start
+        ):
+            return None
+    return refusal
+
+
 async def owner_principal(session: AsyncSession, user_id: str) -> Principal:
     """The run's owner with their own role, so the task page's visibility rule is
     theirs and not that of an admin who pressed the button."""
@@ -2217,14 +2263,13 @@ async def _create_run_group_attempt_replacement(
         (regrade is not None or grader_regrade)
         and source.retry_of_trial_id is None
         and source.source_agent_job_id is not None
-    ):
-        source_rows = await source_agent_trial_payloads(
-            session, {source.source_agent_job_id}
+        and (
+            refusal := await _source_only_regrade_refusal(
+                session, source, automatic=operator_request_id is None
+            )
         )
-        if refusal := source_agent_trial_refusal(
-            source_rows.get(source.source_agent_job_id, [])
-        ):
-            raise RunGroupRefused(refusal)
+    ):
+        raise RunGroupRefused(refusal)
     regrade_trial_id = (
         await _regrade_trial_id(session, source) if regrade is not None else None
     )

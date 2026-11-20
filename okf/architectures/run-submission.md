@@ -1033,6 +1033,9 @@ since in production they were mostly quotas that reset hours later.
   GCP Batch adapter's `submit()` detects the marker and starts the replacement
   handle already in the grader phase. An operator's Retry failed of the same slot
   reruns the agent, and an operator's Regrade grades it again (2026-10-07, below).
+  On Docker, GKE and GCP Batch, a later automatic regrade without an original trial
+  requires the original's matching CAS output and a registered pre-start grader
+  failure; other no-trial sources, including `batch_job_failed`, are withheld.
 - **A retained trial whose agent did not fail is regradable** (`POST /trials/{trial_id}/retry-grading`,
   principal 2026-09-15). Its gates are evidence and concurrency: every agent
   run must have recorded a result (each step's for a multi-step trial,
@@ -1045,7 +1048,8 @@ since in production they were mostly quotas that reset hours later.
   On Docker, GKE and GCP Batch, a root with a recorded agent failure is refused on
   trial and group actions and rerun by round completion. A source-only CAS replacement
   without an unambiguous retained source trial is withheld from operator and automatic
-  regrades; an ingested grade without source evidence is errored with its reason.
+  regrades, except the pre-start automatic retry above; an ingested grade without source
+  evidence is errored with its reason.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
   The run-group count checks a retained CAS replacement trial under the same rule as

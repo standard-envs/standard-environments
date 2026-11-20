@@ -284,6 +284,8 @@ class RetryPolicyRow:
     #: The automatic retry may still replace a one-slot run that kept its failed
     #: trial: for a failure that clears by itself, not one a rerun would repeat.
     after_trial: bool = False
+    #: The named phase could not start, so its output was not replaced.
+    pre_start: bool = False
 
 
 #: 182 scope item 1 -- the single retry-policy registry API and worker both
@@ -317,17 +319,20 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         SystemErrorKind.CAPACITY_UNAVAILABLE,
         frozenset({"agent", "grader"}),
         automatic=True,
+        pre_start=True,
     ),
     # 180/183: a globally quota-paced expiry and a prompt no-capacity refusal.
     "capacity_unavailable_quota_paced": RetryPolicyRow(
         SystemErrorKind.CAPACITY_UNAVAILABLE,
         frozenset({"agent", "grader"}),
         automatic=True,
+        pre_start=True,
     ),
     "placement_no_capacity": RetryPolicyRow(
         SystemErrorKind.CAPACITY_UNAVAILABLE,
         frozenset({"agent", "grader"}),
         automatic=True,
+        pre_start=True,
     ),
     # 229: no lane produces this since the AWS Batch lane's retirement (2026-10-02);
     # the row stays so a retained job carrying it still classifies.

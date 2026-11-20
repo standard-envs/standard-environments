@@ -47,3 +47,9 @@
   status: unknown
   method: "Dependency-only: Searched each note for regrade, retry grading, source agent, attempt failure, reward, round completion, and worker terminal behavior; checked the matched passages against the changed admission and ingest paths. Did not re-read the notes in full."
   details: "Dependency-only: the notes describe adjacent consumers, guide authoring, or worker test order; their existing claims remain unchanged."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/2419-regrade-source-safety"
+  at: "2026-11-20T17:53:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the credential retry decision and the changed run-group and intent-test paths; did not reread unrelated ADR history. The new cases exercise retained source evidence and do not change credential selection."

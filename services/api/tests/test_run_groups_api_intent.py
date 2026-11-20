@@ -1128,6 +1128,131 @@ async def test_two_consecutive_grader_stage_capacity_failures_both_regrade(
     ]
 
 
+@pytest.mark.parametrize(
+    ("source_reason", "source_case", "created"),
+    [
+        ("capacity_unavailable_quota_paced", "no-trial", 1),
+        ("placement_no_capacity", "no-trial", 1),
+        ("batch_job_failed", "no-trial", 0),
+        ("grader_lowered_limit_failure", "no-trial", 0),
+        ("capacity_unavailable", "failed-source", 0),
+        ("capacity_unavailable", "missing-source-output", 0),
+        ("capacity_unavailable", "verified-source", 1),
+        ("capacity_unavailable", "failed-replacement", 0),
+        ("capacity_unavailable", "missing-replacement-output", 0),
+        ("capacity_unavailable", "verified-source-failed-replacement", 0),
+        ("capacity_unavailable", "verified-source-missing-replacement-output", 0),
+        ("capacity_unavailable", "different-ref", 0),
+        ("capacity_unavailable", "invalid-ref", 0),
+        ("capacity_unavailable", "wrong-owner", 0),
+        ("capacity_unavailable", "missing-ref", 0),
+        ("capacity_unavailable", "purged", 0),
+        ("capacity_unavailable", "agent-stage", 0),
+    ],
+)
+async def test_automatic_cas_retry_respects_prestart_and_retained_agent(
+    client, session, users, source_reason, source_case, created
+) -> None:
+    """A missing source trial is allowed only for a pre-start grader failure."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key=f"prestart-{source_reason}-{source_case}")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 3, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "grader"
+    source.failure_reason = "capacity_unavailable"
+    source.failure_retryable = True
+    source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source.job_id}"
+    first = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert (first.evaluated, first.created) == (1, 1)
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    replacement = await session.get(JobSubmission, current.job_id)
+    replacement.status = RunStatus.FAILED
+    replacement.failure_stage = "grader"
+    replacement.failure_reason = "capacity_unavailable"
+    replacement.failure_retryable = True
+    source.failure_reason = source_reason
+
+    def retain(job: JobSubmission, payload: dict[str, object]) -> None:
+        """Store the retained agent record against its originating job."""
+        session.add(Job(job_id=job.job_id, n_total_trials=1, harbor_payload={}))
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                trial_name=f"trial-{job.job_id}",
+                task_id=tasks[0].task_id,
+                task_name=tasks[0].name,
+                task_digest=tasks[0].digest,
+                agent_name="nop",
+                submitted_by=USER,
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload=payload,
+            )
+        )
+
+    if source_case == "different-ref":
+        replacement.retained_output_ref = "cas:sha256:" + "b" * 64 + f":{source.job_id}"
+    elif source_case == "invalid-ref":
+        source.retained_output_ref = replacement.retained_output_ref = "cas:"
+    elif source_case == "wrong-owner":
+        source.retained_output_ref = replacement.retained_output_ref = (
+            "cas:sha256:" + "a" * 64 + f":{uuid4()}"
+        )
+    elif source_case == "missing-ref":
+        source.retained_output_ref = None
+    elif source_case == "purged":
+        source.purged_at = datetime.now(UTC)
+    elif source_case == "agent-stage":
+        source.failure_stage = "agent"
+    elif source_case.startswith("verified-source-"):
+        for retained_job in (source, replacement):
+            payload: dict[str, object] = {"agent_result": {"n_input_tokens": 10}}
+            if retained_job is replacement:
+                if "failed-replacement" in source_case:
+                    payload["_ge_attempt_failure"] = {
+                        "phase": "agent",
+                        "code": "agent_environment_error",
+                    }
+                else:
+                    payload = {}
+            retain(retained_job, payload)
+    elif source_case != "no-trial":
+        retained_job = (
+            source
+            if source_case.endswith("source") or source_case == "missing-source-output"
+            else replacement
+        )
+        payload = {"agent_result": {"n_input_tokens": 10}}
+        if source_case.startswith("failed"):
+            payload["_ge_attempt_failure"] = {
+                "phase": "agent",
+                "code": "agent_environment_error",
+            }
+        elif source_case != "verified-source":
+            payload = {}
+        retain(retained_job, payload)
+
+    second = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (second.evaluated, second.created, second.refused) == (
+        1,
+        created,
+        1 - created,
+    )
+
+
 async def test_automatic_retry_falls_back_to_full_rerun_for_a_multi_slot_source(
     client, session, users
 ) -> None:
