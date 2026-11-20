@@ -44,6 +44,8 @@ import type {
 } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import {
+  extractFinalThinkingTokens,
+  extractStepThinkingTokens,
   mergeSteps,
   parseObservation,
   redactArtifact,
@@ -1235,8 +1237,21 @@ export function useWorkspace(
     const recorded = transcript.data;
     const trajectory = legacyTrajectory ?? (prepared.isPending ? null : prepared.trajectory);
     if (!recorded || !trajectory) return recorded;
-    const projected = transcriptFromAtif(recorded.trialId, trajectory, prepared.hasMore && !legacyTrajectory || recorded.status === "queued" ? "running" : recorded.status, recorded.costUsd);
-    return { ...recorded, steps: projected.steps, ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}) };
+    const completeTrajectory = !prepared.hasMore || Boolean(legacyTrajectory);
+    const projected = transcriptFromAtif(
+      recorded.trialId,
+      trajectory,
+      !completeTrajectory || recorded.status === "queued" ? "running" : recorded.status,
+      recorded.costUsd,
+      { sourceComplete: completeTrajectory },
+    );
+    const thinking = recorded.tokens.thinking ?? projected.tokens.thinking ?? null;
+    return {
+      ...recorded,
+      tokens: { ...recorded.tokens, thinking },
+      steps: projected.steps,
+      ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}),
+    };
   }, [transcript.data, legacyTrajectory, prepared.isPending, prepared.trajectory, prepared.hasMore]);
   const transcriptRead: TranscriptReadState = {
     ...prepared.state,
@@ -1494,7 +1509,7 @@ interface LiveTranscriptSnapshot extends LiveTranscriptResult {
   readonly key: string;
 }
 
-/** Keep recorded CLI versions and retained usage when playback replaces the transcript. */
+/** Keep recorded CLI versions, retained usage and known thinking counts across playback. */
 function withRecordedVersion(
   live: Transcript | undefined,
   recorded: Transcript | undefined,
@@ -1502,11 +1517,18 @@ function withRecordedVersion(
   if (!live || !recorded) return live;
   // A finished row's stream is a replay: its "running" previews are history, not the trial's state.
   const replaying = live.status === "running" && (recorded.status === "complete" || recorded.status === "error");
+  // Apply recorded thinking independently of retained metrics; never promote a replay subtotal.
+  const baseTokens = replaying || recorded.retainedMetrics ? recorded.tokens : live.tokens;
+  const tokens = {
+    ...baseTokens,
+    thinking: recorded.tokens.thinking ?? (replaying ? null : (live.tokens.thinking ?? null)),
+  };
   return {
     ...live,
+    tokens,
     // A replay also takes the row's billed cost: the live estimate would read as final.
-    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
-    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
+    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource } : {}),
+    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
     agentVersionCheck: recorded.agentVersionCheck,
@@ -1788,7 +1810,7 @@ function transcriptFromPreview(
     status,
     state?.estimated_cost_usd,
     tier !== null && tier !== "raw",
-    { liveTier: tier, phase: livePhase(steps, status) },
+    { liveTier: tier, phase: livePhase(steps, status), sourceComplete: false },
   );
 }
 
@@ -1845,6 +1867,8 @@ export interface TranscriptContext {
   readonly phase?: string | null;
   readonly liveTier?: "incremental" | "snapshot" | "raw" | null;
   readonly terminalError?: string | null;
+  /** False for partial previews or paged displays whose step sum is incomplete. */
+  readonly sourceComplete?: boolean;
 }
 
 export function transcriptFromAtif(
@@ -1887,6 +1911,8 @@ function agentStepShowsRow(step: AtifStep): boolean {
   );
 }
 
+/** Project an ATIF trajectory into the viewer's transcript: ordered rows, per-step tokens, and
+ * header totals, whose thinking count is shown only when sealed or summed over a whole source. */
 function transcriptFromAtifView(
   trialId: string,
   trajectory: AtifTrajectory,
@@ -1997,11 +2023,20 @@ function transcriptFromAtifView(
       });
       return;
     }
+    const stepThinking = extractStepThinkingTokens(step.metrics);
     const tokens =
-      step.metrics && (step.metrics.prompt_tokens != null || step.metrics.completion_tokens != null)
+      step.metrics &&
+      (step.metrics.prompt_tokens != null ||
+        step.metrics.completion_tokens != null ||
+        stepThinking !== null)
         ? {
-            input: step.metrics.prompt_tokens ?? 0,
-            output: step.metrics.completion_tokens ?? 0,
+            ...(step.metrics.prompt_tokens != null
+              ? { input: step.metrics.prompt_tokens }
+              : {}),
+            ...(step.metrics.completion_tokens != null
+              ? { output: step.metrics.completion_tokens }
+              : {}),
+            ...(stepThinking !== null ? { thinking: stepThinking } : {}),
           }
         : undefined;
     // One response, one token count and one duration: on its narration, else
@@ -2129,6 +2164,13 @@ function transcriptFromAtifView(
       input: trajectory.final_metrics?.total_prompt_tokens ?? null,
       cache: trajectory.final_metrics?.total_cached_tokens ?? null,
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
+      thinking: (() => {
+        const extracted = extractFinalThinkingTokens(trajectory, ordered);
+        if (extracted.sealed) return extracted.total;
+        // A sum is a total only when every expected trajectory was read (`complete_metrics`).
+        if (retained.success && (retained.data.missing_trajectory_inventory || retained.data.observed_trajectories !== retained.data.total_trajectories)) return null;
+        return context?.sourceComplete !== false ? extracted.total : null;
+      })(),
     },
     steps: converted,
     ...(context?.lane !== undefined ? { lane: context.lane } : {}),

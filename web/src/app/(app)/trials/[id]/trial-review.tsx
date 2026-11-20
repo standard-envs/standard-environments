@@ -1,12 +1,14 @@
 "use client";
 
+// This module comment runs past two lines because it records SPEC §6.4's screen description
+// and ticket 137.3's rule that a missing grade, transcript or stream never blanks the page.
 /**
  * Trial review (SPEC §6.4 screen 2).
  *
  * The evidence that composition works: this page shares zero rendering code
  * with the workbench and reuses the same modules. The only difference is
- * `trialReviewLayout` — thinking steps hidden, density dense, ground-truth
- * capture on, score animation off, criteria filtered to judge rubrics.
+ * `trialReviewLayout` — collapsed thinking rows and per-step tokens on, density
+ * dense, ground-truth capture on, score animation off, criteria filtered to judge rubrics.
  *
  * **Nothing here wipes the page for missing data** (ticket 137.3). An ungraded
  * trial, an unstarted transcript, and a dropped stream socket each used to
@@ -499,7 +501,14 @@ export function Traces({
       transcript?.status === "queued"
         ? "running"
         : (transcript?.status ?? "complete");
-    const projected = transcriptFromAtif(trialId, trajectory, trajectoryOpen && !legacyTrajectory && prepared.hasMore ? "running" : status);
+    const incompletePrepared = trajectoryOpen && !legacyTrajectory && prepared.hasMore;
+    const projected = transcriptFromAtif(
+      trialId,
+      trajectory,
+      incompletePrepared ? "running" : status,
+      undefined,
+      { sourceComplete: !incompletePrepared },
+    );
     return { ...projected, status };
   }, [content.data, transcript, trialId, trajectoryOpen, legacyTrajectory, prepared.trajectory, prepared.hasMore]);
 

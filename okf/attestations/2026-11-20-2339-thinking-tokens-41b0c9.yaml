@@ -1,0 +1,136 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "neon/2339-thinking-tokens"
+  at: "2026-11-20T01:10:06Z"
+  kind: reread
+  status: pass
+  method: "Read section 4 of ui-lab-consoles.md and the Initial guides section of docs-authoring.md against TrialDetail.n_reasoning_tokens, trial_projection.py, lib/atif.ts, hooks.ts, transcript-viewer/module.tsx, layouts.ts, and docs_seed/read-a-trial.json; other sections were not re-read."
+  details: "Added TrialDetail.n_reasoning_tokens from TrialMetricProjection PK, ATIF thinking-token extraction and merge preservation, header and per-step thinking token display (omitted when absent), visibly button-styled Show/Hide on ReasoningRow, trialReviewLayout showThinking=true and showTokens=true, and updated read-a-trial.json."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:13:23Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1594-1700 (extractor version, start-pass refresh, reasoning_tokens bullet) against trace_metrics.py STEP_TOKEN_EXTRAS, FINAL_TOKEN_EXTRAS, EXTRACTOR_VERSION and compact_trajectory, and ran compact_trajectory on the mini-swe-agent evidence trajectory with and without its sealed total. The rest of the note was not read."
+  details: "reasoning_tokens bullet: adds mini-swe-agent completion_tokens_details.reasoning_tokens to STEP_TOKEN_EXTRAS, the EXTRACTOR_VERSION 8 bump with its one start-pass re-read, and that web/src/lib/atif.ts reads the same paths."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:13:24Z"
+  kind: reread
+  status: pass
+  method: "Read the TranscriptViewer section (lines 110-125) against web/src/lib/atif.ts STEP_THINKING_PATHS and FINAL_THINKING_KEYS, web/src/data/hooks.ts transcriptFromAtifView and the thinking-only row tests in hooks.test.tsx and module.test.tsx. The rest of the note was not read."
+  details: "Strip bullet: atif.ts reads extra through the same paths as the server registries; a thinking-only turn shows only its thinking count, no zero input or output."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: no matches; the body was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: no matches; the body was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: no matches; the body was not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: no matches; the body was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: no matches; the body was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: 3 matches, two naming trial_projection.py as where the read rule lives and one on a self-hosted thinking switch, none on token counts; the rest was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: 4 matches (Pi and Cline thinking text, may_grade in trial_projection, the thinking-switch sampling record, and refresh_stale_metrics re-reading after an EXTRACTOR_VERSION bump, which names no number and holds for 8); the rest was not re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: 11 matches, all on the model server's thinking switch (enable_thinking, chat_template_kwargs), none on token counts; the rest was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: 2 matches naming trial_projection.py as the shared authorized read path, which this PR leaves as it was; the rest was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for n_reasoning_tokens, TrialDetail, reasoning_tokens, thinking, trial_projection, transcriptFromAtif, atif.ts and EXTRACTOR_VERSION: 3 matches on Analyze's Reasoning tokens round total and Thinking share, read from the measures part and naming no step path; the rest was not re-read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:44:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the strip bullet of ui-lab-consoles.md against trial_projection._current_reasoning_tokens (covered == eligible), atif.ts extractFinalThinkingTokens and tokenCount, hooks.ts transcriptFromAtif (_ge_retained_metrics), trial-review.tsx incompletePrepared, module.tsx Meta and the parity test in test_metric_registry.py; other sections were not re-read."
+  details: "The strip bullet now states that the thinking total is shown only when whole, for every lane and harness, that a reported zero shows on its row, and that a pytest holds the browser's paths equal to the server's."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T03:44:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reasoning_tokens and cache_write_tokens bullet of worker-loop.md against trace_metrics.STEP_TOKEN_EXTRAS, FINAL_TOKEN_EXTRAS, EXTRACTOR_VERSION 8, trials_missing_metrics (older extractor counts as stale) and refresh_stale_metrics; other sections were not re-read."
+  details: "States why EXTRACTOR_VERSION 8 bumps where the usage fold kept 7, and that the bump re-extracts every stored projection once, not only mini-swe-agent's."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T04:08:19Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section's opening (lines 49-66) against docs_seed.json, read-a-trial.json, analyze.json, web/src/lib/docs-targets.ts, trial-review.tsx and the two docs_seed test files: guides listed parents first (no violations), Evaluations and Settings titles, Read a trial's table rows against the sections trial-review.tsx draws, its three bound headings against DOCS_TARGETS, analyze-cost-p's reasoning sentence, and test_docs_seed_content.py taking no fixtures. Lines 1-48 and 67-146 (editor, discussion, Who pays, CLI, API keys, media, import and update) were not re-read."
+  details: "No text changed: the note does not describe Read a trial's intro, where this PR adds one sentence on when the header shows thinking tokens, and every checked claim held."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T04:41:31Z"
+  kind: reread
+  status: pass
+  method: "Read the strip bullet (line 118) against trial_projection._current_reasoning_tokens and trace_metrics.compact_trajectory (covered/eligible over agent turns, early return on unread trajectories), web/src/lib/atif.ts tokenCount and extractFinalThinkingTokens, and hooks.ts transcriptFromAtifView and withRecordedVersion, and ran thinking-tokens-hooks.test.tsx and atif.test.ts. The rest of the note was not read."
+  details: "Strip bullet: the whole-total rule now says every source trajectory read and a sealed total or a count on every agent turn; a running trial's live preview shows no thinking total; counts or sums past Number.MAX_SAFE_INTEGER are left out."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T05:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the strip bullet (line 118) against web/src/data/client.ts (the n_reasoning_tokens schema and its tokenCount mapping), web/src/lib/atif.ts tokenCount and the new client.test.ts boundary cases. The rest of the note was not read."
+  details: "The exact-integer rule now names both sources: the API's n_reasoning_tokens and ATIF counts both go through atif.ts tokenCount, so a count past Number.MAX_SAFE_INTEGER is left out on either path."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T05:58:13Z"
+  kind: reread
+  status: pass
+  method: "Read the strip bullet (line 118) against web/src/data/client.ts trialWireSchema (the four token-count fields with their tokenCount transform and the plain transcript mapping), web/src/lib/atif.ts tokenCount and the client.test.ts boundary cases for each field. The rest of the note was not read."
+  details: "The exact-integer rule now says trialWireSchema passes the input, cache, output and thinking counts through tokenCount, so a count past Number.MAX_SAFE_INTEGER is left out on every reader of the schema as well as on ATIF counts."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T05:58:15Z"
+  kind: reread
+  status: pass
+  method: "Read the metrics coverage paragraph (lines 1245-1255) against web/src/data/run-observability.ts measured() and its input_tokens, cached_tokens and output_tokens reads, the trialWireSchema token-count transform in web/src/data/client.ts, and the run-observability.test.ts boundary cases. The rest of the note was not read."
+  details: "Adds that an indexed trial's token count past Number.MAX_SAFE_INTEGER is missing: trialWireSchema passes it through tokenCount, so run-observability leaves input_tokens, cached_tokens or output_tokens uncovered rather than rounded."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T06:00:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because ge-analyze-implementation.md changed. Searched the note for input_tokens, cached_tokens, output_tokens, n_input_tokens, tokenCount, MAX_SAFE_INTEGER, trialWireSchema, run-observability and indexed trial: no matches; the body was not re-read."

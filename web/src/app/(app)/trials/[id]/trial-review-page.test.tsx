@@ -12,6 +12,8 @@ import * as hooks from "@/data/hooks";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 
 import { TrialReview } from "./trial-review";
+import { trialReviewLayout } from "@/data/layouts";
+import { transcriptViewerConfigSchema } from "@/modules/transcript-viewer/manifest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
@@ -210,4 +212,46 @@ it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while th
 
   expect(anchor).toBeEmptyDOMElement();
   expect(anchor).toHaveClass("empty:hidden");
+});
+
+it("shows collapsed thinking rows and thinking tokens on TrialReview from the projected trajectory", async () => {
+  const transcriptConfig = transcriptViewerConfigSchema.parse(
+    trialReviewLayout.slots.transcript.instances[0]?.config,
+  );
+  expect(transcriptConfig.showThinking).toBe(true);
+  expect(transcriptConfig.showTokens).toBe(true);
+  expect(transcriptConfig.expandPayloads).toBe(false);
+
+  const projected = hooks.transcriptFromAtif(
+    TRIAL,
+    {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+      steps: [
+        {
+          step_id: 1,
+          source: "agent",
+          reasoning_content: "Double-check the spreadsheet formula.",
+          message: "Checked formula.",
+          metrics: {
+            prompt_tokens: 500,
+            completion_tokens: 90,
+            extra: { output_tokens_details: { thinking_tokens: 43 } },
+          },
+        },
+      ],
+    },
+    "complete",
+  );
+  renderPage(TRIAL, projected);
+
+  expect(await screen.findByText("43 thinking")).toBeInTheDocument();
+  expect(screen.getByText(/500↓ 90↑ 43 thinking/)).toBeInTheDocument();
+  const toggle = screen.getByRole("button", { name: /thinking/i });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Double-check the spreadsheet formula.")).not.toBeInTheDocument();
+
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Double-check the spreadsheet formula.")).toBeInTheDocument();
 });

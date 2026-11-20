@@ -1805,6 +1805,32 @@ describe("fetchTranscript / fetchGrade", () => {
     await expect(client.fetchGrade(wire.trial_id, "dev-admin")).resolves.toBeNull();
   });
 
+  it.each([
+    [{ n_reasoning_tokens: 160 }, 160],
+    [{ n_reasoning_tokens: null }, null],
+    [{}, null],
+  ])("carries the wire n_reasoning_tokens into the transcript's thinking total (%o)", async (field, expected) => {
+    const wire = apiTrialWire(field);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));
+    const transcript = present(await client.fetchTranscript(wire.trial_id, "dev-contributor"));
+    expect(transcript.tokens.thinking).toBe(expected);
+  });
+
+  it.each(
+    (["n_input_tokens:input", "n_cache_tokens:cache", "n_output_tokens:output", "n_reasoning_tokens:thinking"] as const).flatMap((pair) => [
+      [pair, String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
+      [pair, String(Number.MAX_SAFE_INTEGER + 1), null],
+      [pair, "9223372036854775807", null],
+    ] as const),
+  )("shows no %s count for a wire value past the exact integer range (%s)", async (pair, literal, expected) => {
+    const [field, key] = pair.split(":") as [string, "input" | "cache" | "output" | "thinking"];
+    // The literal goes into the body as the server writes it, so JSON parsing does the rounding.
+    const body = JSON.stringify(apiTrialWire({ [field]: 0 })).replace(`"${field}":0`, `"${field}":${literal}`);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } })));
+    const transcript = present(await client.fetchTranscript(JSON.parse(body).trial_id, "dev-contributor"));
+    expect(transcript.tokens[key]).toBe(expected);
+  });
+
   it("returns no transcript, not an error, for a trial that never started", async () => {
     const wire = apiTrialWire({ started_at: null, finished_at: null, rewards: [] });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));

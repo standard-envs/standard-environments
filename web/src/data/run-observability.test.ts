@@ -32,6 +32,24 @@ it("retains a graded timeout and distinguishes missing telemetry from measured z
   expect(metricsReportSchema.parse(report).executions[0].criteria).toEqual([{ dimension: "recall", criterion_id: "bug-1", name: "Bug", score: 1 }]);
 });
 
+it.each(
+  (["n_input_tokens:input_tokens", "n_cache_tokens:cached_tokens", "n_output_tokens:output_tokens"] as const).flatMap((pair) => [
+    [pair, String(Number.MAX_SAFE_INTEGER), { value: Number.MAX_SAFE_INTEGER, covered: 1 }],
+    [pair, String(Number.MAX_SAFE_INTEGER + 1), { value: null, covered: 0 }],
+    [pair, "9223372036854775807", { value: null, covered: 0 }],
+  ] as const),
+)("leaves the %s metric uncovered for a trial count past the exact integer range (%s)", async (pair, literal, expected) => {
+  const [field, metric] = pair.split(":") as [string, "input_tokens" | "cached_tokens" | "output_tokens"];
+  const trial = JSON.stringify({ trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
+    started_at: "2026-10-12T12:00:00Z", finished_at: "2026-10-12T12:01:00Z", cost_usd: null, [field]: 0, reward: 0.5, attempt_outcome: null,
+    rewards: [{ dimension: "reward", value: 0.5, status: "scored", error: null }] });
+  // The literal goes into the body as the server writes it, so JSON parsing does the rounding.
+  const body = trial.replace(`"${field}":0`, `"${field}":${literal}`);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(path.includes("/jobs/") ? JSON.stringify({ trial_ids: [TRIAL], status: "succeeded" }) : body, { status: 200 })));
+  const report = await fetchRunObservability("group", new AbortController().signal);
+  expect(report.executions[0].metrics[metric]).toMatchObject(expected);
+});
+
 it("expands a shared job once and retains each trial's own recorded configuration", async () => {
   const groupBy = Object.getOwnPropertyDescriptor(Map, "groupBy");
   Object.defineProperty(Map, "groupBy", { configurable: true, value: undefined });

@@ -3157,6 +3157,8 @@ class TrialDetail(TrialRead):
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)
+    #: Thinking tokens from the current metric projection; None when unreported.
+    n_reasoning_tokens: int | None = None
     #: 445: always True, since a regrade rebuilds the route for a switched judge;
     #: kept so a web build one release behind still reads the field.
     grading_judge_switchable: bool = True

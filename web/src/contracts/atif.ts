@@ -71,6 +71,7 @@ export interface AtifStep {
   readonly tool_calls?: readonly AtifToolCall[] | null;
   readonly observation?: AtifObservation;
   readonly metrics?: AtifStepMetrics | null;
+  readonly is_copied_context?: boolean | null;
   readonly extra?: Readonly<Record<string, unknown>> | null;
 }
 

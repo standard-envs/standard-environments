@@ -58,6 +58,7 @@ import * as fixtures from "./fixtures";
 
 const LATENCY_MS = 120;
 import { API_BASE_URL } from "@/lib/api-base";
+import { tokenCount } from "@/lib/atif";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
 
 export type PlatformJobStatus =
@@ -242,9 +243,12 @@ export const trialWireSchema = z.object({
   finished_at: z.string().datetime({ offset: true }).nullable(),
   retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nonnegative().nullable(),
-  n_input_tokens: z.number().int().nonnegative().nullable().default(null),
-  n_cache_tokens: z.number().int().nonnegative().nullable().default(null),
-  n_output_tokens: z.number().int().nonnegative().nullable().default(null),
+  // No `.int()`: zod 4 fails the whole read for a count past the exact integer range.
+  // `tokenCount` turns such a count, a negative or a fraction into null for every reader of this schema.
+  n_input_tokens: z.number().nullable().default(null).transform(tokenCount),
+  n_cache_tokens: z.number().nullable().default(null).transform(tokenCount),
+  n_output_tokens: z.number().nullable().default(null).transform(tokenCount),
+  n_reasoning_tokens: z.number().nullable().default(null).transform(tokenCount),
   cost_measurement_source: z
     .enum(["harbor_context", "atif_final_metrics", "model_gateway_snapshot"])
     .nullable()
@@ -1559,6 +1563,7 @@ export async function fetchTranscript(
       input: trial.n_input_tokens,
       cache: trial.n_cache_tokens,
       output: trial.n_output_tokens,
+      thinking: trial.n_reasoning_tokens,
     },
     // The trial API currently promotes run metadata and rewards, but not ATIF
     // transcript steps. An empty authoritative timeline is honest; replaying

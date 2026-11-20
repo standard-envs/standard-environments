@@ -6,6 +6,8 @@ import {
   callSignature,
   containsSecret,
   deriveRun,
+  extractFinalThinkingTokens,
+  extractStepThinkingTokens,
   filterSteps,
   isFailureContent,
   mergeSteps,
@@ -748,4 +750,112 @@ it("keeps usage coverage and parallel trajectory boundaries in combined playback
   expect(derived.steps[0]?.durationMs).toBeNull();
   expect(derived.steps[1]?.gapBeforeMs).toBeNull();
   expect(derived.steps[1]?.isStall).toBe(false);
+});
+
+describe("thinking token extraction", () => {
+  it("extracts thinking tokens across harness schemas including real Claude Code sample", () => {
+    expect(extractStepThinkingTokens(CLAUDE.trajectory.steps[1]?.metrics)).toBe(43);
+    expect(
+      extractStepThinkingTokens({
+        extra: { completion_tokens_details: { reasoning_tokens: 120 } },
+      }),
+    ).toBe(120);
+    expect(extractStepThinkingTokens({ extra: { reasoning_output_tokens: 190 } })).toBe(190);
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 85 } })).toBe(85);
+    expect(extractStepThinkingTokens({ extra: { thoughts_tokens: 64 } })).toBe(64);
+    expect(extractStepThinkingTokens({ extra: { thoughts_token_count: 32 } })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 0 } })).toBe(0);
+    expect(extractStepThinkingTokens({ prompt_tokens: 100, completion_tokens: 20 })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: true } })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: -5 } })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 43.9 } })).toBeNull();
+    expect(
+      extractStepThinkingTokens({ extra: { output_tokens_details: { thinking_tokens: 43.9 }, reasoning_output_tokens: 40 } }),
+    ).toBe(40);
+  });
+
+  it("gives no unsealed total when any agent turn leaves its count out", () => {
+    // mimo's real trajectory: turns 1 and 2 report reasoning, turn 3 reports none.
+    const steps: AtifStep[] = [
+      { step_id: 1, source: "agent", metrics: { prompt_tokens: 27946, completion_tokens: 87, extra: { reasoning_tokens: 29 } } },
+      { step_id: 2, source: "agent", metrics: { prompt_tokens: 28067, completion_tokens: 91, extra: { reasoning_tokens: 32 } } },
+      { step_id: 3, source: "agent", metrics: { prompt_tokens: 28212, completion_tokens: 54 } },
+    ];
+    expect(
+      extractFinalThinkingTokens({ schema_version: "ATIF-v1.7", agent: { name: "mimo" }, steps }, steps),
+    ).toEqual({ total: null, sealed: false });
+  });
+
+  it("rejects counts and sums past the largest exact integer instead of showing a rounded total", () => {
+    const largest = Number.MAX_SAFE_INTEGER;
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: largest } })).toBe(largest);
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: largest + 1 } })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 1e20 } })).toBeNull();
+
+    const half: AtifStep[] = [
+      { step_id: 1, source: "agent", metrics: { extra: { reasoning_tokens: 2 ** 52 } } },
+      { step_id: 2, source: "agent", metrics: { extra: { reasoning_tokens: 2 ** 52 } } },
+    ];
+    expect(
+      extractFinalThinkingTokens({ schema_version: "ATIF-v1.7", agent: { name: "mimo" }, steps: half }, half),
+    ).toEqual({ total: null, sealed: false });
+
+    const step = { step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } } as const;
+    expect(
+      extractFinalThinkingTokens(
+        { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { total_reasoning_tokens: largest + 1 } }, steps: [step] },
+        [step],
+      ),
+    ).toEqual({ total: 100, sealed: false });
+  });
+
+  it("prefers sealed final_metrics totals over step sums and skips copied context steps", () => {
+    const sealed = extractFinalThinkingTokens(
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "codex" },
+        final_metrics: { extra: { total_reasoning_tokens: 900 } },
+        steps: [
+          { step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } },
+        ],
+      },
+      [{ step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } }],
+    );
+    expect(sealed).toEqual({ total: 900, sealed: true });
+
+    // Codex seals `reasoning_output_tokens`; a turn without a count still yields that total.
+    const bare = { step_id: 1, source: "agent", metrics: {} } as const;
+    const alias = extractFinalThinkingTokens(
+      { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { reasoning_output_tokens: 900 } }, steps: [bare] },
+      [bare],
+    );
+    expect(alias).toEqual({ total: 900, sealed: true });
+
+    const step ={ step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } } as const;
+    const unknownKey = extractFinalThinkingTokens(
+      { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { total_thinking_tokens: 900 } }, steps: [step] },
+      [step],
+    );
+    expect(unknownKey).toEqual({ total: 100, sealed: false });
+
+    const steps: AtifStep[] = [
+      { step_id: 1, source: "agent", metrics: { extra: { output_tokens_details: { thinking_tokens: 40 } } } },
+      { step_id: 2, source: "agent", is_copied_context: true, metrics: { extra: { output_tokens_details: { thinking_tokens: 999 } } } } as AtifStep,
+      { step_id: 3, source: "agent", metrics: { extra: { output_tokens_details: { thinking_tokens: 60 } } } },
+    ];
+    expect(
+      extractFinalThinkingTokens(
+        { schema_version: "ATIF-v1.7", agent: { name: "claude-code" }, steps },
+        steps,
+      ),
+    ).toEqual({ total: 100, sealed: false });
+
+    const none: AtifStep[] = [{ step_id: 1, source: "agent", metrics: { prompt_tokens: 10, completion_tokens: 5 } }];
+    expect(
+      extractFinalThinkingTokens(
+        { schema_version: "ATIF-v1.7", agent: { name: "claude-code" }, steps: none },
+        none,
+      ),
+    ).toEqual({ total: null, sealed: false });
+  });
 });

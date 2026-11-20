@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialOutcome,
     TrialReward,
 )
@@ -77,6 +78,7 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.trace_metrics import EXTRACTOR_VERSION, mapping, source_revision
 from ge_api.services.trial_artifacts import agent_phase_source
 from ge_api.services.trial_policy import (
     agent_worked,
@@ -95,6 +97,7 @@ from ge_core.harbor.attempt_outcome import (
     SCORE_REASON_KEY,
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.trajectory_metrics import metric_number
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -191,6 +194,41 @@ async def visible_trial(
     return trial
 
 
+async def _current_reasoning_tokens(
+    session: AsyncSession, trial: Trial, source_job: JobSubmission
+) -> int | None:
+    """Read reasoning tokens by PK, without the JSONB blob. Return them only when every
+    source was read and the trace sealed a total or each agent turn reported a count."""
+    # Review note: load_trial_detail reads this row once, by primary key, beside its
+    # job, preference and judge reads. Batching it for paged callers needs a measured
+    # cost first (Evidence rule 4).
+    row = (
+        await session.execute(
+            sa.select(
+                TrialMetricProjection.source_revision,
+                TrialMetricProjection.extractor_version,
+                TrialMetricProjection.document["metrics"]["reasoning_tokens"].label(
+                    "reasoning"
+                ),
+            ).where(TrialMetricProjection.trial_id == trial.trial_id)
+        )
+    ).one_or_none()
+    if (
+        row is None
+        or row.extractor_version != EXTRACTOR_VERSION
+        or row.source_revision != source_revision(trial, source_job)
+    ):
+        return None
+    entry = mapping(row.reasoning)
+    # Review note: a trace with an unread source has no reasoning entry here, because
+    # compact_trajectory then keeps only steps and tool_calls. trace_metrics.py stores
+    # only finished trials, and takes their step list from Harbor's step_results.
+    if entry.get("covered") != entry.get("eligible"):
+        return None
+    value = metric_number(entry.get("value"), count=True)
+    return int(value) if value is not None else None
+
+
 async def load_trial_detail(
     session: AsyncSession,
     principal: Principal,
@@ -248,6 +286,10 @@ async def load_trial_detail(
         if trial.job_id is not None
         else None
     )
+    if source_job is not None:
+        detail.n_reasoning_tokens = await _current_reasoning_tokens(
+            session, trial, source_job
+        )
     detail.can_analyze = (
         not detail.redacted
         and trial.finished_at is not None

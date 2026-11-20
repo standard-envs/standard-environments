@@ -32911,6 +32911,17 @@
             ],
             "title": "N Output Tokens"
           },
+          "n_reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Reasoning Tokens"
+          },
           "no_answer_counts": {
             "default": false,
             "title": "No Answer Counts",
