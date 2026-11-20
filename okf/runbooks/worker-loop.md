@@ -1610,10 +1610,17 @@ record has no row, never a 0. `score-projection-check` compares these rows too, 
 prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
 `TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
 the listing is a data gap and does not change the exit code. The control worker also
-runs one `refresh_stale_metrics` pass per start, re-reading every saved trace that is
+runs one `refresh_stale_metrics` pass (`trace_metrics_refresh.py`) per start, re-reading every saved trace that is
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
-uses (8 at a time); each rewrite's commit projects its own lineage. It also runs one
+uses (8 at a time); each rewrite's commit projects its own lineage. A re-read that
+stores nothing (no trace was read, or only part of one, which still counts as `available`,
+or a regrade moved the trial during the read, which counts as `pending`)
+leaves the trace stale, so every later start lists it again. Since 2026-11-20 the pass logs
+`trace metrics refresh unsaved trial=… run=… tree=…` for each one, where `tree` is the tree
+it read: `stored` (a tree read from storage: the run's shipped phase tree, or a CLI import's
+snapshot in the default store), `local` (this host's tree, read when no stored tree was
+opened, whether or not the directory exists) or `none` (no tree was found). It also runs one
 `refresh_stale_records` pass per start, finishing trial record copies left unfinished and
 redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
 a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).

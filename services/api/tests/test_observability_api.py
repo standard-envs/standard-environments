@@ -1,6 +1,9 @@
 """Comparison reads authorize every cache hit and avoid retained I/O once warm."""
 
+import logging
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -709,6 +712,170 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     stale = await trials_missing_metrics(session, stored_only=True)
     assert saved.trial_id in stale and never.trial_id not in stale
     assert never.trial_id in await trials_missing_metrics(session)
+
+
+@pytest.mark.parametrize("tree", ["stored", "local", "none"])
+async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
+    session, users, tmp_path, monkeypatch, caplog, tree
+):
+    """A saved trace whose source moved and no longer reads is named with its run and
+    the tree the pass read, so a count that repeats at every start can be traced."""
+    from test_score_projection import _sessions
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trace_metrics import save_trial_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(
+        session, name=f"unread-{tree}", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, trial.trial_id)
+    job = await session.get(JobSubmission, trial.job_id)
+    local_output = Path(job.output_dir)
+    lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
+
+    class Unreachable(LocalFileStorage):
+        """A store whose reads fail as they do while it cannot be reached."""
+
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            """Fail the read of a snapshot's file list."""
+            raise ConnectionError("store unreachable")
+
+    store = None
+    if tree == "none":
+        # A CLI import: its files are one snapshot in the store, which is down.
+        job.output_dir = f"/other-host/cli-cache/sha256-{'0' * 64}"
+        store = Unreachable(tmp_path / "store")
+    else:
+        # A Batch run: its files were never on this host. Either way the row moved
+        # off the revision the trace was saved at.
+        job.environment = "gcpbatch"
+        job.output_dir = str(tmp_path / "never-on-this-host" / "grader" / "jobs" / "x")
+    if tree == "stored":
+        # The shipped tree holds the trial, with no trace in it.
+        shutil.rmtree(local_output / trial.trial_name / "agent")
+        shipped = await lane_bucket.put_dir_layered(local_output.parent.parent)
+        session.add(
+            JobProviderPhase(
+                job_id=job.job_id,
+                phase="grader",
+                provider="gcpbatch",
+                external_job_name="ge-grader",
+                output_digest=shipped.digest,
+            )
+        )
+    await session.flush()
+    shutil.rmtree(local_output.parent.parent)
+
+    async def lane_output_storage(job, phase: str):
+        """The job's lane bucket."""
+        return lane_bucket
+
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics_refresh"):
+        outcomes = await refresh_stale_metrics(
+            _sessions(session), storage=store, lane_output_storage=lane_output_storage
+        )
+
+    assert outcomes == {"unavailable": 1}
+    assert (
+        f"trace metrics refresh unsaved trial={trial.trial_id} run={job.job_id} "
+        f"tree={tree}"
+    ) in caplog.text
+
+
+async def test_the_start_pass_names_a_saved_trace_whose_re_read_is_partial(
+    session, users, tmp_path, monkeypatch, caplog
+):
+    """A re-read that finds only part of the trace stores nothing either, though it
+    counts as available, so the pass names it the same way."""
+    from test_score_projection import _sessions
+
+    from ge_api.services.trace_metrics import save_trial_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+
+    task = await _task(session, name="unread-part", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await save_trial_metrics(session, trial.trial_id)
+    saved = await session.get(TrialMetricProjection, trial.trial_id)
+    saved_revision = saved.source_revision
+    job = await session.get(JobSubmission, trial.job_id)
+    # A regrade moved the row, and the run's files now hold one trajectory of two.
+    trial.finished_at = datetime.now(UTC)
+    trajectory = Path(job.output_dir) / trial.trial_name / "agent" / "trajectory.json"
+    trajectory.write_text(
+        '{"schema_version":"ATIF-v1.7","agent":{"name":"antigravity-cli"},"steps":[],'
+        '"extra":{"_ge_retained_metrics":'
+        '{"total_trajectories":2,"observed_trajectories":1}}}'
+    )
+    await session.flush()
+
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics_refresh"):
+        outcomes = await refresh_stale_metrics(
+            _sessions(session), storage=None, lane_output_storage=None
+        )
+
+    assert outcomes == {"available": 1}
+    await session.refresh(saved)
+    assert saved.source_revision == saved_revision
+    assert (
+        f"trace metrics refresh unsaved trial={trial.trial_id} run={job.job_id} "
+        "tree=local"
+    ) in caplog.text
+
+
+async def test_the_start_pass_names_a_saved_trace_regraded_during_its_re_read(
+    session, users, tmp_path, monkeypatch, caplog
+):
+    """A regrade that lands while the pass reads the trace leaves it unsaved and
+    counted as pending, so the pass names it the same way."""
+    from test_score_projection import _sessions
+
+    from ge_api.services import trace_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+
+    task = await _task(session, name="moved-read", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    await trace_metrics.save_trial_metrics(session, trial.trial_id)
+    saved = await session.get(TrialMetricProjection, trial.trial_id)
+    saved_revision = saved.source_revision
+    job = await session.get(JobSubmission, trial.job_id)
+    # One regrade moved the row before the start, and a second lands mid-read.
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    extract_async = trace_metrics.extract_async
+
+    async def extract(*args):
+        """Read the real trace, then move the trial's revision as a regrade would."""
+        extracted = await extract_async(*args)
+        trial.harbor_payload = {"changed": True}
+        await session.flush()
+        return extracted
+
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+
+    with caplog.at_level(logging.INFO, logger="ge_api.services.trace_metrics_refresh"):
+        outcomes = await refresh_stale_metrics(
+            _sessions(session), storage=None, lane_output_storage=None
+        )
+
+    assert outcomes == {"pending": 1}
+    await session.refresh(saved)
+    assert saved.source_revision == saved_revision
+    assert (
+        f"trace metrics refresh unsaved trial={trial.trial_id} run={job.job_id} "
+        "tree=local"
+    ) in caplog.text
 
 
 async def test_snapshot_jobs_carry_failure_class_and_regrade_lineage(

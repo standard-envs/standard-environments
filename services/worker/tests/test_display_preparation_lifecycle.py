@@ -189,7 +189,8 @@ async def lifecycle(monkeypatch, tmp_path):
         "ge_api.services.display_preparation.run_display_preparation", state.consumer
     )
     monkeypatch.setattr(
-        "ge_api.services.trace_metrics.refresh_stale_metrics", state.trace_refresh
+        "ge_api.services.trace_metrics_refresh.refresh_stale_metrics",
+        state.trace_refresh,
     )
     monkeypatch.setattr(
         "ge_api.services.score_projection.project_queued", state.project_queued

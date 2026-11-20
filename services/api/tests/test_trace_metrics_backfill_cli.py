@@ -8,7 +8,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 
 from ge_api import cli
-from ge_api.services import trace_metrics
+from ge_api.services import trace_metrics_refresh
 
 
 async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, capsys):
@@ -192,14 +192,14 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     monkeypatch, caplog
 ):
     """The start-up refresh saves each stale trial and keeps going past a failure."""
-    from ge_api.services.trace_metrics import refresh_stale_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
 
     ids = [uuid4(), uuid4()]
     save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
     monkeypatch.setattr(
-        trace_metrics, "trials_missing_metrics", AsyncMock(return_value=ids)
+        trace_metrics_refresh, "trials_missing_metrics", AsyncMock(return_value=ids)
     )
-    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+    monkeypatch.setattr(trace_metrics_refresh, "save_trial_metrics", save)
 
     class _Session:
         """A session and its `begin()` as plain async contexts."""
@@ -224,8 +224,8 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     outcomes = await refresh_stale_metrics(
         _Session, storage=None, lane_output_storage=None
     )
-    trace_metrics.trials_missing_metrics.assert_awaited_once()
-    assert trace_metrics.trials_missing_metrics.await_args.kwargs == {
+    trace_metrics_refresh.trials_missing_metrics.assert_awaited_once()
+    assert trace_metrics_refresh.trials_missing_metrics.await_args.kwargs == {
         "stored_only": True
     }
     assert save.await_count == 2
@@ -277,7 +277,7 @@ async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
     per-trial scope must still finish on a real sessionmaker."""
     from test_score_projection import _sessions
 
-    from ge_api.services.trace_metrics import refresh_stale_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
 
     async def save(trial_session, trial_id, **_kwargs):
         """Close for artifact I/O, then read and commit, as `_project_metrics` does."""
@@ -287,9 +287,11 @@ async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
         return {"state": "available"}
 
     monkeypatch.setattr(
-        trace_metrics, "trials_missing_metrics", AsyncMock(return_value=[uuid4()])
+        trace_metrics_refresh,
+        "trials_missing_metrics",
+        AsyncMock(return_value=[uuid4()]),
     )
-    monkeypatch.setattr(trace_metrics, "save_trial_metrics", save)
+    monkeypatch.setattr(trace_metrics_refresh, "save_trial_metrics", save)
     outcomes = await refresh_stale_metrics(
         _sessions(session), storage=None, lane_output_storage=None
     )
