@@ -43,6 +43,8 @@ def commentable_lines(diff: str) -> dict[str, set[int]]:
             continue
         if header and raw.startswith("+++ "):
             target = raw[4:]
+            if target.startswith('"') and target.endswith('"'):  # git quotes a name's unusual bytes
+                target = target[1:-1].encode().decode("unicode_escape").encode("latin-1").decode()
             path = target[2:] if target.startswith("b/") else None
             if path is not None:
                 lines.setdefault(path, set())

@@ -263,6 +263,59 @@ def test_a_piece_repeated_inside_one_word_counts_each_time():
         _check(["-".join(["ab"] * 8)], ["ab" * 8])
 
 
+def test_a_word_read_whole_or_bare_of_marks_is_one_piece():
+    """`abcdefgh!` read whole and bare of its mark is one place, so it cannot give both halves of
+    `abcdefgh!abcdefgh`; with `abcdefgh` printed as well, it can."""
+    from review_core.ci.guard import _check
+
+    _check(["abcdefgh!"], ["abcdefgh!abcdefgh"])
+    with pytest.raises(CredentialInOutput):
+        _check(["abcdefgh!", "abcdefgh"], ["abcdefgh!abcdefgh"])
+
+
+def test_a_credential_in_more_pieces_than_python_recurses_is_refused():
+    """The search keeps its own stack, so 1500 pieces spelling a 3000-character token are refused
+    by the guard; a recursive search raised RecursionError there and the post failed unexplained."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput, match="in pieces"):
+        _check(["ab"] * 1500, ["ab" * 1500])
+
+
+def test_an_env_file_value_in_quotes_is_checked_without_them(tmp_path):
+    """`KEY="value"` holds `value`, as the runner reads it, so a review printing the bare value is
+    refused: one pair of matching quotes is the file's."""
+    from review_core.ci.guard import _check, credentials
+
+    env = tmp_path / "order.env"
+    env.write_text("A=\"abcdefghijklmnopqrstuvwx\"\nB='zyxwvutsrqponmlkjihgfedc'\n")
+    found = credentials([], [], [env])
+
+    assert found == ["abcdefghijklmnopqrstuvwx", "zyxwvutsrqponmlkjihgfedc"]
+    with pytest.raises(CredentialInOutput):
+        _check(["it is abcdefghijklmnopqrstuvwx"], found)
+
+
+def test_a_file_whose_name_git_quotes_keeps_its_commentable_lines(tmp_path):
+    """git writes a name with bytes outside ASCII quoted and escaped; its lines stay commentable
+    under the plain name a finding gives, so its findings are not moved to the review body."""
+    from code_review_fixtures import git
+
+    from review_core.ci.comments import commentable_lines
+
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "café.py").write_text("x\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "base")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "café.py").write_text("x\ny\n")
+    git(tmp_path, "commit", "-qam", "head")
+    diff = pr_diff(tmp_path, base, git(tmp_path, "rev-parse", "HEAD"))
+
+    assert '+++ "b/caf\\303\\251.py"' in diff
+    assert commentable_lines(diff) == {"café.py": {1, 2}}
+
+
 def test_one_character_words_never_spell_a_credential(same_lines):
     """A review naming every hex digit as a word of its own is posted: those words would spell
     the hex form of any secret, so a single character is never taken as a piece."""

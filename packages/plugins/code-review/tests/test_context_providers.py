@@ -35,13 +35,17 @@ def test_a_store_of_an_arm_with_no_search_command_is_refused(tmp_path: Path, arm
 
 
 def test_an_arm_given_a_row_with_a_command_takes_its_store_with_no_code_edit(tmp_path, monkeypatch):
-    """The arms come from the manifest contract and providers.toml (Code rule 4, #2393's second
-    review), so a `vector` row with a command makes a vector store usable again."""
-    from dataclasses import replace
+    """The arms come from the manifest contract and providers.toml (Code rule 4), so a `vector`
+    row with a command, read and checked by `load_registry` as production reads it, serves again."""
+    from review_core.context.providers import REGISTRY_PATH
 
-    registry = load_registry()
-    row = replace(registry.providers["okf"], name="vector", command=True)
-    extended = replace(registry, providers={**registry.providers, "vector": row})
+    rows = tmp_path / "providers.toml"
+    rows.write_text(
+        f'{REGISTRY_PATH.read_text()}\n[vector]\ncommand = true\nstore_dir = "vector"\n'
+        'build = "review_core.context.vector:build"\nsearch = "review_core.context.vector:search"\n'
+        'related = "review_core.context.vector:related"\n'
+    )
+    extended = load_registry(rows)
     monkeypatch.setattr(run, "load_providers", lambda: extended)
     store = tmp_path / "store"
     store.mkdir()

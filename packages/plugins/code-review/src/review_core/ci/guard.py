@@ -4,7 +4,6 @@ Standard library only."""
 from __future__ import annotations
 
 import base64
-import functools
 import json
 import os
 import re
@@ -52,7 +51,10 @@ def credentials(files: list[Path], names: list[str], env_files: list[Path] = ())
             lines = Path(path).read_text(encoding="utf-8").splitlines()
         except OSError as exc:
             raise CredentialInOutput(f"cannot read the env file {path} to check against") from exc
-        found.update(line.partition("=")[2].strip() for line in lines)
+        for value in (line.partition("=")[2].strip() for line in lines):
+            # One pair of matching quotes is the file's, as launcher.runners reads it.
+            quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+            found.add(value[1:-1] if quoted else value)
     found.update(os.environ.get(n, "") for n in names)
     return sorted(s for s in found if len(s) >= MIN_CREDENTIAL)
 
@@ -79,40 +81,49 @@ def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
     return found
 
 
-def _pieces(texts: list[str], alphabet: str) -> Counter[str]:
-    """Each word as sent or shown, bare of marks, and its stretches of the alphabet's characters
-    alone (`1/ab` gives `ab`, `ab-ab` gives it twice), each place in a word spent at most once."""
+def _pieces(texts: list[str], alphabet: str) -> Counter[tuple[str, ...]]:
+    """Each place in a word, as sent or shown, that can hold a piece: a stretch of the alphabet's
+    characters (`1/ab` gives `ab`, `ab-ab` gives it twice), read whole or bare of marks (`ab.`)."""
     stretch = re.compile(f"[{re.escape(alphabet)}]+")
-    found: Counter[str] = Counter()
+    found: Counter[tuple[str, ...]] = Counter()
     for form in (texts, [text.replace("\\", "") for text in texts]):
-        counted: Counter[str] = Counter()
+        counted: Counter[tuple[str, ...]] = Counter()
         for word in (w for t in form for w in t.split()):
-            counted.update(Counter(stretch.findall(word)) | Counter({word, word.strip(_MARKS)}))
-        found |= Counter({p: n for p, n in counted.items() if len(p) >= MIN_PIECE})
+            bare, at = word.strip(_MARKS), len(word) - len(word.lstrip(_MARKS))
+            for run in stretch.finditer(word):
+                inside = bool(bare) and run.start() <= at and at + len(bare) <= run.end()
+                ways = {run.group(), bare} if inside else {run.group()}
+                if kept := tuple(sorted(w for w in ways if len(w) >= MIN_PIECE)):
+                    counted[kept] += 1
+        found |= counted
     return found
 
 
-def _pieced(needle: str, words: Counter[str], sizes: list[int]) -> bool:
-    """Whether the needle is words of the texts run together in any order, none used more often
-    than printed: a credential cut into pieces across comments, each too short to check alone."""
-    pieces = [w for w in words if w in needle]
-    index = {w: i for i, w in enumerate(pieces)}
-
-    @functools.cache
-    def tiled(start: int, left: tuple[int, ...]) -> bool:
-        """Whether the needle from `start` on is pieces still left, `left[i]` uses of piece i."""
+def _pieced(needle: str, places: Counter[tuple[str, ...]]) -> bool:
+    """Whether the needle is pieces of the texts run together in any order, each place read one way
+    and used once: a credential cut up across comments, each piece too short to check alone."""
+    kinds = [ways for ways in places if any(way in needle for way in ways)]
+    of_way: dict[str, list[int]] = {}
+    for i, ways in enumerate(kinds):
+        for way in ways:
+            of_way.setdefault(way, []).append(i)
+    sizes = sorted({len(way) for way in of_way})
+    first = (0, tuple(places[ways] for ways in kinds))
+    seen, todo = {first}, [first]
+    while todo:  # a stack: a long needle in short pieces is deeper than Python's recursion limit
+        start, left = todo.pop()
         if start == len(needle):
             return True
         for size in sizes:  # ascending, so the first that overruns ends the search from here
             end = start + size
             if end > len(needle):
                 break
-            i = index.get(needle[start:end])
-            if i is not None and left[i] and tiled(end, (*left[:i], left[i] - 1, *left[i + 1 :])):
-                return True
-        return False
-
-    return tiled(0, tuple(words[w] for w in pieces))
+            for i in of_way.get(needle[start:end], ()):
+                step = (end, (*left[:i], left[i] - 1, *left[i + 1 :]))
+                if left[i] and step not in seen:
+                    seen.add(step)
+                    todo.append(step)
+    return False
 
 
 def _check(texts: list[str], secrets: list[str]) -> None:
@@ -127,7 +138,6 @@ def _check(texts: list[str], secrets: list[str]) -> None:
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)
     for alphabet, group in by_alphabet.items():
-        pieces = _pieces(texts, alphabet)
-        sizes = sorted({len(p) for p in pieces})
-        if any(_pieced(needle, pieces, sizes) for needle in group):
+        places = _pieces(texts, alphabet)
+        if any(_pieced(needle, places) for needle in group):
             raise CredentialInOutput("the review output holds a credential of this run, in pieces")

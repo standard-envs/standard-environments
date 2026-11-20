@@ -9,7 +9,9 @@ if [ "$#" -eq 0 ]; then
 fi
 
 src=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-commit=$(git -C "$src" rev-parse --short=9 HEAD)
+# One commit for the whole copy, as HEAD read again later could have moved.
+head=$(git -C "$src" rev-parse --verify 'HEAD^{commit}')
+commit=$(git -C "$src" rev-parse --short=9 "$head")
 shared=$(git -C "$src" rev-parse --path-format=absolute --git-common-dir)
 plugins=(code-review open-code-review)
 workflows=(code-review.yml open-code-review.yml)
@@ -27,7 +29,12 @@ for dir in "$@"; do
     exit 1
   fi
   # Ignored files and ones a clone's status.showUntrackedFiles hides would go with `rm -rf` too.
-  if [ -n "$(git -C "$top" status --porcelain --ignored --untracked-files=all -- "${owned[@]}")" ]; then
+  # A status git cannot read is no proof the clone is clean, so nothing is copied.
+  changes=$(git -C "$top" status --porcelain --ignored --untracked-files=all -- "${owned[@]}") || {
+    echo "copy-review-plugins: cannot read the status of $dir, so nothing is copied" >&2
+    exit 1
+  }
+  if [ -n "$changes" ]; then
     echo "copy-review-plugins: $dir has uncommitted changes in the files a copy replaces:" >&2
     git -C "$top" status --short --ignored --untracked-files=all -- "${owned[@]}" >&2
     exit 1
@@ -40,13 +47,14 @@ for dir in "$@"; do
     fi
   done
 done
-if [ -n "$(git -C "$src" status --porcelain --untracked-files=no -- packages/plugins .github/workflows)" ]; then
+dirty=$(git -C "$src" status --porcelain --untracked-files=no -- packages/plugins .github/workflows)
+if [ -n "$dirty" ]; then
   echo "copy-review-plugins: uncommitted changes here are not copied; the copy is of HEAD $commit" >&2
 fi
 
 stage=$(mktemp -d "$shared/copy-review-plugins.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-git -C "$src" archive HEAD "${plugins[@]/#/packages/plugins/}" | tar -x -C "$stage"
+git -C "$src" archive "$head" "${plugins[@]/#/packages/plugins/}" | tar -x -C "$stage"
 for plugin in "${plugins[@]}"; do
   rm -rf "$stage/packages/plugins/$plugin"/{evals,generator,tests}
 done
@@ -54,7 +62,7 @@ done
 # The code-review workflow: its header names the generator a copy leaves out, and its
 # workflow_call trigger (with the comment above it) is called by a workflow only this repo has.
 header="# The review tool is plugins/code-review/, copied from general-environments' packages/plugins."
-git -C "$src" show HEAD:.github/workflows/code-review.yml | sed 's#packages/plugins#plugins#g' |
+git -C "$src" show "$head":.github/workflows/code-review.yml | sed 's#packages/plugins#plugins#g' |
   awk -v header="$header" '
   !named && /^#/ { next }
   !named { print header; named = 1 }
@@ -63,10 +71,11 @@ git -C "$src" show HEAD:.github/workflows/code-review.yml | sed 's#packages/plug
   { printf "%s", held; held = ""; print }
   END { printf "%s", held }
 ' >"$stage/code-review.yml"
-git -C "$src" show HEAD:.github/workflows/open-code-review.yml |
+git -C "$src" show "$head":.github/workflows/open-code-review.yml |
   sed 's#packages/plugins#plugins#g' >"$stage/open-code-review.yml"
 for workflow in "${workflows[@]}"; do
-  if grep -vxF "$header" "$stage/$workflow" | grep -q -e packages/plugins -e workflow_call; then
+  # Not grep -q: stopping at the first match, it leaves the first grep a SIGPIPE that fails the pipe.
+  if grep -vxF "$header" "$stage/$workflow" | grep -e packages/plugins -e workflow_call >/dev/null; then
     echo "copy-review-plugins: $workflow still names packages/plugins or workflow_call; the rewrite missed a line" >&2
     exit 1
   fi
