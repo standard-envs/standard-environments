@@ -1042,6 +1042,10 @@ since in production they were mostly quotas that reset hours later.
   On Docker, GKE and GCP Batch, a root with the platform's recorded agent failure is
   refused on trial and group actions and rerun by round completion; another grade
   cannot repair its agent.
+  A source-only CAS replacement with no unambiguous retained source trial is withheld
+  from operator and automatic regrades; an ingested grade without source evidence is
+  errored with its reason.
+  Source-outcome provenance for new CAS replacements is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one

@@ -8,19 +8,56 @@ from typing import Any
 
 from harbor.models.task.config import TaskConfig
 
-from ge_core.harbor.attempt_outcome import exception_detail, recorded_agent_failure
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    classify_agent_phase,
+    exception_detail,
+    recorded_agent_failure,
+)
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
 
+SOURCE_AGENT_OUTCOME_UNKNOWN = "source_agent_outcome_unknown"
+SOURCE_AGENT_OUTCOME_UNAVAILABLE = "retained source agent outcome is unavailable"
+
+
+def _unclassified_exception(info: Any) -> bool:
+    """An exception other than Harbor's explicitly grading-only refusal."""
+    if not info:
+        return False
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    return kind != REGRADE_ERROR
+
 
 def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
-    """A stored agent failure needs a new agent run, not another grade."""
-    return (
-        "source agent failed; rerun the agent"
-        if recorded_agent_failure(payload)
-        else None
-    )
+    """Refuse recorded agent failures and unclassified source exceptions."""
+    failure = recorded_agent_failure(payload)
+    if failure is None:
+        marker = payload.get(ATTEMPT_FAILURE_KEY)
+        if marker is not None and (
+            not isinstance(marker, Mapping) or marker.get("phase") != "verifier"
+        ):
+            return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+        if marker is None:
+            steps = payload.get("step_results")
+            if (
+                _unclassified_exception(payload.get("exception_info"))
+                or (
+                    isinstance(steps, list)
+                    and any(
+                        isinstance(step, Mapping)
+                        and _unclassified_exception(step.get("exception_info"))
+                        for step in steps
+                    )
+                )
+                or classify_agent_phase(payload) is not None
+            ):
+                return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+        return None
+    if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
+        return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+    return "source agent failed; rerun the agent"
 
 
 def agent_outputs_recorded(payload: Mapping[str, Any]) -> bool:

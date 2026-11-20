@@ -101,6 +101,10 @@ from ge_api.services.evaluation_config_lineage import (
     source_agent_quantization,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.regrade import (
+    source_agent_trial_payloads,
+    source_agent_trial_refusal,
+)
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
 )
@@ -235,7 +239,12 @@ from ge_core.harbor.harness_releases import (
     pinned_version,
 )
 from ge_core.harbor.pin import running_harbor_commit
-from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
+from ge_core.harbor.regrade_policy import (
+    HARBOR_COMMIT_KEY,
+    SOURCE_AGENT_OUTCOME_UNKNOWN,
+    agent_outputs_recorded,
+    source_agent_refusal,
+)
 from ge_core.harbor.reward_details import (
     CriterionResult,
     InvalidRewardDetails,
@@ -1754,7 +1763,7 @@ async def ingest_trial_result(
                 sa.select(
                     JobSubmission.retry_of_trial_id,
                     JobSubmission.source_agent_job_id,
-                    Trial.harbor_payload[ATTEMPT_FAILURE_KEY].label("source_failure"),
+                    Trial.harbor_payload.label("source_payload"),
                 )
                 .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
                 .where(JobSubmission.job_id == job_id)
@@ -1783,10 +1792,51 @@ async def ingest_trial_result(
         reward_errors=reward_errors,
     )
     source_failure = (
-        recorded_agent_failure({ATTEMPT_FAILURE_KEY: lineage.source_failure})
+        recorded_agent_failure(lineage.source_payload or {})
         if grading_only and lineage is not None
         else None
     )
+    if (
+        source_failure is None
+        and grading_only
+        and lineage is not None
+        and lineage.source_payload is not None
+        and source_agent_refusal(lineage.source_payload)
+    ):
+        source_failure = AttemptFailure(
+            "agent",
+            SOURCE_AGENT_OUTCOME_UNKNOWN,
+            "retained source agent outcome is unavailable; grade withheld",
+            False,
+        )
+    if (
+        grading_only
+        and lineage is not None
+        and lineage.retry_of_trial_id is None
+        and lineage.source_agent_job_id is not None
+    ):
+        source_rows = await source_agent_trial_payloads(
+            session, {lineage.source_agent_job_id}
+        )
+        payloads = source_rows.get(lineage.source_agent_job_id, [])
+        refusal = source_agent_trial_refusal(payloads)
+        if len(payloads) == 1:
+            source_failure = recorded_agent_failure(payloads[0])
+        if (
+            source_failure is None
+            and refusal
+            and (
+                len(payloads) == 1
+                or evidence.agent_record is None
+                or not agent_outputs_recorded(evidence.agent_record)
+            )
+        ):
+            source_failure = AttemptFailure(
+                "agent",
+                SOURCE_AGENT_OUTCOME_UNKNOWN,
+                "retained source agent outcome is unavailable; grade withheld",
+                False,
+            )
     # Review (PR 2428): ignoring a failed source agent step could count its answer.
     # Keep agent failures; only earlier verifier failures yield to the new grader.
     source_step_failure = (
@@ -2787,7 +2837,11 @@ async def _ingest_rewards(
                 **row,
                 "value": None,
                 "status": RewardStatus.ERRORED.value,
-                "error": attempt_failure.code,
+                "error": (
+                    attempt_failure.message
+                    if attempt_failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
+                    else attempt_failure.code
+                ),
                 "kind": "agent_failed",
             }
         raw_dimension = str(dimension)

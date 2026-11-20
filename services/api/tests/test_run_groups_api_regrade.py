@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tarfile
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -535,10 +536,10 @@ async def test_regrade_of_a_run_that_kept_only_its_output_ref_builds_the_cas_reg
 
 
 async def test_regrade_retries_cas_replacement_only_while_source_is_retained(
-    client, session, users
+    client, session, users, tmp_path, bundle_storage
 ) -> None:
-    """An agent-staged CAS replacement regrades again until its source is purged."""
-    group_id, _tasks, jobs = await _group(
+    """A verified CAS source regrades again until its source is purged."""
+    group_id, tasks, jobs = await _group(
         client, session, count=1, key="regrade-cas-again"
     )
     _fail(jobs[0], stage="grader", reason="batch_job_failed")
@@ -550,6 +551,7 @@ async def test_regrade_retries_cas_replacement_only_while_source_is_retained(
     replacement = await session.get(
         JobSubmission, UUID(first.json()["replacement_job_ids"][0])
     )
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     _fail(replacement, stage="agent", reason="agent_environment_error")
     await session.flush()
 
@@ -572,6 +574,123 @@ async def test_regrade_retries_cas_replacement_only_while_source_is_retained(
     refused = await _regrade(client, group_id, "regrade-cas-again-3")
     assert refused.status_code == 202, refused.text
     assert refused.json()["created_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "source_case",
+    ["failed", "markerless", "missing", "missing-with-trial", "ambiguous"],
+)
+async def test_cas_regrade_withholds_an_unverified_source_agent(
+    client, session, users, tmp_path, bundle_storage, source_case
+) -> None:
+    """A source-only replacement cannot regrade a failed or unknown source agent."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key=f"cas-source-{source_case}"
+    )
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, f"cas-source-{source_case}-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    _fail(replacement, stage="agent", reason="agent_environment_error")
+    replacement_trial = None
+    if source_case == "missing-with-trial":
+        replacement_trial = await _keep_trial(
+            session, replacement, tasks[0], tmp_path, bundle_storage
+        )
+    if source_case in ("failed", "markerless", "ambiguous"):
+        source_trial = await _keep_trial(
+            session, jobs[0], tasks[0], tmp_path, bundle_storage
+        )
+        if source_case == "failed":
+            source_trial.harbor_payload = {
+                "agent_result": {"completed": True},
+                "_ge_attempt_failure": {
+                    "phase": "agent",
+                    "code": "agent_environment_error",
+                    "message": "source failed",
+                    "retryable": False,
+                },
+            }
+        elif source_case == "markerless":
+            source_trial.harbor_payload = {
+                "agent_result": {"completed": True},
+                "exception_info": {"exception_type": "AgentAuthenticationError"},
+            }
+        else:
+            session.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=jobs[0].job_id,
+                    trial_name="another-source",
+                    task_id=tasks[0].task_id,
+                    task_name=tasks[0].name,
+                    agent_name="nop",
+                    submitted_by=USER,
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={"agent_result": {"completed": True}},
+                )
+            )
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 0
+    if replacement_trial is not None:
+        detail = await client.get(
+            f"/trials/{replacement_trial.trial_id}", headers=as_user(USER)
+        )
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["grading_retry_reason"] == (
+            "retained source agent outcome is unavailable"
+        )
+    refused = await _regrade(client, group_id, f"cas-source-{source_case}-again")
+    assert refused.status_code == 202 and refused.json()["created_count"] == 0
+    expected = (
+        "source agent failed; rerun the agent"
+        if source_case == "failed"
+        else "retained source agent outcome is unavailable"
+    )
+    assert refused.json()["skipped_details"] == {expected: 1}
+
+
+async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
+    client, session, users
+) -> None:
+    """An automatic grader retry cannot bypass the source-outcome refusal."""
+    from ge_api.services.run_groups import RunGroupRefused
+
+    group_id, _, jobs = await _group(client, session, count=1, key="cas-auto-source")
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, "cas-auto-source-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    _fail(replacement, stage="grader", reason="capacity_unavailable")
+    replacement.failure_retryable = True
+    group = await session.get(RunGroup, UUID(group_id))
+    group.retry_max_retries = 3
+    group.retry_spend_ceiling_usd = Decimal("5.00")
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot).where(
+            RunGroupAttemptSlot.group_id == UUID(group_id)
+        )
+    )
+    with pytest.raises(
+        RunGroupRefused, match="retained source agent outcome is unavailable"
+    ):
+        await create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            idempotency_key="cas-auto-source-again",
+            policy=_retry_policy(3, "5.00"),
+            now=datetime.now(UTC),
+        )
 
 
 async def test_regrade_is_not_offered_for_a_job_graded_in_place(

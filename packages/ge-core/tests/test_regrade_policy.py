@@ -10,6 +10,37 @@ from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 
+
+def test_markerless_source_exception_is_not_assumed_safe_to_regrade() -> None:
+    """An exception with no phase projection cannot establish agent success."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    assert (
+        source_agent_refusal(
+            {
+                "agent_result": {"completed": True},
+                "exception_info": {"exception_type": "AgentAuthenticationError"},
+            }
+        )
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_unrecognized_source_failure_marker_is_not_assumed_safe() -> None:
+    """A malformed failure projection cannot establish agent success."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    assert (
+        source_agent_refusal(
+            {
+                "agent_result": {"completed": True},
+                "_ge_attempt_failure": {"phase": None},
+            }
+        )
+        == "retained source agent outcome is unavailable"
+    )
+
+
 # The code-review team task as published before 2026-10-15: reviewer steps inherit
 # the task-level shared verifier, only the validator grades in its own container.
 _SHARED_REVIEWERS = """

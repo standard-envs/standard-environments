@@ -230,6 +230,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_record,
     exception_detail,
     grading_exception_reason,
+    recorded_agent_failure,
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
@@ -514,7 +515,7 @@ def _trial_agent_execution_failed(trial: Trial) -> bool:
     payload = trial.harbor_payload
     failure = payload.get(ATTEMPT_FAILURE_KEY)
     if isinstance(failure, dict):
-        return failure.get("phase") == "agent"
+        return recorded_agent_failure(payload) is not None
     return not agent_outputs_recorded(payload)
 
 

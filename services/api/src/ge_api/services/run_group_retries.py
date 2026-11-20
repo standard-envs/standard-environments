@@ -85,6 +85,8 @@ from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     recorded_version_refusal,
     regrade_refusals,
+    source_agent_trial_payloads,
+    source_agent_trial_refusal,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -615,6 +617,12 @@ async def _refused_regrades(
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
     found = list(rows.tuples())
+    source_only_ids = {
+        source_id
+        for _, _, _, root, source_id in found
+        if root is None and source_id is not None
+    }
+    source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
     # The press regrades the record of the lineage root, the trial a regrade job graded.
     root_ids = {root for _, _, _, root, _ in found if root is not None}
     root_trials = (
@@ -656,6 +664,13 @@ async def _refused_regrades(
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for trial, task, graded_in_place, root, source_id in found:
+        if (
+            root is None
+            and source_id is not None
+            and source_agent_trial_refusal(source_only_trials.get(source_id, []))
+        ):
+            refused += 1
+            continue
         if root is not None or (
             trial is not None and task is not None and source_id is None
         ):
@@ -2163,11 +2178,23 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current logical attempt already has a retry request")
     # The automatic scheduler regrades a grader-stage failure and an operator's Retry
     # reruns it; an operator's Regrade grades the run's trial, or its retained output.
-    regrade_trial_id = (
-        await _regrade_trial_id(session, source) if regrade is not None else None
-    )
     grader_regrade = _is_grader_regrade(source) and (
         operator_request_id is None or regrade is not None
+    )
+    if (
+        (regrade is not None or grader_regrade)
+        and source.retry_of_trial_id is None
+        and source.source_agent_job_id is not None
+    ):
+        source_rows = await source_agent_trial_payloads(
+            session, {source.source_agent_job_id}
+        )
+        if refusal := source_agent_trial_refusal(
+            source_rows.get(source.source_agent_job_id, [])
+        ):
+            raise RunGroupRefused(refusal)
+    regrade_trial_id = (
+        await _regrade_trial_id(session, source) if regrade is not None else None
     )
     if (
         regrade is None
