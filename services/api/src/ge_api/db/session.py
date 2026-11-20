@@ -227,32 +227,23 @@ def _wake_after_commit(session: Session) -> None:
 
 @event.listens_for(Session, "after_commit")
 def _start_rebuilds_after_commit(session: Session) -> None:
-    """Start the board rebuilds this transaction asked for, once it has committed."""
+    """Merge a released savepoint's asks into its parent, or start on outer commit."""
     from ge_api.services.analyze_rebuild import (
-        REBUILD_KEY,
-        RUN_FINISHED_KEY,
+        commit_rebuild_frame,
         start_rebuilds,
     )
 
-    # A released savepoint also fires after_commit: its owners wait for the outermost.
-    if session.get_nested_transaction() is not None:
-        return
-    owners = session.info.pop(REBUILD_KEY, None)
-    finished = session.info.pop(RUN_FINISHED_KEY, ())
-    if owners:
-        start_rebuilds(owners, finished)
+    frame = commit_rebuild_frame(session)
+    if frame is not None and frame.owners:
+        start_rebuilds(frame.owners, frame.run_finished)
 
 
-@event.listens_for(Session, "after_rollback")
-def _forget_rebuilds(session: Session) -> None:
-    """A rolled-back transaction marked nothing, so it starts nothing."""
-    from ge_api.services.analyze_rebuild import REBUILD_KEY, RUN_FINISHED_KEY
+@event.listens_for(Session, "after_transaction_end")
+def _end_rebuild_transaction(session: Session, transaction: SessionTransaction) -> None:
+    """A closed or rolled-back savepoint drops its asks; ending the root drops all."""
+    from ge_api.services.analyze_rebuild import discard_rebuild_frame
 
-    # A rolled-back savepoint also fires after_rollback: the outer asks still stand.
-    if session.get_nested_transaction() is not None:
-        return
-    session.info.pop(REBUILD_KEY, None)
-    session.info.pop(RUN_FINISHED_KEY, None)
+    discard_rebuild_frame(session, transaction)
 
 
 @event.listens_for(Session, "after_commit")

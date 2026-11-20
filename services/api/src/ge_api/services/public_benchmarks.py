@@ -65,9 +65,8 @@ from ge_api.schemas import (
 from ge_api.services.analyze_parts import EVIDENCE, Part
 from ge_api.services.analyze_rebuild import (
     LISTING,
-    REBUILD_KEY,
-    RUN_FINISHED_KEY,
     request_rebuilds,
+    root_rebuild_frame,
 )
 from ge_api.services.analyze_stats import (
     page_selection,
@@ -1175,8 +1174,8 @@ def ask_listings_on_commit(sync_session: Session) -> None:
         return
     # Review (PR 07, an extra read on every asking commit) does not hold: measured at
     # 1.121x (+0.18 ms) on a mark-and-ask commit, approved at the lane's review.
-    info = sync_session.info
-    asked = {owner for kind, owner in info.get(REBUILD_KEY, ()) if kind == "benchmark"}
+    frame = root_rebuild_frame(sync_session)
+    asked = {owner for kind, owner in frame.owners if kind == "benchmark"}
     if not asked:
         return
     listed = set(
@@ -1194,7 +1193,7 @@ def ask_listings_on_commit(sync_session: Session) -> None:
     # refresh, past the gap, follows as soon as the pass stores the new one.
     ended = {
         owner
-        for kind, owner in info.get(RUN_FINISHED_KEY, ())
+        for kind, owner in frame.run_finished
         if kind == "benchmark" and owner in listed
     }
     request_rebuilds(session, [(LISTING, owner) for owner in ended], run_finished=True)
