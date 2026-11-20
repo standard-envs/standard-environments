@@ -6,6 +6,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -33,7 +35,8 @@ def test_mixed_api_worker_api_keeps_the_migrated_database() -> None:
     env["GE_API_TEST_DATABASE_URL"] = base.set(database=name).render_as_string(
         hide_password=False
     )
-    env["PYTEST_XDIST_WORKER"] = env.get("PYTEST_XDIST_WORKER", "gw0")
+    worker = env.get("PYTEST_XDIST_WORKER")
+    env["PYTEST_XDIST_WORKER"] = worker if worker and worker != "master" else "gw0"
     env.pop("PYTEST_CURRENT_TEST", None)
     try:
         result = subprocess.run(
@@ -404,6 +407,14 @@ def test_a_scratch_create_retries_while_a_sibling_copies_template1() -> None:
     assert calls == ['CREATE DATABASE "ge_test_x_tpb_1"'] * 3
 
 
+def _fixture_request() -> pytest.FixtureRequest:
+    """Give direct fixture calls a stash separate from the running suite."""
+    return cast(
+        pytest.FixtureRequest,
+        SimpleNamespace(config=SimpleNamespace(stash=pytest.Stash())),
+    )
+
+
 def test_each_lane_recreates_a_database_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,
@@ -419,11 +430,14 @@ def test_each_lane_recreates_a_database_of_its_own(
         "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x",
     )
     urls = []
+    isolated = _fixture_request()
+    real = set(request.config.stash.get(testing._WORKER_DATABASES, set()))
     for lane in ("gw0", "gw1"):
         monkeypatch.setenv("PYTEST_XDIST_WORKER", lane)
-        urls.append(testing.database_url.__wrapped__(request))
-        assert testing.database_url.__wrapped__(request) == urls[-1]
+        urls.append(testing.database_url.__wrapped__(isolated))
+        assert testing.database_url.__wrapped__(isolated) == urls[-1]
     assert urls[0] != urls[1] and recreated == urls
+    assert request.config.stash.get(testing._WORKER_DATABASES, set()) == real
     assert [sa.engine.make_url(u).database for u in urls] == [
         "ge_test_x_gw0",
         "ge_test_x_gw1",
@@ -450,10 +464,13 @@ def test_worker_database_is_retried_after_recreation_fails(
         "GE_API_TEST_DATABASE_URL",
         "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_retry_fixture",
     )
+    isolated = _fixture_request()
+    real = set(request.config.stash.get(testing._WORKER_DATABASES, set()))
     with pytest.raises(RuntimeError, match="failed to recreate"):
-        testing.database_url.__wrapped__(request)
-    assert testing.database_url.__wrapped__(request) == attempts[0]
+        testing.database_url.__wrapped__(isolated)
+    assert testing.database_url.__wrapped__(isolated) == attempts[0]
     assert attempts == [attempts[0], attempts[0]]
+    assert request.config.stash.get(testing._WORKER_DATABASES, set()) == real
 
 
 def test_a_clone_outlasts_the_servers_statement_timeout(
