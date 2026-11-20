@@ -17,9 +17,9 @@ plugins=(code-review open-code-review)
 workflows=(code-review.yml open-code-review.yml)
 # Every path a copy writes. A clone with uncommitted changes in any of them is refused untouched.
 owned=(plugins/README.md plugins/.gitignore "${plugins[@]/#/plugins/}" "${workflows[@]/#/.github/workflows/}")
-# Bytecode Python writes when a copy runs is rebuilt from the code and holds no one's work,
-# so it neither stops a copy nor outlives one.
-guarded=("${owned[@]}" ':(exclude,glob)**/__pycache__/**')
+# Bytecode Python writes when a copy runs is rebuilt from the code and holds no one's work, so it
+# neither stops a copy nor outlives one; any other file under __pycache__ still stops it.
+guarded=("${owned[@]}" ':(exclude,glob)**/__pycache__/*.pyc')
 
 for dir in "$@"; do
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || {
