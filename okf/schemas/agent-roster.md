@@ -92,7 +92,8 @@ and before the first write it is `provider_unavailable`), with
 provider-tagged operator registrations from LiteLLM's control-plane `/model/info`,
 likewise read from a stored row. CheaperInference rows keep ids such as
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. **460:**
-`GET /agents` reads every non-OpenRouter `PLATFORM_GATEWAY_PROVIDERS` row
+`GET /agents` reads every `PLATFORM_GATEWAY_PROVIDERS` row whose
+`ModelProvider.catalog_public` is false (OpenRouter's public list is its own stored row)
 generically (`routers/agents.py`, `stored_gateway_models`) and never calls the gateway:
 the worker's hourly sync, its start pass and the admin refresh store each provider's
 `/model/info` listing in `platform_catalogs`, and `LiteLlmProxyClient` holds none. A read

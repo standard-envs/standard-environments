@@ -38,6 +38,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -124,6 +125,23 @@ def _service(sessions, gateway: _Gateway):
         http_adapters={},
         stored=stored_platform_catalogs(sessions),
     )
+
+
+def test_a_row_with_a_public_list_is_left_out_of_the_gateway_providers(
+    monkeypatch,
+) -> None:
+    """The gateway listing skips each provider whose row says its list is public."""
+    public = {"cheaperinference"}
+    rows = {
+        pid: replace(row, catalog_public=pid in public)
+        for pid, row in MODEL_PROVIDERS.items()
+        if pid in PLATFORM_GATEWAY_PROVIDERS
+    }
+    monkeypatch.setattr(
+        platform_catalogs, "MODEL_PROVIDERS", {**MODEL_PROVIDERS, **rows}
+    )
+
+    assert platform_catalogs.gateway_providers() == ("openrouter", "deepseek")
 
 
 @pytest.fixture

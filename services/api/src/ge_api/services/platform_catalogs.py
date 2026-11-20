@@ -177,8 +177,12 @@ async def stored_gateway_models(
 
 
 def gateway_providers() -> tuple[str, ...]:
-    """The platform gateway providers whose model listing is a stored row."""
-    return tuple(pid for pid in PLATFORM_GATEWAY_PROVIDERS if pid != "openrouter")
+    """The platform gateway providers whose list is the gateway's, not a public one."""
+    return tuple(
+        pid
+        for pid in PLATFORM_GATEWAY_PROVIDERS
+        if not MODEL_PROVIDERS[pid].catalog_public
+    )
 
 
 async def _gateway_catalog(proxy: LiteLlmProxyClient, provider_id: str) -> ModelCatalog:
