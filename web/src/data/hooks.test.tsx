@@ -4962,15 +4962,8 @@ const listingRow = () => ({
         unreadable: [],
       });
       const listing = {
-        ...row("codex"),
+        ...listingRow(),
         satisfyingCredentialId: "cred-1",
-        modelCatalog: {
-          state: "credential_derived" as const,
-          choices: [],
-          freshness: "unavailable" as const,
-          reason: "listing" as const,
-          userListed: true,
-        },
       };
       let codexStored = false;
       const models = vi.spyOn(api, "fetchAgentModels").mockImplementation(async () => {
