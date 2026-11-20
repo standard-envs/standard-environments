@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
@@ -51,7 +51,7 @@ class LocalSupervisorService(Protocol):
         """Wire each local runner's supervisor exit callback to *wake*."""
         ...
 
-    async def mark_exited_supervisors(self) -> list[UUID]:
+    async def adopt_supervisors_at_start(self) -> list[UUID]:
         """Adopt running local rows and mark unscheduled exited rows due."""
         ...
 
@@ -193,7 +193,7 @@ async def _wake_exited_once(
         service.watch_supervisors(asyncio.get_running_loop(), wake)
     partial_error: PartialSupervisorAdoptionError | None = None
     try:
-        exited = await service.mark_exited_supervisors()
+        exited = await service.adopt_supervisors_at_start()
     except PartialSupervisorAdoptionError as exc:
         exited = exc.due
         partial_error = exc
@@ -221,3 +221,14 @@ def wake_exited_beside(
             raise
 
     run_beside(start, EXITED_SUPERVISORS_PASS)
+
+
+def start_local_supervisors(
+    service: LocalSupervisorService,
+    queues: Collection[str],
+    wake: Callable[[list[UUID]], Awaitable[int]],
+) -> None:
+    """Wire local supervisor exit wakes and, on a host worker, run the start pass."""
+    service.watch_supervisors(asyncio.get_running_loop(), wake)
+    if "host" in queues:
+        wake_exited_beside(service, wake)

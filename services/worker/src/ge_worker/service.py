@@ -7133,10 +7133,52 @@ class JobService:
             return False
         return True
 
-    async def mark_exited_supervisors(self) -> list[UUID]:
-        """Adopt every running local row's live supervisor or runtime, and set `look_at`
-        on exited rows that have neither `look_at` nor `due_at`."""
+    async def adopt_supervisors_at_start(self) -> list[UUID]:
+        """Adopt every running local row's live supervisor or runtime at worker start,
+        and set `look_at` on exited rows that have neither `look_at` nor `due_at`."""
         return await adopt_and_mark_exited_supervisors(self)
+
+    async def mark_exited_supervisors(self) -> list[UUID]:
+        """Unscheduled running local rows whose supervisor ended: set `look_at`; kept
+        until `zombie-fence` gives post-reap zombie recovery an event (Code rule 11)."""
+        local = self._local_runners()
+        if not local:
+            return []
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    sa.select(JobSubmission.job_id, JobSubmission.environment).where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.environment.in_(list(local)),
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.look_at.is_(None),
+                        JobSubmission.due_at.is_(None),
+                    )
+                )
+            ).all()
+        due = [
+            job_id
+            for job_id, env in rows
+            if await asyncio.to_thread(local[env].exited, job_id)
+        ]
+        if due:
+            async with self._sessionmaker() as session:
+                due = list(
+                    await session.scalars(
+                        sa.update(JobSubmission)
+                        .where(
+                            JobSubmission.job_id.in_(due),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.look_at.is_(None),
+                            JobSubmission.due_at.is_(None),
+                        )
+                        .values(look_at=sa.func.now())
+                        .returning(JobSubmission.job_id)
+                    )
+                )
+                await session.commit()
+        return due
 
     async def sweep_automatic_retries(self) -> int:
         """Run one un-looped retry batch; kept for the test driver."""

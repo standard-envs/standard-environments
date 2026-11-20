@@ -18,8 +18,7 @@ import pytest
 
 from ge_core.adapters import local_runner as local_runner_mod
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.harbor_runtime import runtime_state
-from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import RunHandle, RunStatus
 
 
 def test_linux_pidfd_closes_descriptor_when_selector_creation_fails(
@@ -166,89 +165,6 @@ async def test_wait_exit_failure_wakes_job_and_allows_rearming_live_runtime_memb
         if proc.poll() is None:
             proc.kill()
         proc.wait(timeout=5)
-
-
-async def test_zombie_only_runtime_group_is_inactive_immediately_without_polling(
-    tmp_path: Path,
-) -> None:
-    """A runtime group whose only remaining members are zombies (`Z`) has already
-    completed in the kernel and reports `INACTIVE` / `FAILED` with zero waiters."""
-    runner = LocalHarborRunner(tmp_path / "runs")
-    job_id = uuid4()
-    job_dir = runner.job_dir(job_id)
-    job_dir.mkdir(parents=True)
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    handle = RunHandle(
-        job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid)
-    )
-    runner._write_handle(handle)
-    runtime_path = job_dir / "runtime.json"
-
-    holder_code = (
-        "import os, sys\n"
-        "from ge_core.harbor_runtime import process_start_identity\n"
-        "r, w = os.pipe()\n"
-        "pid = os.fork()\n"
-        "if pid == 0:\n"
-        "    os.close(r)\n"
-        "    os.setsid()\n"
-        "    ident = process_start_identity(os.getpid())\n"
-        "    os.write(w, f'{os.getpid()}\\t{ident}\\n'.encode())\n"
-        "    os.close(w)\n"
-        "    os._exit(0)\n"
-        "os.close(w)\n"
-        "sys.stdout.write(os.read(r, 512).decode())\n"
-        "sys.stdout.flush()\n"
-        "os.close(r)\n"
-        "sys.stdin.read()\n"
-        "os.waitpid(pid, 0)\n"
-    )
-    holder = subprocess.Popen(
-        [sys.executable, "-c", holder_code],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    wakes: list[UUID] = []
-    runner.on_supervisor_exit = wakes.append
-    try:
-        assert holder.stdout is not None
-        zombie_line = (await asyncio.to_thread(holder.stdout.readline)).strip()
-        zombie_pid_str, zombie_ident = zombie_line.split("\t", 1)
-        zombie_pid = int(zombie_pid_str)
-        armed = local_runner_mod._arm_pid_exit_wait(zombie_pid)
-        if armed is not None:
-            wait_exit, close_wait = armed
-            try:
-                await asyncio.to_thread(wait_exit)
-            finally:
-                close_wait()
-
-        runtime_path.write_text(
-            json.dumps(
-                {
-                    "run_id": str(uuid4()),
-                    "pid": zombie_pid,
-                    "pgid": zombie_pid,
-                    "start_identity": zombie_ident,
-                }
-            )
-        )
-        os.chmod(runtime_path, 0o600)
-
-        assert runtime_state(runtime_path) is RuntimeState.INACTIVE
-        assert runner.adopt_or_exited(job_id) is True
-        observed = await runner.status(handle)
-        assert observed.status is RunStatus.FAILED
-        assert wakes == []
-    finally:
-        if holder.stdin is not None and not holder.stdin.closed:
-            holder.stdin.close()
-        if holder.poll() is None:
-            holder.kill()
-        holder.wait(timeout=5)
 
 
 async def test_watch_surviving_runtime_is_idempotent_and_chains_across_group_members(
@@ -455,11 +371,11 @@ async def test_arming_runtime_waiter_propagates_oserror_when_no_member_succeeds(
         proc.wait(timeout=5)
 
 
-def test_linux_zombie_check_fails_closed_on_hidden_or_unreadable_proc_entries(
+def test_linux_visibility_check_detects_hidden_or_unreadable_proc_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`group_is_zombie_only` returns False on Linux when a `/proc/<pid>` entry raises
-    `PermissionError` or `/proc` is mounted with `hidepid` hiding other users' PIDs."""
+    """`group_visibility_restricted` detects unreadable `/proc/<pid>` entries and
+    `hidepid` mounts while `non_zombie_group_members` still finds own live members."""
     from ge_core import harbor_runtime
 
     proc_root = tmp_path / "proc"
@@ -487,7 +403,7 @@ def test_linux_zombie_check_fails_closed_on_hidden_or_unreadable_proc_entries(
     monkeypatch.setattr(harbor_runtime.sys, "platform", "linux")
     monkeypatch.setattr(harbor_runtime, "Path", fake_path)
 
-    assert harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242") is True
+    assert harbor_runtime.group_visibility_restricted(100) is False
 
     hidden_sibling = proc_root / "101"
     hidden_sibling.mkdir()
@@ -496,17 +412,14 @@ def test_linux_zombie_check_fails_closed_on_hidden_or_unreadable_proc_entries(
     unreadable_stat.chmod(0o000)
     try:
         if os.geteuid() != 0:
-            assert (
-                harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242")
-                is False
-            )
+            assert harbor_runtime.group_visibility_restricted(100) is True
     finally:
         unreadable_stat.chmod(0o600)
     unreadable_stat.unlink()
     hidden_sibling.rmdir()
 
     mounts.write_text("proc /proc proc rw,relatime,hidepid=2 0 0\n")
-    assert harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242") is False
+    assert harbor_runtime.group_visibility_restricted(100) is True
 
     live_own = proc_root / "102"
     live_own.mkdir()
@@ -516,7 +429,7 @@ def test_linux_zombie_check_fails_closed_on_hidden_or_unreadable_proc_entries(
     live_own.rmdir()
 
     mounts.write_text("proc /proc proc rw,relatime,hidepid=invisible 0 0\n")
-    assert harbor_runtime.group_is_zombie_only(100, 100, "linux:boot-1:4242") is False
+    assert harbor_runtime.group_visibility_restricted(100) is True
 
 
 async def test_failed_waiter_thread_start_discards_candidate_so_retry_can_rearm(
@@ -600,9 +513,8 @@ async def test_failed_waiter_thread_start_discards_candidate_so_retry_can_rearm(
 def test_zombie_group_under_restricted_proc_raises_for_recovery_instead_of_stranding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When `hidepid` or an unreadable `/proc` entry prevents `group_is_zombie_only`
-    from proving a zombie-only group finished and no live member can be watched,
-    `watch_surviving_runtime` raises `PermissionError` so callers retry until reaped."""
+    """Under `hidepid` or unreadable `/proc`, an unwatched zombie group raises
+    `PermissionError` from `watch_surviving_runtime` so callers retry until reaped."""
     from ge_core import harbor_runtime
 
     proc_root = tmp_path / "proc"

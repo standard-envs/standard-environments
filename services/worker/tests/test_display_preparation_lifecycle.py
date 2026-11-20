@@ -943,7 +943,7 @@ async def test_only_a_host_worker_runs_exited_supervisor_start_pass(
         startup_complete.set()
     )
     start_pass = Mock()
-    monkeypatch.setattr(main, "wake_exited_beside", start_pass, raising=False)
+    monkeypatch.setattr("ge_worker.local_supervisors.wake_exited_beside", start_pass)
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)

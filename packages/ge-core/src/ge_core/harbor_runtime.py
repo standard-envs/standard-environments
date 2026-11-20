@@ -204,27 +204,6 @@ def pid_is_zombie(pid: int) -> bool:
     return bool(fields) and fields[0] in {"Z", "X", "x"}
 
 
-def group_is_zombie_only(pgid: int, leader_pid: int, leader_identity: str) -> bool:
-    """True when *pgid* holds only exited (`Z`) members of ours and zero live ones."""
-    if sys.platform.startswith("linux") and leader_pid > 0:
-        with contextlib.suppress(OSError, UnicodeError, IndexError, ValueError):
-            stat_text = Path(f"/proc/{leader_pid}/stat").read_text()
-            fields = stat_text[stat_text.rfind(")") + 2 :].split()
-            if int(fields[2]) == pgid and fields[0] not in {"Z", "X", "x"}:
-                return False
-    states = _group_member_states(pgid, strict=True)
-    if not states:
-        return False
-    my_uid = os.getuid()
-    if any(uid != my_uid or not is_zombie for _, uid, is_zombie in states):
-        return False
-    if any(pid == leader_pid for pid, _, _ in states):
-        ident = process_start_identity(leader_pid)
-        if ident is not None and ident != leader_identity:
-            return False
-    return True
-
-
 def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
     """Atomically publish one owner-only, fsynced runtime state payload."""
     staged = path.with_name(f".{path.name}.{run_id}.tmp")
@@ -488,6 +467,59 @@ def launch_intent_remaining(
     return max(0.0, timeout_seconds - (time.time() - intent.created_at))
 
 
+def _recover_staged_under_lock(path: Path) -> None:
+    """Under `_launch_lock`, revoke a validated pre-exec launch intent before removing
+    its single matching abandoned `.tmp` stage; committed or ambiguous state stands."""
+    staged_files = list(path.parent.glob(f".{path.name}.*.tmp"))
+    if len(staged_files) != 1 or staged_files[0].is_symlink():
+        return
+    staged = staged_files[0]
+    prefix = f".{path.name}."
+    suffix = ".tmp"
+    if not (staged.name.startswith(prefix) and staged.name.endswith(suffix)):
+        return
+    stage_run_id = staged.name[len(prefix) : -len(suffix)]
+    try:
+        if str(UUID(stage_run_id)) != stage_run_id:
+            return
+        intent = _read_launch_intent(path)
+    except (OSError, UnicodeError, ValueError):
+        return
+    if intent.run_id != stage_run_id:
+        return
+    _unlink_durable(path)
+    _unlink_durable(staged)
+
+
+def try_recover_staged_publication(path: Path) -> bool:
+    """Inspect a staged runtime file non-blockingly under `_launch_lock`; returns False
+    only while a live writer holds the lock."""
+    lock_path = path.with_name(f".{path.name}.launch.lock")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        try:
+            _recover_staged_under_lock(path)
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        return True
+    finally:
+        os.close(fd)
+
+
+def recover_staged_publication_blocking(path: Path) -> None:
+    """Wait on `_launch_lock` until the active writer commits or dies, then reread and
+    revoke any abandoned matching pre-exec stage under the same lock."""
+    with _launch_lock(path):
+        _recover_staged_under_lock(path)
+
+
 def runtime_state(
     path: Path, *, launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS
 ) -> RuntimeState:
@@ -525,17 +557,8 @@ def runtime_state(
         os.killpg(record.pgid, 0)
     except ProcessLookupError:
         return RuntimeState.INACTIVE
-    except PermissionError:
-        if group_is_zombie_only(record.pgid, record.pid, record.start_identity):
-            return RuntimeState.INACTIVE
+    except (PermissionError, OSError):
         return RuntimeState.UNKNOWN
-    except OSError:
-        return RuntimeState.UNKNOWN
-
-    if sys.platform.startswith("linux") and group_is_zombie_only(
-        record.pgid, record.pid, record.start_identity
-    ):
-        return RuntimeState.INACTIVE
 
     current_identity = process_start_identity(record.pid)
     if current_identity is None:

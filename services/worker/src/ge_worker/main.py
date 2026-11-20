@@ -80,7 +80,7 @@ from ge_worker.control_lease import (
 )
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.instance_lock import acquire_instance_locks
-from ge_worker.local_supervisors import wake_exited_beside
+from ge_worker.local_supervisors import start_local_supervisors
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.plugin_triggers import build_trigger_consumer
 from ge_worker.repo_imports import RepoImportActivities
@@ -594,12 +594,7 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # Clean up if a dead process lost its ask after a revoke or a key release.
             ask_cleanup_beside()
-            # A local supervisor's exit wakes its job's workflow (KTD7).
-            service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
-            # On a host worker, adopt live supervisors across a restart and wake any
-            # that already ended while no worker ran.
-            if "host" in queues:
-                wake_exited_beside(service, activities.wake)
+            start_local_supervisors(service, queues, activities.wake)
             # Drain undecided failed sources once at start, retrying failed batches.
             retry_decisions = (
                 asyncio.create_task(_supervise_automatic_retry_drain(service))

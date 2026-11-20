@@ -216,6 +216,7 @@ async def test_a_worker_without_host_scope_issues_no_supervisor_queries_in_sweep
     sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
     try:
         assert await service.mark_exited_supervisors() == []
+        assert await service.adopt_supervisors_at_start() == []
         assert statements == []
 
         service.mark_revoked_runs = AsyncMock(return_value=([], []))
@@ -230,29 +231,6 @@ async def test_a_worker_without_host_scope_issues_no_supervisor_queries_in_sweep
         sa.event.remove(engine.sync_engine, "before_cursor_execute", record)
     service.watch_supervisors(asyncio.get_running_loop(), AsyncMock(return_value=0))
     assert runner.on_supervisor_exit is None
-    assert await _look_at(session, ended.job_id) is None
-
-
-async def test_sweep_batch_status_never_checks_local_supervisors_even_on_host_worker(
-    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Local supervisor recovery runs at worker start, never on the 10-second row."""
-    runner = LocalHarborRunner(tmp_path / "runs")
-    ended = _running()
-    session.add(ended)
-    await session.flush()
-    runner.job_dir(ended.job_id).mkdir(parents=True)
-    (runner.job_dir(ended.job_id) / "exit_code").write_text("0\n")
-
-    service = _service(session, runner, serves=["host", "control"])
-    service.mark_revoked_runs = AsyncMock(return_value=([], []))
-    service.held_heads = AsyncMock(return_value=[])
-    activities = JobActivities(
-        service, AsyncMock(), TemporalSettings(), host_queue="ge-runs-local-test"
-    )
-    monkeypatch.setattr(activities, "wake_deleted_rows", AsyncMock(return_value=0))
-
-    assert await activities.sweep_batch_status() == 0
     assert await _look_at(session, ended.job_id) is None
 
 
@@ -272,7 +250,7 @@ async def test_wake_exited_beside_marks_and_wakes_at_start_and_retries_a_failed_
     (runner.job_dir(ended.job_id) / "exit_code").write_text("0\n")
 
     service = _service(session, runner, serves=["host", "control"])
-    real_mark = service.mark_exited_supervisors
+    real_mark = service.adopt_supervisors_at_start
     attempts = 0
 
     async def flaky_mark() -> list[UUID]:
@@ -283,7 +261,7 @@ async def test_wake_exited_beside_marks_and_wakes_at_start_and_retries_a_failed_
             raise ConnectionError("database briefly unreachable")
         return await real_mark()
 
-    service.mark_exited_supervisors = flaky_mark
+    service.adopt_supervisors_at_start = flaky_mark
     woken: list[UUID] = []
     done = asyncio.Event()
 
@@ -375,7 +353,7 @@ async def test_a_supervisor_alive_at_worker_start_wakes_its_job_when_it_later_ex
     )
 
     service = _service(session, runner, serves=["host", "control"])
-    real_mark = service.mark_exited_supervisors
+    real_mark = service.adopt_supervisors_at_start
     start_finished = asyncio.Event()
 
     async def observe_start() -> list[UUID]:
@@ -384,7 +362,7 @@ async def test_a_supervisor_alive_at_worker_start_wakes_its_job_when_it_later_ex
         start_finished.set()
         return result
 
-    service.mark_exited_supervisors = observe_start
+    service.adopt_supervisors_at_start = observe_start
     woken: list[UUID] = []
     done = asyncio.Event()
 
@@ -464,7 +442,7 @@ async def test_an_exit_right_after_the_dead_pid_check_wakes_from_the_prearmed_wa
 
     try:
         service.watch_supervisors(asyncio.get_running_loop(), wake)
-        assert await service.mark_exited_supervisors() == []
+        assert await service.adopt_supervisors_at_start() == []
         await asyncio.wait_for(done.wait(), timeout=2)
     finally:
         if proc.stdin is not None and not proc.stdin.closed:
@@ -499,8 +477,8 @@ def _engine_service(
 async def test_live_supervisors_with_look_at_or_due_at_at_start_still_wake_on_exit(
     isolated_engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect A: running local rows that carry `look_at` or `due_at` at worker start
-    still adopt exit waiters (without overwriting `due_at`) and wake when they exit."""
+    """Running local rows that carry `look_at` or `due_at` at worker start still adopt
+    exit waiters (without overwriting `due_at`) and wake when they exit."""
     from ge_worker.service import wake_exited_beside
 
     runner = LocalHarborRunner(tmp_path / "runs")
@@ -530,7 +508,7 @@ async def test_live_supervisors_with_look_at_or_due_at_at_start_still_wake_on_ex
             )
         )
 
-    real_mark = service.mark_exited_supervisors
+    real_mark = service.adopt_supervisors_at_start
     started = asyncio.Event()
 
     async def observe_start() -> list[UUID]:
@@ -539,7 +517,7 @@ async def test_live_supervisors_with_look_at_or_due_at_at_start_still_wake_on_ex
         started.set()
         return result
 
-    monkeypatch.setattr(service, "mark_exited_supervisors", observe_start)
+    monkeypatch.setattr(service, "adopt_supervisors_at_start", observe_start)
     woken: set[UUID] = set()
     both_woken = asyncio.Event()
 
@@ -585,8 +563,8 @@ async def test_live_supervisors_with_look_at_or_due_at_at_start_still_wake_on_ex
 async def test_a_row_failing_to_arm_still_marks_and_wakes_other_exited_rows_and_retries(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect C: one row raising `OSError` in `adopt_or_exited` does not prevent marking
-    and waking exited siblings, and `retry_beside` retries the failed row."""
+    """One row raising `OSError` in `adopt_or_exited` does not prevent marking and
+    waking exited siblings, and `retry_beside` retries the failed row."""
     from ge_worker.service import wake_exited_beside
 
     monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.02)
@@ -635,8 +613,8 @@ async def test_a_row_failing_to_arm_still_marks_and_wakes_other_exited_rows_and_
 async def test_dead_supervisor_with_no_exit_code_and_callback_marks_and_wakes(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Defect D: with `on_supervisor_exit` installed, a dead supervisor without an
-    `exit_code` file hits `armed is None` in `adopt_or_exited` and wakes at startup."""
+    """With `on_supervisor_exit` installed, a dead supervisor without an `exit_code`
+    file hits `armed is None` in `adopt_or_exited` and wakes at startup."""
     from ge_worker.service import wake_exited_beside
 
     runner = LocalHarborRunner(tmp_path / "runs")
@@ -718,7 +696,7 @@ async def test_mark_exited_supervisors_adopts_off_loop_with_no_open_transaction(
 
     monkeypatch.setattr(runner, "adopt_or_exited", inspect_adopt)
     try:
-        assert await service.mark_exited_supervisors() == [ended.job_id]
+        assert await service.adopt_supervisors_at_start() == [ended.job_id]
     finally:
         sa.event.remove(isolated_engine.sync_engine, "begin", on_begin)
         sa.event.remove(isolated_engine.sync_engine, "commit", on_end)
@@ -772,7 +750,7 @@ async def test_start_pass_retry_reuses_live_supervisor_waiter_without_rearming(
     os.chmod(flaky_dir / "handle.json", 0o600)
 
     service = _service(session, runner, serves=["host", "control"])
-    real_mark = service.mark_exited_supervisors
+    real_mark = service.adopt_supervisors_at_start
     passes = 0
 
     async def healing_mark() -> list[UUID]:
@@ -787,7 +765,7 @@ async def test_start_pass_retry_reuses_live_supervisor_waiter_without_rearming(
                 (flaky_dir / "exit_code").write_text("0\n")
             raise
 
-    monkeypatch.setattr(service, "mark_exited_supervisors", healing_mark)
+    monkeypatch.setattr(service, "adopt_supervisors_at_start", healing_mark)
     woken: list[UUID] = []
     flaky_woke = asyncio.Event()
     live_woke = asyncio.Event()

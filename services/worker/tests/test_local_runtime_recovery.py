@@ -12,6 +12,7 @@ import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ge_api.db import background
 from ge_api.db.tables import JobSubmission
-from ge_core.adapters import local_runner as local_runner_mod
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
@@ -198,7 +198,7 @@ async def test_a_restarted_worker_adopts_a_runtime_whose_supervisor_already_died
             .values(look_at=None)
         )
 
-    real_mark = service.mark_exited_supervisors
+    real_mark = service.adopt_supervisors_at_start
     started = asyncio.Event()
 
     async def observe_start() -> list[UUID]:
@@ -207,7 +207,7 @@ async def test_a_restarted_worker_adopts_a_runtime_whose_supervisor_already_died
         started.set()
         return result
 
-    monkeypatch.setattr(service, "mark_exited_supervisors", observe_start)
+    monkeypatch.setattr(service, "adopt_supervisors_at_start", observe_start)
     wakes: asyncio.Queue[list[UUID]] = asyncio.Queue()
 
     async def wake(ids: list[UUID]) -> int:
@@ -248,11 +248,92 @@ async def test_a_restarted_worker_adopts_a_runtime_whose_supervisor_already_died
         await background.stop_beside()
 
 
-async def test_a_zombie_only_runtime_group_terminalizes_on_poll_once_without_retry_loop(
-    isolated_engine: AsyncEngine, tmp_path: Path
+async def test_dead_supervisor_post_reap_zombie_recovers_on_sweep_no_false_inactive(
+    isolated_engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A dead supervisor's zombie-only (`Z`) runtime group ends `poll_once` at once
-    without arming `retry_beside` or waiting for the zombie's parent to reap it."""
+    """A forked live grandchild never allows a false `INACTIVE` submit gate; when a
+    dead supervisor's last member is reaped after its exit look, the sweep wakes it."""
+    from unittest.mock import AsyncMock
+
+    from ge_core import harbor_runtime
+    from ge_core.adapters.local_runner import UnsafeRuntimeState
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    # Part 1: parent forks grandchild after /proc scan and turns zombie before stat.
+    proc_root = tmp_path / "proc"
+    (proc_root / "sys/kernel/random").mkdir(parents=True)
+    (proc_root / "sys/kernel/random/boot_id").write_text("boot-1\n")
+    (proc_root / "mounts").write_text("proc /proc proc rw,relatime 0 0\n")
+    parent_dir = proc_root / "150"
+    parent_dir.mkdir()
+    zeros = " ".join(["0"] * 15)
+    uid = os.getuid()
+    (parent_dir / "stat").write_text(f"150 (child) S 1 100 100 {zeros} 4242 0\n")
+
+    class ForkingProcDir:
+        """Snapshot PID 150, then fork live grandchild 200 and turn 150 zombie."""
+
+        def iterdir(self) -> list[Any]:
+            """Return snapshot before grandchild 200 appears and 150 turns zombie."""
+            entries = list(proc_root.iterdir())
+            child_dir = proc_root / "200"
+            if not child_dir.exists():
+                child_dir.mkdir()
+                (child_dir / "stat").write_text(
+                    f"200 (grandchild) S 1 100 100 {zeros} 4299 0\n"
+                )
+                (parent_dir / "stat").write_text(
+                    f"150 (child) Z 1 100 100 {zeros} 4242 0\n"
+                )
+            return entries
+
+    real_path = Path
+
+    def fake_path(raw: str | os.PathLike[str]) -> Any:
+        """Redirect `/proc` reads into the fork-race `/proc` tree."""
+        text = os.fspath(raw)
+        if text == "/proc":
+            return ForkingProcDir()
+        if text.startswith("/proc/"):
+            return proc_root / text.removeprefix("/proc/")
+        return real_path(raw)
+
+    gate_runner = LocalHarborRunner(tmp_path / "gate-runs")
+    gate_job = uuid4()
+    gate_dir = gate_runner.job_dir(gate_job)
+    gate_dir.mkdir(parents=True)
+    gate_rt = gate_dir / "runtime.json"
+    gate_rt.write_text(
+        json.dumps(
+            {
+                "run_id": str(uuid4()),
+                "pid": 100,
+                "pgid": 100,
+                "start_identity": "linux:boot-1:4242",
+            }
+        )
+    )
+    os.chmod(gate_rt, 0o600)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(harbor_runtime.sys, "platform", "linux")
+        mp.setattr(harbor_runtime, "Path", fake_path)
+        mp.setattr(harbor_runtime.os, "killpg", lambda _pgid, _sig: None)
+        mp.setattr(
+            harbor_runtime.os,
+            "kill",
+            lambda _pid, _sig: (_ for _ in ()).throw(
+                ProcessLookupError(3, "No such process")
+            ),
+        )
+        mp.setattr(harbor_runtime.os, "getuid", lambda: uid)
+        with pytest.raises(UnsafeRuntimeState):
+            gate_runner._prepare_runtime_for_submit(gate_job)
+        assert gate_rt.exists()
+
+    # Part 2: dead supervisor's last member stays zombie across its exit look, then is
+    # reaped; the reconcile sweep wakes and ends the job without a status call/restart.
     runner = LocalHarborRunner(tmp_path / "runs")
     factory, service = _engine_service(isolated_engine, runner, tmp_path / "data")
     row = _running()
@@ -261,7 +342,6 @@ async def test_a_zombie_only_runtime_group_terminalizes_on_poll_once_without_ret
     row.external_ref = str(gone.pid)
     async with factory.begin() as setup:
         setup.add(row)
-
     job_dir = runner.job_dir(row.job_id)
     job_dir.mkdir(parents=True)
     runner._write_handle(
@@ -269,9 +349,14 @@ async def test_a_zombie_only_runtime_group_terminalizes_on_poll_once_without_ret
             job_id=row.job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid)
         )
     )
-    runtime_path = job_dir / "runtime.json"
-    holder_code = (
-        "import os, sys\n"
+
+    child_gate = tmp_path / "member.exit"
+    reap_gate = tmp_path / "member.reap"
+    reaped_done = tmp_path / "member.reaped"
+    for fifo in (child_gate, reap_gate, reaped_done):
+        os.mkfifo(fifo)
+    holder_script = (
+        "import os, pathlib, sys\n"
         "from ge_core.harbor_runtime import process_start_identity\n"
         "r, w = os.pipe()\n"
         "pid = os.fork()\n"
@@ -281,64 +366,96 @@ async def test_a_zombie_only_runtime_group_terminalizes_on_poll_once_without_ret
         "    ident = process_start_identity(os.getpid())\n"
         "    os.write(w, f'{os.getpid()}\\t{ident}\\n'.encode())\n"
         "    os.close(w)\n"
+        f"    pathlib.Path({str(child_gate)!r}).read_text()\n"
         "    os._exit(0)\n"
         "os.close(w)\n"
         "sys.stdout.write(os.read(r, 512).decode())\n"
         "sys.stdout.flush()\n"
         "os.close(r)\n"
-        "sys.stdin.read()\n"
+        f"pathlib.Path({str(reap_gate)!r}).read_text()\n"
         "os.waitpid(pid, 0)\n"
+        f"pathlib.Path({str(reaped_done)!r}).write_text('reaped\\n')\n"
     )
     holder = subprocess.Popen(
-        [sys.executable, "-c", holder_code],
-        stdin=subprocess.PIPE,
+        [sys.executable, "-c", holder_script],
         stdout=subprocess.PIPE,
         text=True,
         start_new_session=True,
     )
-    wakes: list[UUID] = []
+    exit_woke = asyncio.Event()
+    sweep_woke = asyncio.Event()
+    service.mark_revoked_runs = AsyncMock(return_value=([], []))  # type: ignore[method-assign]
+    service.mark_batch_looks = AsyncMock(return_value=[])  # type: ignore[method-assign]
+    service.held_heads = AsyncMock(return_value=[])  # type: ignore[method-assign]
+    activities = JobActivities(
+        service, AsyncMock(), TemporalSettings(), host_queue="ge-runs-local-test"
+    )
+    activities.wake_deleted_rows = AsyncMock(return_value=0)  # type: ignore[method-assign]
 
-    async def wake(ids: list[UUID]) -> int:
-        """Record any unexpected wake."""
-        wakes.extend(ids)
-        return len(ids)
+    async def signal_workflow(
+        targets: Any, _workflow_id: Any
+    ) -> tuple[list[tuple[Any, Any]], int]:
+        """Drive `poll_once` / `terminalize` on each `activities.wake` signal."""
+        delivered = list(targets)
+        for key, _row in delivered:
+            if key == row.job_id:
+                still_running = await service.poll_once(row.job_id, "run-1", arm=True)
+                if not still_running:
+                    await service.terminalize(row.job_id, "run-1")
+                    sweep_woke.set()
+        return delivered, len(delivered)
+
+    async def watcher_wake(ids: list[Any]) -> int:
+        """Forward runtime-exit wakes and signal once `look_at` is cleared."""
+        woken = await activities.wake(ids)
+        exit_woke.set()
+        return woken
+
+    activities._signal = signal_workflow  # type: ignore[method-assign]
 
     try:
         assert holder.stdout is not None
-        zombie_line = (await asyncio.to_thread(holder.stdout.readline)).strip()
-        zombie_pid_str, zombie_ident = zombie_line.split("\t", 1)
-        zombie_pid = int(zombie_pid_str)
-        armed = local_runner_mod._arm_pid_exit_wait(zombie_pid)
-        if armed is not None:
-            wait_exit, close_wait = armed
-            try:
-                await asyncio.to_thread(wait_exit)
-            finally:
-                close_wait()
-
+        line = (await asyncio.to_thread(holder.stdout.readline)).strip()
+        member_pid_str, member_ident = line.split("\t", 1)
+        member_pid = int(member_pid_str)
+        runtime_path = job_dir / "runtime.json"
         runtime_path.write_text(
             json.dumps(
                 {
                     "run_id": str(uuid4()),
-                    "pid": zombie_pid,
-                    "pgid": zombie_pid,
-                    "start_identity": zombie_ident,
+                    "pid": member_pid,
+                    "pgid": member_pid,
+                    "start_identity": member_ident,
                 }
             )
         )
         os.chmod(runtime_path, 0o600)
 
-        service.watch_supervisors(asyncio.get_running_loop(), wake)
-        assert await service.poll_once(row.job_id, "run-1", arm=True) is False
-        assert background._retries == {}
-        assert wakes == []
-        await service.terminalize(row.job_id, "run-1")
+        service.watch_supervisors(asyncio.get_running_loop(), watcher_wake)
+        assert await activities.wake([row.job_id]) == 1
+
+        await asyncio.to_thread(child_gate.write_text, "exit\n")
+        await asyncio.wait_for(exit_woke.wait(), timeout=2.0)
+        async with factory() as mid_check:
+            still_zombie = await mid_check.get_one(JobSubmission, row.job_id)
+        assert still_zombie.status is RunStatus.RUNNING
+        assert still_zombie.look_at is None
+        assert still_zombie.due_at is None
+
+        await asyncio.to_thread(reap_gate.write_text, "reap\n")
+        assert (await asyncio.to_thread(reaped_done.read_text)).strip() == "reaped"
+
+        assert await activities.sweep_batch_status() == 1
+        await asyncio.wait_for(sweep_woke.wait(), timeout=2.0)
+
         async with factory() as check:
             finished = await check.get_one(JobSubmission, row.job_id)
         assert finished.status is RunStatus.FAILED
     finally:
-        if holder.stdin is not None and not holder.stdin.closed:
-            holder.stdin.close()
+        for fifo in (child_gate, reap_gate, reaped_done):
+            with contextlib.suppress(OSError):
+                fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                os.close(fd)
         if holder.poll() is None:
             holder.kill()
         holder.wait(timeout=5)

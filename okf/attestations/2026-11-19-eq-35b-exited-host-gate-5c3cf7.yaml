@@ -236,3 +236,17 @@
   status: pass
   method: "Read both okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and verified item 9 and the local-supervisor recovery section against harbor_runtime.py, local_runner_waiters.py, local_runner.py, local_supervisors.py, service.py and main.py."
   details: "Extract local_supervisors.py from JobService, preserve kernel-confirmed supervisor exit proof across _status_sync for non-child zombies, retry restricted /proc zombie-group checks, and cover live waiter reuse across start-pass retries."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-20T02:07:16Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and re-verified item 9, batch-status-sweep, SweepStep, start_local_supervisors, adopt_supervisors_at_start and mark_exited_supervisors against harbor_runtime.py, local_runner_waiters.py, local_supervisors.py, main.py, pass_timing.py, activities.py and service.py."
+  details: "Round 5: restore ESRCH-only INACTIVE rule and post-reap exited step in sweep_batch_status until zombie-fence, keep unreadable in-group start identities as wake-hint-only subscriptions, separate generation-fenced supervisor and runtime waiter slots, recover abandoned staged runtime publications under _launch_lock, and move main.py supervisor wiring into start_local_supervisors."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-20T02:07:16Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and re-verified item 9, batch-status-sweep, SweepStep, start_local_supervisors, adopt_supervisors_at_start and mark_exited_supervisors against harbor_runtime.py, local_runner_waiters.py, local_supervisors.py, main.py, pass_timing.py, activities.py and service.py."
+  details: "Round 5: restore ESRCH-only INACTIVE rule and post-reap exited step in sweep_batch_status until zombie-fence, keep unreadable in-group start identities as wake-hint-only subscriptions, separate generation-fenced supervisor and runtime waiter slots, recover abandoned staged runtime publications under _launch_lock, and move main.py supervisor wiring into start_local_supervisors."

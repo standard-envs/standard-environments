@@ -22,6 +22,8 @@ from ge_core.harbor_runtime import (
     non_zombie_group_members,
     process_start_identity,
     read_runtime_record,
+    recover_staged_publication_blocking,
+    try_recover_staged_publication,
 )
 from ge_core.ports.runner import RunHandle, RuntimeState
 
@@ -127,15 +129,24 @@ class LocalSupervisorWaiters:
         # Postgres; this tracks active waiter threads and kernel-confirmed supervisor
         # exits to stop duplicate handles or zombie-PID strandings (Code rule 13).
         self.watched_supervisors: dict[UUID, int] = {}
+        self._watched_runtime_members: dict[UUID, int] = {}
+        self._launch_generation: dict[UUID, int] = {}
+        self._supervisor_tokens: dict[UUID, tuple[int, object]] = {}
+        self._runtime_tokens: dict[UUID, tuple[int, object]] = {}
+        self._publication_tokens: dict[UUID, tuple[int, object]] = {}
         self._exited_supervisors: dict[UUID, int] = {}
-        self._waited_runtime_pids: dict[UUID, set[int]] = {}
+        self._waited_runtime_pids: dict[UUID, set[tuple[int, str | None]]] = {}
         self._arm_wait = arm_wait or (lambda: arm_pid_exit_wait)
 
     def clear_job(self, job_id: UUID) -> None:
-        """Drop remembered PIDs once *job_id*'s runtime record is retired."""
+        """Drop remembered PIDs and bump launch generation once *job_id* retires."""
         with self._lock:
+            self._launch_generation[job_id] = self._launch_generation.get(job_id, 0) + 1
             self._waited_runtime_pids.pop(job_id, None)
             self._exited_supervisors.pop(job_id, None)
+            self._watched_runtime_members.pop(job_id, None)
+            self._runtime_tokens.pop(job_id, None)
+            self._publication_tokens.pop(job_id, None)
 
     def supervisor_exited(self, job_id: UUID, external_ref: str | None) -> bool:
         """True if kernel exit was already observed for *job_id*'s supervisor PID."""
@@ -155,20 +166,30 @@ class LocalSupervisorWaiters:
         job_id: UUID,
     ) -> None:
         """Start the daemon thread that reaps a newly spawned supervisor on exit."""
+        token = object()
         with self._lock:
+            gen = self._launch_generation.get(job_id, 0) + 1
+            self._launch_generation[job_id] = gen
             self._exited_supervisors.pop(job_id, None)
+            self._waited_runtime_pids.pop(job_id, None)
+            self._watched_runtime_members.pop(job_id, None)
+            self._runtime_tokens.pop(job_id, None)
+            self._publication_tokens.pop(job_id, None)
             self.watched_supervisors[job_id] = process.pid
+            self._supervisor_tokens[job_id] = (gen, token)
         try:
             threading.Thread(
                 target=self.await_launched,
                 args=(runner, process, job_id),
+                kwargs={"_registration": (gen, token)},
                 name=f"supervisor-{job_id}",
                 daemon=True,
             ).start()
         except BaseException:
             with self._lock:
-                if self.watched_supervisors.get(job_id) == process.pid:
-                    del self.watched_supervisors[job_id]
+                if self._supervisor_tokens.get(job_id) == (gen, token):
+                    del self._supervisor_tokens[job_id]
+                    self.watched_supervisors.pop(job_id, None)
             raise
 
     def await_launched(
@@ -176,6 +197,8 @@ class LocalSupervisorWaiters:
         runner: LocalRunnerHost,
         process: subprocess.Popen[bytes],
         job_id: UUID,
+        *,
+        _registration: tuple[int, object] | None = None,
     ) -> None:
         """Reap the launched supervisor on exit, then invoke `on_supervisor_exit`."""
         exited = False
@@ -188,7 +211,14 @@ class LocalSupervisorWaiters:
             )
         finally:
             with self._lock:
-                if self.watched_supervisors.get(job_id) == process.pid:
+                if _registration is not None:
+                    gen, _ = _registration
+                    if self._supervisor_tokens.get(job_id) == _registration:
+                        del self._supervisor_tokens[job_id]
+                        self.watched_supervisors.pop(job_id, None)
+                    if exited and self._launch_generation.get(job_id, 0) == gen:
+                        self._exited_supervisors[job_id] = process.pid
+                elif self.watched_supervisors.get(job_id) == process.pid:
                     del self.watched_supervisors[job_id]
                     if exited:
                         self._exited_supervisors[job_id] = process.pid
@@ -205,12 +235,15 @@ class LocalSupervisorWaiters:
         job_id: UUID,
         *,
         is_supervisor: bool = False,
+        wake_hint_only: bool = False,
+        waited_key: tuple[int, str | None] | None = None,
+        registration: tuple[int, object] | None = None,
     ) -> None:
         """Block on an adopted process's kernel exit event, then wake its job."""
         failed = False
         try:
             wait_exit()
-            if pid > 0:
+            if pid > 0 and not wake_hint_only:
                 with contextlib.suppress(ChildProcessError, PermissionError):
                     os.waitpid(pid, os.WNOHANG)
         except Exception:  # noqa: BLE001 -- wake the worker to recheck or re-arm
@@ -220,12 +253,31 @@ class LocalSupervisorWaiters:
             with contextlib.suppress(OSError):
                 close_wait()
             with self._lock:
-                if self.watched_supervisors.get(job_id) == pid:
-                    del self.watched_supervisors[job_id]
-                    if is_supervisor and not failed:
+                current_gen = self._launch_generation.get(job_id, 0)
+                reg_gen = registration[0] if registration is not None else current_gen
+                if is_supervisor:
+                    if registration is not None:
+                        if self._supervisor_tokens.get(job_id) == registration:
+                            del self._supervisor_tokens[job_id]
+                            self.watched_supervisors.pop(job_id, None)
+                    elif self.watched_supervisors.get(job_id) == pid:
+                        del self.watched_supervisors[job_id]
+                    if not wake_hint_only and not failed and reg_gen == current_gen:
                         self._exited_supervisors[job_id] = pid
-                if failed and (waited := self._waited_runtime_pids.get(job_id)):
-                    waited.discard(pid)
+                else:
+                    if (
+                        registration is not None
+                        and self._runtime_tokens.get(job_id) == registration
+                    ):
+                        del self._runtime_tokens[job_id]
+                        self._watched_runtime_members.pop(job_id, None)
+                    if (
+                        failed
+                        and reg_gen == current_gen
+                        and waited_key is not None
+                        and (waited := self._waited_runtime_pids.get(job_id))
+                    ):
+                        waited.discard(waited_key)
         callback = runner.on_supervisor_exit
         if callback is not None:
             callback(job_id)
@@ -234,7 +286,7 @@ class LocalSupervisorWaiters:
         self, runner: LocalRunnerHost, job_id: UUID
     ) -> tuple[bool, OSError | None]:
         """Arm a kernel exit waiter on one non-zombie PID in *job_id*'s runtime group,
-        returning `(armed, last_oserror)` without re-arming a PID already waited."""
+        keeping an in-group unreadable identity as a wake hint without reaping."""
         try:
             record = read_runtime_record(runner.job_dir(job_id) / _RUNTIME_STATE_FILE)
         except FileNotFoundError:
@@ -247,21 +299,31 @@ class LocalSupervisorWaiters:
         last_error: OSError | None = None
         with self._lock:
             live_members = non_zombie_group_members(record.pgid)
-            watched = self.watched_supervisors.get(job_id)
+            watched = self._watched_runtime_members.get(job_id)
             if watched is not None and watched in live_members:
                 return True, None
+            gen = self._launch_generation.get(job_id, 0)
             waited = self._waited_runtime_pids.setdefault(job_id, set())
             ordered = ([record.pid] if record.pid in live_members else []) + [
                 pid for pid in live_members if pid != record.pid
             ]
-            for candidate in (pid for pid in ordered if pid not in waited):
+            for candidate in ordered:
+                pre_identity = process_start_identity(candidate)
+                if (
+                    candidate == record.pid
+                    and record.start_identity is not None
+                    and pre_identity is not None
+                    and pre_identity != record.start_identity
+                ):
+                    continue
                 expected = (
                     record.start_identity
-                    if candidate == record.pid
-                    else process_start_identity(candidate)
+                    if candidate == record.pid and record.start_identity is not None
+                    else pre_identity
                 )
-                if expected is None:
-                    waited.add(candidate)
+                if (expected is not None and (candidate, expected) in waited) or (
+                    expected is None and (candidate, None) in waited
+                ):
                     continue
                 try:
                     armed = arm(candidate)
@@ -275,34 +337,102 @@ class LocalSupervisorWaiters:
                     )
                     continue
                 if armed is None:
-                    waited.add(candidate)
                     continue
                 wait_exit, close_wait = armed
-                if process_start_identity(
-                    candidate
-                ) != expected or candidate not in non_zombie_group_members(record.pgid):
+                if candidate not in non_zombie_group_members(record.pgid):
                     close_wait()
-                    waited.add(candidate)
                     continue
-                waited.add(candidate)
-                self.watched_supervisors[job_id] = candidate
+                post_identity = process_start_identity(candidate)
+                if (
+                    expected is not None
+                    and post_identity is not None
+                    and post_identity != expected
+                ):
+                    close_wait()
+                    continue
+                wake_hint_only = expected is None or post_identity is None
+                waited_key = (candidate, None if wake_hint_only else expected)
+                token = object()
+                reg = (gen, token)
+                waited.add(waited_key)
+                self._watched_runtime_members[job_id] = candidate
+                self._runtime_tokens[job_id] = reg
                 try:
                     threading.Thread(
                         target=self._await_adopted,
                         args=(runner, wait_exit, close_wait, candidate, job_id),
+                        kwargs={
+                            "wake_hint_only": wake_hint_only,
+                            "waited_key": waited_key,
+                            "registration": reg,
+                        },
                         name=f"runtime-adopted-{job_id}",
                         daemon=True,
                     ).start()
                 except BaseException:
-                    if self.watched_supervisors.get(job_id) == candidate:
-                        del self.watched_supervisors[job_id]
-                    waited.discard(candidate)
+                    if self._runtime_tokens.get(job_id) == reg:
+                        del self._runtime_tokens[job_id]
+                        self._watched_runtime_members.pop(job_id, None)
+                    waited.discard(waited_key)
                     close_wait()
                     raise
                 return True, None
             if not waited:
                 self._waited_runtime_pids.pop(job_id, None)
             return False, last_error
+
+    def _arm_publication_lock_waiter(
+        self, runner: LocalRunnerHost, job_id: UUID, runtime_path: Path
+    ) -> None:
+        """Spawn at most one off-thread launch-flock waiter per launch generation."""
+        token = object()
+        with self._lock:
+            gen = self._launch_generation.get(job_id, 0)
+            existing = self._publication_tokens.get(job_id)
+            if existing is not None and existing[0] == gen:
+                return
+            reg = (gen, token)
+            self._publication_tokens[job_id] = reg
+        try:
+            threading.Thread(
+                target=self._await_publication_lock,
+                args=(runner, job_id, runtime_path, reg),
+                name=f"runtime-publish-{job_id}",
+                daemon=True,
+            ).start()
+        except BaseException:
+            with self._lock:
+                if self._publication_tokens.get(job_id) == reg:
+                    del self._publication_tokens[job_id]
+            raise
+
+    def _await_publication_lock(
+        self,
+        runner: LocalRunnerHost,
+        job_id: UUID,
+        runtime_path: Path,
+        registration: tuple[int, object],
+    ) -> None:
+        """Wait for `_launch_lock`, recover or adopt under it, and wake *job_id*."""
+        try:
+            recover_staged_publication_blocking(runtime_path)
+            with self._lock:
+                same_gen = self._launch_generation.get(job_id, 0) == registration[0]
+            if (
+                same_gen
+                and runner._runtime_state_sync(job_id, supervisor_exited=True)
+                is RuntimeState.ACTIVE
+            ):
+                self._arm_runtime_member_waiter(runner, job_id)
+        except Exception:  # noqa: BLE001 -- wake the worker to recheck on error
+            logger.exception("waiting on launch flock for job %s failed", job_id)
+        finally:
+            with self._lock:
+                if self._publication_tokens.get(job_id) == registration:
+                    del self._publication_tokens[job_id]
+        callback = runner.on_supervisor_exit
+        if callback is not None:
+            callback(job_id)
 
     def watch_surviving_runtime(
         self,
@@ -327,6 +457,16 @@ class LocalSupervisorWaiters:
             return state, None
         job_dir = runner.job_dir(job_id)
         runtime_path = job_dir / _RUNTIME_STATE_FILE
+        if state is RuntimeState.UNKNOWN and any(
+            job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")
+        ):
+            if not try_recover_staged_publication(runtime_path):
+                if runner.on_supervisor_exit is not None:
+                    self._arm_publication_lock_waiter(runner, job_id, runtime_path)
+                return state, None
+            state = runner._runtime_state_sync(job_id, supervisor_exited=True)
+            if state is RuntimeState.INACTIVE:
+                return state, None
         if state is RuntimeState.UNKNOWN:
             if any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
                 return state, None
@@ -400,6 +540,7 @@ class LocalSupervisorWaiters:
             return False
         arm = self._arm_wait()
         with self._lock:
+            gen = self._launch_generation.get(job_id, 0)
             if self._exited_supervisors.get(job_id) != pid:
                 watched = self.watched_supervisors.get(job_id)
                 if watched == pid and not runner.exited(job_id):
@@ -411,18 +552,24 @@ class LocalSupervisorWaiters:
                     else:
                         wait_exit, close_wait = armed
                         if not runner.exited(job_id):
+                            reg = (gen, object())
                             self.watched_supervisors[job_id] = pid
+                            self._supervisor_tokens[job_id] = reg
                             try:
                                 threading.Thread(
                                     target=self._await_adopted,
                                     args=(runner, wait_exit, close_wait, pid, job_id),
-                                    kwargs={"is_supervisor": True},
+                                    kwargs={
+                                        "is_supervisor": True,
+                                        "registration": reg,
+                                    },
                                     name=f"supervisor-adopted-{job_id}",
                                     daemon=True,
                                 ).start()
                             except BaseException:
-                                if self.watched_supervisors.get(job_id) == pid:
-                                    del self.watched_supervisors[job_id]
+                                if self._supervisor_tokens.get(job_id) == reg:
+                                    del self._supervisor_tokens[job_id]
+                                    self.watched_supervisors.pop(job_id, None)
                                 close_wait()
                                 raise
                             return False
