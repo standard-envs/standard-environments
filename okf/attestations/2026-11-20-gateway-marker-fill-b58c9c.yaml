@@ -1,0 +1,49 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T14:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt caching section and the Named credential guard section; checked the new fill_end_marker paragraphs, the conditions list, the probe figures and the credential-guard sentence against ge_callbacks.py, test_ge_callbacks.py and the offline probes; did not check the section's earlier paragraphs (rule, OpenRouter, CheaperInference, wire-check table) against code or re-read the other sections."
+  details: "Added fill_end_marker: the conditions it applies, the cases it leaves as sent, the aresponses and nested-marker probes, and the unset record_gateway_injection stamp."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T14:43:12Z"
+  kind: reread
+  status: pass
+  method: "Read the callbacks-secret paragraph against ge_callbacks.py; did not re-read the other sections."
+  details: "Names the end-marker fill beside the named-credential refusal in the callbacks paragraph."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T14:43:13Z"
+  kind: reread
+  status: pass
+  method: "Read the API keys guide Call models paragraph against the settings-api-keys.json seed and the first 60 lines of test_call_models_guide.py; did not re-read the rest of the note."
+  details: "Names the new Prompt caching on Claude calls part and says no test holds its text to the hook."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T15:17:49Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt caching section's fill_end_marker paragraphs, its conditions list (dialect, marker count, end gate) and the wire-test paragraph against ge_callbacks.py, test_ge_callbacks.py and the 2026-11-20 offline probes (per-route wire proof, OpenRouter write-price rows, marker-stripping rule); did not check the section's earlier paragraphs (rule, OpenRouter, CheaperInference, wire-check table) against code or re-read the other sections."
+  details: "Fill conditions now include the dialect judgment and a marker anywhere in the last message; one wire-test paragraph; every cache_control and prompt_cache_breakpoint counted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T15:17:50Z"
+  kind: reread
+  status: pass
+  method: "Read the API keys guide's Prompt caching on Claude calls blocks in settings-api-keys.json against ge_callbacks.py fill conditions and the OpenRouter marker-stripping rule; did not re-read the rest of the note."
+  details: "The guide's last-message and route bullets and closing paragraph now state the dialect skip and OpenRouter's marker removal."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T18:46:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt caching section's fill_end_marker paragraphs (conditions list, the cases left as sent, the blank-string and nested-marker paragraphs) against ge_callbacks.py (_markers_in, _marked_end) and test_ge_callbacks_end_marker.py, and the 2026-11-20 blank-tool-result probe; did not check the section's earlier paragraphs (rule, OpenRouter, CheaperInference, wire-check table) against code or re-read the other sections."
+  details: "The marker count reads only content and function, not tool schemas or tool_use inputs; a blank string last message goes as sent; the fill tests moved to test_ge_callbacks_end_marker.py."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/gateway-marker-fill"
+  at: "2026-11-20T18:46:31Z"
+  kind: reread
+  status: pass
+  method: "Read the API keys guide Call models paragraph and the Prompt caching on Claude calls bullet in settings-api-keys.json against the fill conditions in ge_callbacks.py; did not re-read the rest of the note."
+  details: "The guide's marker-count bullet now says a cache_control field inside a tool's parameters is no marker and a blank last message goes as sent."

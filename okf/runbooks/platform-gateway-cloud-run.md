@@ -69,7 +69,10 @@ pinned on the template, so editing any of the three rolls a revision the same
 way a config edit does. `ge_cache_rules.json` is not edited by hand:
 `scripts/gateway_cache_rules.py` writes it from the provider upstream registry,
 and `ge_callbacks.py` reads it at import, so every revision must mount it
-(`test_the_gateway_mounts_every_file_beside_the_hook`). The service
+(`test_the_gateway_mounts_every_file_beside_the_hook`). Besides refusing a call
+whose named credential holds no key, `ge_callbacks.py` fills the end cache marker of a
+chat or `/v1/messages` call that already holds an assistant turn and 1 to 3 client
+markers (`fill_end_marker`, 2026-11-20); any other call goes as the client sent it. The service
 also gets `GE_CALL_RECORDS_BUCKET`, the `<project>-gateway-calls` bucket that
 `call_records.tf` makes; with it unset, no call record is written. Before the response checks in
 section 3, inspect the serving revision and its mounted secret version:

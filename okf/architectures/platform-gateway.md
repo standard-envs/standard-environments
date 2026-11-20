@@ -955,12 +955,80 @@ still adds its own Claude breakpoints. LiteLLM 1.100.4 stands down when the requ
 already carries any `cache_control`, including one on a tool, so those marks are not
 doubled. The name is not a user job-env selector.
 
-LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
-marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is
-passed through unchanged. `gateway_login_models.cache_markers` records whether an
-entry holds markers, so an entry written before this change is rewritten on its
-login's next run. After a merge, the CheaperInference catalog sync puts the rule's
-markers on existing database rows. The static OpenRouter wildcard is unchanged.
+LiteLLM 1.100.4 adds the markers only to a chat or `/v1/messages` request that carries
+none. A harness that marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit
+Claude judge) is passed through as sent, apart from the end marker filled below.
+`gateway_login_models.cache_markers` records whether an entry holds markers, so an
+entry written before this change is rewritten on its login's next run. After a merge,
+the CheaperInference catalog sync puts the rule's markers on existing database rows.
+The static OpenRouter wildcard is unchanged.
+
+`fill_end_marker` (`ge_callbacks.py`, called at the end of
+`async_pre_call_deployment_hook`) puts the end marker back on one kind of client-marked
+call (2026-11-20). A client that marked only its system prompt got no end marker, so
+every turn of its conversation was written to the cache in full. The fill acts when all
+of these hold:
+
+- The call type is `acompletion` or `anthropic_messages`.
+- The call's points (the deployment's own, or the SE rewrite's from `cache_points`)
+  include the last-message point.
+- An assistant message comes before the last message.
+- LiteLLM's own judgment, `_targets_openai_prompt_cache_breakpoint` (given the model,
+  `custom_llm_provider`, `api_base` and `prompt_cache_options`), says `cache_control`
+  and not OpenAI's `prompt_cache_breakpoint`. It says the latter only for an OpenAI
+  model that takes the breakpoint, on OpenAI's own API or with `prompt_cache_options`
+  set; such a call goes as sent, and no production deployment carries the end point
+  there.
+- The client's markers number 1 to 3. `_markers_in` counts a `cache_control` or
+  `prompt_cache_breakpoint` on a message, on a block of its content, on a system block
+  and on a tool (or its `function`), a marker nested in a block's own `content`
+  included, because Anthropic counts those toward its limit of 4. It reads no tool
+  schema and no `tool_use` input, so a property called `cache_control` there is the
+  client's data and counts for nothing.
+- The last message holds no marker anywhere: on the message, on any of its blocks, or
+  inside a block's own content. Such a marker is the client's end marker; it stays as
+  sent, TTL included, and the fill adds no second one.
+
+The fill sets `cache_control: {"type": "ephemeral"}` on the last block of that message
+and turns a string `content` into one text part. It returns a new kwargs holding a new
+message list and a new last message, because the call record logs the client's own body.
+LiteLLM then stands down as before, so the provider gets the client's markers plus one,
+4 at most.
+The trigger is the deployment's last-message point and no model list, so a `google/*`
+route (system point only) and a model its rule leaves unmarked get no fill. A tool
+message's string becomes one text part, which Anthropic's transform nests inside
+`tool_result.content`. `test_a_call_marked_short_of_its_end_gets_the_end_marker` runs
+LiteLLM's own pass and Anthropic's transform on the hook's output with no network.
+`test_the_fill_puts_what_litellm_itself_puts_on_each_providers_wire` runs the Anthropic,
+Vertex AI, Bedrock Converse and OpenRouter transforms on a filled call and on the same
+conversation with no client marker, and both send the same markers. OpenRouter keeps
+markers only for a model whose name holds `claude`, `gemini`, `minimax`, `glm` or
+`z-ai`. The OpenAI rows `gpt-6.2-astra` and `gpt-6.2-sol` get an end point through a
+cache write price in the pinned cost map, and OpenRouter drops both LiteLLM's marker and
+the fill's, so the wire is the same (probe 2026-11-20, LiteLLM 1.100.4).
+The fill has its own counter because LiteLLM's skips a marker nested in a tool result:
+a `/v1/messages` call with 4 markers, one of them nested, came out with 5 (probe
+2026-11-20). `test_a_marker_inside_a_tool_result_counts_toward_the_four` holds that call
+to its client's body.
+
+The fill leaves these calls as sent. A request with no assistant turn goes as sent,
+because a conversation's first turn has no later request to read its end marker, and a
+one-shot request (a RewardKit judge, a task verifier) gains from an end marker only when
+it is resent unchanged. A request that already carries 4 markers, or marks its own end,
+goes as sent. So does one whose last message is a blank string, such as a tool that
+printed nothing: a text part must hold text, and LiteLLM's own end pass sends a tool
+message's blank string as the tool result's content (probe 2026-11-20, LiteLLM
+1.100.4). A blank user message goes as sent too, so it lacks the marker LiteLLM's own
+pass would give it; Anthropic's reaction to a blank text part was not measured (no paid
+request). `aresponses` goes as sent too, because LiteLLM does not stand its points
+down at the Responses layer. A localhost stub provider (2026-11-20, LiteLLM 1.100.4, no
+paid call) received 3 markers from a Responses call whose list `input` the client marked
+on its first item only: the client's, the end and the system one. It received 1 from a
+chat call that marked only its system prompt. A Responses call with a string `input`
+arrived with the system marker only; a string cannot hold an assistant turn, so it falls
+under the first case. The fill sets no `record_gateway_injection` stamp, so LiteLLM's
+`litellm_gateway_injected_cache` spend field does not credit its marker; GE code reads
+that field nowhere, and two spend-row test fixtures carry it as null.
 
 A local LiteLLM 1.100.4 probe on 2026-10-18 sent the same prompt twice per route:
 - OpenRouter and CheaperInference Claude read the cache only when marked. Unmarked
@@ -1073,7 +1141,8 @@ Whether a model caches, and whether marking helps, is measured with the
 
 `ServingProviderStamp.async_pre_call_deployment_hook` (`infra/litellm/callbacks/ge_callbacks.py`)
 refuses any call naming a credential that holds no key, because LiteLLM falls back to the
-gateway's own provider key when a named credential is missing.
+gateway's own provider key when a named credential is missing. A call it lets through goes
+on to `fill_end_marker` (Prompt caching).
 
 ## One SE key reaches every saved API key (2026-11-10)
 
