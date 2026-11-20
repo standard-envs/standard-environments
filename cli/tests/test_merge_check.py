@@ -897,3 +897,39 @@ def test_the_merged_gate_runs_a_prs_tests_on_the_slot_database(
     assert merge_check.check(41, "origin") == 0
     owned = f"ge_test_slot_u{os.geteuid()}"
     assert log.read_text() == f"postgresql+asyncpg://ge:ge@localhost:5432/{owned}"
+
+
+def test_the_merge_tree_runs_on_its_own_venv_over_an_inherited_override(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Tier one and the merged gate run on the merge tree's own `.venv`, not the one the
+    caller exported."""
+    base = _git(clone, "rev-parse", "HEAD")
+    probe = (
+        "import os\n\n\ndef test_probe():\n"
+        '    """Write the project environment and folder this test ran in."""\n'
+        "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
+        "        env = os.environ.get('UV_PROJECT_ENVIRONMENT')\n"
+        "        log.write(f'{env} {os.getcwd()}')\n"
+    )
+    _open_pr(clone, 42, base, {"services/demo/tests/test_probe.py": probe})
+    wrapper = tmp_path / "python"
+    wrapper.write_text(
+        '#!/bin/sh\necho "$UV_PROJECT_ENVIRONMENT $(pwd -P)" >> "$TIER_LOG"\n'
+        'exec "$REAL_PYTHON" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    tier_log, probe_log = tmp_path / "tier.log", tmp_path / "probe.log"
+    monkeypatch.setattr(merge_check, "PYTHON", (str(wrapper),))
+    monkeypatch.setenv("TIER_LOG", str(tier_log))
+    monkeypatch.setenv("REAL_PYTHON", sys.executable)
+    monkeypatch.setenv("PROBE_LOG", str(probe_log))
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "elsewhere" / ".venv"))
+    assert merge_check.check(42, "origin") == 0
+    scratch = str((tmp_path / "scratch").resolve())
+    runs = [line.split() for line in tier_log.read_text().splitlines()]
+    in_tree = [run for run in runs if run[1].startswith(scratch)]
+    # The import, the collection of the one testpath and the merged gate's launch.
+    assert len(in_tree) == 3
+    for env, folder in [*in_tree, probe_log.read_text().split()]:
+        assert env == f"{folder}/.venv"

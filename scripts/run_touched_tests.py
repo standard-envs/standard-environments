@@ -1430,6 +1430,34 @@ def _working_directory(path: Path) -> Iterator[None]:
         os.chdir(previous)
 
 
+def bound_environment(tree: Path) -> dict[str, str]:
+    """Name *tree*'s own `.venv` as its project environment, refusing a linked one."""
+    venv = tree.resolve() / ".venv"
+    if venv.is_symlink():
+        raise SystemExit(
+            f"pre-push: {venv} is a link to {os.readlink(venv)}; remove the link, "
+            f"then run `uv sync` in {venv.parent}"
+        )
+    return {"UV_PROJECT_ENVIRONMENT": str(venv)}
+
+
+@contextmanager
+def project_environment(tree: Path) -> Iterator[dict[str, str]]:
+    """Run the block with *tree*'s `.venv` as the project environment of every `uv`
+    command it starts, then give the caller's value back."""
+    bound = bound_environment(tree)
+    previous = {key: os.environ.get(key) for key in bound}
+    os.environ.update(bound)
+    try:
+        yield bound
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def execute(
     paths: list[str],
     *,
@@ -1648,14 +1676,19 @@ def execute_groups(
             execute(current)
 
     if not groups:
-        execute_current(paths)
+        with project_environment(Path.cwd()):
+            execute_current(paths)
         return
     for group in groups:
         if isinstance(group, tuple):
             group = PushedGroup(*group)
         if not group.paths:
             continue
-        with _pushed_tree(group.sha) as tree, _working_directory(tree):
+        with (
+            _pushed_tree(group.sha) as tree,
+            _working_directory(tree),
+            project_environment(tree),
+        ):
             renames = tuple(
                 change for change in group.changes if change[0].startswith("R")
             )
