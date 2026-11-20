@@ -47,3 +47,24 @@
   status: pass
   method: "Read runtime_allowed in services/api/src/ge_api/services/task_qa.py against the credential-expiry passages of task-qa.md and live-events.md; the rest of both notes was not re-read."
   details: "Preserve 1-argument credential_health(credential) call in runtime_allowed when now is None."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35b-expiry-deadline"
+  at: "2026-11-20T23:25:02Z"
+  kind: reread
+  status: pass
+  method: "Read the expiry-deadline passages in task-qa.md (TaskQaWorkflow paragraph), temporal-orchestration.md (task_qa_poll wake paragraph) and live-events.md (item 14) against ge_worker/task_qa.py poll and _wake_expiring_sessions_once, credentials.py preflight_lead and SUBSCRIPTION_REFRESH, ge_core credential.py health_of, and plugin_session.py SESSION_LIFETIME_SECONDS and idle_seconds."
+  details: "Ruling (b): the deadline arms only for a credential that is never refreshed; a SUBSCRIPTION_REFRESH sign-in (Codex, Grok) arms none, and task-qa.md names the Codex window (1 h preflight lead, 6,600 s lifetime, 600 s idle)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35b-expiry-deadline"
+  at: "2026-11-20T23:25:03Z"
+  kind: reread
+  status: pass
+  method: "Read the expiry-deadline passages in task-qa.md (TaskQaWorkflow paragraph), temporal-orchestration.md (task_qa_poll wake paragraph) and live-events.md (item 14) against ge_worker/task_qa.py poll and _wake_expiring_sessions_once, credentials.py preflight_lead and SUBSCRIPTION_REFRESH, ge_core credential.py health_of, and plugin_session.py SESSION_LIFETIME_SECONDS and idle_seconds."
+  details: "Ruling (b): the deadline arms only for a credential that is never refreshed; a SUBSCRIPTION_REFRESH sign-in (Codex, Grok) arms none, and task-qa.md names the Codex window (1 h preflight lead, 6,600 s lifetime, 600 s idle)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-expiry-deadline"
+  at: "2026-11-20T23:25:05Z"
+  kind: reread
+  status: pass
+  method: "Read the expiry-deadline passages in task-qa.md (TaskQaWorkflow paragraph), temporal-orchestration.md (task_qa_poll wake paragraph) and live-events.md (item 14) against ge_worker/task_qa.py poll and _wake_expiring_sessions_once, credentials.py preflight_lead and SUBSCRIPTION_REFRESH, ge_core credential.py health_of, and plugin_session.py SESSION_LIFETIME_SECONDS and idle_seconds."
+  details: "Ruling (b): the deadline arms only for a credential that is never refreshed; a SUBSCRIPTION_REFRESH sign-in (Codex, Grok) arms none, and task-qa.md names the Codex window (1 h preflight lead, 6,600 s lifetime, 600 s idle)."

@@ -923,7 +923,8 @@ authorization and durable evidence rules.
     `plugin-run-timerless-v1`; `TaskQaWorkflow` additionally arms a marked `lease-expiry`
     one-shot `wait_condition` deadline at `Seen.expires_at` (`task-qa-credential-expiry-v1/<waits>`,
     re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside` waking live
-    expiring sessions once at control-worker startup). The `_legacy_pause` branches and the `job_poll`,
+    expiring sessions once at control-worker startup) for a credential that is never refreshed;
+    a sign-in that each launch refreshes (a `SUBSCRIPTION_REFRESH` row) arms none. The `_legacy_pause` branches and the `job_poll`,
     `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
     predated those markers, and the dispatcher's three older patches are deprecated the
     same way. A history recorded before a marker no longer replays. The `deprecate_patch`

@@ -58,6 +58,17 @@ def _utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+def _refreshable_sign_in() -> sa.ColumnElement[bool]:
+    """Match a sign-in that each launch refreshes; past `expires_at` it reads
+    EXPIRING_SOON, not EXPIRED, so its expiry arms no deadline."""
+    return sa.or_(
+        *(
+            sa.and_(UserCredential.provider == provider, UserCredential.kind == kind)
+            for provider, kind in REFRESHABLE
+        )
+    )
+
+
 async def session_revoked(
     db: Any, row: TaskQaSession, *, now: datetime | None = None
 ) -> bool:
@@ -294,7 +305,8 @@ class TaskQaActivities:
             if not stop and row is not None and row.credential_id is not None:
                 expires_at = await db.scalar(
                     sa.select(UserCredential.expires_at).where(
-                        UserCredential.credential_id == row.credential_id
+                        UserCredential.credential_id == row.credential_id,
+                        sa.not_(_refreshable_sign_in()),
                     )
                 )
         if stop:
@@ -488,6 +500,7 @@ async def _wake_expiring_sessions_once(
                     TaskQaSession.deployment == deployment,
                     TaskQaSession.status.in_(("starting", "running")),
                     UserCredential.expires_at.is_not(None),
+                    sa.not_(_refreshable_sign_in()),
                 )
             )
         )

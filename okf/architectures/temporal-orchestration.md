@@ -867,6 +867,7 @@ A generation-fenced capability authorizes the Cloud Run plugin job's broker call
 The workflow looks at the execution once per `wake` signal (`task-qa-timerless-v1`,
 a deprecated marker now) and, under `task-qa-credential-expiry-v1/<waits>`, arms one
 one-shot `wait_condition` deadline at `Seen.expires_at` when the session's credential expires
+and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refreshes, arms none)
 (re-armed only if `expires_at` changes, evaluating `credential_health` at
 `max(datetime.now(UTC), workflow_now)`, and woken once at control-worker startup by
 `wake_expiring_sessions_beside` so open pre-deploy runs adopt the deadline). The execution's audit entry on `ge-run-events`,
