@@ -1520,6 +1520,8 @@ async def retry_agent_job(
         and source.status is RunStatus.FAILED
         and source.failure_stage == "agent"
         and source.failure_retryable is True
+        # A grading-only job has no agent run to clone; its trial page regrades it.
+        and source.retry_of_trial_id is None
     ):
         raise JobSubmissionRefused("this attempt has no retryable agent failure")
     if refusal := lane_refusal(source.environment):

@@ -569,7 +569,8 @@ function RunRow({
           ) : own &&
             run.status === "failed" &&
             run.failureStage === "agent" &&
-            run.failureRetryable ? (
+            run.failureRetryable &&
+            run.retryOfTrialId === null ? (
             <Button
               size="sm"
               disabled={retryingAgent || run.canRetryAgent === false}

@@ -529,8 +529,8 @@ async def newer_version_task_ids(
 
 
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
-    """The failed current slots an operator's Regrade grades again: a grading failure
-    whose job ran for one slot only and still names the agent output it would grade."""
+    """The failed current slots an operator's Regrade grades again: a grading failure,
+    or any failed grading-only job, that ran for one slot and names output to grade."""
     if group.cancel_requested_at is not None:
         return sa.false()  # only Retry cancelled group reopens a cancelled group
     sibling = aliased(RunGroupAttemptExecution)
@@ -549,7 +549,11 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     )
     return sa.and_(
         _operator_retry_candidates(group),
-        JobSubmission.failure_stage == "grader",
+        # A grading-only job ran no agent, whatever stage an older worker stamped.
+        sa.or_(
+            JobSubmission.failure_stage == "grader",
+            JobSubmission.retry_of_trial_id.is_not(None),
+        ),
         # Graded in place: only its kept trial regrades, by Harbor's rule per trial;
         # its output ref is the in-place agent tree, which no grader job follows.
         sa.or_(

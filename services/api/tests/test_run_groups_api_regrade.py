@@ -745,6 +745,162 @@ async def test_retry_after_a_failed_local_regrade_reruns_the_agent_run(
     assert not replacement.harbor_job_config.get("source_jobs")
 
 
+def _regrade_step_raised(job: JobSubmission, trial: Trial, harbor_commit: str) -> None:
+    """Fail a regrade job and its trial as the worker stored issue 2419's six: a step
+    raised outside Harbor's grader types, so ingest named the attempt the agent's."""
+    _fail(job, stage="agent", reason="agent_environment_error")
+    trial.exception_type = "RegradeError"
+    trial.harbor_payload = {
+        HARBOR_COMMIT_KEY: harbor_commit,
+        "agent_result": {"completed": True},
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": "Fresh verification failed for regrade step(s) "
+            "'security'; no trial reward was produced.",
+        },
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "agent",
+            "code": "agent_environment_error",
+            "message": "step security: ValueError: network_mode='allowlist' is not "
+            "supported by EnvironmentType.DOCKER environment.",
+            "retryable": False,
+        },
+    }
+
+
+async def _failed_regrades(client, session, tasks, root: Path, storage, group_id, key):
+    """Press Regrade on a group's grader failures and return each queued regrade job
+    with the trial it kept, both failed as issue 2419's six were."""
+    pressed = await _regrade(client, group_id, key)
+    assert pressed.status_code == 202, pressed.text
+    by_task = {task.task_id: task for task in tasks}
+    regrades = []
+    for job_id in pressed.json()["replacement_job_ids"]:
+        regrade = await session.get(JobSubmission, UUID(job_id))
+        assert regrade is not None and regrade.retry_of_trial_id is not None
+        trial = await _keep_trial(
+            session, regrade, by_task[regrade.task_id], root, storage
+        )
+        regrades.append((regrade, trial))
+    return regrades
+
+
+@pytest.mark.parametrize("refused_by_running_harbor", [False, True])
+async def test_a_regrade_stamped_as_an_agent_failure_is_offered_regrade(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,
+    bundle_storage,
+    refused_by_running_harbor,
+) -> None:
+    """Issue 2419: six regrades failed at a step under an older Harbor and were stamped
+    the agent's; a grading-only job ran no agent, so all six regrade again."""
+    key = f"regrade-agent-stamped-{refused_by_running_harbor}"
+    group_id, tasks, jobs = await _group(
+        client, session, count=6, key=key, archive=stored_bundle
+    )
+    trials = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        trials.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    await session.flush()
+    regrades = await _failed_regrades(
+        client, session, tasks, tmp_path, bundle_storage, group_id, f"{key}-1"
+    )
+    stamp = (
+        running_harbor_commit() if refused_by_running_harbor else "d74ee938" + "0" * 32
+    )
+    for regrade, trial in regrades:
+        _regrade_step_raised(regrade, trial, stamp)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    offered = 0 if refused_by_running_harbor else 6
+    assert (state["retryable_count"], state["regradable_count"]) == (6, offered)
+    if refused_by_running_harbor:
+        return
+    response = await _regrade(client, group_id, f"{key}-2")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 6, response.text
+    again = [
+        await session.get(JobSubmission, UUID(job_id))
+        for job_id in response.json()["replacement_job_ids"]
+    ]
+    assert {job.retry_of_trial_id for job in again} == {t.trial_id for t in trials}
+
+
+async def test_an_agent_rerun_stamped_as_an_agent_failure_is_not_offered_regrade(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Only a regrade job names the trial it grades: Retry after a failed regrade reruns
+    the agent, and that run failing at the agent stage is retried, never regraded."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="rerun-agent-stamped", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    [(regrade, trial)] = await _failed_regrades(
+        client, session, tasks, tmp_path, bundle_storage, group_id, "rerun-agent-1"
+    )
+    _regrade_step_raised(regrade, trial, "d74ee938" + "0" * 32)
+    await session.flush()
+    rerun = await _regrade(client, group_id, "rerun-agent-2", action="rerun")
+    assert rerun.status_code == 202, rerun.text
+    replacement = await session.get(
+        JobSubmission, UUID(rerun.json()["replacement_job_ids"][0])
+    )
+    assert replacement is not None and replacement.retry_of_trial_id is None
+    _fail(replacement, stage="agent", reason="agent_environment_error")
+    await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+
+    state = await _state(client, group_id)
+
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+@pytest.mark.parametrize("stage", ["grader", "agent"])
+async def test_a_failed_task_page_regrade_is_never_retried_as_an_agent_run(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, stage
+) -> None:
+    """A regrade job has no agent run of its own: single-job Retry refuses it at the
+    grader stage the worker now stamps, and at the agent stage older rows carry."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key=f"page-regrade-{stage}", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    queued = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert queued.status_code == 202, queued.text
+    regrade = await session.get(JobSubmission, UUID(queued.json()["job_id"]))
+    assert regrade is not None
+    _fail(regrade, stage=stage, reason="agent_environment_error")
+    regrade.failure_retryable = True
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{regrade.job_id}/retry-agent", headers=as_user(USER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == regrade.job_id)
+        )
+        == 0
+    )
+
+
 async def test_a_resent_regrade_key_replays_and_queues_nothing_more(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:

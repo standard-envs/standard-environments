@@ -6570,6 +6570,65 @@ async def test_a_demoted_job_keeps_the_attempts_own_retryability(
     assert job.failure_retryable is True
 
 
+#: Ingest's record of a multi-step regrade whose step raised outside Harbor's grader
+#: exception types: the step is classified as the agent's (issue 2419, dev 2026-11-19).
+REGRADE_STEP_RAISED = {
+    "_ge_harbor_commit": "d74ee938" + "0" * 32,
+    "exception_info": {
+        "exception_type": "RegradeError",
+        "exception_message": "Fresh verification failed for regrade step(s) "
+        "'security'; no trial reward was produced.",
+    },
+    "_ge_attempt_outcome": "failed",
+    "_ge_attempt_failure": {
+        "phase": "agent",
+        "code": "agent_environment_error",
+        "message": "step security: ValueError: network_mode='allowlist' is not "
+        "supported by EnvironmentType.DOCKER environment.",
+        "retryable": True,
+    },
+}
+
+
+@pytest.mark.parametrize("grading_only", [True, False])
+async def test_a_demoted_grading_only_job_fails_at_the_grader_stage(
+    session, users, ingested_task, bundle_storage, tmp_path, grading_only
+) -> None:
+    """Issue 2419: a regrade job runs no agent, so its demotion is a grading failure
+    whatever phase ingest gave the attempt; an agent run keeps the attempt's phase."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "demote-regrade",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(
+        session, ingested_task, service, [{"agent_result": {"completed": True}}]
+    )
+    source.status = RunStatus.SUCCEEDED
+    await session.flush()
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [REGRADE_STEP_RAISED]
+    )
+    if grading_only:
+        job.retry_of_trial_id = await session.scalar(
+            sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
+        )
+        job.source_agent_job_id = source.job_id
+        await session.flush()
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    current = await service._demote_failed_attempts(session, job, handle)
+    await service._record_terminal_failure(
+        session, job, current, demoted=current is not handle
+    )
+
+    assert current.status is RunStatus.FAILED
+    assert job.failure_stage == ("grader" if grading_only else "agent")
+    assert job.failure_reason == "agent_environment_error"
+    assert job.failure_retryable is True
+
+
 @pytest.mark.parametrize("ordinary_exception_first", [False, True])
 @pytest.mark.parametrize(
     "exception_type", ["AgentAuthenticationError", "VerifierTimeoutError"]

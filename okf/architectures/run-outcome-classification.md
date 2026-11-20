@@ -621,7 +621,9 @@ Rules that keep it honest:
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.
-  Pure GE attempt failures keep the first trial's explicit classification.
+  Pure GE attempt failures keep the first trial's explicit classification,
+  except that a grading-only job (`retry_of_trial_id`) is failed at `grader`
+  whatever phase the attempt names, since it ran no agent (issue 2419).
   Any set containing an ordinary Harbor exception uses the existing aggregate
   terminal failure classifier, so stage and retry policy do not depend on
   whether a marked failure or an ordinary exception sorts first.
