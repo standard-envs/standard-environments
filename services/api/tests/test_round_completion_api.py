@@ -1704,6 +1704,36 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     ]
 
 
+async def test_a_failed_agent_is_rerun_not_regraded_for_a_round(
+    client, session, users, fake_catalogs, stored_bundle
+) -> None:
+    """A recorded output cannot make a failed source agent regradable."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
+        agent_payload={
+            "agent_result": {"n_input_tokens": 0},
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+                "message": None,
+                "retryable": True,
+            },
+        },
+    )
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+    assert response.json()["requests"]
+
+
 async def test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade(
     client, session, users, fake_catalogs, stored_bundle
 ) -> None:

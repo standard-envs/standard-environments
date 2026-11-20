@@ -1026,8 +1026,8 @@ since in production they were mostly quotas that reset hours later.
   GCP Batch adapter's `submit()` detects the marker and starts the replacement
   handle already in the grader phase. An operator's Retry failed of the same slot
   reruns the agent, and an operator's Regrade grades it again (2026-10-07, below).
-- **Any retained trial is regradable** (`POST /trials/{trial_id}/retry-grading`,
-  principal 2026-09-15). The only gates are evidence and concurrency: every agent
+- **A retained trial whose agent did not fail is regradable** (`POST /trials/{trial_id}/retry-grading`,
+  principal 2026-09-15). Its gates are evidence and concurrency: every agent
   run must have recorded a result (each step's for a multi-step trial,
   `regrade_policy.agent_outputs_recorded`), its source must be an ordinary Harbor
   run whose evidence is still reachable, Harbor must be able to regrade the
@@ -1039,6 +1039,8 @@ since in production they were mostly quotas that reset hours later.
   says agent, using its source-trial or source-agent lineage. For trial-backed
   replacements its count checks the root's recorded results and retained, unpurged
   source; submit rechecks the evidence and the existing task and Harbor rules.
+  A root with the platform's recorded agent failure is refused on the trial and group
+  actions and is rerun by round completion; another grade cannot repair its agent.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one

@@ -227,6 +227,13 @@ async def test_regrade_retries_failed_grading_replacements_with_agent_stage(
         )
         root.harbor_payload = {
             "agent_result": None,
+            "_ge_attempt_outcome": "failed",
+            "_ge_attempt_failure": {
+                "phase": "verifier",
+                "code": "verifier_not_scored",
+                "message": "validator timed out",
+                "retryable": False,
+            },
             "step_results": [
                 {"step_name": f"shared-{index}", "agent_result": {"completed": True}}
                 for index in range(7)
@@ -356,6 +363,64 @@ async def test_regrade_counts_only_replacements_whose_root_is_retained(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])
     )
     assert replacement.retry_of_trial_id == roots[1].trial_id
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+@pytest.mark.parametrize("code", ["agent_environment_error", "agent_no_model_calls"])
+async def test_regrade_refuses_a_source_whose_agent_failed(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, replacement, code
+) -> None:
+    """A failed source agent is not offered even when it recorded an output."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key=f"failed-source-{replacement}-{code}",
+        archive=stored_bundle,
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    await session.flush()
+    if replacement:
+        first = await _regrade(client, group_id, f"failed-source-first-{code}")
+        assert first.status_code == 202 and first.json()["created_count"] == 2, (
+            first.text
+        )
+        for job_id in first.json()["replacement_job_ids"]:
+            job = await session.get(JobSubmission, UUID(job_id))
+            _fail(job, stage="agent", reason="agent_environment_error")
+    roots[0].harbor_payload = {
+        "agent_result": {"completed": True},
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "agent",
+            "code": code,
+            "message": "source agent failed",
+            "retryable": code == "agent_no_model_calls",
+        },
+    }
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
+    response = await _regrade(
+        client, group_id, f"failed-source-again-{replacement}-{code}"
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    queued = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert queued.retry_of_trial_id == roots[1].trial_id
+    detail = await client.get(f"/trials/{roots[0].trial_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert "agent" in detail.json()["grading_retry_reason"].lower()
+    direct = await client.post(
+        f"/trials/{roots[0].trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert direct.status_code == 409, direct.text
+    assert "agent" in direct.text.lower()
 
 
 async def test_regrade_is_not_offered_for_a_cancelled_group_and_leaves_it_cancelled(
@@ -897,6 +962,7 @@ async def test_regrade_reports_the_task_pages_refusal_in_its_own_words(
     )
     await session.flush()
 
+    assert (await _state(client, group_id))["regradable_count"] == 0
     response = await _regrade(client, group_id, "regrade-refused-1")
 
     assert response.status_code == 202, response.text

@@ -103,6 +103,21 @@ class AttemptFailure(NamedTuple):
         }
 
 
+def recorded_agent_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
+    """The platform's stored agent failure, if any."""
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    if not isinstance(failure, Mapping) or failure.get("phase") != "agent":
+        return None
+    code = failure.get("code")
+    message = failure.get("message")
+    return AttemptFailure(
+        "agent",
+        code if isinstance(code, str) and code else AGENT_ENVIRONMENT_ERROR,
+        message if isinstance(message, str) else None,
+        failure.get("retryable") is True,
+    )
+
+
 def bounded_message(text: str) -> str:
     """*text* within `MAX_MESSAGE_CHARS`: a cut keeps its start, which names the
     failure, and its end, where Harbor appends the failed command's stderr."""

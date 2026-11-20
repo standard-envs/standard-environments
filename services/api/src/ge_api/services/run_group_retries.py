@@ -109,7 +109,7 @@ from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
-from ge_core.harbor.regrade_policy import agent_outputs_recorded
+from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
@@ -631,7 +631,12 @@ async def _refused_regrades(
         source_id or root_trials[root].job_id
         for _, _, _, root, source_id in found
         if root is not None and root in root_trials
-    } - {None}
+    } | {
+        trial.job_id
+        for trial, _, _, root, source_id in found
+        if root is None and source_id is None and trial is not None
+    }
+    source_ids.discard(None)
     sources = (
         {
             source.job_id: source
@@ -660,12 +665,24 @@ async def _refused_regrades(
                 or source is None
                 or source.purged_at is not None
                 or not agent_outputs_recorded(source_trial.harbor_payload)
+                or source_agent_refusal(source_trial.harbor_payload) is not None
                 or grading_evidence_refusal(source, source_trial) is not None
             ):
                 refused += 1
                 continue
         if trial is None or task is None:
             continue  # A retained CAS tree can be regraded without a trial row.
+        if root is None and source_id is None:
+            source = sources.get(trial.job_id) if trial.job_id is not None else None
+            if (
+                source is None
+                or source.purged_at is not None
+                or not agent_outputs_recorded(trial.harbor_payload)
+                or source_agent_refusal(trial.harbor_payload) is not None
+                or grading_evidence_refusal(source, trial) is not None
+            ):
+                refused += 1
+                continue
         regrades = refusals.get(root or trial.trial_id, [])
         # A slot regrades its trial's own version; one not graded in place ran that
         # version's steps, so only Harbor's recorded verdict can refuse it (no read).

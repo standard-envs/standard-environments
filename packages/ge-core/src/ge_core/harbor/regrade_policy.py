@@ -8,10 +8,19 @@ from typing import Any
 
 from harbor.models.task.config import TaskConfig
 
-from ge_core.harbor.attempt_outcome import exception_detail
+from ge_core.harbor.attempt_outcome import exception_detail, recorded_agent_failure
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
+
+
+def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
+    """A stored agent failure needs a new agent run, not another grade."""
+    return (
+        "source agent failed; rerun the agent"
+        if recorded_agent_failure(payload)
+        else None
+    )
 
 
 def agent_outputs_recorded(payload: Mapping[str, Any]) -> bool:

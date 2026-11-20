@@ -161,6 +161,7 @@ from ge_core.harbor.provider_support import (
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
+    source_agent_refusal,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -1998,6 +1999,8 @@ async def retry_grading_job(
             return replacement
     if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
+    if refusal := source_agent_refusal(trial.harbor_payload):
+        raise JobSubmissionRefused(refusal)
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )

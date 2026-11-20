@@ -1728,6 +1728,8 @@ handles the judge and regrades alike (a private round regrades only a trial one 
 benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's
 leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
+When a retained trial records an agent-phase failure, round completion plans a new
+agent run instead of regrading that output, even if the agent recorded a result.
 For an exact row its stored launch names the round's CLI, `provider/model`, CLI version and
 options, and its job's skill overlay digest is the row's (continuation is each task's own, so it is not compared). A pooled
 row merges every option but reasoning effort, so there the launch needs the round's

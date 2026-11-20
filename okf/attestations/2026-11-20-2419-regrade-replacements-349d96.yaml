@@ -33,3 +33,59 @@
   status: pass
   method: "Read the amended paragraphs against classify_step_failures, ingest_trial_result, _operator_regrade_candidates, _refused_regrades and worker terminal handling, and the focused red/green tests; the rest of each note was not re-read."
   details: "Grading-replacement eligibility, evidence checks and grading-stage failure classification."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against recorded_agent_failure, source_agent_refusal, retry_grading_job, trial projection, round completion and group retry eligibility, and the source-failure and six-root tests; the rest of each note was not re-read."
+  details: "A recorded failed source agent is rerun, and a queued regrade cannot score its output."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against recorded_agent_failure, source_agent_refusal, retry_grading_job, trial projection, round completion and group retry eligibility, and the source-failure and six-root tests; the rest of each note was not re-read."
+  details: "A recorded failed source agent is rerun, and a queued regrade cannot score its output."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against recorded_agent_failure, source_agent_refusal, retry_grading_job, trial projection, round completion and group retry eligibility, and the source-failure and six-root tests; the rest of each note was not re-read."
+  details: "A recorded failed source agent is rerun, and a queued regrade cannot score its output."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against recorded_agent_failure, source_agent_refusal, retry_grading_job, trial projection, round completion and group retry eligibility, and the source-failure and six-root tests; the rest of each note was not re-read."
+  details: "A recorded failed source agent is rerun, and a queued regrade cannot score its output."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against recorded_agent_failure, source_agent_refusal, retry_grading_job, trial projection, round completion and group retry eligibility, and the source-failure and six-root tests; the rest of each note was not re-read."
+  details: "A recorded failed source agent is rerun, and a queued regrade cannot score its output."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:43:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for regrade, retry grading, source agent and round completion; these notes were not re-read against the change. The Analyze hits concern displayed regrade results."
+  details: "Dependencies of the amended task QA and benchmark notes."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:43:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for regrade, retry grading, source agent and round completion; these notes were not re-read against the change. The Analyze hits concern displayed regrade results."
+  details: "Dependencies of the amended task QA and benchmark notes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/2419-regrade-replacements"
+  at: "2026-11-20T08:43:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for regrade, retry grading, source agent and round completion; these notes were not re-read against the change. The Analyze hits concern displayed regrade results."
+  details: "Dependencies of the amended task QA and benchmark notes."
