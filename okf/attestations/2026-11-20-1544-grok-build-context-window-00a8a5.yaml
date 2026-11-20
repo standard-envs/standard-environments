@@ -4,14 +4,14 @@
   kind: reread
   status: pass
   method: "Read the 2026-11-19 pin section in harbor-fork-chain.md and the 0.25 pin summary in harbor-harness-matrix.md against pyproject.toml, uv.lock and installed harbor.agents.installed.grok_build; earlier pin history was not re-read."
-  details: "Pinned Harbor at 051dc2fb (harbor-patches#103) for GrokBuildOptions.context_window without clobbering native xAI /v1/responses routing."
+  details: "Harbor pinned at 64d7feea (includes harbor-patches#103): GrokBuildOptions.context_window keeps native xAI /v1/responses routing, and GE binds the option to catalog context_windows."
 - note: "okf/architectures/harbor-harness-matrix.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:12Z"
   kind: reread
   status: pass
   method: "Read the 2026-11-19 pin section in harbor-fork-chain.md and the 0.25 pin summary in harbor-harness-matrix.md against pyproject.toml, uv.lock and installed harbor.agents.installed.grok_build; earlier pin history was not re-read."
-  details: "Pinned Harbor at 051dc2fb (harbor-patches#103) for GrokBuildOptions.context_window without clobbering native xAI /v1/responses routing."
+  details: "Harbor pinned at 64d7feea (includes harbor-patches#103): GrokBuildOptions.context_window keeps native xAI /v1/responses routing, and GE binds the option to catalog context_windows."
 - note: "okf/architectures/run-submission.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:14Z"
@@ -39,102 +39,102 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/task-qa.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/runbooks/worker-loop.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/platform-gateway.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/docs-authoring.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/research/aikido-2026-10-05.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/research/aikido-2026-10-23.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/research/aikido-2026-10-25.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/runbooks/pants-pilot.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/self-hosted-model-relay.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "agy/1544-grok-build-context-window"
   at: "2026-11-20T01:12:15Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note body for context_window, context_windows, model_to_json, CatalogModel, AgentCatalogModel, GrokModelsCatalog, launch_options_for and admit_launch_options, read the four hits in platform-gateway.md (+468/+734/+735) and self-hosted-model-relay.md (+482), and did not otherwise re-read these notes."
-  details: "Dependency-only: adding CatalogModel.context_windows, Harbor pin 051dc2fb, run-setup grok-build paragraph and client wire mapping changes no documented behavior in these notes."
+  details: "Dependency-only: adding CatalogModel.context_windows, the run-setup grok-build paragraph and client wire mapping (on Harbor pin 64d7feea) changes no documented behavior in these notes."

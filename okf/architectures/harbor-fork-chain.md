@@ -880,9 +880,9 @@ tests, and `packages/rewardkit` is identical at both commits.
   whose adapter lacks the option, and passes on `64d7feea`.
 - The Run setup guide (`services/api/src/ge_api/docs_seed/run-setup.json`, "Harness options" under
   Agent) lists every pinned harness's user-facing launch options with their values, read from
-  `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` takes a whole
-  number of tokens and needs a picked model. A later pin move that changes a harness's options
-  updates that table.
+  `user_facing_launch_options` at `64d7feea`, and says Grok Build's `context window` is a select of
+  the picked model's catalog sizes (such as 256k and 500k) on a native xAI route. A later pin move
+  that changes a harness's options updates that table.
 
 ## 2026-11-19 pin move for judge requests that share a cached prefix
 
