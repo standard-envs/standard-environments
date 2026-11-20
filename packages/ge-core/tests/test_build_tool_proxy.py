@@ -143,7 +143,7 @@ async def test_run_steps_get_the_build_proxy_for_tools_that_ignore_it(
             assert f"{TOOL_PROXY_ARG}NODE_USE_ENV_PROXY=1" in call
             assert f"{TOOL_PROXY_ARG}YARN_HTTP_PROXY={url}" in call
             assert f"{TOOL_PROXY_ARG}YARN_HTTPS_PROXY={url}" in call
-            # gossamer: npm 10's update check hung `npm install` behind the proxy
+            # npm 10's update check can hang `npm install` behind the proxy
             assert f"{TOOL_PROXY_ARG}NPM_CONFIG_UPDATE_NOTIFIER=false" in call
             # a recipe's or Compose's own value for these names is never overwritten
             assert not any(v.split("=", 1)[0] in TOOL_PROXY_NAMES for v in call)
