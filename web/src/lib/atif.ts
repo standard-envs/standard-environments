@@ -654,11 +654,11 @@ const FINAL_THINKING_KEYS: readonly string[] = [
   "reasoning_output_tokens",
 ];
 
-/** Mirror the server's `metric_number(count=True)`: a whole, non-negative count, else null.
+/** Mirror the server's `metric_number(count=True)`: a whole, non-negative count no larger than `Number.MAX_SAFE_INTEGER`, else null.
  * A review asked to delete this as redundant; it stays because Code rule 2 requires a
  * docstring on every function, and it names the server rule the check copies. */
 function tokenCount(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return null;
   return value;
 }
 
@@ -705,5 +705,5 @@ export function extractFinalThinkingTokens(
     sum += count;
     seen = true;
   }
-  return { total: seen ? sum : null, sealed: false };
+  return { total: seen ? tokenCount(sum) : null, sealed: false };
 }

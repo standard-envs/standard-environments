@@ -786,6 +786,29 @@ describe("thinking token extraction", () => {
     ).toEqual({ total: null, sealed: false });
   });
 
+  it("rejects counts and sums past the largest exact integer instead of showing a rounded total", () => {
+    const largest = Number.MAX_SAFE_INTEGER;
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: largest } })).toBe(largest);
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: largest + 1 } })).toBeNull();
+    expect(extractStepThinkingTokens({ extra: { reasoning_tokens: 1e20 } })).toBeNull();
+
+    const half: AtifStep[] = [
+      { step_id: 1, source: "agent", metrics: { extra: { reasoning_tokens: 2 ** 52 } } },
+      { step_id: 2, source: "agent", metrics: { extra: { reasoning_tokens: 2 ** 52 } } },
+    ];
+    expect(
+      extractFinalThinkingTokens({ schema_version: "ATIF-v1.7", agent: { name: "mimo" }, steps: half }, half),
+    ).toEqual({ total: null, sealed: false });
+
+    const step = { step_id: 1, source: "agent", metrics: { extra: { reasoning_output_tokens: 100 } } } as const;
+    expect(
+      extractFinalThinkingTokens(
+        { schema_version: "ATIF-v1.7", agent: { name: "codex" }, final_metrics: { extra: { total_reasoning_tokens: largest + 1 } }, steps: [step] },
+        [step],
+      ),
+    ).toEqual({ total: 100, sealed: false });
+  });
+
   it("prefers sealed final_metrics totals over step sums and skips copied context steps", () => {
     const sealed = extractFinalThinkingTokens(
       {

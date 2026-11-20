@@ -100,3 +100,10 @@
   status: pass
   method: "Read the Initial guides section's opening (lines 49-66) against docs_seed.json, read-a-trial.json, analyze.json, web/src/lib/docs-targets.ts, trial-review.tsx and the two docs_seed test files: guides listed parents first (no violations), Evaluations and Settings titles, Read a trial's table rows against the sections trial-review.tsx draws, its three bound headings against DOCS_TARGETS, analyze-cost-p's reasoning sentence, and test_docs_seed_content.py taking no fixtures. Lines 1-48 and 67-146 (editor, discussion, Who pays, CLI, API keys, media, import and update) were not re-read."
   details: "No text changed: the note does not describe Read a trial's intro, where this PR adds one sentence on when the header shows thinking tokens, and every checked claim held."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2339-thinking-tokens"
+  at: "2026-11-20T04:41:31Z"
+  kind: reread
+  status: pass
+  method: "Read the strip bullet (line 118) against trial_projection._current_reasoning_tokens and trace_metrics.compact_trajectory (covered/eligible over agent turns, early return on unread trajectories), web/src/lib/atif.ts tokenCount and extractFinalThinkingTokens, and hooks.ts transcriptFromAtifView and withRecordedVersion, and ran thinking-tokens-hooks.test.tsx and atif.test.ts. The rest of the note was not read."
+  details: "Strip bullet: the whole-total rule now says every source trajectory read and a sealed total or a count on every agent turn; a running trial's live preview shows no thinking total; counts or sums past Number.MAX_SAFE_INTEGER are left out."

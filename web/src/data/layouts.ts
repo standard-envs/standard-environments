@@ -57,11 +57,8 @@ export const workbenchLayout: LayoutConfig = {
   },
 };
 
-/**
- * Trial review (SPEC §6.4 screen 2). Same modules, different arrangement and
- * config: ground-truth capture is on, thinking steps render as collapsed one-line
- * rows, per-step tokens are on, and score animation is off.
- */
+/** Trial review (SPEC §6.4 screen 2): same modules, with ground-truth capture on, thinking steps
+ * as collapsed one-line rows, per-step tokens on and score animation off. */
 export const trialReviewLayout: LayoutConfig = {
   id: "trial.review",
   name: "Trial review",

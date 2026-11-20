@@ -1911,6 +1911,8 @@ function agentStepShowsRow(step: AtifStep): boolean {
   );
 }
 
+/** Project an ATIF trajectory into the viewer's transcript: ordered rows, per-step tokens, and
+ * header totals, whose thinking count is shown only when sealed or summed over a whole source. */
 function transcriptFromAtifView(
   trialId: string,
   trajectory: AtifTrajectory,
@@ -2167,8 +2169,7 @@ function transcriptFromAtifView(
         if (extracted.sealed) return extracted.total;
         // A sum is a total only when every expected trajectory was read (`complete_metrics`).
         if (retained.success && (retained.data.missing_trajectory_inventory || retained.data.observed_trajectories !== retained.data.total_trajectories)) return null;
-        const liveRunning = status === "running" && context?.liveTier !== undefined;
-        return context?.sourceComplete !== false || liveRunning ? extracted.total : null;
+        return context?.sourceComplete !== false ? extracted.total : null;
       })(),
     },
     steps: converted,

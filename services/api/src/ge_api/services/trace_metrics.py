@@ -59,6 +59,8 @@ from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
+# One version covers every harness, so raising it marks every stored projection stale
+# and the start pass re-extracts each one once, even where the extraction is unchanged.
 EXTRACTOR_VERSION = 8
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
 #: path (Claude Code, mini-swe-agent, Codex, OpenCode); the first path present wins.

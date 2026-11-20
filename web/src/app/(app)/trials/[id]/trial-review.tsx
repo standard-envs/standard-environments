@@ -1,5 +1,7 @@
 "use client";
 
+// This module comment runs past two lines because it records SPEC §6.4's screen description
+// and ticket 137.3's rule that a missing grade, transcript or stream never blanks the page.
 /**
  * Trial review (SPEC §6.4 screen 2).
  *

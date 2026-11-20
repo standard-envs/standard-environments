@@ -942,6 +942,8 @@ function OutputBlock({
   );
 }
 
+/** A step's reported input, output and thinking tokens (zero included, unreported left out)
+ * and its wall time, each when the config turns it on. */
 function Meta({
   step,
   config,

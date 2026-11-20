@@ -235,6 +235,65 @@ describe("thinking tokens in transcript projection and merges", () => {
     },
   );
 
+  it("keeps a running trial's header thinking count unknown while its live turns arrive", async () => {
+    const trialId = "5b0c7e1a-2f43-4d8e-9a61-0c3f5e7d2b19";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(
+      trialDetail(trialId, { finished_at: null, n_reasoning_tokens: null }),
+    );
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+      ...fixtures.transcript,
+      trialId,
+      status: "running",
+      costUsd: null,
+      retainedMetrics: null,
+      tokens: { input: null, cache: null, output: null, thinking: null },
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "state",
+        data: {
+          stream_ref: `${trialId}:t`,
+          trial_name: "t",
+          agent_name: "claude-code",
+          state: "running",
+          last_step_id: 1,
+          estimated_cost_usd: 0.1,
+          live_tier: "incremental",
+        },
+      });
+      await onEvent({
+        type: "step",
+        id: 1,
+        data: {
+          step_id: 1,
+          source: "agent",
+          message: "first live turn",
+          tool_calls: [{ tool_call_id: "c1", function_name: "Bash", arguments: {} }],
+          metrics: {
+            prompt_tokens: 300,
+            completion_tokens: 80,
+            extra: { output_tokens_details: { thinking_tokens: 43 } },
+          },
+        },
+      });
+      await new Promise(() => {});
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => {
+      const current = mounted.result.current.resources.transcript;
+      expect(current?.status).toBe("running");
+      expect(current?.steps.some((s) => s.id === "1:message")).toBe(true);
+    });
+    const current = mounted.result.current.resources.transcript!;
+    expect(current.tokens.thinking).toBeNull();
+    expect(current.steps.find((s) => s.id === "1:message")?.tokens?.thinking).toBe(43);
+  });
+
   it("preserves a valid recorded thinking total during mid-replay while keeping the turn count", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(
