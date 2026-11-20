@@ -269,6 +269,20 @@ async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> No
     await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
+async def test_a_run_past_the_history_bound_before_the_change_still_replays(
+    monkeypatch,
+) -> None:
+    """A run open at deploy, past `HISTORY_BOUND` (its 65 events, with the bound lowered
+    to 40 here), replays its passes and does not hand over: the history check is
+    patched per pass, and the recorded run has no marker for it."""
+    monkeypatch.setattr(rebuild_workflow, "HISTORY_BOUND", 40)
+    recorded = (
+        Path(__file__).parent / "data" / "analyze_rebuild_past_suggestion_history.json"
+    )
+    history = WorkflowHistory.from_json("analyze-rebuild", recorded.read_text())
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
+
+
 async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:
     """The ask ends the wait after the failed pass, and the next pass answers it."""
     passes = Passes([False], failures=3)
@@ -576,6 +590,37 @@ async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() 
     # asks add at most 60 (measured: 57 to 60 when it ended).
     assert len(runs) > 1
     assert max(lengths) < 3 * SUGGEST_AT, lengths
+
+
+async def test_asks_past_the_history_bound_continue_the_run_without_a_suggestion() -> (
+    None
+):
+    """With no server suggestion, asks alone still end a run: once a run's history
+    passes `HISTORY_BOUND`, it continues as new before its next pass."""
+    rounds, asks = 3, 400
+    passes = Passes([])
+    passes.gate.clear()
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        _worker(env.client, passes),
+    ):
+        owner = str(uuid4())
+        handle = await _start(env.client, owner)
+        for opened in range(1, rounds + 1):
+            await _passes_reach(passes, opened)
+            await asyncio.gather(*(_start(env.client, owner) for _ in range(asks)))
+            passes.gate.set()
+            passes.gate.clear()
+            await env.sleep(timedelta(seconds=40))
+        await _passes_reach(passes, rounds + 1)
+        runs = list(dict.fromkeys(passes.runs))
+        lengths = [
+            len((await _history(env.client, handle.id, run)).events) for run in runs
+        ]
+        await env.client.get_workflow_handle(handle.id).terminate()
+        passes.gate.set()
+    assert len(runs) > 1, lengths
+    assert max(lengths) < rebuild_workflow.HISTORY_BOUND + 4 * asks, lengths
 
 
 @pytest.mark.parametrize(("run_finished", "gap"), [(False, 2.0), (True, 30.0)])

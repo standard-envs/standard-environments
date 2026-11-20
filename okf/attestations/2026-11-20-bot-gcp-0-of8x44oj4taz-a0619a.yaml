@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/bot-gcp-0-of8x44oj4taz"
+  at: "2026-11-20T22:44:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze-board.md (which depends on it) changed. Searched campaigns.md for rebuild, continue-as-new, iterations and reconcile: none describes the rebuild workflow's history bound or the reconcile loop's tick count. Not re-read in full; no claim in it is changed by this PR."
+  details: "No change to campaigns.md or capacity-model.md. The PR changes the rebuild workflow's history bound and the reconcile loop's iterations_per_run; capacity-model.md is named because temporal-orchestration.md changed and it depends on that note; its line 228 mentions continue-as-new for a different workflow and is unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/bot-gcp-0-of8x44oj4taz"
+  at: "2026-11-20T22:44:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze-board.md (which depends on it) changed. Searched campaigns.md for rebuild, continue-as-new, iterations and reconcile: none describes the rebuild workflow's history bound or the reconcile loop's tick count. Not re-read in full; no claim in it is changed by this PR."
+  details: "No change to campaigns.md or capacity-model.md. The PR changes the rebuild workflow's history bound and the reconcile loop's iterations_per_run; capacity-model.md is named because temporal-orchestration.md changed and it depends on that note; its line 228 mentions continue-as-new for a different workflow and is unchanged."
