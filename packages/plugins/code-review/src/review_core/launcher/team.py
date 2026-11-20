@@ -72,6 +72,9 @@ class AgentRun:
     @property
     def counted(self) -> bool:
         """Whether this member's file may count: it ran, as the model and effort asked for."""
+        # Review (teleprompter PR 5), shown invalid: a stopped or failed reviewer's file counts, as
+        # a stopped one-agent run keeps its reviews (run.py); the result is rebuilt from the checked
+        # files, the stop is one of its reasons (`run_team`), and the review command exits 1 for it.
         return self.meta is not None and not self.problems
 
 

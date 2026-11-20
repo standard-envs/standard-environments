@@ -16,7 +16,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from review_core.ci.github import MIN_CREDENTIAL, _strings
+from review_core.ci.guard import MIN_CREDENTIAL, _strings
 from review_core.launcher.runners import RegistryError, load_registry, row_for
 
 KEY_ENV = "SE_API_KEY"

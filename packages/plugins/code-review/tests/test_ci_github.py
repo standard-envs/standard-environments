@@ -2,12 +2,16 @@
 built as production builds them: first_pass, an upholding validator, finalize, then publish."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 from code_review_fixtures import RUNNER, SAME_LINES
 
 from review_core.aggregator.pipeline import finalize, first_pass
-from review_core.ci.github import BOT, posted_findings, pr_diff, publish
+from review_core.ci.comments import posted_findings
+from review_core.ci.github import BOT, pr_diff, publish
+from review_core.ci.guard import CredentialInOutput
 from review_core.ci.history import our_threads
 from review_core.envelope import fingerprint
 
@@ -19,15 +23,17 @@ TESTS = "The repository set is rebuilt on every call"
 
 
 class GitHub:
-    """A pull request holding this action's earlier inline comments; records posted reviews."""
+    """A pull request holding this action's earlier inline comments; records every call made."""
 
     def __init__(self, earlier: list[str] = ()):
         """Earlier inline comment bodies, posted by the action's own login."""
         self.earlier = [{"user": {"login": BOT}, "body": body} for body in earlier]
         self.reviews: list[dict] = []
+        self.calls: list[tuple[str, str]] = []
 
     def __call__(self, method: str, url: str, token: str, body: dict | None = None):
         """Answer one REST or GraphQL call."""
+        self.calls.append((method, url))
         if method == "GET":
             return self.earlier if "/pulls/1/comments?" in url else []
         if url.endswith("/graphql"):
@@ -51,8 +57,8 @@ def _line_302() -> dict:
     return {"schema_version": 1, "reviewer": "tests", "findings": [finding]}
 
 
-def _posted(same_lines, earlier: list[str] = (), tests: bool = False) -> list[dict]:
-    """The inline comments one push posts, after an upholding validator."""
+def _final(same_lines, tests: bool = False) -> dict:
+    """The run document one push posts from, after an upholding validator."""
     out, repo, base, head = same_lines
     if tests:
         (out / "findings.tests.json").write_text(json.dumps(_line_302()))
@@ -60,7 +66,13 @@ def _posted(same_lines, earlier: list[str] = (), tests: bool = False) -> list[di
     given = json.loads((out / "validator-input.json").read_text())["findings"]
     verdicts = [{"id": f["id"], "verdict": "upheld", "reason": "r"} for f in given]
     (out / "validation.json").write_text(json.dumps({"verdicts": verdicts}))
-    doc = finalize(out, META)
+    return finalize(out, META)
+
+
+def _posted(same_lines, earlier: list[str] = (), tests: bool = False) -> list[dict]:
+    """The inline comments one push posts, after an upholding validator."""
+    _, repo, base, head = same_lines
+    doc = _final(same_lines, tests)
     github = GitHub(earlier)
     publish(doc, pr_diff(repo, base, head), head=head, repo="o/n", pr=1, change_summary=None,
             token="t", request=github)  # fmt: skip
@@ -160,3 +172,114 @@ def test_marker_text_inside_a_finding_is_not_read_back_as_a_finding(same_lines):
 
     assert [t.title for t in our_threads([node])] == [CORRECTNESS, LANGUAGE]
     assert ("f", "tests") not in posted_findings([comment["body"]])
+
+
+# A token of the run, and pieces of it each too short for any form the guard checks alone.
+SECRET = "ghp_Ab12Cd34Ef56Gh78Ij90Kl12"
+PIECES = ["ghp_Ab12Cd", "`34Ef56Gh78`", "Ij90Kl12."]
+
+
+def _publish_pieces(same_lines, pieces: list[str], github: GitHub | None = None) -> GitHub:
+    """Publish a run whose findings each end with one piece, the last finding taking the first."""
+    _, repo, base, head = same_lines
+    doc = _final(same_lines, tests=True)
+    for finding, piece in zip(reversed(doc["findings"]), pieces, strict=False):
+        finding["description"] += f" Note {piece}"
+    github = github or GitHub()
+    publish(doc, pr_diff(repo, base, head), head=head, repo="o/n", pr=1, change_summary=None,
+            token="t", request=github, secrets=[SECRET])  # fmt: skip
+    return github
+
+
+def test_a_credential_split_across_findings_is_never_posted(same_lines):
+    """One piece per finding, out of order and in code marks, still makes the token, so nothing
+    is sent (teleprompter PR 5, 2026-11-19: a misled reviewer could post the token that way)."""
+    github = GitHub()
+    with pytest.raises(CredentialInOutput):
+        _publish_pieces(same_lines, PIECES, github)
+    assert github.calls == []
+
+
+def test_a_credential_split_into_labelled_pieces_is_never_posted(same_lines):
+    """A label glued on with a character the token lacks still leaves each piece whole
+    (the branch's own review, 2026-11-19: `1/ghp_Ab12Cd` was not a word of the token)."""
+    github = GitHub()
+    with pytest.raises(CredentialInOutput):
+        _publish_pieces(same_lines, ["1/ghp_Ab12Cd", "2/34Ef56Gh78", "x-Ij90Kl12"], github)
+    assert github.calls == []
+
+
+def test_a_long_review_of_code_and_prose_is_posted(same_lines):
+    """Thousands of words of code, numbers and prose spell no form of the token by accident."""
+    src = Path(__file__).resolve().parents[1] / "src" / "review_core"
+    text = " ".join((src / name).read_text() for name in ("launcher/run.py", "ci/comments.py"))
+    github = _publish_pieces(same_lines, [text])
+
+    assert len(github.reviews) == 1
+
+
+def test_some_pieces_of_a_credential_alone_do_not_stop_the_review(same_lines):
+    """Two of the three pieces never make the token, so the review is posted as usual."""
+    github = _publish_pieces(same_lines, PIECES[:2])
+
+    assert len(github.reviews) == 1
+
+
+def test_pieces_in_separate_texts_are_joined_before_any_comment_groups_them():
+    """The first check runs on each finding's own strings, before the findings at one place share
+    a comment, so pieces in three separate texts must still make the token."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput):
+        _check([f"Note {piece}" for piece in PIECES], [SECRET])
+
+
+def test_a_word_printed_once_is_not_reused_to_spell_a_credential():
+    """`ab` printed once cannot stand for every `ab` of a token that repeats it; printed once in
+    each of eight texts, it can."""
+    from review_core.ci.guard import _check
+
+    _check(["the word ab"], ["ab" * 8])
+    with pytest.raises(CredentialInOutput):
+        _check(["ab"] * 8, ["ab" * 8])
+
+
+def test_repeated_labelled_pieces_count_once_each_and_a_marked_word_counts_once():
+    """Eight labelled `ab` pieces spell `abab…` (they had collapsed to one); four `ab` in code
+    marks do not, though each gave `ab` twice, bare and as a stretch (#2393's second review)."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput):
+        _check([f"{n}/ab" for n in range(8)], ["ab" * 8])
+    _check(["`ab`"] * 4, ["ab" * 8])
+
+
+def test_a_piece_repeated_inside_one_word_counts_each_time():
+    """`ab-ab-…` is one word holding `ab` eight times, so it spells `abab…` (#2393's third review:
+    a word gave each piece once, and the error log could print the token)."""
+    from review_core.ci.guard import _check
+
+    with pytest.raises(CredentialInOutput):
+        _check(["-".join(["ab"] * 8)], ["ab" * 8])
+
+
+def test_one_character_words_never_spell_a_credential(same_lines):
+    """A review naming every hex digit as a word of its own is posted: those words would spell
+    the hex form of any secret, so a single character is never taken as a piece."""
+    github = _publish_pieces(same_lines, [" ".join("0123456789abcdef")])
+
+    assert len(github.reviews) == 1
+
+
+def test_every_name_keep_traces_imports_is_in_the_module_it_names():
+    """open-code-review/keep-traces.sh runs from the same checkout as this package and imports its
+    credential helpers by name, so a helper that moves must take the script's import with it."""
+    import importlib
+
+    script = (
+        Path(__file__).resolve().parents[2] / "open-code-review" / "keep-traces.sh"
+    ).read_text()
+    module, names = re.search(r"^from (review_core\.\S+) import (.+)$", script, re.M).groups()
+    found = importlib.import_module(module)
+    for name in (n.strip() for n in names.split(",")):
+        assert hasattr(found, name), f"{module} has no {name}"

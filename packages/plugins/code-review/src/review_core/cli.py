@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from review_core.ci.github import CredentialInOutput, _check, _encodings, credentials
+from review_core.ci.guard import CredentialInOutput, _check, _encodings, credentials
 from review_core.launcher.run import run_review
 from review_core.launcher.team import AGENTS_FOLDER
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from review_core.ci.github import credentials  # noqa: E402
+from review_core.ci.guard import credentials  # noqa: E402
 from review_core.cli import agent_errors  # noqa: E402
 
 # The two failure shapes `codex exec --json` writes to stdout, as the launcher saves them.

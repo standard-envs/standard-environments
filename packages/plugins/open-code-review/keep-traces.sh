@@ -28,7 +28,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from review_core.ci.github import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, credentials
+from review_core.ci.guard import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, credentials
 
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)

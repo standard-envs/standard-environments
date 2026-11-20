@@ -428,8 +428,6 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
     assert all(word in text for word in words)
     floor = re.search(
         r"MIN_CREDENTIAL = (\d+)",
-        (
-            ROOT / "packages/plugins/code-review/src/review_core/ci/github.py"
-        ).read_text(),
+        (ROOT / "packages/plugins/code-review/src/review_core/ci/guard.py").read_text(),
     )
     assert f"{floor.group(1)} characters or more" in text

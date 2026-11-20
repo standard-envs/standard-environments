@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from review_core.ci import order  # noqa: E402
-from review_core.ci.github import CredentialInOutput, _check, _encodings, credentials  # noqa: E402
+from review_core.ci.guard import CredentialInOutput, _check, _encodings, credentials  # noqa: E402
 from review_core.launcher.runners import _from_env_file  # noqa: E402
 
 KEY = "se_" + "k9Q2" * 12

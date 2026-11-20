@@ -1,8 +1,9 @@
-"""`packages/plugins/code-review/run-review.sh` on a card that is Off, with no key to ask
-for one, and with a sign-in pick whose install and login copies must not leak."""
+"""`run-review.sh` on an Off card, with no key, with a sign-in pick whose install and login copies
+must not leak, and on which of a pull request's files reach the review."""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -115,3 +116,113 @@ def test_the_install_sees_no_token_and_no_agents_login_outlives_the_run(tmp_path
     # The fake agent leaves no session record, so the review fails; its run folder is still kept.
     assert done.returncode != 0 and list(runs.glob("*/review.json")), done.stderr
     assert not list(runs.rglob("auth.json")) and not list(runs.rglob("home"))
+
+
+# Stands in for python3: records the review command's arguments, posts nothing, and runs every
+# other step (reading the order) with the real interpreter.
+FAKE_PYTHON = """#!/bin/sh
+case "$3" in
+  review_core.cli) printf '%s\\0' "$@" > "$CR_TEST_RECORD"; exit 0 ;;
+  review_core.ci.github) exit 0 ;;
+esac
+exec "{python}" "$@"
+"""
+# Stands in for git, failing `check-attr` as a git older than 2.40 does on --source.
+FAKE_GIT = """#!/bin/sh
+for arg in "$@"; do [ "$arg" = check-attr ] && exit 129; done
+exec "{git}" "$@"
+"""
+BASE_FILES = {
+    ".gitattributes": "gen/** linguist-generated\nvendor/** linguist-vendored=true\n",
+    "keep.py": "a = 1\n", "gone.py": "b = 2\n", "self.py": "c = 3\n",
+    "gen/out.txt": "generated\n", "vendor/lib.js": "lib\n",
+}  # fmt: skip
+
+
+def _reviewed(tmp_path: Path, head_files: dict[str, str | None], fake_git: bool = False):
+    """Run the script on a pull request that writes `head_files` over BASE_FILES (None deletes)
+    and return (the finished script, the `--path=` arguments the review got, or None)."""
+    env = _pull_request(tmp_path)
+    repo = Path(env["GITHUB_WORKSPACE"])
+    for name, text in BASE_FILES.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base files")
+    base = _git(repo, "rev-parse", "HEAD")
+    for name, text in head_files.items():
+        if text is None:
+            (repo / name).unlink()
+        else:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "the change")
+    bin_dir, order, record = tmp_path / "bin", tmp_path / "order", tmp_path / "review-args"
+    bin_dir.mkdir()
+    (bin_dir / "python3").write_text(FAKE_PYTHON.replace("{python}", sys.executable))
+    (bin_dir / "python3").chmod(0o755)
+    if fake_git:
+        (bin_dir / "git").write_text(FAKE_GIT.replace("{git}", shutil.which("git")))
+        (bin_dir / "git").chmod(0o755)
+    (order / "home").mkdir(parents=True)
+    (order / "run.env").write_text("")
+    facts = {"status": "ok", "runner": "fake", "credential": "api_key", "model": "m",
+             "effort": "high", "install": ""}  # fmt: skip
+    (order / "order.json").write_text(json.dumps(facts) + "\n")
+    env |= {
+        "CR_BASE": base,
+        "CR_HEAD": _git(repo, "rev-parse", "HEAD"),
+        "CR_ORDER": str(order),
+        "CR_TEST_RECORD": str(record),
+        "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}",
+    }
+
+    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+
+    if not record.exists():
+        return done, None
+    args = record.read_text().split("\0")
+    return done, sorted(a.removeprefix("--path=") for a in args if a.startswith("--path="))
+
+
+def test_every_changed_file_reaches_the_review_as_itself(tmp_path: Path) -> None:
+    """Names with spaces, non-ASCII letters or a leading dash arrive whole, and a deleted file
+    counts; the review tool's own folders and files marked generated or vendored do not."""
+    done, paths = _reviewed(tmp_path, {
+        "keep.py": "a = 10\n", "gone.py": None, "with space.py": "s\n", "naïve.py": "n\n",
+        "-rf.py": "r\n", "gen/out.txt": "again\n", "vendor/lib.js": "lib 2\n",
+        ".code-review/tool.py": "t\n", ".code-review-out/findings.json": "{}\n",
+    })  # fmt: skip
+
+    assert done.returncode == 0, done.stderr
+    assert paths == ["-rf.py", "gone.py", "keep.py", "naïve.py", "with space.py"]
+
+
+def test_the_skip_marks_are_read_from_the_base_so_a_change_cannot_skip_itself(
+    tmp_path: Path,
+) -> None:
+    """A change that marks its own file generated is still reviewed, mark and all."""
+    attributes = BASE_FILES[".gitattributes"] + "self.py linguist-generated\n"
+    done, paths = _reviewed(tmp_path, {".gitattributes": attributes, "self.py": "c = 30\n"})
+
+    assert done.returncode == 0, done.stderr
+    assert paths == [".gitattributes", "self.py"]
+
+
+def test_a_change_of_only_generated_files_ends_green_with_no_review(tmp_path: Path) -> None:
+    """Nothing left to review starts no reviewer and says why."""
+    done, paths = _reviewed(tmp_path, {"gen/out.txt": "again\n", "vendor/lib.js": "lib 2\n"})
+
+    assert done.returncode == 0, done.stderr
+    assert paths is None
+    assert "nothing to review" in done.stdout
+
+
+def test_a_git_that_cannot_read_the_skip_marks_fails_the_run(tmp_path: Path) -> None:
+    """Skipping on an error would pass a change nobody reviewed, so the run fails closed."""
+    done, paths = _reviewed(tmp_path, {"keep.py": "a = 10\n"}, fake_git=True)
+
+    assert done.returncode == 2
+    assert paths is None
+    assert "could not read the skip marks" in done.stderr
