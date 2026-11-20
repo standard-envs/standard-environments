@@ -673,9 +673,12 @@ async def test_group_budget_holds_on_demand_tasks_with_long_recipe_checks(tmp_pa
     facts = await sandbox._group_facts(task, storage)
     assert facts.image_work > 65_536
     budget = sandbox._GroupImageBudget()
-    for _ in range(3):
+    charged = 0
+    # The measured 51-task Multi-step SWE group (350,269 units) must be admitted.
+    while charged < 350_269:
         budget.charge_candidates(facts.image_bytes)
         budget.charge(facts.image_work, facts.source_refs)
+        charged += facts.image_work
     with pytest.raises(JobSubmissionRefused, match="analysis work budget"):
         for _ in range(20):
             budget.charge(facts.image_work, facts.source_refs)
