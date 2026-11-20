@@ -119,6 +119,11 @@ def current_group_pause_at() -> sa.ColumnElement[datetime | None]:
     )
 
 
+def current_group_cancel_at() -> sa.orm.InstrumentedAttribute[datetime | None]:
+    """Read this job's grader-only intent independently of group reopening."""
+    return JobSubmission.batch_grader_cancel_requested_at
+
+
 def held_from_admission() -> sa.ColumnElement[bool]:
     """A filling campaign's pledge or a paused group's job: no claim takes it and no
     runner-identity change re-prepares it until the release's dispatcher pass."""

@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import custom_benchmark_limits
+from ge_api.db.batch_handle_sql import durable_batch_handle
 from ge_api.db.session import (
     ask_at_commit,
     wake_dispatcher_on_commit,
@@ -140,6 +141,8 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
+from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
@@ -1750,12 +1753,16 @@ def _has_started(job: JobSubmission) -> bool:
 async def cancel_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
+    """Cancel queued work and let started campaign trials finish grading.
+    Outside campaigns, also stop a Batch grader that hasn't started."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
-    await request_group_cancel(session, group)
+    await request_group_cancel(
+        session, group, cancel_unstarted_graders=group.campaign_id is None
+    )
     await session.commit()
     return await read_run_group(session, group_id, principal)
 
@@ -1820,26 +1827,70 @@ async def operator_cancel_run_group(
 
 
 async def request_group_cancel(
-    session: AsyncSession, group: RunGroup, *, include_running: bool = False
+    session: AsyncSession,
+    group: RunGroup,
+    *,
+    include_running: bool = False,
+    cancel_unstarted_graders: bool = False,
 ) -> None:
     """Record group cancellation; operators may also stop current running children.
     The caller holds the group lock, authorizes the request and commits."""
+    # The owner route selects grader cancellation by campaign membership. Only the
+    # operator route sets include_running, and campaign end and deletion use defaults.
     # Review (this asks for jobs the cancel did not touch) does not hold: the commit's
     # ask re-reads the run under its lock, so a cancel and a last job committing
     # together see it end, and a run still going asks for nothing.
     # Read before the stamps below, which settle a failed job awaiting its retry.
     jobs, was_open = await _lock_for_run_end(session, group)
     requested_at = datetime.now(UTC)
-    group.cancel_requested_at = group.cancel_requested_at or requested_at
+    wake_grader = group.cancel_requested_at is None and cancel_unstarted_graders
+    group_cancel_at = group.cancel_requested_at or requested_at
+    group.cancel_requested_at = group_cancel_at
+    unstarted = {
+        job.job_id
+        for job in jobs
+        if job.status not in _TERMINAL and not _has_started(job)
+    }
+    batch_unstarted = {
+        job.job_id
+        for job in jobs
+        if job.job_id in unstarted
+        and job.environment == RunnerEnvironment.GCPBATCH.value
+    }
+    if not include_running and batch_unstarted:
+        # A worker can publish its grader to the durable handle before external_ref.
+        # The grader must still get the worker's started check, never a force stamp.
+        grading = await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id.in_(batch_unstarted),
+                durable_batch_handle()["phase"].astext == BatchPhase.GRADER.value,
+            )
+        )
+        unstarted.difference_update(grading)
     for job in jobs:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
         )
-        # Ordinary cancellation lets started trials finish; operator cancellation
-        # stops them too. The group timestamp prevents further automatic retries.
-        unstarted = job.status not in _TERMINAL and not _has_started(job)
-        if unstarted or failed or (include_running and job.status not in _TERMINAL):
+        # The Batch worker decides whether a grader can still be stopped. Operator
+        # cancellation stops running children through the existing per-job path.
+        if (
+            job.job_id in unstarted
+            or failed
+            or (include_running and job.status not in _TERMINAL)
+        ):
             job.cancel_requested_at = job.cancel_requested_at or requested_at
+        elif (
+            cancel_unstarted_graders
+            and job.environment == RunnerEnvironment.GCPBATCH.value
+            and job.status not in _TERMINAL
+            and job.terminal_status is None
+            and job.cancel_requested_at is None
+            and job.batch_grader_cancel_requested_at is None
+        ):
+            job.batch_grader_cancel_requested_at = group_cancel_at
+            wake_grader = True
+    if wake_grader:
+        wake_dispatcher_on_commit(session.sync_session)
     if was_open:
         # A run whose last open job awaited its retry ends here with no status change,
         # so no drain sees it end; its commit asks, after every row its caller locks.

@@ -20,7 +20,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from ge_api.db.batch_handle_sql import batch_handle_parked
+from ge_api.db.batch_handle_sql import batch_handle_parked, current_batch_handle
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.gateway_cleanup import start_gateway_cleanup
@@ -36,7 +36,7 @@ from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.plugin_runs import plugin_run_workflow_id
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
-from ge_worker.store import StaleRun, current_group_pause_at
+from ge_worker.store import StaleRun, current_group_cancel_at, current_group_pause_at
 from ge_worker.task_qa import task_qa_workflow_id
 from ge_worker.workflows.payloads import (
     AwaiterInput,
@@ -432,7 +432,7 @@ class JobActivities:
         return admitted + await self._wake_group_controls()
 
     async def _wake_group_controls(self) -> int:
-        """Signal stored Pause or Resume changes on a full dispatcher pass."""
+        """Signal stored group controls on a full dispatcher pass."""
         batch = JobSubmission.environment == RunnerEnvironment.GCPBATCH.value
         handle = sa.cast(sa.case((batch, JobSubmission.external_ref)), JSONB)
         agent = handle["agent"]
@@ -460,6 +460,16 @@ class JobActivities:
                 ),
             ),
         )
+        cancel_handle = current_batch_handle()
+        grader = cancel_handle["grader"]
+        cancel_due = sa.and_(
+            current_group_cancel_at().is_not(None),
+            cancel_handle["phase"].astext == BatchPhase.GRADER.value,
+            cancel_handle["grader_cancel_sent"].astext.is_distinct_from("true"),
+            grader["state"].astext.is_distinct_from(RUNNING),
+            grader["running_at"].astext.is_(None),
+            grader["reservation_state"].astext.is_distinct_from("consumed"),
+        )
         async with self._service.sessionmaker() as session:
             job_ids = (
                 await session.scalars(
@@ -469,7 +479,9 @@ class JobActivities:
                         JobSubmission.status == RunStatus.RUNNING,
                         JobSubmission.terminal_status.is_(None),
                         JobSubmission.cancel_requested_at.is_(None),
-                        sa.or_(pause_due, sa.and_(paused_at.is_(None), parked)),
+                        sa.or_(
+                            pause_due, sa.and_(paused_at.is_(None), parked), cancel_due
+                        ),
                     )
                 )
             ).all()

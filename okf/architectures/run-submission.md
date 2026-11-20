@@ -377,6 +377,7 @@ covers:
   - "services/api/migrations/versions/20261103_run_group_pause.py"
   - "services/api/migrations/versions/20261103_cancelled_trial_retry.py"
   - "services/api/migrations/versions/20261103_run_group_reopen.py"
+  - "services/api/migrations/versions/20261120_batch_grader_cancel_requested_at.py"
   - "services/api/src/ge_api/services/job_logs.py"
   - "services/api/src/ge_api/services/job_log_redaction.py"
   - "services/api/src/ge_api/services/credentials.py"
@@ -1344,12 +1345,17 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   retryable: in a group still running, those whose own cancel was requested; in a
   cancelled or reopened group, only stopped slots whose task its owner can no longer
   run, since the retry takes every other one.
-- **A run-group cancel drains** (principal, 2026-09-30: cancel should stop what has
-  not started and let grading be). `cancel_run_group` sets
-  `run_groups.cancel_requested_at` (revision `30b1c2d3e4f5`) and flags current jobs
-  that have not started (`_has_started`: no `external_ref`, or a Batch agent phase
-  still placing, holding quota or booting) plus failed ones. A local Harbor pid, a
-  running Batch agent VM or any grader phase runs to its terminal and grades.
+- **A run-group cancel drains.** `cancel_run_group` sets
+  `run_groups.cancel_requested_at` and flags current jobs that have not started
+  plus failed ones. A local Harbor process and a running Batch agent can finish.
+  On GCP Batch groups outside campaigns, explicit Cancel stops separate graders
+  that have yet to start and preserves the saved agent output. It saves the request
+  time in `job_submissions.batch_grader_cancel_requested_at` for live Batch jobs it
+  leaves to finish the agent. This controls grading across a Retry that reopens the group.
+  The worker uses current Batch and reservation state to let already running graders
+  finish. Once it proves a grader stopped, it copies the request time to the job's
+  cancellation stamp so the stopped slot remains eligible for Retry. Campaign end,
+  giving back campaign work, and benchmark deletion let started trials finish grading.
   While the group stays cancelled the scheduler retries nothing and lineage reports no
   pending automatic retry. Retrying a cancelled group (principal, 2026-11-03) is the
   one way back: `_operator_retry_candidates`

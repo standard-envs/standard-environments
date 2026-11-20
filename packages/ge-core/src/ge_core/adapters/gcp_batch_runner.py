@@ -1220,6 +1220,11 @@ class GcpBatchRunner:
                 if typed.agent.output_digest
                 else None
             ),
+            group_cancelled_at=(
+                typed.grader_cancel_requested_at
+                if status is RunStatus.CANCELLED
+                else None
+            ),
             failure_stage=stage,
             failure_reason=reason,
             failure_retryable=retryable,
@@ -1244,6 +1249,7 @@ class GcpBatchRunner:
             record.state == RUNNING
             or record.runner_preparation_held_at is not None
             or typed.pause_cancel_requested_at is not None
+            or typed.grader_cancel_job_name is not None
             or typed.user_paused_at is not None
         ):
             return None
@@ -1684,6 +1690,20 @@ class GcpBatchRunner:
         if typed.cancel_requested or await _cancel_wanted(observer):
             await self._release_left_behind(typed)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
+        if (cancel_at := await _group_grader_cancel_at(typed, observer)) is not None:
+            target = typed.advance_pending
+            if target is not None:
+                adopted = await self._adopt_intended(
+                    clients,
+                    typed,
+                    target,
+                    attempt,
+                    reserving=clients.reservations is not None,
+                    cancel_observer=observer,
+                )
+                if adopted is not None:
+                    return adopted
+            return await self._finish_group_grader_cancel(typed, cancel_at)
         paused = await _group_pause_at(typed, observer)
         if typed.user_paused_at is not None:
             if paused:
@@ -2036,6 +2056,10 @@ class GcpBatchRunner:
                     runner_image=runner_image,
                     observer=observer,
                 )
+            if (
+                cancel_at := await _group_grader_cancel_at(typed, observer)
+            ) is not None:
+                return await self._finish_group_grader_cancel(typed, cancel_at)
             hold, outcome, reason = await self._probe(clients, name, position)
             if outcome in _WAIT_OUTCOMES:
                 waiting = True
@@ -2302,8 +2326,8 @@ class GcpBatchRunner:
             )
         return await self._expire_budget(typed, observer)
 
-    async def _release_pause_orphan(self, typed: GcpBatchHandle) -> bool:
-        """Confirm no unrecorded hold survives this attempt's Pause."""
+    async def _release_unrecorded_holds(self, typed: GcpBatchHandle) -> bool:
+        """Release the current and next attempt holds by exact name."""
         clients = await self._c()
         release = (
             self._release_reservation_if_present
@@ -2311,7 +2335,7 @@ class GcpBatchRunner:
             else clients.release_pause_reservation
         )
         if release is None:
-            raise ConnectionError("cannot check for an unrecorded Pause reservation")
+            raise ConnectionError("cannot check for an unrecorded Batch reservation")
         record = typed.live()
         released = await release(
             _reservation_name(typed.job_id, typed.phase, record.attempt)
@@ -2350,7 +2374,7 @@ class GcpBatchRunner:
             await self._release_reservation(hold.name, zone=hold.zone)
             released = True
         elif hold is None and record.reservation is None:
-            released = await self._release_pause_orphan(typed) or released
+            released = await self._release_unrecorded_holds(typed) or released
         record = typed.live()
         if record.job_name is not None:
             # The meter closes the old job from its last recorded Batch times.
@@ -2387,6 +2411,8 @@ class GcpBatchRunner:
             if hold is not None:
                 await self._release_reservation(hold.name, zone=hold.zone)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
+        if (cancel_at := await _group_grader_cancel_at(typed, observer)) is not None:
+            return await self._finish_group_grader_cancel(typed, cancel_at, hold=hold)
         if (pause_at := await _group_pause_at(typed, observer)) is not None:
             return self._run_handle(
                 await self._park_for_pause(typed, pause_at, hold=hold),
@@ -2542,6 +2568,8 @@ class GcpBatchRunner:
             )
         if self._meter is not None:
             await self._meter.launched(_launch_record(typed, request, attempt))
+        if (cancel_at := await _group_grader_cancel_at(typed, observer)) is not None:
+            return await self._finish_group_grader_cancel(typed, cancel_at, hold=hold)
         try:
             view = await self._create_job(request)
         except BatchJobExists as exc:
@@ -2594,6 +2622,7 @@ class GcpBatchRunner:
         attempt: int,
         *,
         reserving: bool,
+        cancel_observer: PlacementObserver | None = None,
     ) -> RunHandle | None:
         """A job the previous poll may have created under `target` is adopted first."""
         s = self._settings
@@ -2619,6 +2648,18 @@ class GcpBatchRunner:
                 record.zone or target.zone or "",
                 record.machine_type or target.machine_type,
             )
+        if (
+            hold is None
+            and cancel_observer is not None
+            and clients.reservations is None
+            and target.capacity_acquired_at is not None
+            and target.zone is not None
+        ):
+            hold = ReservationHold(
+                _reservation_name(typed.job_id, typed.phase, attempt),
+                target.zone,
+                target.machine_type,
+            )
         position = _Position(
             candidate_index=target.candidate_index,
             region=target.region,
@@ -2627,8 +2668,16 @@ class GcpBatchRunner:
             zone=target.zone,
         )
         logger.warning("adopting batch job %s created before the last write", name)
-        return await self._adopt(
+        adopted = await self._adopt(
             typed, position, attempt, view, hold=hold, intent=target
+        )
+        if cancel_observer is None:
+            return adopted
+        assert adopted.external_ref is not None
+        return await self._status(
+            _parse_handle(adopted.external_ref, "adopted handle"),
+            cancel_observer,
+            observed_view=view,
         )
 
     async def _release(
@@ -3760,6 +3809,81 @@ class GcpBatchRunner:
         # No record means unclassified: the worker classifies, never "capacity".
         return self._run_handle(typed, status, finished=True)
 
+    async def _finish_group_grader_cancel(
+        self,
+        typed: GcpBatchHandle,
+        cancel_at: datetime,
+        *,
+        hold: ReservationHold | None = None,
+    ) -> RunHandle:
+        """Release a grader hold once there is no live Batch job to consume it."""
+        clients = await self._c()
+        record = typed.live()
+        if hold is not None and hold.name != record.reservation:
+            await self._release_reservation(hold.name, zone=hold.zone)
+        if record.reservation:
+            if clients.reservations is None and clients.release_pause_reservation:
+                await clients.release_pause_reservation(record.reservation)
+                typed = _with_record(
+                    typed,
+                    record.model_copy(
+                        update={"reservation": None, "reservation_state": "released"}
+                    ),
+                )
+            else:
+                typed = await self._release(typed, BatchPhase.GRADER)
+            if typed.live().reservation:
+                raise TimeoutError(
+                    f"reservation {record.reservation} deletion unconfirmed"
+                )
+        if (
+            hold is None
+            and (record.reservation is None or typed.advance_pending is not None)
+            and (clients.reservations or clients.release_pause_reservation)
+        ):
+            await self._release_unrecorded_holds(typed)
+        typed = typed.model_copy(update={"grader_cancel_requested_at": cancel_at})
+        return await self._terminal(typed, RunStatus.CANCELLED, None)
+
+    async def _cancel_unstarted_grader(
+        self, typed: GcpBatchHandle, job_name: str, cancel_at: datetime
+    ) -> tuple[GcpBatchHandle, RunHandle | None]:
+        """Send one grader stop and leave acknowledgement to the next Batch event."""
+        record = typed.live()
+        if typed.grader_cancel_sent or record.state == CANCELLATION_IN_PROGRESS:
+            typed = typed.model_copy(
+                update={
+                    "grader_cancel_job_name": job_name,
+                    "grader_cancel_requested_at": cancel_at,
+                    "grader_cancel_sent": True,
+                }
+            )
+            await self._write_handle(typed)
+            return typed, self._run_handle(typed, RunStatus.RUNNING)
+        if record.reservation and not _phase_started(record):
+            if (await self._c()).reservations is None:
+                raise ConnectionError("cannot confirm the grader reservation is unused")
+            typed = await self._note_consumed(typed)
+        if _phase_started(typed.live()):
+            if typed.grader_cancel_job_name == job_name:
+                await self._write_handle(typed)
+                return typed, self._run_handle(typed, RunStatus.RUNNING)
+            return typed, None
+        typed = typed.model_copy(
+            update={
+                "grader_cancel_job_name": job_name,
+                "grader_cancel_requested_at": cancel_at,
+            }
+        )
+        await self._write_handle(typed)
+        try:
+            await self._cancel_job(job_name)
+        except BatchJobMissing:
+            return typed, await self._finish_group_grader_cancel(typed, cancel_at)
+        typed = typed.model_copy(update={"grader_cancel_sent": True})
+        await self._write_handle(typed)
+        return typed, self._run_handle(typed, RunStatus.RUNNING)
+
     async def _finish_pause_cancel(
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
@@ -3781,7 +3905,11 @@ class GcpBatchRunner:
         return await self._status(await self._rehydrate(handle), observer)
 
     async def _status(
-        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+        self,
+        typed: GcpBatchHandle,
+        observer: PlacementObserver | None,
+        *,
+        observed_view: BatchJobView | None = None,
     ) -> RunHandle:
         """One poll of *typed*: settle, advance a phase, or report it running."""
         if observer is not None and _chosen(typed)[1]:
@@ -3792,9 +3920,19 @@ class GcpBatchRunner:
                 return self._settled(typed)
             return await self._place(typed, observer)
         job_name = record.job_name
+        grader_cancel_pending = typed.grader_cancel_job_name == job_name
+        cancel_at = typed.grader_cancel_requested_at if grader_cancel_pending else None
+        if not grader_cancel_pending and not _phase_started(record):
+            cancel_at = await _group_grader_cancel_at(typed, observer)
         try:
-            view = await self._get_job(job_name)
+            view = (
+                observed_view
+                if observed_view is not None
+                else await self._get_job(job_name)
+            )
         except BatchJobMissing:
+            if cancel_at is not None:
+                return await self._finish_group_grader_cancel(typed, cancel_at)
             if typed.pause_cancel_requested_at is not None:
                 return await self._finish_pause_cancel(typed, observer)
             return await self._terminal(
@@ -3802,6 +3940,25 @@ class GcpBatchRunner:
             )
         record = _merge_view(record, view)
         typed = _with_record(typed, record)
+
+        if cancel_at is not None:
+            if view.state == CANCELLED:
+                return await self._finish_group_grader_cancel(typed, cancel_at)
+            if view.state in LIVE_STATES:
+                typed, waiting = await self._cancel_unstarted_grader(
+                    typed, job_name, cancel_at
+                )
+                if waiting is not None:
+                    return waiting
+                record = typed.live()
+            if grader_cancel_pending:
+                typed = typed.model_copy(
+                    update={
+                        "grader_cancel_job_name": None,
+                        "grader_cancel_requested_at": None,
+                        "grader_cancel_sent": False,
+                    }
+                )
 
         # Pause shares this phase's Batch view and durable cancel decision.
         # Its park waits for the same terminal event as placement cancellation.
@@ -3930,6 +4087,8 @@ class GcpBatchRunner:
                 and (not consumed or record.running_at is None)
                 and self._budget_expired(typed)
             ):
+                # Compute use skips the short stall timeout. The total deadline
+                # still applies until Batch reports the phase running.
                 return await self._expire_budget(typed, observer)
             elif view.state == RUNNING or consumed:
                 typed = await self._note_consumed(typed)
@@ -4381,6 +4540,10 @@ class _SizedSiblingObserver:
         """The group's own answer."""
         return await self._inner.cancel_requested()
 
+    async def group_cancelled_at(self) -> datetime | None:
+        """Forward the group's ordinary cancel intent."""
+        return await self._inner.group_cancelled_at()
+
     async def group_paused_at(self) -> datetime | None:
         """Read the group pause time from the wrapped observer."""
         return await self._inner.group_paused_at()
@@ -4690,6 +4853,15 @@ def _resume_placement_clock(
 ) -> datetime:
     """Credit only the part of a park during which this clock existed."""
     return started_at + max(timedelta(), resumed_at - max(started_at, parked_at))
+
+
+async def _group_grader_cancel_at(
+    typed: GcpBatchHandle, observer: PlacementObserver | None
+) -> datetime | None:
+    """Read ordinary group cancellation for a separate grader."""
+    if typed.phase is BatchPhase.GRADER and observer is not None:
+        return await observer.group_cancelled_at()
+    return None
 
 
 async def _group_pause_at(

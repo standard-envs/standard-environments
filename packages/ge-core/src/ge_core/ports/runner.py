@@ -79,6 +79,8 @@ class RunHandle(BaseModel):
     #: produced (e.g. a completed agent phase), so a retry can regrade it
     #: instead of re-running. None when the runner retains nothing reusable.
     retained_output_ref: str | None = None
+    #: Group request that stopped a grader. Set only on the cancelled outcome.
+    group_cancelled_at: datetime | None = None
     #: A running job's next look with no event (a deadline or a stall timeout);
     #: None while only a provider event can move it.
     next_look_at: datetime | None = None
@@ -180,6 +182,10 @@ class PlacementObserver(Protocol):
     """Operator intent in, placement attempt events out."""
 
     async def cancel_requested(self) -> bool: ...
+
+    async def group_cancelled_at(self) -> datetime | None:
+        """When ordinary group cancellation was committed, if still requested."""
+        ...
 
     async def group_paused_at(self) -> datetime | None:
         """Return the group's pause timestamp if it is paused."""

@@ -2821,6 +2821,118 @@ async def test_a_cancel_that_finishes_after_the_reopen_stays_retryable(
     assert state.json()["retryable_count"] == 4
 
 
+async def test_retry_of_another_slot_preserves_an_unobserved_grader_cancel(
+    client, session, users, monkeypatch, tmp_path
+) -> None:
+    """A replacement opens the group while the original grader stays unlaunched."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import RunnerHandle
+    from ge_core.gcp_batch.client import SUCCEEDED
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.gcp_batch.testing import Harness
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+    from ge_worker.placement_observer import PlacementDecisionObserver
+    from ge_worker.store import current_group_cancel_at
+
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    dataset_id, tasks = await _benchmark(session, count=2)
+    request = _request(dataset_id, tasks, key="retry-before-grader-sees-cancel")
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    group_id = UUID(response.json()["group_id"])
+    failed, grader = [
+        await session.get_one(JobSubmission, UUID(child["job_id"]))
+        for child in response.json()["children"]
+    ]
+    failed.status = failed.terminal_status = RunStatus.FAILED
+    failed.finished_at = datetime.now(UTC)
+    grader.status = RunStatus.RUNNING
+    h = Harness(tmp_path)
+    agent = await h.launch(h.spec(job_id=grader.job_id))
+    await h.ship_done(grader.job_id, BatchPhase.AGENT)
+    h.batch.set_state(h.job_name(grader.job_id, BatchPhase.AGENT), SUCCEEDED)
+
+    async def wait_for_image() -> None:
+        """Leave the grader handoff waiting before its provider create."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(wait_for_image):
+        waiting = await h.runner.status(agent)
+    assert waiting.external_ref and waiting.retained_output_ref
+    typed = GcpBatchHandle.model_validate_json(waiting.external_ref)
+    assert typed.phase is BatchPhase.GRADER and typed.live().job_name is None
+    assert len(h.batch.requests) == 1
+    assert agent.external_ref and agent.external_ref != waiting.external_ref
+    grader.external_ref = agent.external_ref
+    session.add(
+        RunnerHandle(
+            job_id=grader.job_id, provider="gcpbatch", handle=waiting.external_ref
+        )
+    )
+    await session.commit()
+
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    group = await session.get_one(RunGroup, group_id)
+    await session.refresh(group)
+    requested_at = group.cancel_requested_at
+    assert requested_at is not None
+    await session.refresh(grader)
+    assert grader.cancel_requested_at is None
+    assert grader.batch_grader_cancel_requested_at == requested_at
+
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-other-slot", "max_replacements": 16},
+        headers=as_user(USER),
+    )
+    assert retried.status_code == 202, retried.text
+    replacements = [UUID(job_id) for job_id in retried.json()["replacement_job_ids"]]
+    assert replacements and grader.job_id not in replacements
+    await session.refresh(group)
+    await session.refresh(grader)
+    assert group.cancel_requested_at is None and grader.cancel_requested_at is None
+
+    async def no_group_pick(*args, **kwargs):
+        """Grade in the trial's own placement without a group decision."""
+        return None, None, 0, 0
+
+    observer = PlacementDecisionObserver(
+        async_sessionmaker(bind=session.bind, join_transaction_mode="create_savepoint"),
+        job_id=grader.job_id,
+        placements=[],
+        group_eligible_from=no_group_pick,
+    )
+    stopped = await h.runner.status(waiting, observer=observer)
+    assert stopped.status is RunStatus.CANCELLED
+    assert stopped.retained_output_ref == waiting.retained_output_ref
+    assert stopped.group_cancelled_at == requested_at
+    assert len(h.batch.requests) == 1
+
+    intents = dict(
+        (
+            await session.execute(
+                sa.select(JobSubmission.job_id, current_group_cancel_at()).where(
+                    JobSubmission.job_id.in_([grader.job_id, *replacements])
+                )
+            )
+        ).all()
+    )
+    assert intents.pop(grader.job_id) == requested_at
+    assert intents == dict.fromkeys(replacements)
+
+
 async def test_a_reopen_after_waiting_on_the_cancel_lock_strands_nothing(
     client, session, users, monkeypatch
 ) -> None:

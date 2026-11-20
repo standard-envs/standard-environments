@@ -229,7 +229,7 @@ async def test_a_failed_wake_keeps_the_look_and_the_next_pass_clears_it(
     assert await _look(sessions, job_id) is None
 
 
-@pytest.mark.parametrize("action", ["pause", "resume"])
+@pytest.mark.parametrize("action", ["pause", "resume", "cancel", "cancel-durable"])
 async def test_group_control_is_recovered_by_a_dispatcher_wake(
     sessions, monkeypatch, action
 ) -> None:
@@ -237,12 +237,25 @@ async def test_group_control_is_recovered_by_a_dispatcher_wake(
     from test_run_group_concurrency import _seed_capped_group
 
     from ge_api.db import session as db_session
-    from ge_api.db.tables import RunGroup
-    from ge_api.services.run_groups import pause_run_group, resume_run_group
+    from ge_api.db.tables import RunGroup, RunnerHandle
+    from ge_api.services.run_groups import (
+        cancel_run_group,
+        operator_cancel_run_group,
+        pause_run_group,
+        resume_run_group,
+    )
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
     from ge_core.ports.identity import Principal
 
+    cancel = action.startswith("cancel")
     owner = "group-control-owner"
+    committed_wake = asyncio.Event()
+
+    async def wake_dispatcher() -> None:
+        """Record delivery of the transaction's dispatcher wake."""
+        committed_wake.set()
+
     now = datetime.now(UTC)
     deadline = now + timedelta(days=1)
     async with sessions() as session:
@@ -269,16 +282,38 @@ async def test_group_control_is_recovered_by_a_dispatcher_wake(
             typed.user_paused_at = now
             typed.agent = PhaseRecord()
         job.external_ref, job.due_at = typed.model_dump_json(), deadline
+        if cancel:
+            typed.phase = BatchPhase.GRADER
+            typed.grader = PhaseRecord(job_name="batch-grader", state="SCHEDULED")
+            if action == "cancel-durable":
+                session.add(
+                    RunnerHandle(
+                        job_id=job.job_id,
+                        provider="gcpbatch",
+                        handle=typed.model_dump_json(),
+                    )
+                )
+            else:
+                job.external_ref = typed.model_dump_json()
         await session.commit()
         await session.refresh(job)
         job.look_at = None
         await session.commit()
 
-        monkeypatch.setattr(db_session, "_waker", None)
-        control = pause_run_group if action == "pause" else resume_run_group
-        read = await control(
+        monkeypatch.setattr(db_session, "_waker", wake_dispatcher)
+        controls = {
+            "pause": pause_run_group,
+            "resume": resume_run_group,
+            "cancel": cancel_run_group,
+            "cancel-durable": cancel_run_group,
+        }
+        read = await controls[action](
             session, group_id, Principal(user_id=owner, role=Role.CONTRIBUTOR)
         )
+        await asyncio.wait_for(committed_wake.wait(), timeout=5)
+        if cancel:
+            await session.refresh(job)
+            assert job.cancel_requested_at is None
 
     async def no_admissions() -> list[UUID]:
         """Give the dispatcher pass no new jobs to admit."""
@@ -296,14 +331,56 @@ async def test_group_control_is_recovered_by_a_dispatcher_wake(
 
     async with _owner(sessions)._owned_session(job.job_id, "run-1") as session:
         row = await session.get_one(JobSubmission, job.job_id)
-        row.external_ref = typed.model_copy(
-            update={"observed_group_pause_at": read.paused_at, "user_paused_at": None}
-        ).model_dump_json()
+        if cancel:
+            typed.grader_cancel_job_name = "batch-grader"
+            typed.grader_cancel_sent = True
+        else:
+            typed.observed_group_pause_at = read.paused_at
+            typed.user_paused_at = None
+        if action == "cancel-durable":
+            stored = await session.get_one(RunnerHandle, job.job_id)
+            stored.handle = typed.model_dump_json()
+        else:
+            row.external_ref = typed.model_dump_json()
         await session.commit()
     assert await signals.admit() == 0
     assert client.signals == [target]
     assert await _look(sessions, job.job_id) is None
     assert await _due(sessions, job.job_id) == deadline
+    if cancel:
+        async with sessions() as session:
+            await operator_cancel_run_group(
+                session, group_id, Principal(user_id=owner, role=Role.ADMIN)
+            )
+            row = await session.get_one(JobSubmission, job.job_id)
+            assert row.cancel_requested_at is not None
+
+
+async def test_a_grader_cancel_checkpoint_records_its_original_group_request(sessions):
+    """Keep a grader eligible for cancelled-group Retry after a late stop."""
+    from ge_core.ports.runner import RunHandle
+
+    job_id = await _row(sessions, status=RunStatus.RUNNING)
+    request_at = datetime.now(UTC) - timedelta(minutes=1)
+    output = f"cas:agent-output:{job_id}"
+    service = _owner(sessions)
+    async with service._owned_session(job_id, "run-1") as session:
+        job = await session.get_one(JobSubmission, job_id)
+        await service._commit_terminal_proof(
+            session,
+            job,
+            RunHandle(
+                job_id=job_id,
+                status=RunStatus.CANCELLED,
+                group_cancelled_at=request_at,
+                retained_output_ref=output,
+            ),
+        )
+    async with sessions() as session:
+        job = await session.get_one(JobSubmission, job_id)
+        assert job.cancel_requested_at == request_at
+        assert job.retained_output_ref == output
+        assert job.terminal_status is RunStatus.CANCELLED
 
 
 async def test_a_look_moved_later_during_the_wake_keeps_its_new_value(

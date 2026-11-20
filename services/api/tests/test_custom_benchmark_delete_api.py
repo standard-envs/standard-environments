@@ -31,6 +31,8 @@ from ge_api.db.tables import (
 from ge_api.services import benchmark_deletion, owned_run_deletion
 from ge_api.services.custom_benchmarks import PUBLISHED_LOCKED
 from ge_api.testing import as_user
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.ports.runner import RunStatus
 
 OWNER, STRANGER, ADMIN = rounds.OWNER, rounds.STRANGER, rounds.ADMIN
@@ -207,6 +209,37 @@ async def test_a_run_still_going_keeps_the_benchmark_archived_for_a_later_round(
     assert await _column(session, group_cancel, RunGroup.group_id == group_id)
     job_cancel = JobSubmission.cancel_requested_at
     assert await _column(session, job_cancel, JobSubmission.job_id == unstarted)
+
+
+async def test_deleting_a_benchmark_leaves_a_started_batch_trial_grading(
+    client, session, users
+) -> None:
+    """The delete keeps a started trial and archives the benchmark while it grades."""
+    benchmark, group, jobs = await _seeded(session, running=True)
+    grader = jobs[2]
+    grader.status = RunStatus.RUNNING
+    grader.environment = "gcpbatch"
+    grader.external_ref = GcpBatchHandle(
+        job_id=grader.job_id,
+        project="project",
+        region="us-central1",
+        bucket="bucket",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(job_name="agent", state="SUCCEEDED"),
+        grader=PhaseRecord(),
+    ).model_dump_json()
+    await session.flush()
+
+    preview = await _preview(client, benchmark)
+    assert preview.status_code == 200, preview.text
+    done = await _confirm(client, benchmark, preview.json()["preview_token"])
+    assert done.status_code == 200, done.text
+    assert (done.json()["outcome"], done.json()["remaining"]) == ("archived", 1)
+    await session.refresh(group)
+    await session.refresh(grader)
+    assert group.cancel_requested_at is not None
+    assert grader.cancel_requested_at is None
+    assert grader.batch_grader_cancel_requested_at is None
 
 
 async def test_an_archived_benchmark_can_still_be_deleted(

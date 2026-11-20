@@ -127,7 +127,7 @@ async def test_trees_in_the_cas_with_no_cas_client_are_refused_not_misread(
         h.runner._tree_store(clients, typed)  # noqa: SLF001
 
 
-@pytest.mark.parametrize("version", [2, 3, 4, 5, 6, 7])
+@pytest.mark.parametrize("version", [2, 3, 4, 5, 6, 7, 8])
 def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
     version,
 ) -> None:
@@ -136,7 +136,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
 
     from ge_core.gcp_batch.handle import PhaseRecord
 
-    assert HANDLE_SCHEMA_VERSION == 8
+    assert HANDLE_SCHEMA_VERSION == 9
     historical = GcpBatchHandle(
         job_id=uuid4(),
         project=PROJECT,
@@ -147,9 +147,13 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         trees=CAS if version >= 3 else None,
     ).model_dump(mode="json")
     historical["schema_version"] = version
-    historical.pop("pause_cancel_requested_at")
-    historical.pop("user_paused_at")
-    historical.pop("observed_group_pause_at")
+    historical.pop("grader_cancel_requested_at")
+    if version < 8:
+        historical.pop("pause_cancel_requested_at")
+        historical.pop("user_paused_at")
+        historical.pop("observed_group_pause_at")
+    else:
+        historical["observed_group_pause_at"] = "2026-11-20T00:00:00Z"
     if version < 6:
         historical.pop("graded_in_place")
     if version < 5:
@@ -167,7 +171,8 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         graded_in_place=version >= 6,
         pause_cancel_requested_at=None,
         user_paused_at=None,
-        observed_group_pause_at=None,
+        observed_group_pause_at=historical.get("observed_group_pause_at"),
+        grader_cancel_requested_at=None,
     )
     expected["agent"] = dict(
         historical["agent"], runner_preparation_slot_acquired_at=None

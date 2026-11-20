@@ -929,6 +929,19 @@ committed group Pause. After releasing a reservation, a trial stays in **acquiri
 while regional or project quota blocks Resume and reacquires a reservation for the same
 job when quota returns.
 
+Explicit Cancel on a run group outside a campaign stops an unstarted separate grader,
+including one waiting for capacity, and retains the agent output already saved.
+Campaigns and benchmark deletion let started trials finish grading. The existing
+dispatcher wake delivers the committed group control. The runner checks group Cancel after the usage
+write and immediately before creating the grader. It adopts a grader whose create may have
+succeeded and checks its Batch state and reservation use before sending a cancel.
+Group Cancel leaves a grader running once Batch reports RUNNING or Compute confirms
+reservation use. A cancel already sent may still land after the grader starts.
+The runner records the exact job before sending, waits on Batch status events, and
+releases the hold after Batch confirms shutdown. Retrying a different slot can reopen
+the group before the worker sees the original job's grader-only request. The worker
+still honors that stored request and preserves the stopped slot's agent output.
+
 Resume reuses the private payload from submit. Platform gateway keys last 16 days from
 issuance (`VIRTUAL_KEY_DAYS` in `litellm_proxy.py`). The job's route stores no key expiry,
 so after expiry cancel and use **Run again** to get a fresh key.
@@ -943,9 +956,9 @@ Intended-job recovery resumes a candidate handle before provider reads, without 
 
 When no reservation preceded the wait, cleanup preserves the intentional quota-skip target. This covers reserve-first disabled, an absent reservation client and SPOT; publication recovery resumes the same retry with its skip-quota label and placement clock.
 
-Schema 7 prevents older workers from resuming a quota release as a reservation-reusing retry. Schema 8 uses the same guard to protect a Pause cancellation in flight and a parked trial. Current readers upgrade earlier schemas while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
+Schema 7 prevents older workers from resuming a quota release as a reservation-reusing retry. Schema 8 uses the same guard to protect a Pause cancellation in flight and a parked trial. Schema 9 guards a pending grader stop so an older worker cannot replace that grader. Current readers upgrade earlier schemas while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
 
-Roll back to a schema-7 worker only after all live Batch jobs with schema-8 handles have settled. A schema-7 reader refuses every schema-8 handle. Restore a schema-8-capable worker to continue any jobs with these handles.
+Roll back to a schema-7 worker only after all live Batch jobs with schema-8 handles have settled. A schema-7 reader refuses every schema-8 handle. Restore a schema-8-capable worker to continue any jobs with these handles. The same rule applies to rolling back from schema 9 to 8.
 
 ## State changes arrive as events (2026-10-30)
 

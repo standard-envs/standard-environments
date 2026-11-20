@@ -465,13 +465,14 @@ state must not resurrect revoked keys or authority: reconcile before serving tra
 | Vault/provider transient outage | Retry retrieval under bounded infrastructure policy; no secret/account fallback. | Preserve truthful state; do not classify infrastructure failure as a valid score. |
 | Provider rejects a credential | Mark actionable health/reconnect condition; require approved replacement. | Stop further use and reconcile outcome. |
 | Run cancellation | No new dispatch or resolution; reconcile claimed work. | Revoke keys, terminate execution, then clean material. |
-| Run-group cancel (2026-09-30) | Unstarted attempts are cancelled like a run cancellation; no replacement is created afterwards. | An attempt that already launched finishes and grades under its existing authority. |
+| Run-group cancel | Unstarted attempts stop. Explicit Cancel outside a campaign also stops separate unstarted Batch graders. A cancelled group admits replacements after an authorized Retry reopens it. | Work that has started can finish under its existing authority. |
 
-A run-group cancel is the owner's "stop spending on what has not started", not an
-emergency stop: `cancel_run_group` sets `run_groups.cancel_requested_at` and flags only
-attempts that have not started (no runtime handle, or a Batch agent VM not yet running)
-and failed ones. A job cancel, credential disablement
-and account suspension still terminate running execution as the rows above say.
+An owner uses group Cancel to stop work that has yet to start. `cancel_run_group`
+sets `run_groups.cancel_requested_at` and stamps unstarted or failed jobs.
+For live Batch jobs outside campaigns that can finish their agent, explicit Cancel
+stores a grader-only request so the worker can check the grader's state and honor
+the request after a group reopens. A job cancel, credential disablement, or account suspension can
+terminate running execution through the paths above.
 
 **REV-01.** Separate `disabled_at`, runtime-access revocation status, and material
 destruction status. UI reports “Disabled; stopping N runs” until external cleanup

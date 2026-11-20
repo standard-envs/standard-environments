@@ -52,6 +52,8 @@ from ge_api.services.campaigns import (
 from ge_api.services.credentials import CredentialNotFound
 from ge_api.services.trial_stream import _may_read_job_stream
 from ge_api.testing import as_user
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.models.task import TaskVisibility
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
@@ -1230,6 +1232,58 @@ async def test_the_sole_starter_can_end_a_campaign(
         )
     )
     assert waiting == 0
+
+
+@pytest.mark.parametrize("action", ["end", "give_back"])
+async def test_campaign_release_lets_a_started_batch_trial_finish_grading(
+    client, session, users, fake_catalogs, action
+) -> None:
+    """Ending or leaving a campaign cancels waiting jobs and lets grading finish."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    response = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", dataset_id=dataset_id, run_immediately=True),
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    started = response.json()
+    group_id = UUID(started["group_id"])
+    grader, waiting = await session.scalars(
+        sa.select(JobSubmission)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == group_id)
+    )
+    grader.status = RunStatus.RUNNING
+    grader.environment = waiting.environment = "gcpbatch"
+    grader.external_ref = GcpBatchHandle(
+        job_id=grader.job_id,
+        project="project",
+        region="us-central1",
+        bucket="bucket",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(job_name="agent", state="SUCCEEDED"),
+        grader=PhaseRecord(),
+    ).model_dump_json()
+    await session.commit()
+
+    if action == "end":
+        closed = await client.post(
+            f"/campaigns/{started['campaign_id']}/end", headers=as_user(USER)
+        )
+        assert closed.status_code == 204, closed.text
+    else:
+        closed = await client.post(
+            f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+        )
+        assert closed.status_code == 202, closed.text
+
+    await session.refresh(grader)
+    await session.refresh(waiting)
+    group = await session.get_one(RunGroup, group_id)
+    assert group.cancel_requested_at is not None
+    assert waiting.cancel_requested_at is not None
+    assert grader.cancel_requested_at is None
+    assert grader.batch_grader_cancel_requested_at is None
 
 
 async def test_nobody_but_an_admin_ends_a_campaign_someone_else_joined(

@@ -1,0 +1,141 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane3"
+  at: "2026-11-20T11:19:53Z"
+  kind: reread
+  status: pass
+  method: "Read the group-Cancel paragraphs and Batch worker control path against run_groups.py, activities.py, placement_observer.py, service.py, the Batch runner, handle and Runs seed."
+  details: "Ordinary group Cancel stops a separate grader that has yet to start, preserves its agent output, and settles an issued stop on the existing Batch event path."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T11:19:53Z"
+  kind: reread
+  status: pass
+  method: "Read the group-Cancel paragraphs and Batch worker control path against run_groups.py, activities.py, placement_observer.py, service.py, the Batch runner, handle and Runs seed."
+  details: "Ordinary group Cancel stops a separate grader that has yet to start, preserves its agent output, and settles an issued stop on the existing Batch event path."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-20T11:19:53Z"
+  kind: reread
+  status: pass
+  method: "Read the group-Cancel paragraphs and Batch worker control path against run_groups.py, activities.py, placement_observer.py, service.py, the Batch runner, handle and Runs seed."
+  details: "Ordinary group Cancel stops a separate grader that has yet to start, preserves its agent output, and settles an issued stop on the existing Batch event path."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/lane3"
+  at: "2026-11-20T11:19:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the Batch job output and artifact paths in dataset-loading-pipeline.md. The port adds an optional cancellation timestamp and does not change that output contract. Other sections were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-20T11:19:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked hosted Batch acceptance and phase provision sections for a dependency on the added Harbor grader cancellation scenarios. The tests do not change Skill2Env creation. Other sections were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-20T11:19:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked guide seed structure and existing Runs bindings. Added one paragraph and did not change the seed protocol, bindings, or publishing. Other sections were not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T16:45:31Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel paragraph against the Batch runner create path and the meter-race regression. The rest of the note was not re-read."
+  details: "The last group Cancel read occurs after writing prospective usage and immediately before creating a grader."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:38:25Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and placement-deadline paragraphs against the current record passed from _cancel_unstarted_grader to _status and the consumed grader regression. The rest of the note was not re-read."
+  details: "The first confirmed Compute use bypasses relocation on the short scheduling deadline during group Cancel. The Batch total placement deadline still governs a job without a RUNNING report."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:53:30Z"
+  kind: reread
+  status: pass
+  method: "Read each group Cancel passage against request_group_cancel, the job column migration, the shared observer and dispatcher read, and the reopen regression. The remaining sections were not re-read."
+  details: "A nullable grader-only job timestamp preserves the original group Cancel when Retry reopens the group."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:53:30Z"
+  kind: reread
+  status: pass
+  method: "Read each group Cancel passage against request_group_cancel, the job column migration, the shared observer and dispatcher read, and the reopen regression. The remaining sections were not re-read."
+  details: "A nullable grader-only job timestamp preserves the original group Cancel when Retry reopens the group."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:53:30Z"
+  kind: reread
+  status: pass
+  method: "Read each group Cancel passage against request_group_cancel, the job column migration, the shared observer and dispatcher read, and the reopen regression. The remaining sections were not re-read."
+  details: "A nullable grader-only job timestamp preserves the original group Cancel when Retry reopens the group."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:53:30Z"
+  kind: reread
+  status: pass
+  method: "Read each group Cancel passage against request_group_cancel, the job column migration, the shared observer and dispatcher read, and the reopen regression. The remaining sections were not re-read."
+  details: "A nullable grader-only job timestamp preserves the original group Cancel when Retry reopens the group."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for credential resolution and retry authorization. The new test uses the authorized Retry as before and asserts grader cancellation state. The rest of the ADR was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:53:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the hosted Batch phase, control-record and worker ownership passages. The new job-row intent and tests apply to run-group Harbor graders. Other sections were not re-read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:54:58Z"
+  kind: reread
+  status: pass
+  method: "Read Flow 6 against the group Cancel row write and the Retry-before-grader regression. Other flows were not re-read."
+  details: "Group Cancel can stop unstarted Batch graders even when a Retry reopens the group."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "codex/lane3"
+  at: "2026-11-20T17:54:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the cancellation review sequence and decisions D06 and D07. They concern credential authority and do not describe the grader-only intent. The review ledger was not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/lane3"
+  at: "2026-11-20T18:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read the group Cancel and teardown passages against request_group_cancel, the campaign and benchmark callers, the explicit route, and the authored API regressions. The remaining sections were not re-read."
+  details: "Grader-only cancellation is limited to explicit Cancel outside campaigns; campaign and benchmark teardown preserve grading."
