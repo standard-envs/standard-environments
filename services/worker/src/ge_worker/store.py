@@ -102,7 +102,7 @@ def _held_by_a_paused_group() -> sa.Exists:
     )
 
 
-def current_group_pause_at() -> sa.ColumnElement[datetime]:
+def current_group_pause_at() -> sa.ColumnElement[datetime | None]:
     """The latest pause of a group whose current execution is this job."""
     return (
         sa.select(sa.func.max(RunGroup.paused_at))
