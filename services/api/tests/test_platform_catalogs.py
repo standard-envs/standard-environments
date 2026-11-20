@@ -427,6 +427,25 @@ async def test_a_refresh_sent_first_never_replaces_one_sent_later(
     assert wakes == ["platform_models"]
 
 
+async def test_a_named_refresh_for_another_provider_never_asks_the_stored_one(
+    session, wakes
+) -> None:
+    """A refresh named for `claude-code` leaves OpenRouter's row and fetch alone."""
+    sessions = worker_sessions(session)
+    gateway = _Gateway()
+
+    assert (
+        await refresh_platform_catalogs(
+            sessions, _service(sessions, gateway), "claude-code"
+        )
+        == ()
+    )
+
+    assert gateway.asked == []
+    assert await session.get(PlatformCatalog, "openrouter") is None
+    assert wakes == []
+
+
 async def test_a_live_list_with_no_model_fails_the_pass_and_says_why(
     session, wakes
 ) -> None:
@@ -519,6 +538,7 @@ async def test_the_admins_refresh_now_answers_502_and_keeps_the_row(
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 502, response.text
+    assert "openrouter: provider_timeout" in response.json()["detail"]
     row = await session.get(PlatformCatalog, "openrouter")
     assert row is not None and len(row.models) == 1
     assert wakes == []
