@@ -67,9 +67,10 @@ def _forms(text: str) -> tuple[str, str]:
     return text, re.sub(r"\s+", "", text.replace("\\", ""))
 
 
-def _bare(text: str) -> str:
-    """The text with only its letters and digits, in any script, kept (`g/h/p` gives `ghp`)."""
-    return re.sub(r"[\W_]+", "", text)
+# What each bare comparison removes: all but ASCII letters and digits, so a letter of another
+# script such as `ʼ` cannot stand between characters as a mark; and all but letters and digits of
+# any script, so a credential written in one keeps its letters.
+_NOT_LETTERS = (re.compile(r"[^A-Za-z0-9]+"), re.compile(r"[\W_]+"))
 
 
 def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
@@ -217,16 +218,17 @@ def _check(texts: list[str], secrets: list[str]) -> None:
     """Raise CredentialInOutput when any text, as sent, as shown or bare of marks, holds a form of
     a secret, or the words of all the texts together spell one out."""
     needles = [n for secret in secrets for n in _encodings(secret)]
-    # A mark between each character leaves no piece of two; shorter forms match joined words.
-    bare = [b for needle in needles if len(b := _bare(needle)) >= MIN_CREDENTIAL]
     for text in texts:
         for form in _forms(text):
             if any(needle in form for needle in needles):
                 raise CredentialInOutput("the review output holds a credential of this run")
-    # Texts are joined in order, as a credential's marked characters may run on into the next one.
-    joined = "".join(_bare(text) for text in texts)
-    if any(b in joined for b in bare):
-        raise CredentialInOutput("the review output holds a credential of this run")
+    for marks in _NOT_LETTERS:
+        # A mark between each character leaves no piece of two; shorter forms match joined words.
+        bare = [b for needle in needles if len(b := marks.sub("", needle)) >= MIN_CREDENTIAL]
+        # Texts are joined in order, as marked characters may run on into the next one.
+        joined = "".join(marks.sub("", text) for text in texts)
+        if any(b in joined for b in bare):
+            raise CredentialInOutput("the review output holds a credential of this run")
     by_alphabet = {}
     for needle in needles:
         by_alphabet.setdefault("".join(sorted(set(needle))), []).append(needle)

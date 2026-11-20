@@ -398,7 +398,7 @@ def test_one_character_words_never_spell_a_credential(same_lines):
     assert len(github.reviews) == 1
 
 
-@pytest.mark.parametrize("mark", ["/", "-", "|", ", ", "`.`"])
+@pytest.mark.parametrize("mark", ["/", "-", "|", ", ", "`.`", "ʼ"])
 def test_a_credential_with_a_mark_between_each_character_is_never_posted(same_lines, mark):
     """Each character alone is no piece, but with the marks removed the token is whole again
     (harbor-workspace PR 59, 2026-11-20: `s/e/c/r/e/t` passed every check)."""
