@@ -650,3 +650,43 @@ def test_object_metadata_omits_malformed_or_oversized_traceparent(bad: str) -> N
     meta = module.object_metadata(record)
     assert "traceparent" not in meta
     assert len(json.dumps(meta)) < 8192
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-trace-id",
+        "x" * 9000,
+        "0" * 32,
+        "a2c274e2-72ef-4abf-9477-b05367d5337c-extra",
+    ],
+    ids=["malformed", "oversized", "zero-w3c-trace-id", "trailing-suffix"],
+)
+def test_object_metadata_omits_malformed_or_oversized_trace_id(bad: str) -> None:
+    """Only LiteLLM's UUID or 32-hex W3C trace_id enters GCS metadata; the record body
+    still keeps the raw value."""
+    module = _module()
+    kwargs = _kwargs("anthropic-messages")
+    kwargs["standard_logging_object"]["trace_id"] = bad
+    record = module.build_record(kwargs)
+    meta = module.object_metadata(record)
+    assert record["ids"]["trace_id"] == bad
+    assert "trace_id" not in meta
+    assert len(json.dumps(meta)) < 8192
+
+
+@pytest.mark.parametrize(
+    "good",
+    [
+        "a2c274e2-72ef-4abf-9477-b05367d5337c",
+        "4bf92f3577b34da6a3ce929d0e0e4736",
+    ],
+    ids=["uuid", "w3c-32-hex"],
+)
+def test_object_metadata_keeps_valid_trace_id_shapes(good: str) -> None:
+    """Canonical UUIDs and non-zero 32-hex W3C trace ids pass into GCS metadata."""
+    module = _module()
+    kwargs = _kwargs("anthropic-messages")
+    kwargs["standard_logging_object"]["trace_id"] = good
+    meta = module.object_metadata(module.build_record(kwargs))
+    assert meta["trace_id"] == good
