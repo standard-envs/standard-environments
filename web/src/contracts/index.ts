@@ -516,6 +516,8 @@ export interface AgentCatalogModel {
   /* Null for subscription-CLI catalogs — the subscription pays, not the
      token (138.A). */
   readonly contextLength: number | null;
+  /* Optional: wire catalog rows always carry it, but OpenRouter gateway rows
+     (liveModelFromOption) and self-hosted rows list no selectable windows. */
   readonly contextWindows?: readonly number[];
   readonly inputModalities: readonly string[];
   readonly outputModalities: readonly string[];

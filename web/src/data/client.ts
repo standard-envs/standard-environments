@@ -1049,7 +1049,8 @@ export async function fetchJudgeCatalog(
   }));
 }
 
-/** Convert one wire catalog model row into the client contract. */
+/** Convert one wire catalog model row into the client contract, renaming
+ *  snake_case wire fields and defaulting absent optional arrays. */
 function catalogModelFromWire(
   model: z.infer<typeof agentCatalogModelWireSchema>,
 ): AgentCatalogModel {
