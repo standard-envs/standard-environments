@@ -643,3 +643,16 @@ async def test_on_demand_source_budget_refused_before_mapping(
     mapping.assert_not_awaited()
     binding.assert_not_awaited()
     publisher.assert_not_awaited()
+
+
+def test_group_budget_holds_a_full_measured_group():
+    """A full measured on-demand group fits; work past the group bound is refused."""
+    from ge_api.services import sandbox
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    budget = sandbox._GroupImageBudget()
+    budget.charge(214_304, ["arquillian"])
+    budget.charge(135_965, ["other-50-tasks"])
+    assert budget.work == 350_269
+    with pytest.raises(JobSubmissionRefused, match="analysis work budget"):
+        budget.charge(700_000, ["past-the-bound"])

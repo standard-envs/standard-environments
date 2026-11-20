@@ -258,3 +258,25 @@ def test_deep_source_recipe_order_preserves_dependencies_and_external_images(tmp
     ]
     assert sources.base_images == ("base:1", "tools:1")
     assert sources.external_images == ("sidecar:1",)
+
+
+def test_long_recipe_checks_fit_one_task_budget(tmp_path):
+    """Long RUN checks like a measured upstream verifier recipe fit one task budget."""
+    import ge_core.harbor.image_sources as sources
+    from ge_core.harbor.source_approval import approved_source_images
+
+    root = source_task(tmp_path)
+    checks = "grep -q '^ok=1$' /tests/level.txt; " * 25_000
+    with (root / "tests/Dockerfile").open("a") as stream:
+        stream.write(f"RUN set -eux; {checks}true\n")
+    with sources.image_work_budget() as budget:
+        approved_source_images(root, sources.inspect_image_sources(root))
+    assert budget.work > 200_000
+
+
+def test_recipe_checks_past_the_task_budget_are_refused():
+    """Words past the task bound still refuse the recipe."""
+    import ge_core.harbor.image_sources as sources
+
+    with pytest.raises(sources.ImageReferenceBudgetError, match="work budget"):
+        sources.dockerfile_dependencies("FROM alpine\nRUN " + "true; " * 300_000, {})
