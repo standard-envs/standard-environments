@@ -299,9 +299,10 @@ up to four. It waits for the first lane's slot of ten
 free at that moment, never waiting for one. Its memory and CPU scope is sized from the
 slots free just before the run starts inside it, since the run takes its slots there.
 A lane's worker id is `gw<n>` and its `GE_API_TEST_DATABASE_URL` is the caller's own
-URL with the database renamed `ge_test_slot` (the default server when the caller set
-none). Its database is therefore `ge_test_slot_gw<n>`, a name only the holder of slot
-`n` uses, so another run does not drop it. The gate ignores the caller's database name;
+URL with the database renamed `ge_test_slot_u<euid>` after the lock's owner (the default
+server when the caller set none). Its database is therefore `ge_test_slot_u<euid>_gw<n>`,
+a name only the holder of that account's slot `n` uses, so another run does not drop it
+and two accounts on one server never share one. The gate ignores the caller's database name;
 a plain pytest run still uses it. `slot_environment` in `scripts/suite_lock.py` sets
 both variables for every slot holder: the push gate, `merge_check` and the
 `suite_lock.py --` wrapper. A run that holds no slot keeps its own database.
@@ -422,7 +423,7 @@ the gate's temp folder; `run_touched_tests._pushed_tree` also sets `TMPDIR` ther
 for tier 1. The gate subprocess inherits the caller's environment, including
 `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
 scratch before importing or executing the merged gate. Its lanes run on the slot
-database like any gate's (`ge_test_slot_gw<n>` on the caller's server), not on the
+database like any gate's (`ge_test_slot_u<euid>_gw<n>` on the caller's server), not on the
 caller's database name, so a run outside the slot does not drop a lane's database
 mid-check, as happened in #2370's check on 2026-11-20. A conflict (`git merge-tree` exit 1) exits 1 before
 anything runs. It then runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to

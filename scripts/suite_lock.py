@@ -30,8 +30,8 @@ def lock_path(*, uid: int | None = None) -> str:
 
 #: How many lanes may run at once. A gate takes one, and more when they are free.
 SLOT_COUNT = 10
-#: The database every slot holder runs on, so holding slot n owns its `_gw<n>`;
-#: `main` here and `bounded_suite.run` are the only slot holders, and both export it.
+#: The database every slot holder runs on, one per account like the lock (`_u<euid>`),
+#: so holding slot n owns its `_gw<n>`; `main` here and `bounded_suite.run` export it.
 SLOT_DATABASE = "ge_test_slot"
 #: The server a caller that names none gets: the default of `ge_api.testing`.
 #: This file imports only the standard library, so it holds a copy that a test pins.
@@ -41,13 +41,16 @@ DEFAULT_TEST_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
 _URL = re.compile(r"([\w+]+://(?:[^:/]*(?::[^@]*)?@)?[^/?]*)(?:/[^?]*)?(\?.*)?", re.S)
 
 
-def slot_environment(index: int, url: str | None = None) -> dict[str, str]:
-    """What the holder of slot *index* exports: its worker id and the slot database
-    on the server of *url*, the caller's `GE_API_TEST_DATABASE_URL`."""
+def slot_environment(
+    index: int, url: str | None = None, *, uid: int | None = None
+) -> dict[str, str]:
+    """What the holder of slot *index* exports: its worker id and the slot database of
+    account *uid* (the lock's owner) on the server of the caller's *url*."""
+    owner = os.geteuid() if uid is None else uid
     match = _URL.fullmatch(url or DEFAULT_TEST_URL)
     if match is None:
         raise ValueError("GE_API_TEST_DATABASE_URL is not a database URL")
-    slot = f"{match[1]}/{SLOT_DATABASE}{match[2] or ''}"
+    slot = f"{match[1]}/{SLOT_DATABASE}_u{owner}{match[2] or ''}"
     return {"PYTEST_XDIST_WORKER": f"gw{index}", "GE_API_TEST_DATABASE_URL": slot}
 
 

@@ -894,4 +894,5 @@ def test_the_merged_gate_runs_a_prs_tests_on_the_slot_database(
         "GE_API_TEST_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
     )
     assert merge_check.check(41, "origin") == 0
-    assert log.read_text() == ("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot")
+    owned = f"ge_test_slot_u{os.geteuid()}"
+    assert log.read_text() == f"postgresql+asyncpg://ge:ge@localhost:5432/{owned}"

@@ -1181,10 +1181,11 @@ def test_a_python_without_pidfd_open_watches_proc_instead(
     assert added == ["/proc/123"]
 
 
-SLOT_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot"
+OWNED = f"ge_test_slot_u{os.geteuid()}"
+SLOT_DATABASE = f"postgresql+asyncpg://ge:ge@localhost:5432/{OWNED}"
 CALLER_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_2339_x"
 OTHER_SERVER = "postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup_t123"
-OTHER_SERVER_SLOT = "postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_slot"
+OTHER_SERVER_SLOT = f"postgresql+asyncpg://ge:ge@127.0.0.1:62754/{OWNED}"
 CALLERS = [
     (CALLER_DATABASE, SLOT_DATABASE),
     (None, SLOT_DATABASE),
@@ -1195,6 +1196,12 @@ PROBE = (
     "    with open(os.environ['PROBE_LOG'], 'w') as log:\n"
     "        log.write(os.environ.get('GE_API_TEST_DATABASE_URL', 'unset')\n"
     "                  + '\\n' + os.environ['PYTEST_XDIST_WORKER'])\n"
+)
+LANE_PROBE = (
+    "import os\n\n\ndef test_probe():\n"
+    "    name = os.environ['PYTEST_XDIST_WORKER']\n"
+    "    with open(os.path.join(os.environ['PROBE_DIR'], name), 'w') as log:\n"
+    "        log.write(os.environ['GE_API_TEST_DATABASE_URL'])\n"
 )
 
 
@@ -1234,6 +1241,43 @@ def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
     assert log.read_text().split("\n") == [slot, f"gw{taken}"]
 
 
+def test_two_held_lanes_each_run_on_the_slot_database_under_their_own_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lanes on slots 0 and 2, with another run on slot 1, run at once and each sees
+    the slot database and its own worker id, the caller's server kept."""
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    files = [tmp_path / "test_a.py", tmp_path / "test_b.py"]
+    for file in files:
+        file.write_text(LANE_PROBE)
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    monkeypatch.setenv("PROBE_DIR", str(logs))
+    monkeypatch.setenv("GE_API_TEST_DATABASE_URL", OTHER_SERVER)
+    first, middle = suite_lock.acquire_slots(1), suite_lock.acquire_slots(1)
+    first.close()
+    slots = suite_lock.acquire_slots(1, up_to=2)
+    middle.close()
+    try:
+        assert slots.indexes == [0, 2]
+        holders = dict(zip(slots.indexes, slots.inherited, strict=False))
+        code = bounded_suite.run(
+            [[str(file)] for file in files],
+            bounded_suite.Budget("t", 2, 512, 1),
+            [],
+            cwd=tmp_path,
+            workers=slots.indexes,
+            slot_fds=slots.inherited,
+            holders=holders,
+        )
+    finally:
+        slots.close()
+    assert code == 0
+    seen = {path.name: path.read_text() for path in logs.iterdir()}
+    assert seen == {"gw0": OTHER_SERVER_SLOT, "gw2": OTHER_SERVER_SLOT}
+
+
 @pytest.mark.parametrize(("caller", "slot"), CALLERS[::2])
 def test_the_wrapper_gives_its_command_the_slot_database(
     tmp_path: Path,
@@ -1260,27 +1304,27 @@ def test_the_wrapper_gives_its_command_the_slot_database(
     [
         (
             "postgresql+asyncpg:///ge_test_x?host=/var/run/postgresql",
-            "postgresql+asyncpg:///ge_test_slot?host=/var/run/postgresql",
+            "postgresql+asyncpg:///ge_test_slot_u501?host=/var/run/postgresql",
         ),
         (
             "postgresql+asyncpg://ge:ge@db:5544/ge_test_x?ssl=disable",
-            "postgresql+asyncpg://ge:ge@db:5544/ge_test_slot?ssl=disable",
+            "postgresql+asyncpg://ge:ge@db:5544/ge_test_slot_u501?ssl=disable",
         ),
         (
             "postgresql+asyncpg://u:p%40w@h:5432/ge_test_x",
-            "postgresql+asyncpg://u:p%40w@h:5432/ge_test_slot",
+            "postgresql+asyncpg://u:p%40w@h:5432/ge_test_slot_u501",
         ),
         (
             "postgresql+asyncpg://ge:p#w@localhost:5432/ge_test_x",
-            "postgresql+asyncpg://ge:p#w@localhost:5432/ge_test_slot",
+            "postgresql+asyncpg://ge:p#w@localhost:5432/ge_test_slot_u501",
         ),
         (
             "postgresql+asyncpg://ge:p?w@localhost:5432/ge_test_x?ssl=disable",
-            "postgresql+asyncpg://ge:p?w@localhost:5432/ge_test_slot?ssl=disable",
+            "postgresql+asyncpg://ge:p?w@localhost:5432/ge_test_slot_u501?ssl=disable",
         ),
         (
             "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_x?ssl=disable",
-            "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_slot?ssl=disable",
+            "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_slot_u501?ssl=disable",
         ),
     ],
 )
@@ -1288,7 +1332,22 @@ def test_the_slot_database_keeps_everything_but_the_database_name(
     caller: str, slot: str
 ) -> None:
     """A socket host, a query and an escaped or raw `#`/`?` password all carry over."""
-    assert suite_lock.slot_environment(0, caller)["GE_API_TEST_DATABASE_URL"] == slot
+    environment = suite_lock.slot_environment(0, caller, uid=501)
+    assert environment["GE_API_TEST_DATABASE_URL"] == slot
+
+
+def test_two_accounts_on_one_server_get_two_slot_databases() -> None:
+    """The slot database follows the lock's owner, so accounts sharing a server never
+    share a slot's `_gw<n>` database."""
+    caller = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x"
+    urls = [
+        suite_lock.slot_environment(0, caller, uid=uid)["GE_API_TEST_DATABASE_URL"]
+        for uid in (501, 502)
+    ]
+    assert urls == [
+        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot_u501",
+        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot_u502",
+    ]
 
 
 def test_the_default_server_is_the_one_the_test_helpers_default_to() -> None:
