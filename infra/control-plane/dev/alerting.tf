@@ -265,7 +265,9 @@ resource "google_monitoring_alert_policy" "undrained_passes" {
     }
   }
   alert_strategy {
-    auto_close = "1800s"
+    # A day, as the window: the docs count auto-close from when data stops arriving, and passes
+    # come hours apart, so 30 minutes could close the incident and open one at each worker start.
+    auto_close = "86400s"
   }
   documentation {
     content   = "The named worker start pass (`trial records` or `trace metrics`) could not list its trials, or left some unsaved, on two or more passes in 24 hours, so each worker start repeats the same work. Its line, `<pass> refresh {...}`, counts those trials under `unavailable` and `failed`. ${local.runbook}"

@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the two new Alerts bullets against infra/control-plane/dev/alerting.tf (24-hour alignment, thresholds) after the pre-push review; did not re-read the remaining sections, and #2442's behaviour is read from that PR's diff, which is not merged."
   details: "A start-pass incident stays open up to a day after the last undrained pass; #2442 is named as the fix, not as landed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/undrained-pass-alert"
+  at: "2026-11-20T16:38:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'GE start pass left work undone' bullet of main-vm.md's Alerts section against the undrained_passes policy in infra/control-plane/dev/alerting.tf and Cloud Monitoring's incident and auto-close documentation (read 2026-11-20); the rest of the note was not re-read."
+  details: "The start-pass policy's auto-close is now a day, and the bullet says when its incident closes and what the documentation leaves unstated."

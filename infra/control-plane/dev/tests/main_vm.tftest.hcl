@@ -489,8 +489,9 @@ run "each_repeated_work_alert_reads_its_own_metric" {
       && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 1
       && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].alignment_period == "86400s"
       && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM"
+      && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].alert_strategy[0].auto_close == "86400s"
     )
-    error_message = "The start-pass alert opens on a second undrained pass within a day."
+    error_message = "The start-pass alert opens on a second undrained pass within a day and stays one incident between passes."
   }
 
   assert {
