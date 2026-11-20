@@ -2845,6 +2845,28 @@ _GROK_MODELS_FIXTURE = (
 )
 
 
+async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """A shape-admitted provider stays free text in the roster, never unavailable."""
+    await _register(
+        client,
+        users,
+        provider="meta",
+        kind="api_key",
+        label="muse_key",
+        secret="meta_" + "Ab3" * 12,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
+    assert muse["state"] == "available"
+    assert muse["model_catalog"]["state"] == "runtime_default"
+    assert muse["model_catalog"]["choices"] == []
+
+
 async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
