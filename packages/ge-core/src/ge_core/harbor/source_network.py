@@ -372,7 +372,7 @@ class BuildNetwork:
             "NODE_USE_ENV_PROXY": "1",
             "YARN_HTTP_PROXY": url,
             "YARN_HTTPS_PROXY": url,
-            # npm 10's update check hung gossamer's `npm install` here for 2 h; it only
+            # npm 10's update check can hang `npm install` behind this proxy; it only
             # prints an upgrade notice, so no build or container needs it on.
             "NPM_CONFIG_UPDATE_NOTIFIER": "false",
         }

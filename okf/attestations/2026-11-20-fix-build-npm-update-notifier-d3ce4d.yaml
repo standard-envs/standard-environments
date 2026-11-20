@@ -19,3 +19,16 @@
   status: pass
   method: "Re-read the conversion-phase tool proxy sentence against BuildNetwork.tool_proxy_variables; other sections not re-read"
   details: "Names npm's update check beside the proxy variables (pre-push review nit)"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T02:02:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tool proxy variable paragraph against the reworded NPM_CONFIG_UPDATE_NOTIFIER comment in BuildNetwork.tool_proxy_variables; other sections not re-read"
+  details: "Comment-only change: the code comment drops one task's incident detail and keeps the lasting reason"
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/build-npm-update-notifier"
+  at: "2026-11-20T02:02:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the source_network.py mapping; the change is one comment in tool_proxy_variables, which this note does not describe; not re-read"
