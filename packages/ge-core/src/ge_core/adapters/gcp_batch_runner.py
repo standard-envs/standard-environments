@@ -1242,8 +1242,9 @@ class GcpBatchRunner:
         quota_release = (
             target if target is not None and target.release_for_quota else None
         )
+        consumed = record.reservation_state == "consumed"
         if record.state in LIVE_STATES and (
-            record.reservation_state == "consumed"
+            (consumed and (record.running_at is not None or typed.budget_expired))
             or (
                 quota_release is not None
                 and (
@@ -1261,7 +1262,12 @@ class GcpBatchRunner:
             ceiling = timedelta(seconds=self._settings.placement_total_seconds)
             looks.append(typed.placement_started_at + ceiling)
         since = record.scheduled_at or record.created_at
-        if record.state == SCHEDULED and since is not None and quota_release is None:
+        if (
+            record.state == SCHEDULED
+            and since is not None
+            and quota_release is None
+            and not consumed
+        ):
             timeout = timedelta(seconds=self._settings.placement_timeout_seconds)
             looks.append(since + timeout)
         return min(looks, default=None)
@@ -3612,11 +3618,8 @@ class GcpBatchRunner:
         # poll must get the hold before this poll can also decide it's spent.
         stall = self._stall_reason(typed, view) if view.state in LIVE_STATES else None
         target = typed.advance_pending
-        running = (
-            view.state == RUNNING
-            or record.running_at is not None
-            or record.reservation_state == "consumed"
-        )
+        consumed = record.reservation_state == "consumed"
+        running = view.state == RUNNING or record.running_at is not None or consumed
         quota_cancel_ran = False
         if target is not None and target.release_for_quota:
             if (
@@ -3667,10 +3670,14 @@ class GcpBatchRunner:
                 # Retry a cancel that has yet to reach Batch.
                 if view.state != CANCELLATION_IN_PROGRESS:
                     await self._cancel_job(job_name)
-            elif view.state == RUNNING or record.reservation_state == "consumed":
-                typed = await self._note_consumed(typed)
-            elif self._budget_expired(typed):
+            elif (
+                view.state != RUNNING
+                and (not consumed or record.running_at is None)
+                and self._budget_expired(typed)
+            ):
                 return await self._expire_budget(typed, observer)
+            elif view.state == RUNNING or consumed:
+                typed = await self._note_consumed(typed)
             elif (
                 not release_idle
                 and (moved := await self._group_ahead(typed, observer)) is not None

@@ -27,7 +27,8 @@ from ge_core.gcp_batch.client import (
 )
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
-from ge_core.ports.runner import RunStatus, SettledPlacement
+from ge_core.gcp_batch.testing import Harness
+from ge_core.ports.runner import RunHandle, RunStatus, SettledPlacement
 
 
 @pytest.mark.parametrize(
@@ -225,10 +226,10 @@ async def test_a_quota_cancel_that_reaches_running_keeps_its_reservation(
         assert len(h.batch.requests) == 1
 
 
-async def test_a_scheduled_job_with_a_reservation_in_use_is_not_cancelled_for_quota(
+async def _consumed_before_running(
     tmp_path: Path,
-) -> None:
-    """Keep the reservation when Compute sees a VM before Batch reports RUNNING."""
+) -> tuple[Harness, RunHandle, str, str]:
+    """Report a reservation in use while the named Batch job is still SCHEDULED."""
     h = _quota_bound(tmp_path)
     h.batch.async_cancel = True
     handle = await h.launch(h.spec())
@@ -242,11 +243,79 @@ async def test_a_scheduled_job_with_a_reservation_in_use_is_not_cancelled_for_qu
     live = _typed(handle).agent
     assert live.reservation_state == "consumed"
     assert live.quota_held_at is None
+    return h, handle, first.job_name, first.reservation
+
+
+async def test_a_consumed_reservation_that_never_reaches_running_expires(
+    tmp_path: Path,
+) -> None:
+    """Stop a VM that never starts and release its reservation after Batch stops."""
+    h, handle, job_name, reservation = await _consumed_before_running(tmp_path)
+    h.now += timedelta(seconds=h.settings.placement_total_seconds + 1)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING and _typed(handle).budget_expired
+    assert h.batch.cancelled == [job_name]
+    assert h.reservations.released == []  # type: ignore[attr-defined]
+
+    h.batch.set_state(job_name, CANCELLED, at=h.now)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "capacity_unavailable"
+    assert handle.failure_retryable is True
+    assert h.reservations.released == [reservation]  # type: ignore[attr-defined]
+    assert len(h.batch.requests) == 1
+
+
+async def test_a_scheduled_job_with_a_reservation_in_use_is_not_cancelled_for_quota(
+    tmp_path: Path,
+) -> None:
+    """Keep the reservation when Compute sees a VM before Batch reports RUNNING."""
+    h, handle, job_name, _ = await _consumed_before_running(tmp_path)
+    deadline = h.now + timedelta(seconds=h.settings.placement_total_seconds)
+    assert handle.next_look_at == deadline
     h.now += timedelta(seconds=h.settings.placement_timeout_seconds + 1)
     handle = await h.runner.status(handle)
-    assert handle.next_look_at is None
+    assert handle.next_look_at == deadline
     assert h.batch.cancelled == []
     assert h.reservations.released == []  # type: ignore[attr-defined]
+
+    h.now = deadline
+    handle = await h.runner.status(handle)
+    assert _typed(handle).budget_expired
+    assert handle.next_look_at is None
+    assert h.batch.cancelled == [job_name]
+    handle = await h.runner.status(handle)
+    assert handle.next_look_at is None
+    assert h.batch.cancelled == [job_name]
+
+
+async def test_a_consumed_reservation_reaching_running_before_expiry_completes(
+    tmp_path: Path,
+) -> None:
+    """Drop the placement deadline when Batch starts and let both phases finish."""
+    h, handle, job_name, reservation = await _consumed_before_running(tmp_path)
+    deadline = h.now + timedelta(seconds=h.settings.placement_total_seconds)
+    assert handle.next_look_at == deadline
+    h.now = deadline - timedelta(seconds=1)
+    h.batch.set_state(job_name, RUNNING, at=h.now)
+    handle = await h.runner.status(handle)
+    assert handle.next_look_at is None
+    assert _typed(handle).agent.reservation == reservation
+    h.now = deadline + timedelta(seconds=1)
+    handle = await h.runner.status(handle)
+    assert handle.next_look_at is None
+    assert not _typed(handle).budget_expired
+
+    await h.ship_done(handle.job_id, BatchPhase.AGENT)
+    h.batch.set_state(job_name, SUCCEEDED, at=h.now)
+    handle = await h.runner.status(handle)
+    grader = _typed(handle).grader
+    assert grader is not None and grader.job_name is not None
+    await h.ship_done(handle.job_id, BatchPhase.GRADER)
+    h.batch.set_state(grader.job_name, SUCCEEDED, at=h.now)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert h.batch.cancelled == []
 
 
 async def test_a_reserved_phase_waits_when_regional_quota_still_blocks_placement(
