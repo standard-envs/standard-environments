@@ -724,20 +724,33 @@ async def _mark_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
     """Mark the stored boards that compare the member list, after it changed."""
-    await _mark_member_boards_batch(session, [benchmark.benchmark_id], changed)
+    # Review finding (PR 1174, the import cycle lets leaderboard code break member
+    # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
+    # in this commit. Local: the leaderboard imports this.
+    from ge_api.services.analyze_stats import mark_member_boards
+
+    await mark_member_boards(
+        session, benchmark, await _member_families(session, changed)
+    )
 
 
 async def _mark_member_boards_batch(
     session: AsyncSession, benchmark_ids: Collection[UUID], changed: Iterable[UUID] = ()
 ) -> None:
     """Mark the affected benchmarks' boards after their member lists change."""
-    # Review finding (PR 1174, the import cycle lets leaderboard code break member
-    # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
-    # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards_batch
 
+    await mark_member_boards_batch(
+        session, benchmark_ids, await _member_families(session, changed)
+    )
+
+
+async def _member_families(
+    session: AsyncSession, changed: Iterable[UUID]
+) -> dict[UUID, tuple[str, str]]:
+    """Read the families of member versions affected by a write."""
     ids = list(changed)
-    families = (
+    return (
         {
             row.task_id: (row.org, row.name)
             for row in await session.execute(
@@ -749,7 +762,6 @@ async def _mark_member_boards_batch(
         if ids
         else {}
     )
-    await mark_member_boards_batch(session, benchmark_ids, families)
 
 
 def moves_on_save(principal: Principal, owner_id: str) -> sa.ColumnElement[bool]:
