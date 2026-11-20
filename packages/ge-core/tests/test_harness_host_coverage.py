@@ -61,14 +61,6 @@ def test_every_offered_harness_has_on_demand_host_coverage(harness):
     assert accepted or hosts.inference, f"{harness} reaches no model; add it to OPAQUE"
 
 
-def test_muse_code_native_runs_reach_api_meta_ai():
-    """muse-code's native model host is api.meta.ai, from reviewed_hosts."""
-    hosts = run_hosts("muse-code", "meta/muse-3")
-    assert hosts is not None
-    assert "api.meta.ai" in hosts.inference
-    assert "dev.meta.ai" in harness_hosts("muse-code").setup
-
-
 def test_the_opaque_list_is_exactly_the_uncovered_harnesses():
     """Adding an opaque CLI is a reviewed change to OPAQUE, never a silent refusal."""
     uncovered = {

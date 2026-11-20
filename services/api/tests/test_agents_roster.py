@@ -2845,10 +2845,10 @@ _GROK_MODELS_FIXTURE = (
 )
 
 
-async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
+async def test_a_saved_meta_key_leaves_muse_code_unavailable_with_its_reason(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    """A shape-admitted provider stays free text in the roster, never unavailable."""
+    """Muse Code's installer is unpinned, so the roster says why it cannot launch."""
     await _register(
         client,
         users,
@@ -2862,9 +2862,8 @@ async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
 
     assert response.status_code == 200, response.text
     muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
-    assert muse["state"] == "available"
-    assert muse["model_catalog"]["state"] == "runtime_default"
-    assert muse["model_catalog"]["choices"] == []
+    assert muse["state"] == "unavailable"
+    assert "installer" in muse["reason"]
 
 
 async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models(

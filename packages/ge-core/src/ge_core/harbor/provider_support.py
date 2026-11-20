@@ -151,6 +151,8 @@ class HarnessProviderSupport:
     gateway_protocol: GatewayProtocol = GatewayProtocol.UNPROVEN
     gateway_evidence: tuple[str, ...] = ()
     gateway_blocker: str | None = None
+    #: Why no run may launch this harness yet; None when it may launch.
+    launch_blocker: str | None = None
     #: How the platform gateway reaches this harness; None means the wire
     #: protocol's default channel.
     gateway_channel: GatewayChannel | None = None
@@ -253,6 +255,12 @@ def harbor_provider_names(provider: str) -> frozenset[str]:
 def harness_is_credentialless(harness: str) -> bool:
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
     return row is not None and row.routing_class is HarnessRoutingClass.CREDENTIALLESS
+
+
+def harness_launch_blocker(harness: str) -> str | None:
+    """Why *harness* may not launch yet, from its support row; None when it may."""
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    return row.launch_blocker if row is not None else None
 
 
 def credentialless_harnesses() -> frozenset[str]:
@@ -765,6 +773,7 @@ def _row(
     gateway_protocol: GatewayProtocol = GatewayProtocol.UNPROVEN,
     gateway_evidence: tuple[str, ...] = (),
     gateway_blocker: str | None = None,
+    launch_blocker: str | None = None,
     gateway_channel: GatewayChannel | None = None,
     earlier_gateway_channels: tuple[GatewayChannel, ...] = (),
     compaction: CompactionSetting | None = None,
@@ -786,6 +795,7 @@ def _row(
         gateway_protocol=gateway_protocol,
         gateway_evidence=gateway_evidence,
         gateway_blocker=gateway_blocker,
+        launch_blocker=launch_blocker,
         gateway_channel=gateway_channel,
         earlier_gateway_channels=earlier_gateway_channels,
         compaction=compaction,
@@ -1973,6 +1983,10 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_blocker=(
                 "muse-code speaks Meta's API through MUSE_CODE_BASE_URL; no "
                 "retained smoke run proves the platform gateway yet."
+            ),
+            launch_blocker=(
+                "Muse Code cannot launch yet: its installer downloads from Meta "
+                "without a pinned, verified version."
             ),
         ),
         _row(

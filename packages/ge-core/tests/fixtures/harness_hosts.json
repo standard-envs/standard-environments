@@ -1008,9 +1008,7 @@
     ]
   },
   "muse-code": {
-    "inference": [
-      "api.meta.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",

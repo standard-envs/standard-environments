@@ -33,3 +33,24 @@
   status: unknown
   method: "Dependency-only: Searched both notes for validate_models_for_selected_credential, SHAPE_ADMITTED, shape-admitted and free-text model admission; run-submission describes the catalog-backed model admission and skill2env describes its plugin launch path, neither names shape-admitted rows. The bodies were not re-read."
   details: "Dependency-only: jobs.py admits a SHAPE_ADMITTED row's model by the row's reviewed shape instead of a catalog; only muse-code uses it, and the catalog-backed admission the notes describe is unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2390-muse-code-settings"
+  at: "2026-11-20T23:36:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Muse Code section against provider_support.py (muse-code row launch_blocker, harness_launch_blocker), credentials.py (select_credentials_for_job) and agents.py (roster post-pass); the rest of the note was not re-read."
+  details: "Muse Code section: no run launches muse-code yet; launch_blocker refuses every lane and the roster shows it unavailable; no REVIEWED_HOSTS row."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2390-muse-code-settings"
+  at: "2026-11-20T23:37:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Selection and delivery paragraph's Meta sentence against credential.py (META, env_for) and provider_support.py (muse-code launch_blocker); other sections were not re-read."
+  details: "The Meta key is saved but no run uses it yet: muse-code is refused at launch."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/2390-muse-code-settings"
+  at: "2026-11-20T23:39:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for select_credentials_for_job, launch refusals and CredentialUnusable, and read its Refresh on use, Retries re-resolve and preflight-cover sections (lines 76-135) against the credentials.py change; front matter and the remaining sections were not read."
+  details: "credentials.py gains one early refusal in select_credentials_for_job for a harness with a launch_blocker (muse-code); it raises before any refresh or re-resolve, and nothing the note records about refresh, retries or preflight changes."
