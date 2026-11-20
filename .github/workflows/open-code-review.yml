@@ -99,4 +99,7 @@ jobs:
           path: ${{ runner.temp }}/open-code-review-traces
           if-no-files-found: warn
           include-hidden-files: true
-          retention-days: 14 # 2026-11-19: as ci.yml keeps its artifacts; traces can hold the PR diff
+          # Review (#2395), shown invalid: Actions expires every artifact (90 days by default), so
+          # this sets that limit's value and adds no cap; 14 days as ci.yml keeps its artifacts,
+          # since traces can hold the PR diff (#2287's security finding, 2026-11-19).
+          retention-days: 14

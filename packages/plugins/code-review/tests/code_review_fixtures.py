@@ -1,5 +1,5 @@
 """Names the tests import, kept out of conftest.py: in a gate chunk shared with services/api/tests,
-`from conftest import` got that folder's conftest (2026-11-19)."""
+`from conftest import` got that folder's conftest."""
 
 import os
 import subprocess

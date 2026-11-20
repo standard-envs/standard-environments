@@ -409,16 +409,16 @@ def _forms(text: str) -> tuple[str, str]:
 
 
 def _encodings(secret: str, floor: int = MIN_CREDENTIAL) -> list[str]:
-    """The secret as a misled reviewer might copy it: as is, reversed, hex and base64.
-
-    Base64 of a larger text shifts with the secret's byte offset, so each of the three
-    alignments gives its own run of characters (at least `floor`) that only it produces.
-    """
+    """The secret as a misled reviewer might copy it (as is, reversed, hex, its own base64) and the
+    base64 run, at least `floor` long, that only it produces at each of the three byte offsets."""
     raw = secret.encode()
     found = [secret, secret[::-1], raw.hex()]
-    for k in range(3):
-        start, end = (4 if k else 0), (k + len(raw)) // 3 * 4
-        for encode in (base64.b64encode, base64.urlsafe_b64encode):
+    for encode in (base64.b64encode, base64.urlsafe_b64encode):
+        # Whole, padding and all: under three bytes, as `x` is `eA==`, no offset gives a run.
+        if len(whole := encode(raw).decode()) >= floor:
+            found.append(whole)
+        for k in range(3):
+            start, end = (4 if k else 0), (k + len(raw)) // 3 * 4
             core = encode(b"\0" * k + raw).decode()[start:end]
             if len(core) >= floor:
                 found.append(core)

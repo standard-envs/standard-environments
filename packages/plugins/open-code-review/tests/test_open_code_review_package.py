@@ -676,6 +676,25 @@ def test_a_short_credential_base64_encoded_with_its_neighbours_is_blanked(tmp_pa
     assert other in kept
 
 
+@pytest.mark.parametrize("value", ["q", "qz"])
+def test_a_credential_under_three_bytes_is_blanked_in_its_own_base64(tmp_path, value):
+    """One or two bytes give no base64 run at any offset, so the value's own base64, padding and
+    all (`q` is `cQ==`), is blanked; it is shorter than any run the decode pass reads."""
+    import base64
+    import json
+
+    whole = base64.b64encode(value.encode()).decode()
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1.jsonl").write_text(json.dumps({"seen": f"token {whole} end"}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"FEATURE_KEY": value})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text()
+    assert whole not in kept and "token [credential removed] end" in kept
+
+
 def test_a_short_sign_in_variable_is_blanked_as_order_py_masks_it(tmp_path):
     """order.py masks every non-empty sign-in variable, so a 6-character value whose name says
     nothing of a secret is blanked too; a file the order lists need not hold it."""
