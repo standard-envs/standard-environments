@@ -79,7 +79,9 @@ options section (under Agent, #2361) says the controls come from the pinned harn
 reasoning effort, and that Grok Build's `context window` takes a whole number of tokens and needs a picked model. Its table
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;
 `test_run_setup_harness_options_table_follows_the_pinned_harnesses` compares every row's names, values and defaults
-with the pin, so a pin move that changes them fails until the table is edited. The
+with the pin, so a pin move that changes them fails until the table is edited.
+`test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
+harnesses offer `disable web search`, with the values and default it states. The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills

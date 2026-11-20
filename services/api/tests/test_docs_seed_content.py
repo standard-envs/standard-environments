@@ -474,3 +474,18 @@ def test_run_setup_harness_options_table_follows_the_pinned_harnesses():
             if option.name != "disable_web_search"
         }
         assert listed.get(harness, {}) == offered, harness
+
+
+def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
+    """The table skips `disable web search`, so the sentence above it says most pinned
+    harnesses offer it and gives its values; a pin that changes either fails here."""
+    text = _inline(_block("run-setup", "run-setup-harness-options-list-p")["content"])
+    stated = re.search(r"disable web search \(([^)]*)\)", text)[1]
+    offers = [
+        option
+        for harness in PINNED_HARNESS_PROVIDER_SUPPORT
+        for option in user_facing_launch_options(harness)
+        if option.name == "disable_web_search"
+    ]
+    assert len(offers) * 2 > len(PINNED_HARNESS_PROVIDER_SUPPORT)
+    assert {_option_values(option) for option in offers} == {stated}

@@ -63,3 +63,10 @@
   status: pass
   method: "pytest + mutation"
   details: "test_run_setup_harness_options_table_follows_the_pinned_harnesses now compares names, values and defaults for every pinned harness; passes on the table, fails when one default is stale"
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2361-harbor-pin"
+  at: "2026-11-20T03:14:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Run setup harness options paragraph against both options tests in test_docs_seed_content.py and the run-setup-harness-options-list-p sentence; other sections not re-read"
+  details: "Names the new test that ties the web-search sentence to the pin"
