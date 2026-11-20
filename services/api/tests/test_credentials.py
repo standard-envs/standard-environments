@@ -37,6 +37,7 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
+from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialUnusable,
@@ -4816,11 +4817,39 @@ def _token_endpoint(*, exp: int, status: int = 200) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(respond))
 
 
-async def _codex_credential(session, store, *, user_id: str, exp: int):
+async def _pinned(session, credential, credential_id: UUID | None):
+    """Give a just-registered row the id its test chose, and move the ids registration
+    queued for it, so no listing request names a credential that never existed."""
+    if credential_id is None:
+        return credential
+    previous = str(credential.credential_id)
+    credential.credential_id = credential_id
+    rows = await session.scalars(
+        sa.select(UserCliModels).where(UserCliModels.user_id == credential.user_id)
+    )
+    for row in rows:
+        rewritten = [
+            {
+                **request,
+                "asked": [
+                    str(credential_id) if a == previous else a for a in request["asked"]
+                ],
+            }
+            for request in row.requested
+        ]
+        if rewritten != row.requested:
+            row.requested = rewritten
+    await session.flush()
+    return credential
+
+
+async def _codex_credential(
+    session, store, *, user_id: str, exp: int, credential_id: UUID | None = None
+):
     from ge_api.services.credential_import import jwt_expiry
 
     blob = _codex_auth_json(exp=exp)
-    return await register_credential(
+    credential = await register_credential(
         session,
         store,
         user_id=user_id,
@@ -4831,6 +4860,7 @@ async def _codex_credential(session, store, *, user_id: str, exp: int):
         label=f"main_sub_{exp}",
         expires_at=jwt_expiry(_codex_jwt(exp)),
     )
+    return await _pinned(session, credential, credential_id)
 
 
 async def test_a_saved_sign_in_records_its_token_expiry_without_one_given(
@@ -6938,10 +6968,16 @@ def _grok_token_endpoint() -> httpx.AsyncClient:
 
 
 async def _grok_credential(
-    session, store, *, user_id: str, expires_at: datetime, refresh_token: str = "rt-old"
+    session,
+    store,
+    *,
+    user_id: str,
+    expires_at: datetime,
+    refresh_token: str = "rt-old",
+    credential_id: UUID | None = None,
 ):
     """Register a grok session whose access token expires at `expires_at`."""
-    return await register_credential(
+    credential = await register_credential(
         session,
         store,
         user_id=user_id,
@@ -6952,6 +6988,7 @@ async def _grok_credential(
         label="grok",
         expires_at=expires_at,
     )
+    return await _pinned(session, credential, credential_id)
 
 
 async def test_preflight_keeps_five_hours_of_grok_token_and_one_of_codex(
@@ -7062,27 +7099,24 @@ async def test_grok_rows_outside_their_lead_never_crowd_a_due_credential_out(
     from ge_api.services.credentials import refresh_expiring_subscription_credentials
 
     now = datetime.now(UTC)
+    # The batch of one must start with a Grok row for this to bite; retrying for that
+    # order is a 1-in-65 coin flip, so both ids are assigned instead.
+    low, high = sorted((uuid4(), uuid4()))
+    grok = await _grok_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        expires_at=now + timedelta(hours=5, minutes=30),
+        credential_id=low,
+    )
     codex = await _codex_credential(
         session,
         secret_store,
         user_id=users["contributor"],
         exp=int((now + timedelta(minutes=10)).timestamp()),
+        credential_id=high,
     )
-    # Ordered by id, the batch of one must start with a Grok row for this to bite.
-    for attempt in range(64):
-        grok = await _grok_credential(
-            session,
-            secret_store,
-            user_id=users["contributor"],
-            expires_at=now + timedelta(hours=5, minutes=30),
-            refresh_token=f"rt-{attempt}",
-        )
-        if grok.credential_id < codex.credential_id:
-            break
-        grok.revoked_at = now  # out of the sweep and the per-user count
-        await session.flush()
-    else:
-        pytest.fail("no Grok credential ordered before the Codex one")
+    assert grok.credential_id < codex.credential_id
     before = codex.secret_ref
     async with _token_endpoint(exp=int((now + timedelta(days=10)).timestamp())) as http:
         sweep = await refresh_expiring_subscription_credentials(
