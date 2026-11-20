@@ -170,7 +170,7 @@ async def test_the_pin_regrades_a_shared_step_under_an_allowlist(
     # Exactly the shared step's verifier phase: the separate step and the agent phase
     # a regrade never runs plan nothing.
     # A normal run plans this same verifier phase, so a regrade reaches nothing the
-    # original did not (Codex security review on #2387).
+    # original did not.
     assert [
         phase.allowed_hosts for phase in agent_environment["phase_network_policies"]
     ] == [["pypi.org", "judge.example"]]

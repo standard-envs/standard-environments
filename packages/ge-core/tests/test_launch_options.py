@@ -127,9 +127,13 @@ def test_claude_code_options_come_straight_from_harbor() -> None:
     assert "max_budget_usd" not in options  # cost limits wait for the meter rule
 
 
-def test_grok_build_offers_a_context_window_in_whole_tokens() -> None:
+def test_grok_build_offers_a_context_window_in_whole_tokens(tmp_path) -> None:
     """The pinned grok-build adapter declares `context_window` (harbor-patches#103,
-    GE#2361): an int the adapter reads itself, refused below 1 and as a bool."""
+    GE#2361), writes it into the picked model's config, and needs a model for it."""
+    import tomllib
+
+    from harbor.agents.installed.grok_build import GrokBuild
+
     options = {o.name: o for o in user_facing_launch_options("grok-build")}
 
     window = options["context_window"]
@@ -143,6 +147,13 @@ def test_grok_build_offers_a_context_window_in_whole_tokens() -> None:
     for refused in (0, True):
         with pytest.raises(LaunchOptionRefused):
             admit_launch_options("grok-build", {"context_window": refused})
+
+    admitted = admit_launch_options("grok-build", {"context_window": 200_000})
+    agent = GrokBuild(logs_dir=tmp_path, model_name="xai/grok-4.7", **admitted)
+    config = tomllib.loads(agent._build_config_toml())
+    assert config["model"]["grok-4.7"]["context_window"] == 200_000
+    with pytest.raises(ValueError, match="context_window requires model_name"):
+        GrokBuild(logs_dir=tmp_path, **admitted)
 
 
 #: Harnesses that forward a free-string `reasoning_effort` to the model untouched.
