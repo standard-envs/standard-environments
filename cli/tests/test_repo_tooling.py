@@ -536,6 +536,29 @@ def test_no_file_is_tracked_under_docs() -> None:
     assert tracked == [], "move these into okf/ as notes, or out of the repo"
 
 
+def test_the_notes_link_is_ignored_and_not_tracked() -> None:
+    """`.notes` is each clone's own link, never tracked, ignored by this repository's
+    own rule; a `.notes/` line fails this, as it matches only a folder."""
+    repo = Path(__file__).parents[2]
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", ".notes"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert tracked == []
+    # -v names the matching rule, so a global or info/exclude `.notes` cannot stand in.
+    rule = subprocess.run(
+        ["git", "check-ignore", "-v", ".notes"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    assert rule.split("\t")[0].split(":", 2)[::2] == [".gitignore", ".notes"], rule
+
+
 def test_ci_okf_base_step_fails_when_the_merge_base_is_unavailable(tmp_path: Path):
     workflow = yaml.safe_load(
         (Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml").read_text()
