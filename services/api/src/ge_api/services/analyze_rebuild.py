@@ -90,6 +90,9 @@ def _frames(
     session: Session, *, create: bool = False
 ) -> dict[SessionTransaction, RebuildAskFrame]:
     """Pending ask frames on *session* keyed by innermost SessionTransaction."""
+    # PR 2409 round 1's "savepoint asks lost when the root frame is pruned or mirrored"
+    # is invalid: only the root frame is ever pruned, a savepoint's asks sit in its own
+    # frame, and a released savepoint re-mirrors the root on commit.
     frames: dict[SessionTransaction, RebuildAskFrame] | None = session.info.get(
         _FRAMES_KEY
     )
@@ -193,7 +196,7 @@ def request_rebuilds(
     if not asked:
         return
     sync = session.sync_session
-    tx = sync.get_nested_transaction() or sync.get_transaction() or sync._autobegin_t()
+    tx = sync.get_nested_transaction() or sync.get_transaction() or sync.begin()
     frames = _frames(sync, create=True)
     frame = frames.get(tx)
     if frame is None:

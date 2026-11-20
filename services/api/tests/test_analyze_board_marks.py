@@ -959,6 +959,29 @@ async def test_closing_a_session_or_savepoint_discards_uncommitted_rebuild_asks(
     assert started == [(*owner_a, False)]
 
 
+async def test_an_ask_made_before_the_first_statement_starts_at_the_commit(
+    isolated_engine, monkeypatch
+):
+    """An ask made before any SQL owns the session's own transaction, so it survives
+    the commit and starts the rebuild."""
+    started: list[tuple[str, object, bool]] = []
+
+    async def start(kind, owner, run_finished):
+        """Record the start instead of calling Temporal."""
+        started.append((kind, owner, run_finished))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = ("benchmark", uuid4())
+    async with factory() as session:
+        request_rebuilds(session, [owner], cause="definition")
+        assert session.sync_session.get_transaction() is not None
+        assert REBUILD_KEY in session.sync_session.info
+        await session.commit()
+    await background.drain_beside()
+    assert started == [(*owner, False)]
+
+
 async def test_a_board_whose_owner_is_gone_keeps_its_mark(session, users, monkeypatch):
     """No rebuild ran, so the board must not read as current."""
     benchmark, stored = await _board(session)
