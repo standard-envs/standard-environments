@@ -240,17 +240,15 @@ async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
     tmp_path, installer, download
 ):
     """Job 08cdb18a: a task image's agy install was refused its manifest host. Builds
-    reach each installer's reviewed host; agent setup lists and GCS stay unchanged."""
+    reach each installer's one download host and no other setup host of its row."""
     policy = _approved(tmp_path, [installer])
     network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(_answer_inspections)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
-    others = {other for _, other in _INSTALLER_DOWNLOADS} - {download}
     for bypass in proxy["bypasses"]:
-        assert download in bypass["matchers"]
-        assert not others & set(bypass["matchers"])
-        assert "storage.googleapis.com" not in bypass["matchers"]
-        assert "registry.npmjs.org" not in bypass["matchers"]
+        # The whole list, as `nodejs.org` is a shared installer host the platform list
+        # carries anyway: any other shared, GCS or vendor host that leaks fails here.
+        assert bypass["matchers"] == list(with_platform_hosts([installer, download]))
     assert with_companions([installer]) == (installer,)
 
 

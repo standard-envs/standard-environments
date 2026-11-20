@@ -38,4 +38,4 @@
   at: "2026-11-20T02:16:01Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named by the source_network.py mapping; the change is the shared-host filter in _with_installer_hosts, which this note does not describe; not re-read"
+  method: "Dependency-only: named by the source_network.py mapping. Searched the note with rg -i 'installer|reviewed_hosts|REVIEWED_HOSTS|SHARED_STORAGE|storage\\.googleapis|_with_installer_hosts|_approved_hosts': 0 hits; its one source_network.py passage (line 992) is the proxy port check, which the shared-host filter does not touch. The rest of the note was not read"
