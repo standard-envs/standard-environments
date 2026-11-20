@@ -1436,7 +1436,7 @@ def bound_environment(tree: Path) -> dict[str, str]:
     if venv.is_symlink():
         raise SystemExit(
             f"pre-push: {venv} is a link to {os.readlink(venv)}; remove the link, "
-            f"then run `uv sync` in {venv.parent}"
+            f"then run `uv sync` in {venv.parent} with UV_PROJECT_ENVIRONMENT unset"
         )
     return {"UV_PROJECT_ENVIRONMENT": str(venv)}
 

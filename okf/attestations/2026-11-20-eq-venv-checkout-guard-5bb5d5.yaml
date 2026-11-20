@@ -5,3 +5,10 @@
   status: pass
   method: "Read the project environment and merge-result passages against bound_environment, project_environment, execute_groups, merge_check.check, the hook, mise and the added child-process tests; the rest of the runbook was not re-read."
   details: "The gate and merge check bind uv to each selected tree and refuse a linked .venv."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/venv-checkout-guard"
+  at: "2026-11-20T13:16:47Z"
+  kind: reread
+  status: pass
+  method: "Read the project environment and merge-result passages against bound_environment, project_environment, execute_groups, merge_check.check, the hook, mise and the child-process tests; checked that the refusal tells the caller to unset UV_PROJECT_ENVIRONMENT before sync; the rest of the runbook was not re-read."
+  details: "The gate and merge check bind uv to each selected tree and refuse a linked .venv with a safe local sync remedy."

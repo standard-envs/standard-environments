@@ -101,9 +101,9 @@ caller exported, and restores the caller's value afterwards. It refuses a `.venv
 symlink, one pointing inside the tree too, before the tree's first `make` or `uv` command,
 because `uv` follows the link and syncs the tree's editable installs into the venv it names.
 The refusal names the link and its target and says to remove the link, then run `uv sync` in
-the tree; an absent `.venv` passes and `uv` creates it. The hook's own `uv run --no-sync` and
-`--no-project` calls never sync the project and are unchanged. A direct `uv run pytest`
-relies on its checkout's own setup.
+the tree with `UV_PROJECT_ENVIRONMENT` unset; an absent `.venv` passes and `uv` creates it.
+The hook's own `uv run --no-sync` and `--no-project` calls never sync the project and are
+unchanged. A direct `uv run pytest` relies on its checkout's own setup.
 
 Codex's native stream does not report the served model or reviewed commit scope;
 the receipt records those values from the actual invocation. The checker validates

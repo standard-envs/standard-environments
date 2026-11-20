@@ -2234,6 +2234,7 @@ def test_a_pushed_tree_with_a_linked_venv_is_refused_before_any_check(
     message = str(refused.value)
     assert f"{repo.resolve()}/.venv" in message and str(sibling) in message
     assert "remove the link, then run `uv sync`" in message
+    assert "UV_PROJECT_ENVIRONMENT unset" in message
     assert "\n" not in message
     assert not log.exists()
 
@@ -2260,3 +2261,20 @@ def test_each_group_runs_on_its_own_trees_venv_over_an_inherited_override(
         [f"{tree.resolve()}/.venv", str(tree.resolve())] for tree in trees.values()
     ]
     assert os.environ.get("UV_PROJECT_ENVIRONMENT") == inherited
+
+
+def test_legacy_paths_run_on_the_current_trees_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legacy list binds its child to the current tree and restores the caller."""
+    tree = tmp_path / "checkout"
+    tree.mkdir()
+    monkeypatch.chdir(tree)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "elsewhere" / ".venv"))
+    log = tmp_path / "canary.log"
+    _venv_canary(monkeypatch, log)
+
+    gate.execute_groups(["note.md"], [], gate=True)
+
+    assert log.read_text().split() == [f"{tree.resolve()}/.venv", str(tree.resolve())]
+    assert os.environ["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / "elsewhere" / ".venv")
