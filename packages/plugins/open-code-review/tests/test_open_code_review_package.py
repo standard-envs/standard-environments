@@ -174,6 +174,16 @@ def test_the_shared_action_runs_the_workflows_steps():
     assert upload["with"]["include-hidden-files"] is True
     assert upload["with"]["path"] == "${{ runner.temp }}/open-code-review-traces"
     assert keep["run"].endswith('"$RUNNER_TEMP/open-code-review-traces"')
+    # Traces can hold the PR's diff and anyone with read access downloads them: keep them as long
+    # as ci.yml keeps its own artifacts, not for the repository's default.
+    ci = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())
+    kept_days = {
+        step["with"]["retention-days"]
+        for ci_job in ci["jobs"].values()
+        for step in ci_job["steps"]
+        if "upload-artifact" in step.get("uses", "")
+    }
+    assert len(kept_days) == 1 and upload["with"]["retention-days"] == kept_days.pop()
 
 
 def _report(result_path: Path) -> str:
@@ -478,6 +488,7 @@ def _keep_traces(tmp_path: Path, order: dict, env: dict[str, str], inherited=Non
     if during:
         during()
     done = subprocess.run(["bash", script, str(out)], env=job_env, capture_output=True, text=True)
+    done.logins = saved  # the `--logins` run's own process
     return done, out
 
 
@@ -526,6 +537,8 @@ def test_an_api_key_pick_keeps_its_turns_and_model_with_its_credentials_blanked(
         assert not (out / "claude-code/.claude/projects/-ws/locked.jsonl").exists()
         assert "claude-code file .claude/projects/-ws/locked.jsonl not kept: PermissionError" in done.stdout
         assert "traces kept: claude-code 1 file(s), antigravity-cli 1 file(s)" in done.stdout
+    # A file under a linked folder is named, so a partly missing trace set is not silent.
+    assert "open-code-review file .opencodereview/sessions/other.jsonl not kept: reached through a link" in done.stdout
 
 
 def test_the_forks_own_session_is_kept_with_a_credential_blanked_in_every_form_the_poster_checks(tmp_path):
@@ -613,6 +626,179 @@ def test_no_trace_is_kept_when_a_login_cannot_be_checked_against(tmp_path):
     assert done.returncode == 0, done.stderr
     assert not out.exists()
     assert "::warning title=Open Code Review traces::no traces kept" in done.stdout
+
+
+def test_a_credential_named_by_a_short_variable_is_blanked_in_every_base64_form(tmp_path):
+    """A variable named as a credential is blanked at any length: an 8-character value also where a
+    transcript holds it base64-encoded at each of the three byte offsets, in both alphabets."""
+    import base64
+    import json
+
+    # Its base64 holds `+` and `/`, so each alphabet gives its own run. Binary neighbours keep a
+    # run from decoding to text, so only the secret's own base64 forms can blank it.
+    short = "~~~?~~>?"
+    raw = short.encode()
+    windows = [(0, 8), (4, 12), (4, 12)]
+    alphabets = (base64.b64encode, base64.urlsafe_b64encode)
+    printed = [encode(b"\xff" * k + raw + b"\xff").decode() for k in range(3) for encode in alphabets]
+    runs = [text[slice(*windows[i // 2])] for i, text in enumerate(printed)]
+    assert len(set(runs)) == 6
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1.jsonl").write_text(json.dumps({"seen": printed}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"DEPLOY_PASSWORD": short})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text()
+    # Eight characters of each run carry nothing but the secret, whatever its neighbours are.
+    assert not [run for run in runs if run in kept]
+    assert kept.count("[credential removed]") == 6
+
+
+def test_a_short_credential_base64_encoded_with_its_neighbours_is_blanked(tmp_path):
+    """A 4-character password in a `Basic` header gives no base64 run of its own, so the header's
+    whole run goes; a run that decodes to text without a credential stays."""
+    import base64
+    import json
+
+    header = "Authorization: Basic " + base64.b64encode(b"bot:1234").decode()
+    other = base64.b64encode(b"hello world").decode()
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1.jsonl").write_text(json.dumps({"seen": [header, other]}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"DEPLOY_PASSWORD": "1234"})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text()
+    assert "Ym90OjEyMzQ" not in kept and "Basic [credential removed]" in kept
+    assert other in kept
+
+
+@pytest.mark.parametrize("value", ["q", "qz"])
+def test_a_credential_under_three_bytes_is_blanked_in_its_own_base64(tmp_path, value):
+    """One or two bytes give no base64 run at any offset, so the value's own base64, padding and
+    all (`q` is `cQ==`), is blanked; it is shorter than any run the decode pass reads."""
+    import base64
+    import json
+
+    whole = base64.b64encode(value.encode()).decode()
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1.jsonl").write_text(json.dumps({"seen": f"token {whole} end"}) + "\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"FEATURE_KEY": value})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text()
+    assert whole not in kept and "token [credential removed] end" in kept
+
+
+def test_a_short_sign_in_variable_is_blanked_as_order_py_masks_it(tmp_path):
+    """order.py masks every non-empty sign-in variable, so a 6-character value whose name says
+    nothing of a secret is blanked too; a file the order lists need not hold it."""
+    import json
+
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text(json.dumps({"account": "zq9xw7", "model": "claude-haiku-5-5"}) + "\n")
+    login = tmp_path / "home/.claude/.credentials.json"
+    login.write_text(json.dumps({"token": "t" * 30}))
+    order = {"credential": "sign_in", "files": [".claude/.credentials.json"]}
+
+    done, out = _keep_traces(tmp_path, order, {"CLAUDE_ACCOUNT": "zq9xw7"})
+
+    assert done.returncode == 0, done.stderr
+    kept = json.loads((out / "claude-code/.claude/projects/-ws/s1.jsonl").read_text())
+    assert kept == {"account": "[credential removed]", "model": "claude-haiku-5-5"}
+
+
+def test_a_credential_printed_with_separators_leaves_its_file_out(tmp_path):
+    """The review poster also checks each text with backslashes and whitespace removed, so a file
+    that holds a credential spaced out or split by backslashes is left out with a warning."""
+    import json
+
+    key = "ge-sk-" + "a1B2c3D4" * 4
+    claude = tmp_path / "home/.claude/projects/-ws"
+    claude.mkdir(parents=True)
+    (claude / "spaced.jsonl").write_text(json.dumps({"out": " ".join(key)}) + "\n")
+    (claude / "split.jsonl").write_text("\\".join(key) + "\n")
+    (claude / "clean.jsonl").write_text(json.dumps({"out": key}) + "\n")
+    env = {"ANTHROPIC_API_KEY": key}
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, env)
+
+    assert done.returncode == 0, done.stderr
+    kept = out / "claude-code/.claude/projects/-ws"
+    assert [p.name for p in kept.iterdir()] == ["clean.jsonl"]
+    assert key not in (kept / "clean.jsonl").read_text()
+    for name in ("spaced", "split"):
+        assert f"claude-code file .claude/projects/-ws/{name}.jsonl not kept: it holds a credential" in done.stdout
+    assert "traces kept: claude-code 1 file(s)" in done.stdout
+
+
+def test_a_non_ascii_credential_is_blanked_as_json_holds_it_and_as_go_escapes_it(tmp_path):
+    """A JSONL line holds a credential with a non-ASCII letter as \\u00e9, and the fork's Go session
+    writer escapes `&`, `<` and `>` as \\u0026, \\u003c and \\u003e; every one of these is blanked."""
+    key = "ge-sk-é&<>" + "q" * 12
+    printed = {
+        "python": "ge-sk-\\u00e9&<>" + "q" * 12,
+        "go": "ge-sk-é\\u0026\\u003c\\u003e" + "q" * 12,
+        "raw": key,
+    }
+    sessions = tmp_path / "home/.opencodereview/sessions"
+    sessions.mkdir(parents=True)
+    lines = [f'{{"{name}": "{text}"}}' for name, text in printed.items()]
+    (sessions / "s1.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {"ANTHROPIC_API_KEY": key})
+
+    assert done.returncode == 0, done.stderr
+    kept = (out / "open-code-review/.opencodereview/sessions/s1.jsonl").read_text(encoding="utf-8")
+    assert kept.splitlines() == [f'{{"{name}": "[credential removed]"}}' for name in printed]
+
+
+def test_the_step_warns_when_the_logins_could_not_be_saved_and_keeps_no_trace(tmp_path):
+    """A login the order lists but the copy cannot read: `--logins` warns with its exit code and
+    the job goes on; no trace is kept, since the later copy has no login to check against."""
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("{}\n")
+    order = {"credential": "sign_in", "files": [".codex/auth.json"]}
+
+    done, out = _keep_traces(tmp_path, order, {"ANTHROPIC_API_KEY": "x" * 20})
+
+    assert done.logins.returncode == 0
+    assert "::warning title=Open Code Review traces::the logins were not saved (exit 1)" in done.logins.stdout
+    assert not out.exists()
+
+
+def test_a_one_letter_value_blanks_its_matches_without_nesting_or_withholding_the_file(tmp_path):
+    """A credential-named variable of one letter, `e`, blanks each `e` of the trace once: the
+    replacement text is not blanked again, and the file is not withheld for holding an `e`."""
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("hello\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"FEATURE_KEY": "e"})
+
+    assert done.returncode == 0, done.stderr
+    assert (out / "claude-code/.claude/projects/-ws/s1.jsonl").read_text() == "h[credential removed]llo\n"
+
+
+def test_a_short_credential_spaced_out_is_not_a_reason_to_withhold_the_file(tmp_path):
+    """The separator check is the poster's, for credentials from its 16-character floor; a 3-letter
+    value, which matches by chance once spaces go, blanks as written and does not withhold the file."""
+    session = tmp_path / "home/.claude/projects/-ws/s1.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("ab c and xyz\n")
+
+    done, out = _keep_traces(tmp_path, {"credential": "api_key", "files": []}, {}, {"DEPLOY_PIN_KEY": "abc"})
+
+    assert done.returncode == 0, done.stderr
+    assert (out / "claude-code/.claude/projects/-ws/s1.jsonl").read_text() == "ab c and xyz\n"
+    assert "not kept" not in done.stdout
 
 
 def test_a_script_that_stops_short_still_leaves_the_job_green(tmp_path):

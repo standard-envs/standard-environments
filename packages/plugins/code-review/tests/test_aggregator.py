@@ -4,7 +4,7 @@ Fixtures: ge-x599 trial 2f15c9fa's correctness P1 and language P2, two problems 
 import json
 from pathlib import Path
 
-from conftest import PACKAGE
+from code_review_fixtures import PACKAGE
 
 from review_core.aggregator.gates import GitReader
 from review_core.aggregator.pipeline import finalize, first_pass, rebuild

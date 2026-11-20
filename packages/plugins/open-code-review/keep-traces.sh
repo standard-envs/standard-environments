@@ -20,6 +20,7 @@ fi
 rm -rf -- "$1"
 PYTHONPATH="$RUNNER_TEMP/review-tool/code-review/src" python3 -P - "$1" "$HOME" "$order" \
   "$(dirname "$0")/agent-cli.toml" <<'EOF' ||
+import base64
 import json
 import os
 import re
@@ -27,11 +28,13 @@ import sys
 import tomllib
 from pathlib import Path
 
-from review_core.ci.github import CredentialInOutput, _encodings, credentials
+from review_core.ci.github import MIN_CREDENTIAL, CredentialInOutput, _encodings, _forms, credentials
 
 # A variable whose name says it holds a credential, in the order or inherited by the session.
 SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
 BLANK = b"[credential removed]"
+# Go's json.Marshal, which the fork's session writer uses, escapes these three; Python's does not.
+GO_ESCAPES = str.maketrans({"&": "\\u0026", "<": "\\u003c", ">": "\\u003e"})
 
 
 def warn(text):
@@ -44,41 +47,84 @@ out, home, order, table = (Path(arg) for arg in sys.argv[1:5])
 sources = {name: row["traces"] for name, row in tomllib.loads(table.read_text(encoding="utf-8")).items()}
 sources["open-code-review"] = [".opencodereview/sessions/**/*"]
 try:
+    # Review (PR 2287), shown not to apply: the session can rewrite what this step reads, this
+    # script included; the principal ruled on 2026-11-19 that sessions run with no sandbox, so
+    # this blanking covers a credential an honest session prints by accident.
     facts = json.loads((order / "order.json").read_text(encoding="utf-8"))
     ordered = (order / "env-names").read_text(encoding="utf-8").split()
-    # As order.py masks them: a sign-in's variables are all secret; an API-key pick's gateway
-    # address and model name are not, and only its key variable is.
+    # A sign-in's variables are all secret, as order.py masks them; of an API-key pick's, which
+    # order.py masks none of, only those named as a credential are (a name rule of this script's own).
     named = [name for name in [*ordered, *os.environ] if SECRET_NAME.search(name)]
     names = (ordered if facts.get("credential") == "sign_in" else []) + named
     logins = [base / name for base in (order / "logins", home) for name in facts.get("files") or []]
     secrets = credentials(logins, names)
-    # credentials() drops strings under 16 characters, its floor for a login file's ids and
-    # modes; a variable named as a credential counts from 8, so `1` or `true` stay.
-    secrets += [value for name in named if len(value := os.environ.get(name, "")) >= 8]
+    # credentials() drops strings under 16 characters, its floor for a login file's ids and modes;
+    # a variable's value is blanked at any length, as order.py masks it.
+    secrets += [value for name in names if (value := os.environ.get(name, ""))]
 except (OSError, ValueError, AttributeError, CredentialInOutput) as exc:
     # Anyone with read access can download the artifact, so traces that went unchecked stay out.
     warn(f"no traces kept: this job's credentials could not be read ({type(exc).__name__})")
     sys.exit(0)
-# Each credential in the forms the review poster checks (reversed, hex, base64 too), each also as a
-# JSON string holds it; longest first, so a credential that contains another is blanked whole.
-encoded = [e for s in secrets for e in _encodings(s)]
-forms = {f for e in encoded for f in (e, json.dumps(e)[1:-1], json.dumps(e, ensure_ascii=False)[1:-1])}
-needles = sorted((f.encode() for f in forms), key=len, reverse=True)
+
+
+def written_as(text):
+    """`text` as a trace line holds it: as is, in a JSON string, and as Go's json.Marshal writes it."""
+    strings = {text, json.dumps(text)[1:-1], json.dumps(text, ensure_ascii=False)[1:-1]}
+    return strings | {s.translate(GO_ESCAPES) for s in strings}
+
+
+# Each credential in the poster's forms, base64 below its 16-character floor too, and as a trace
+# line holds each; longest first, so a credential that contains another is blanked whole.
+encoded = {e for s in secrets for e in _encodings(s, floor=1)}
+needles = sorted((f.encode() for e in encoded for f in written_as(e)), key=len, reverse=True)
+checked = [e for e in encoded if len(e) >= MIN_CREDENTIAL]
+B64_RUN = re.compile(rb"[A-Za-z0-9+/_-]{8,}={0,2}")
+RAW = [s.encode() for s in secrets]
+
+
+def holds_secret(run):
+    """Whether `run`, read as base64 from its start, decodes to text that holds a credential."""
+    body = run.rstrip(b"=").translate(bytes.maketrans(b"-_", b"+/"))
+    body = body[: len(body) - (len(body) % 4 == 1)]
+    try:
+        text = base64.b64decode(body + b"=" * (-len(body) % 4)).decode("utf-8")
+    except ValueError:
+        return False
+    return all(c.isprintable() or c.isspace() for c in text) and any(r in text.encode() for r in RAW)
+
+
+# Review (PR 2287), shown not to apply: forms beyond the poster's and the JSON ones (percent
+# encoding, upper-case hex) need a session that re-encodes a credential on purpose, and it has
+# the network anyway (the principal's 2026-11-19 ruling: sessions run with no sandbox).
 real = home.resolve()
 kept = {}
 for label, patterns in sources.items():
     for path in sorted({path for pattern in patterns for path in home.glob(pattern)}):
         rel = path.relative_to(home)
         # A link could point at a login elsewhere; only a file reached through no link is copied.
-        if not path.is_file() or path.resolve() != real / rel:
+        if path.resolve() != real / rel:
+            warn(f"{label} file {rel} not kept: reached through a link")
+            continue
+        if not path.is_file():
             continue
         try:
             data = path.read_bytes()
+            # A NUL stands for each blanked run until the end, so a short needle cannot match
+            # inside the replacement text.
             for needle in needles:
-                data = data.replace(needle, BLANK)
+                data = data.replace(needle, b"\0")
+            # A short credential base64-encoded with its neighbours (`Basic` + `user:pw`) gives no
+            # run of its own, so a run that decodes to text holding one goes whole.
+            data = B64_RUN.sub(lambda m: b"\0" if holds_secret(m.group()) else m.group(), data)
+            # The poster also checks a text with backslashes and whitespace removed, but only for
+            # credentials of its 16-character floor, as shorter runs match by chance once joined.
+            text = data.replace(b"\0", b"").decode("utf-8", errors="replace")
+            if any(e in form for form in _forms(text) for e in checked):
+                warn(f"{label} file {rel} not kept: it holds a credential")
+                continue
             target = out / label / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            target.write_bytes(data.replace(b"\0", BLANK))
         except OSError as exc:
             warn(f"{label} file {rel} not kept: {type(exc).__name__}")
             continue

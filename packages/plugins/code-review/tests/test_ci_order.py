@@ -1,5 +1,6 @@
 """The order client lays out what the platform's order route answers, as PR 1809 shipped it."""
 
+import base64
 import io
 import json
 import stat
@@ -12,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from review_core.ci import order  # noqa: E402
-from review_core.ci.github import CredentialInOutput, _check, credentials  # noqa: E402
+from review_core.ci.github import CredentialInOutput, _check, _encodings, credentials  # noqa: E402
 from review_core.launcher.runners import _from_env_file  # noqa: E402
 
 KEY = "se_" + "k9Q2" * 12
@@ -240,3 +241,16 @@ def test_a_sign_ins_token_is_refused_in_what_is_posted_wherever_the_order_put_it
         with pytest.raises(CredentialInOutput):
             _check([f"the reviewer printed {leaked}"], secrets)
     _check(["an ordinary finding about calc.py"], secrets)
+
+
+def test_a_secret_under_the_floor_gets_its_base64_runs_when_a_caller_lowers_it() -> None:
+    """The poster keeps base64 runs from 16 characters; a caller can lower that floor."""
+    secret = "pw-8chrs"
+    raw = secret.encode()
+
+    assert _encodings(secret) == [secret, secret[::-1], raw.hex()]
+    lowered = _encodings(secret, floor=1)
+    # Each byte offset a transcript can hold it at gives eight characters only this secret makes.
+    assert base64.b64encode(raw).decode()[:8] in lowered
+    assert base64.b64encode(b"." + raw).decode()[4:12] in lowered
+    assert base64.urlsafe_b64encode(b".." + raw).decode()[4:12] in lowered

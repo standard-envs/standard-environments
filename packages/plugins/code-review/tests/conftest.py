@@ -2,27 +2,10 @@
 wrote them, over a repository whose head holds the quoted lines."""
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-
-PACKAGE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PACKAGE / "src"))
-SAME_LINES = Path(__file__).parent / "fixtures" / "x599-same-lines"
-RUNNER = "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t"}  # fmt: skip
-
-
-def git(repo: Path, *args: str) -> str:
-    """Run git with no user config and a fixed identity; returns stdout."""
-    done = subprocess.run(["git", "-C", str(repo), *args], env=GIT_ENV, check=True,
-                          capture_output=True, text=True)  # fmt: skip
-    return done.stdout.strip()
+from code_review_fixtures import RUNNER, SAME_LINES, git
 
 
 @pytest.fixture

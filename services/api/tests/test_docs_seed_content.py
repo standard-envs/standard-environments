@@ -408,3 +408,28 @@ def test_plugins_guide_says_how_skill_refinement_is_reached():
         ("Launch refinement", panel),
     ):
         assert control in source and control in text, control
+
+
+def test_plugins_guide_names_the_open_code_review_traces_artifact():
+    """Its name, days and name words match the workflow and keep-traces.sh."""
+    import yaml
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/open-code-review.yml").read_text()
+    )
+    steps = workflow["jobs"]["review"]["steps"]
+    upload = next(s for s in steps if "upload-artifact" in s.get("uses", ""))["with"]
+    script = (ROOT / "packages/plugins/open-code-review/keep-traces.sh").read_text()
+    words = re.search(r're\.compile\(r"([A-Z|]+)"', script).group(1).split("|")
+    text = _section("settings-plugins", "settings-plugins-external")
+
+    assert upload["name"].split("${{")[0] + "<run id>-<attempt>" in text
+    assert f"{upload['retention-days']} days" in text
+    assert all(word in text for word in words)
+    floor = re.search(
+        r"MIN_CREDENTIAL = (\d+)",
+        (
+            ROOT / "packages/plugins/code-review/src/review_core/ci/github.py"
+        ).read_text(),
+    )
+    assert f"{floor.group(1)} characters or more" in text
