@@ -484,6 +484,7 @@ run "no_production_alerting_without_the_main_vm" {
       && length(google_monitoring_dashboard.control_plane) == 0
       && length(google_monitoring_alert_policy.cloud_sql_cpu) == 0
       && length(google_monitoring_alert_policy.billing_failures) == 0
+      && length(google_monitoring_alert_policy.cloud_run_errors) == 0
     )
     error_message = "Alerting exists only with the main VM."
   }
