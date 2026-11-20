@@ -51,7 +51,8 @@ def _refusing_judge(
         roles = [message["role"] for message in kwargs["messages"]]
         schema = kwargs["response_format"]["json_schema"]["schema"]
         names = list(schema["properties"])
-        sent.append({"roles": roles, "names": names})
+        text = "\n".join(_message_text(message) for message in kwargs["messages"])
+        sent.append({"roles": roles, "names": names, "text": text})
         if roles == ["system"]:
             raise _bad_request(_SYSTEM_ONLY_REFUSAL)
         if len(names) > _MAX_SCHEMA_PROPERTIES:
@@ -77,6 +78,14 @@ def _refusing_judge(
 
     monkeypatch.setattr(judges.litellm, "acompletion", answer)
     return sent
+
+
+def _message_text(message: dict[str, Any]) -> str:
+    """A request message's text, from a plain string or from its text blocks."""
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in content)
 
 
 def _top(entry: dict[str, Any]) -> dict[str, Any]:
@@ -159,6 +168,8 @@ async def test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_req
     )
 
     assert [request["names"] for request in sent] == [["scores"]]
+    # The fake scores every name it was given, so the rubric itself must list all 30.
+    assert [name for name in names if f"- '{name}':" not in sent[0]["text"]] == []
     assert [score.name for score in result.scores] == names
     assert all(score.value == 1.0 for score in result.scores)
 
