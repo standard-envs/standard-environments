@@ -158,7 +158,9 @@ from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
     LaunchOption,
     LaunchOptionRefused,
+    Scalar,
     admit_launch_options,
+    catalog_choices_for,
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
@@ -3138,17 +3140,10 @@ def launch_option_kwargs(
         options[row.effort_agent_kwarg] = model_effort
     if not options:
         return {}
-    catalog_choices: dict[str, Sequence[str | int]] | None = None
+    catalog_choices: Mapping[str, Sequence[Scalar]] | None = None
     if catalog_models:
         # Every fanned-out model must offer a bound value; no entries means none.
-        offered_efforts = set.intersection(*(set(m.efforts) for m in catalog_models))
-        offered_windows = set.intersection(
-            *(set(m.context_windows) for m in catalog_models)
-        )
-        catalog_choices = {
-            CATALOG_EFFORTS: sorted(offered_efforts),
-            CATALOG_CONTEXT_WINDOWS: sorted(offered_windows),
-        }
+        catalog_choices = catalog_choices_for(catalog_models)
     elif admission is LaunchOptionAdmission.EXACT_TARGET:
         # An exact target carries no catalog row here: a bound option has no
         # measured catalog values to admit against, so it is refused (PR 387 r3).

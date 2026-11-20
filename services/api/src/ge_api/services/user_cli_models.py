@@ -34,6 +34,7 @@ __all__ = [
     "UNVERSIONED",
     "ListingClaim",
     "ListingVersionRefused",
+    "bound_catalog_fields",
     "claim_listings",
     "drop_listing_group",
     "forget_sign_in",
@@ -122,6 +123,7 @@ def _entry(
     cause: ListingCause | None = None,
     listed_with: str | None = None,
     unusable: Iterable[str] = (),
+    tried_catalog_fields: Iterable[str] = (),
 ) -> dict[str, Any]:
     """One group's listing at one version, as stored in `versions`."""
     return {
@@ -132,6 +134,7 @@ def _entry(
         "reported_version": reported_version,
         "listed_with": listed_with,
         "unusable": sorted(set(unusable)),
+        "tried_catalog_fields": sorted(set(tried_catalog_fields)),
     }
 
 
@@ -143,7 +146,11 @@ def _with_entry(
 
 
 def _checked(
-    entry: dict[str, Any], now: datetime, version: str, unusable: Iterable[str]
+    entry: dict[str, Any],
+    now: datetime,
+    version: str,
+    unusable: Iterable[str],
+    tried_catalog_fields: Iterable[str] = (),
 ) -> dict[str, Any]:
     """A kept list stamped as the group's newest try: when it failed, the version it
     was recorded at (the worker's `_stored_version`) and the refusals in force."""
@@ -156,22 +163,43 @@ def _checked(
         "checked_at": now.isoformat(),
         "checked_version": version,
         "unusable": sorted(set(unusable)),
+        "tried_catalog_fields": sorted(
+            {*entry.get("tried_catalog_fields", ()), *tried_catalog_fields}
+        ),
     }
 
 
-def _context_windows_pending(
+def bound_catalog_fields(harness: str) -> tuple[str, ...]:
+    """The catalog fields a harness's provider binds a launch option to, so one
+    listing attempt covers all of them and a later field needs no code edit."""
+    listed = listing_row(harness)
+    if listed is None:
+        return ()
+    return tuple(
+        field
+        for _, field in MODEL_PROVIDERS[listed.provider_id].catalog_option_bindings
+    )
+
+
+def _catalog_fields_pending(
     row: ModelProvider, held: UserCliModels, kind: str, version: str
 ) -> bool:
-    """Whether `held`'s good `version` list predates `context_windows` (models carry
-    no key) and was not re-tried there since: the one-time relist trigger."""
-    if not any(field == "context_windows" for _, field in row.catalog_option_bindings):
+    """Whether `held`'s good `version` list lacks a bound catalog field its models
+    never carried or tried: the one-time backfill trigger."""
+    bound = {field for _, field in row.catalog_option_bindings}
+    if not bound:
         return False
     for listed, entry in group_entries(held.versions, kind).items():
         if listed != version:
             continue
         models = entry.get("models", ())
-        if models and all("context_windows" not in model for model in models):
-            return entry.get("checked_version") != version
+        if not models:
+            return False
+        tried = set(entry.get("tried_catalog_fields", ()))
+        return any(
+            field not in tried and all(field not in model for model in models)
+            for field in bound
+        )
     return False
 
 
@@ -419,7 +447,7 @@ async def request_unlisted_groups(
     session: AsyncSession, *, baked: Mapping[str, str]
 ) -> int:
     """Queue each group with a live sign-in and no waiting request or try at `baked`'s
-    version, and a grok group whose stored list predates `context_windows`; a count."""
+    version, and a group whose list lacks a bound catalog field; a count."""
     queued = 0
     for harness, version in sorted(baked.items()):
         listed = listing_row(harness)
@@ -452,7 +480,7 @@ async def request_unlisted_groups(
                 if (
                     held is not None
                     and _tried(held.versions, kind.value, version, live)
-                    and not _context_windows_pending(row, held, kind.value, version)
+                    and not _catalog_fields_pending(row, held, kind.value, version)
                 ):
                     continue
                 # Review (2026-11-18), shown invalid: the read above takes no lock,
@@ -506,8 +534,9 @@ async def record_listing(
         if sign_in != lister
     } | {str(sign_in) for sign_in in refused}
     kept = _kept_list(row.versions, version, group)
+    tried = bound_catalog_fields(harness)
     if reason is not None and kept is not None:
-        entry = _checked(kept[1], now, version, unusable)
+        entry = _checked(kept[1], now, version, unusable, tried)
         row.versions = _with_entry(row.versions, kept[0], group, entry)
     else:
         entry = _entry(
@@ -518,6 +547,7 @@ async def record_listing(
             cause=cause,
             listed_with=lister,
             unusable=unusable,
+            tried_catalog_fields=tried,
         )
         row.versions = _with_entry(row.versions, version, group, entry)
     if claim is not None:
@@ -670,12 +700,13 @@ async def claim_listings(
                 )
                 claimed_row = True
         versions = dict(row.versions)
+        tried = bound_catalog_fields(row.harness)
         for request in failed:
             group = request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:
                 refused = unusable_sign_ins(versions, group)
-                checked = _checked(last[1], now, request["version"], refused)
+                checked = _checked(last[1], now, request["version"], refused, tried)
                 versions = _with_entry(versions, last[0], group, checked)
                 continue
             timed_out = _entry(

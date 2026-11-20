@@ -1211,6 +1211,7 @@ async def test_save_refuses_when_launch_options_cannot_be_inspected(
     await session.flush()
 
     def broken(*args, **kwargs):
+        """Stand in for launch-option introspection that cannot read the schema."""
         raise ValueError("harbor.agents.factory is not importable")
 
     monkeypatch.setattr(harbor_checks_service, "user_facing_launch_options", broken)

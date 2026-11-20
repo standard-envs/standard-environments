@@ -742,6 +742,24 @@ async def test_start_pass_queues_a_migrated_refusal_only_with_a_live_untried_sig
     assert [request["version"] for request in row.requested] == ["0.159.3"] * expected
 
 
+async def _legacy_grok_list(session: AsyncSession, user_id: str) -> None:
+    """Strip the backfill marker, leaving the entry an older release wrote: grok
+    models with no `context_windows` key and no tried catalog fields."""
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    held.versions = {
+        listed: {
+            group: {
+                key: value
+                for key, value in entry.items()
+                if key != "tried_catalog_fields"
+            }
+            for group, entry in groups.items()
+        }
+        for listed, groups in held.versions.items()
+    }
+    await session.flush()
+
+
 async def test_a_grok_list_predating_context_windows_relists_once(session) -> None:
     """A grok-build `*` list stored before `context_windows` existed is relisted once;
     a relist that stores the key (even `[]`) stops the next start pass re-queuing it."""
@@ -781,6 +799,7 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
         reported_version=None,
         listed_with=A,
     )
+    await _legacy_grok_list(session, user_id)
 
     queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
     assert queued == 1
@@ -848,6 +867,7 @@ async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
         reported_version=None,
         listed_with=A,
     )
+    await _legacy_grok_list(session, user_id)
     row = await read_listing(session, user_id=user_id, harness="grok-build")
     row.requested = [
         {
@@ -907,6 +927,7 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
         reported_version=None,
         listed_with=A,
     )
+    await _legacy_grok_list(session, user_id)
     queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
     assert queued == 1
 
@@ -928,6 +949,181 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
     await session.flush()
 
     queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+    assert queued_again == 0
+
+
+async def test_a_legacy_grok_list_failed_before_the_backfill_still_relists_once(
+    session,
+) -> None:
+    """A pre-feature failed relist already stamped `checked_version` at Grok's `*`
+    release; that is no try of the backfill, so the start pass queues it once."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=[
+            {
+                "id": "grok-4.7",
+                "harbor_model_name": "xai/grok-4.7",
+                "display_name": "Grok 4.7",
+                "efforts": [],
+                "default_effort": None,
+            }
+        ],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    # The entry an older release left: a failed relist, with no backfill marker.
+    await _legacy_grok_list(session, user_id)
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    entry = {
+        **held.versions["*"][SUB.value],
+        "checked_version": "*",
+        "checked_at": datetime.now(UTC).isoformat(),
+    }
+    held.versions = {"*": {SUB.value: entry}}
+    await session.flush()
+
+    queued = await request_unlisted_groups(session, baked={"grok-build": "*"})
+
+    assert queued == 1
+
+
+async def test_a_successful_relist_without_the_bound_field_is_not_queued_again(
+    session,
+) -> None:
+    """A relist that succeeds but still returns no `context_windows` counts as tried,
+    so the one-time backfill does not follow every successful attempt."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    legacy = [
+        {
+            "id": "grok-4.7",
+            "harbor_model_name": "xai/grok-4.7",
+            "display_name": "Grok 4.7",
+            "efforts": [],
+            "default_effort": None,
+        }
+    ]
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    await _legacy_grok_list(session, user_id)
+    assert await request_unlisted_groups(session, baked={"grok-build": "*"}) == 1
+
+    # The sweep's relist succeeds but the CLI still lists no selectable sizes.
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=legacy,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    held = await read_listing(session, user_id=user_id, harness="grok-build")
+    held.requested = [
+        pending for pending in held.requested if pending.get("kind") != SUB.value
+    ]
+    await session.flush()
+
+    queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+
+    assert queued_again == 0
+
+
+async def test_an_exhausted_grok_backfill_does_not_run_again_after_a_restart(
+    session,
+) -> None:
+    """Both leases expiring with no result keeps the good list through `_checked`,
+    which must count the bound catalog fields as tried so a restart queues nothing."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.XAI,
+            kind=SUB,
+            label="grok",
+            secret_ref="file:A",
+            fingerprint="A",
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    await record_listing(
+        session,
+        user_id=user_id,
+        harness="grok-build",
+        kind=SUB,
+        version="*",
+        models=[
+            {
+                "id": "grok-4.7",
+                "harbor_model_name": "xai/grok-4.7",
+                "display_name": "Grok 4.7",
+                "efforts": [],
+                "default_effort": None,
+            }
+        ],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    await _legacy_grok_list(session, user_id)
+
+    assert await request_unlisted_groups(session, baked={"grok-build": "*"}) == 1
+    # Both claims expire with no result, which is the sweep giving up on the group.
+    for _ in range(3):
+        await claim_listings(session, lease=timedelta(seconds=-1), limit=5)
+
+    queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
+
     assert queued_again == 0
 
 
