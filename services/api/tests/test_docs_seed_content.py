@@ -17,6 +17,8 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
+from ge_core.harbor.launch_options import user_facing_launch_options
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.lanes import LANES
 from ge_core.metering.payer import (
     OUTCOME_PAYERS,
@@ -448,3 +450,57 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
         (ROOT / "packages/plugins/code-review/src/review_core/ci/guard.py").read_text(),
     )
     assert f"{floor.group(1)} characters or more" in text
+
+
+def _option_values(option) -> str:
+    """The guide's words for one option's values, from its kind, choices and default."""
+    if option.catalog_field == "efforts":
+        values = "the picked model's levels"
+    else:
+        values = {"bool": "on or off", "int": "whole number"}.get(
+            option.kind, "/".join(option.choices)
+        )
+    if option.default is None:
+        return values
+    if option.kind == "bool":  # 0 == False, so a dict lookup would turn 0 into "off"
+        return f"{values}, default {'on' if option.default else 'off'}"
+    return f"{values}, default {option.default}"
+
+
+def test_run_setup_harness_options_table_follows_the_pinned_harnesses():
+    """Each row lists exactly the options its pinned harness offers beyond web search,
+    with their values and defaults, so a pin move that changes one fails here."""
+    rows = _block("run-setup", "run-setup-harness-options-table")["content"]["rows"][1:]
+    listed: dict[str, dict[str, str | None]] = {}
+    for row in rows:
+        options = listed.setdefault(_inline(row["cells"][0]["content"]), {})
+        name = None
+        for item in row["cells"][1]["content"]:
+            if item.get("styles", {}).get("code"):
+                name = item["text"]
+            elif name:
+                values = re.match(r"\s*\(([^)]*)\)", item["text"])
+                options[name] = values[1] if values else None
+                name = None
+    for harness in PINNED_HARNESS_PROVIDER_SUPPORT:
+        offered = {
+            option.name.replace("_", " "): _option_values(option)
+            for option in user_facing_launch_options(harness)
+            if option.name != "disable_web_search"
+        }
+        assert listed.get(harness, {}) == offered, harness
+
+
+def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
+    """The table skips `disable web search`, so the sentence above it says most pinned
+    harnesses offer it and gives its values; a pin that changes either fails here."""
+    text = _inline(_block("run-setup", "run-setup-harness-options-list-p")["content"])
+    stated = re.search(r"disable web search \(([^)]*)\)", text)[1]
+    offers = [
+        option
+        for harness in PINNED_HARNESS_PROVIDER_SUPPORT
+        for option in user_facing_launch_options(harness)
+        if option.name == "disable_web_search"
+    ]
+    assert len(offers) * 2 > len(PINNED_HARNESS_PROVIDER_SUPPORT)
+    assert {_option_values(option) for option in offers} == {stated}
