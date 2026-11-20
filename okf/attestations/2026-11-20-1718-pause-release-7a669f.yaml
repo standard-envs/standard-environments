@@ -91,3 +91,10 @@
   status: pass
   method: "Read the Pause, Resume and placement clock section against the group observer, Batch park and Resume paths, and the delayed-wake and preparation-overlap tests. Other sections were outside this check."
   details: "The committed Pause timestamp preserves the remaining placement and quota budgets when a workflow sees the update late."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/1718-pause-release"
+  at: "2026-11-20T08:39:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Pause and reservation cleanup section against the placement deadlines, factory client setup, and the park cleanup path. Other sections were outside this check."
+  details: "Pause is rechecked at a crossed placement deadline. Orphan cleanup opens a temporary client with the same project and credentials and checks only this attempt's hold."

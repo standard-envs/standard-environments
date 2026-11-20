@@ -135,6 +135,46 @@ async def test_delayed_pause_wake_keeps_the_placement_budget_at_the_committed_pa
     )
 
 
+@pytest.mark.parametrize("has_positions", [True, False], ids=["positions", "empty"])
+@pytest.mark.parametrize("pauses", [True, False], ids=["pause", "no-pause"])
+async def test_pause_during_capacity_reads_precedes_placement_expiry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    has_positions: bool,
+    pauses: bool,
+) -> None:
+    """A budget check after capacity reads honors a Pause committed before expiry."""
+    h = _quota_bound(tmp_path)
+    observer = PauseObserver()
+    handle = await h.runner.submit(h.spec())
+    positions = h.runner._positions
+    limit = h.settings.placement_total_seconds
+
+    async def finish_after_deadline(*args, **kwargs):
+        """Return the capacity result after a possible group Pause."""
+        found = await positions(*args, **kwargs)
+        assert found
+        observer.pause_at = h.now + timedelta(seconds=limit - 60)
+        observer.paused = pauses
+        h.now += timedelta(seconds=limit + 60)
+        return found if has_positions else []
+
+    with monkeypatch.context() as delayed:
+        delayed.setattr(h.runner, "_positions", finish_after_deadline)
+        handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.requests == []
+    if not pauses:
+        assert handle.status is RunStatus.FAILED
+        assert handle.failure_reason == "capacity_unavailable"
+        return
+
+    assert handle.parked_for_pause and handle.failure_reason is None
+    observer.paused = False
+    resumed = await h.runner.status(handle, observer=observer)
+    assert resumed.job_id == handle.job_id and resumed.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 1
+
+
 async def test_pause_suspends_an_existing_quota_hold_clock(tmp_path: Path) -> None:
     """A previously quota-held trial survives a Pause longer than the quota ceiling."""
     h = _quota_bound(tmp_path)
@@ -267,6 +307,64 @@ async def test_pause_adopts_a_batch_create_whose_response_was_lost(
     h.batch.set_state(name, CANCELLED)
     parked = await h.runner.status(handle, observer=observer)
     assert parked.parked_for_pause and h.reservations.held == {}
+
+
+async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replacement worker can park only after checking its predecessor's hold."""
+    h = _quota_bound(tmp_path)
+    reservations = h.reservations
+    assert isinstance(reservations, FakeReservations)
+    observer = PauseObserver()
+    spec = h.spec()
+    reserve = reservations.reserve
+
+    async def lose_insert(name: str, *, zone: str, machine_type: str):
+        """Leave Compute's hold in place after losing the insert response."""
+        assert await reserve(name, zone=zone, machine_type=machine_type)
+        raise RuntimeError("reservation insert response lost")
+
+    with monkeypatch.context() as lost:
+        lost.setattr(reservations, "reserve", lose_insert)
+        with pytest.raises(RuntimeError, match="reservation insert response lost"):
+            await h.launch(spec, observer=observer)
+    [orphan] = reservations.held
+    reservations.held[f"{orphan}-other"] = reservations.held[orphan]
+    h.settings = h.settings.model_copy(update={"reserve_first": False})
+    _restart_preparation_runner(h, tmp_path / "worker-without-reserve-first")
+    handle = await h.runner.read_handle(spec.job_id)
+    assert handle is not None and _typed(handle).agent.reservation is None
+    assert _typed(handle).advance_pending is None and h.batch.requests == []
+
+    async def cleanup(name: str) -> bool:
+        """Delete only the exact hold handed to the Pause cleanup client."""
+        assert name == orphan
+        hold = await reservations.find(name)
+        assert hold is not None
+        await reservations.release(name, zone=hold.zone)
+        return True
+
+    observer.paused = True
+    clients = await h.runner.client_channels()
+    monkeypatch.setattr(
+        h.runner,
+        "_clients",
+        replace(clients, reservations=None, release_pause_reservation=cleanup),
+    )
+    saved = h.handles.rows[handle.job_id]
+    reservations.release_errors = [TimeoutError("delete unconfirmed")]
+    with pytest.raises(TimeoutError, match="delete unconfirmed"):
+        await h.runner.status(handle, observer=observer)
+    assert h.handles.rows[handle.job_id] == saved
+    assert orphan in reservations.held and h.batch.requests == []
+
+    parked = await h.runner.status(handle, observer=observer)
+    assert parked.parked_for_pause and parked.job_id == handle.job_id
+    assert reservations.released == [orphan]
+    assert set(reservations.held) == {f"{orphan}-other"}
+    assert h.batch.requests == []
 
 
 @pytest.mark.parametrize("running_before_pause", [True, False])

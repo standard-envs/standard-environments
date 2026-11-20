@@ -253,6 +253,7 @@ class GcpBatchClients:
     #: Resolves the runner image tag to its digest at launch (no pin in .env).
     images: ImageResolver | None = None
     close: Callable[[], Awaitable[None]] | None = None
+    release_pause_reservation: Callable[[str], Awaitable[bool]] | None = None
 
 
 @dataclass(slots=True)
@@ -2001,7 +2002,7 @@ class GcpBatchRunner:
             if await _cancel_wanted(observer):
                 return await self._terminal(typed, RunStatus.CANCELLED, None)
             if self._budget_expired(typed):
-                return await self._expire_budget(typed, observer)
+                return await self._expire_placement_or_park(typed, observer)
             tried.add(position)
             settled = await _notify_started(observer, position, attempt, phase=phase)
             if settled is not None and (
@@ -2122,7 +2123,7 @@ class GcpBatchRunner:
         if await _cancel_wanted(observer):
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         if self._budget_expired(typed):
-            return await self._expire_budget(typed, observer)
+            return await self._expire_placement_or_park(typed, observer)
         # No eligible position: report at the seeded candidate, then decide wait vs
         # refuse (183); an unbound position never gets a Batch job.
         seeded = (
@@ -2291,6 +2292,26 @@ class GcpBatchRunner:
             zone=None,
         )
 
+    async def _expire_placement_or_park(
+        self, typed: GcpBatchHandle, observer: PlacementObserver | None
+    ) -> RunHandle:
+        """Read Pause once before settling a deadline crossed during placement."""
+        if (pause_at := await _group_pause_at(typed, observer)) is not None:
+            return self._run_handle(
+                await self._park_for_pause(typed, pause_at), RunStatus.RUNNING
+            )
+        return await self._expire_budget(typed, observer)
+
+    async def _release_pause_orphan(self, typed: GcpBatchHandle) -> bool:
+        """Confirm no unrecorded hold survives this attempt's Pause."""
+        clients = await self._c()
+        if clients.reservations is not None:
+            return await self._release_left_behind(typed)
+        if clients.release_pause_reservation is None:
+            raise ConnectionError("cannot check for an unrecorded Pause reservation")
+        name = _reservation_name(typed.job_id, typed.phase, typed.live().attempt)
+        return await clients.release_pause_reservation(name)
+
     async def _park_for_pause(
         self,
         typed: GcpBatchHandle,
@@ -2316,7 +2337,7 @@ class GcpBatchRunner:
             await self._release_reservation(hold.name, zone=hold.zone)
             released = True
         elif hold is None and record.reservation is None:
-            released = await self._release_left_behind(typed) or released
+            released = await self._release_pause_orphan(typed) or released
         record = typed.live()
         if record.job_name is not None:
             # The meter closes the old job from its last recorded Batch times.
