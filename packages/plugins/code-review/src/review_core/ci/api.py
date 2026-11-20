@@ -11,7 +11,7 @@ API = "https://api.github.com"
 BOT = "github-actions[bot]"  # who posts; only its own markers count as already posted
 
 
-def call(method: str, url: str, token: str, body: dict | None = None):
+def _request(method: str, url: str, token: str, body: dict | None = None):
     """One GitHub REST call; returns the parsed JSON response."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={
@@ -23,7 +23,7 @@ def call(method: str, url: str, token: str, body: dict | None = None):
     return json.loads(raw) if raw else {}
 
 
-def pages(request: Callable, url: str, token: str, limit: int = 50) -> list[dict]:
+def _pages(request: Callable, url: str, token: str, limit: int = 50) -> list[dict]:
     """Every item of a paged GitHub list, up to `limit` pages of 100."""
     items: list[dict] = []
     for page in range(1, limit + 1):

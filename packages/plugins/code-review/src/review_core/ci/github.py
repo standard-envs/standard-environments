@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from review_core.aggregator.cli import MAX_SUMMARY_BYTES
-from review_core.ci.api import API, BOT, call, pages
+from review_core.ci.api import API, BOT, _pages, _request
 from review_core.ci.comments import (
     SUMMARY_MARKER,
     TITLE,
@@ -41,7 +41,7 @@ from review_core.ci.history import body_threads, changed_since, open_count
 
 
 def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summary: str | None,
-            token: str, dry_run: Path | None = None, request: Callable = call,
+            token: str, dry_run: Path | None = None, request: Callable = _request,
             api: str = API, secrets: list[str] = (), title: str = TITLE,
             bot: str = BOT, base: str | None = None,
             repo_dir: Path | None = None) -> None:  # fmt: skip
@@ -56,8 +56,8 @@ def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summa
         url = f"{api}/repos/{repo}/pulls/{pr}/comments"
         # Inline comments and review bodies (off-diff findings) both carry markers; only the
         # bot's own count, so a marker pasted by anyone else suppresses nothing.
-        comments = pages(request, url, token)
-        reviews = pages(request, f"{api}/repos/{repo}/pulls/{pr}/reviews", token)
+        comments = _pages(request, url, token)
+        reviews = _pages(request, f"{api}/repos/{repo}/pulls/{pr}/reviews", token)
         found = [*comments, *reviews]
         ours = [c for c in found if (c.get("user") or {}).get("login") == bot]
         posted = posted_findings([c.get("body", "") for c in ours])
@@ -80,7 +80,7 @@ def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summa
         (dry_run / "summary.md").write_text(summary)
         return
     request("POST", f"{api}/repos/{repo}/pulls/{pr}/reviews", token, payload)
-    comments = pages(request, f"{api}/repos/{repo}/issues/{pr}/comments", token)
+    comments = _pages(request, f"{api}/repos/{repo}/issues/{pr}/comments", token)
     ours = [c for c in comments if (c.get("user") or {}).get("login") == bot
             and str(c.get("body", "")).startswith(SUMMARY_MARKER)]  # fmt: skip
     if ours:
