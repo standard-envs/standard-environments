@@ -263,7 +263,8 @@ async def put_fork_follow_origin(
     principal: CurrentUser,
     session: DbSession,
 ) -> FollowOriginRead:
-    """Owner-only setting (`manual`, `auto`, or `null` to inherit); takes no lock."""
+    """Owner-only setting (`manual`, `auto`, or `null` to inherit); one conditional
+    UPDATE, with no advisory lock and no SELECT FOR UPDATE."""
     try:
         state = await write_fork_follow_origin(
             session, principal, fork_task_id, body.follow_origin

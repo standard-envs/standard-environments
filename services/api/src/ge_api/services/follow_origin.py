@@ -124,7 +124,8 @@ async def write_user_follow_origin(
     principal: Principal,
     follow_origin: FollowOriginMode | None,
 ) -> FollowOriginState:
-    """Update the caller's follow-origin setting without taking extra locks."""
+    """Update the caller's follow-origin setting in one UPDATE, with no advisory
+    lock and no SELECT FOR UPDATE."""
     updated = (
         await session.execute(
             sa.update(User)

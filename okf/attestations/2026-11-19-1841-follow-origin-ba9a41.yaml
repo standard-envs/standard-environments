@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Re-read the Fork origin chip, Update, Update all, and S5 follow-origin paragraphs of okf/datasets/custom-benchmarks.md against services/follow_origin.py, routers/{follow_origin_http,forks,custom_benchmarks,settings}.py, services/{bundles,review}.py (supersede UPDATE ... RETURNING carry-forward), db/tables/{identity,custom_benchmarks,tasks}.py, migrations/versions/20261119_follow_origin_setting.py, and test_follow_origin.py. Other sections of custom-benchmarks.md were not re-read."
-  details: "Added S5 (#1841) storage, single-chain SQL resolution, atomic supersede carry-forward, and lock-free owner-only PUT routes for manual/auto follow-origin settings."
+  details: "Added S5 (#1841) storage, single-chain SQL resolution, atomic supersede carry-forward, and single-UPDATE owner-only PUT routes for manual/auto follow-origin settings."
 - note: "okf/architectures/task-orgs.md"
   by: "gemini/1841-follow-origin"
   at: "2026-11-19T21:29:37Z"

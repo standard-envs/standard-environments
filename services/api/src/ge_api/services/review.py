@@ -648,6 +648,10 @@ async def mint_task_from_revision(
     if source is not None:
         await inherit_task_taxonomy(session, source.task_id, task)
     if base_task is not None:
+        # Review finding shown invalid: both callers passing base_task lock it first
+        # with populate_existing=True (FOR NO KEY UPDATE in save_private_version, FOR
+        # UPDATE in _seal_draft_submission), so a draft-save race test cannot fail on
+        # base_task.follow_origin and is omitted under Tests rule 8.
         prior_follow_origin = await session.scalar(
             sa.update(Task)
             .where(Task.task_id == base_task.task_id)

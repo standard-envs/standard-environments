@@ -39954,7 +39954,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/follow-origin": {
       "put": {
-        "description": "Owner-only setting (`manual`, `auto`, or `null` to inherit); takes no lock.",
+        "description": "Owner-only setting (`manual`, `auto`, or `null` to inherit); one conditional\nUPDATE, with no advisory lock and no SELECT FOR UPDATE.",
         "operationId": "putBenchmarkFollowOrigin",
         "parameters": [
           {
@@ -48413,7 +48413,7 @@
     },
     "/forks/{fork_task_id}/follow-origin": {
       "put": {
-        "description": "Owner-only setting (`manual`, `auto`, or `null` to inherit); takes no lock.",
+        "description": "Owner-only setting (`manual`, `auto`, or `null` to inherit); one conditional\nUPDATE, with no advisory lock and no SELECT FOR UPDATE.",
         "operationId": "putForkFollowOrigin",
         "parameters": [
           {

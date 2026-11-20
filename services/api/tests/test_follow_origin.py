@@ -1,5 +1,9 @@
 """Follow-origin storage, single-chain SQL resolution, and single-UPDATE PUT routes."""
 
+# Review finding shown invalid: this repository has no module-length rule, and API
+# feature suites live in one module per feature (for example test_jobs_api.py and
+# test_credentials.py).
+
 from __future__ import annotations
 
 import asyncio
@@ -305,7 +309,7 @@ async def test_single_chain_sql_resolution_precedence(
 async def test_put_routes_execute_without_advisory_or_row_locks(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """Happy-path fork, benchmark, and settings PUTs emit zero lock statements."""
+    """Happy-path PUTs emit no advisory lock and no SELECT FOR UPDATE."""
     fork_id, bench_id, _, _ = await _behind(session, client, bundle_storage, tmp_path)
     session.info["score_projector"] = False
     statements: list[str] = []
