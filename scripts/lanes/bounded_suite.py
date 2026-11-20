@@ -572,7 +572,7 @@ def chunks(targets: list[str], size: int = CHUNK_FILES) -> list[list[str]]:
 def _meaning(code: int) -> str:
     """What a chunk's exit status says about how it ended."""
     if code < 0:
-        return f"killed by signal {-code}, as the memory cap kills"
+        return f"killed by signal {-code}, cause unknown"
     if code == OVER_BUDGET:
         return "over its memory share"
     return "pytest could not run it"

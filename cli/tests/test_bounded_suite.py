@@ -683,7 +683,7 @@ def test_a_failing_test_fails_the_run_after_every_chunk_ran(tmp_path: Path) -> N
 def test_a_killed_chunk_stops_the_run_loudly(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The memory cap kills a process; nothing runs after it and the run fails."""
+    """A raw SIGKILL stops the run and leaves its cause unknown."""
     files = {
         "test_a.py": "import os, signal\n\n\ndef test_a():\n"
         "    os.kill(os.getpid(), signal.SIGKILL)\n",
@@ -692,7 +692,7 @@ def test_a_killed_chunk_stops_the_run_loudly(
     }
     assert _run(tmp_path, files) == 128 + 9
     assert not (tmp_path / "b").exists()
-    assert "killed by signal 9" in capsys.readouterr().err
+    assert "killed by signal 9, cause unknown" in capsys.readouterr().err
 
 
 def test_a_process_over_its_share_ends_the_run(

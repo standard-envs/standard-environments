@@ -337,10 +337,11 @@ The bounded runner takes its slots after resource setup and target expansion, in
 A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
-would. A failed test fails the gate after every chunk has run; a chunk over its
-share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once. A skipped test exits 0, as a passed one does, so each
-lane also loads `scripts/lanes/lane_plugin/skip_report.py`: it appends a line for each
+would. A failed test fails the gate after every chunk has run. A chunk confirmed over
+its share runs again a file at a time. A raw signal exit stops the gate and reports the
+signal with `cause unknown`. A single file over its share also stops the gate.
+A skipped test exits 0, as a passed one does, so each lane also loads
+`scripts/lanes/lane_plugin/skip_report.py`: it appends a line for each
 skipped test, with its file and reason, to the file the runner names for the chunk in
 `GE_TEST_SKIPS_FILE`, naming the file selected, not the helper that called `pytest.skip`.
 Each line is written as the skip is reported, so `--no-summary`, a lane over its share and a
