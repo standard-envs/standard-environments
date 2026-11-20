@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -26,6 +27,7 @@ from ge_api.services.platform_catalogs import (
     stored_platform_catalogs,
 )
 from ge_api.testing import worker_sessions
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
     unavailable_catalog,
@@ -608,6 +610,11 @@ class _GatewayProxy:
         return answer
 
 
+def _client(proxy: _GatewayProxy) -> LiteLlmProxyClient:
+    """*proxy* as the sync's LiteLLM client; it answers the one read the sync makes."""
+    return cast(LiteLlmProxyClient, proxy)
+
+
 async def test_a_refresh_stores_each_gateway_listing_and_wakes_once_per_change(
     session, wakes
 ) -> None:
@@ -622,17 +629,19 @@ async def test_a_refresh_stores_each_gateway_listing_and_wakes_once_per_change(
         }
     )
 
-    first = await refresh_platform_catalogs(sessions, service, proxy=proxy)
-    again = await refresh_platform_catalogs(sessions, service, proxy=proxy)
+    first = await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
+    again = await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
     proxy.listed["deepseek"] = _gateway_models("deepseek", "chat", "reasoner")
-    grown = await refresh_platform_catalogs(sessions, service, proxy=proxy)
+    grown = await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
 
     assert first == ("openrouter", "cheaperinference", "deepseek")
     assert again == ()
     assert grown == ("deepseek",)
     assert wakes == ["platform_models"] * 4
     stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
-    assert stored is not None and [m.price.observed_at for m in stored] == [_PRICED]
+    assert stored is not None and [m.price and m.price.observed_at for m in stored] == [
+        _PRICED
+    ]
     assert [m.availability_reason for m in stored] == [None]
 
 
@@ -665,7 +674,7 @@ async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(
     with pytest.raises(
         PlatformCatalogUnavailable, match="deepseek: gateway down"
     ) as failed:
-        await refresh_platform_catalogs(sessions, service, proxy=proxy)
+        await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
 
     assert failed.value.failed == ("deepseek",)
     kept = await platform_catalogs.stored_gateway_models(session, "deepseek")

@@ -7,15 +7,17 @@ import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import sqlalchemy as sa
 
 from ge_api.db.tables import PlatformCatalog
 from ge_api.testing import worker_sessions
-from ge_core.adapters.factory import build_services
-from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+from ge_core.adapters.factory import Services, build_services
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
@@ -24,6 +26,7 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
+    ModelGateway,
     ModelPrice,
 )
 from ge_worker import main
@@ -162,18 +165,25 @@ class _Proxy:
         )
 
 
+def _services(
+    tmp_path: Path, gateway: _Gateway, proxy: _Proxy | None = None
+) -> Services:
+    """Worker services whose public list and gateway listing are the given fakes."""
+    return replace(
+        build_services(
+            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
+        ),
+        model_gateway=cast(ModelGateway, gateway),
+        litellm_proxy=cast(LiteLlmProxyClient | None, proxy),
+    )
+
+
 async def test_the_worker_pass_stores_the_gateway_listing_beside_the_public_list(
     session, tmp_path
 ) -> None:
     """36: one sync pass reads `/model/info` for each gateway provider into its row
     with the public list, so no roster or judge read has to."""
-    services = replace(
-        build_services(
-            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
-        ),
-        model_gateway=_Gateway(_live()),
-        litellm_proxy=_Proxy(),
-    )
+    services = _services(tmp_path, _Gateway(_live()), _Proxy())
     service = JobService(worker_sessions(session), services, WorkerSettings())
 
     assert await service.sync_platform_catalogs() == 3
@@ -187,13 +197,7 @@ async def test_a_failed_gateway_read_at_start_is_asked_again_after_a_backoff(
 ) -> None:
     """36: a gateway that is down at deploy leaves no gateway row; the start pass
     waits one backoff and asks again, with no hourly firing in between."""
-    services = replace(
-        build_services(
-            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
-        ),
-        model_gateway=_Gateway(_live(), _live()),
-        litellm_proxy=_Proxy(failures=2),
-    )
+    services = _services(tmp_path, _Gateway(_live(), _live()), _Proxy(failures=2))
     service = JobService(worker_sessions(session), services, WorkerSettings())
     waits: list[float] = []
 
@@ -201,9 +205,7 @@ async def test_a_failed_gateway_read_at_start_is_asked_again_after_a_backoff(
         """Record the backoff instead of sleeping."""
         waits.append(seconds)
 
-    await asyncio.wait_for(
-        main._sync_platform_catalogs_at_start(service, WorkerSettings(), wait), 5
-    )
+    await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
     rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
@@ -217,13 +219,7 @@ async def test_a_start_retry_asks_again_for_only_the_provider_that_failed(
     that one, and the two lists already stored are not fetched a second time."""
     gateway = _Gateway(_live(), _live())
     proxy = _Proxy(failures=1)
-    services = replace(
-        build_services(
-            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
-        ),
-        model_gateway=gateway,
-        litellm_proxy=proxy,
-    )
+    services = _services(tmp_path, gateway, proxy)
     service = JobService(worker_sessions(session), services, WorkerSettings())
     waits: list[float] = []
 
@@ -231,9 +227,7 @@ async def test_a_start_retry_asks_again_for_only_the_provider_that_failed(
         """Record the backoff instead of sleeping."""
         waits.append(seconds)
 
-    await asyncio.wait_for(
-        main._sync_platform_catalogs_at_start(service, WorkerSettings(), wait), 5
-    )
+    await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
     rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
