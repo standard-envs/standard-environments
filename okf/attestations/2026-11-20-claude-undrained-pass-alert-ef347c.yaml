@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Alerts section against infra/control-plane/dev/alerting.tf and refresh_stale in services/api/src/ge_api/services/trace_metrics.py; did not re-read the remaining sections."
   details: "Adds the start-pass and warning-flood alerts with their dated measurements, and the bill-jump entry no longer says nothing is broken."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/undrained-pass-alert"
+  at: "2026-11-20T15:58:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two new Alerts bullets against infra/control-plane/dev/alerting.tf (24-hour alignment, thresholds) after the pre-push review; did not re-read the remaining sections, and #2442's behaviour is read from that PR's diff, which is not merged."
+  details: "A start-pass incident stays open up to a day after the last undrained pass; #2442 is named as the fix, not as landed."
