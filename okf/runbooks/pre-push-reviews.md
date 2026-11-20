@@ -141,6 +141,7 @@ A push that changes JavaScript, TypeScript or Astro needs the parser package ins
 the root checkout, because the absolute `core.hooksPath` runs the root's hook and scripts
 for every worktree. The refusal names that `setup.sh` by absolute path. The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
+Setup checks the pnpm version in the parser package, the same directory its install uses.
 `--inventory` prints every candidate in the checkout. The scanners catch ordinary literal
 forms; a clean result is not proof that a file has no polling.
 

@@ -21,13 +21,14 @@ if [ "$actual_node" != "v$expected_node" ]; then
     actual_node=$(node --version 2>/dev/null || true)
   fi
 fi
+cd "$package_dir"
 actual_pnpm=$(pnpm --version 2>/dev/null || true)
 if [ "$actual_node" != "v$expected_node" ]; then
   echo "polling parser setup requires Node $expected_node on PATH (found ${actual_node:-none})" >&2
   exit 1
 fi
 if [ "$actual_pnpm" != "10.32.1" ]; then
-  echo "polling parser setup requires pnpm 10.32.1 on PATH (found ${actual_pnpm:-none})" >&2
+  echo "polling parser setup requires pnpm 10.32.1 for the parser package (found ${actual_pnpm:-none})" >&2
   exit 1
 fi
-exec pnpm --dir "$package_dir" install --frozen-lockfile --ignore-scripts
+exec pnpm install --frozen-lockfile --ignore-scripts
