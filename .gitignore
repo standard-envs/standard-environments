@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ge-data/
-.notes/
+.notes
 .worktrees/
 .pnpm-store/
 .env
