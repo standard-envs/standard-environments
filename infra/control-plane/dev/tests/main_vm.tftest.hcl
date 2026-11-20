@@ -482,6 +482,26 @@ run "each_repeated_work_alert_reads_its_own_metric" {
     )
     error_message = "The start-pass alert reads ge/undrained_passes and the warning alert reads ge/warning_lines."
   }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 1
+      && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].alignment_period == "86400s"
+      && google_monitoring_alert_policy.undrained_passes["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM"
+    )
+    error_message = "The start-pass alert opens on a second undrained pass within a day."
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.warning_flood["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.warning_flood["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 1000
+      && google_monitoring_alert_policy.warning_flood["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].alignment_period == "3600s"
+      && google_monitoring_alert_policy.warning_flood["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM"
+    )
+    error_message = "The warning alert opens when one logger passes 1,000 lines in an hour."
+  }
 }
 
 run "no_production_alerting_without_the_main_vm" {
