@@ -489,6 +489,33 @@ def test_worker_database_is_retried_after_recreation_fails(
     assert request.config.stash.get(testing._WORKER_DATABASES, set()) == real
 
 
+def test_migrated_database_reuses_only_successful_migrations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fixture registrations share a completed migration for a given database URL."""
+    attempted: list[sa.URL] = []
+
+    def migrate(url: sa.URL) -> None:
+        """Give the first migration a failure and let later attempts complete."""
+        attempted.append(url)
+        if len(attempted) == 1:
+            raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(testing, "_MIGRATED_SESSION_DATABASES", set(), raising=False)
+    monkeypatch.setattr(testing, "migrate_test_database", migrate)
+    first = "postgresql+asyncpg://ge:ge@[::1]:5432/ge_test_first"
+    second = "postgresql+asyncpg://ge:ge@[::1]:5432/ge_test_second"
+    setup = testing.migrated_database.__wrapped__
+
+    with pytest.raises(RuntimeError, match="migration failed"):
+        setup(first)
+    assert setup(first) == first
+    assert setup(first) == first
+    assert setup(second) == second
+    assert setup(second) == second
+    assert attempted == list(map(sa.engine.make_url, (first, first, second)))
+
+
 def test_a_clone_outlasts_the_servers_statement_timeout(
     migrated_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
