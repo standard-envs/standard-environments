@@ -5341,4 +5341,66 @@ describe("thinking tokens in transcript projection and merges", () => {
       expect(current.steps.find((s) => s.id === "1:message")?.tokens?.thinking).toBe(43);
     },
   );
+
+  it("keeps recorded thinking count when a terminal live-reference stream has no thinking count and retainedMetrics is null", async () => {
+    const reference = "0f5d7f5e-2d2b-4a8e-9d7c-6c1f4b3a2e10:or_clarify_032__Ab3dE";
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(
+      trialDetail(trialId, { n_reasoning_tokens: 160 }),
+    );
+    let ingest!: () => void;
+    const fetchTranscript = vi.spyOn(api, "fetchTranscript").mockReturnValue(
+      new Promise((resolve) => {
+        ingest = () =>
+          resolve({
+            ...fixtures.transcript,
+            trialId,
+            status: "complete",
+            costUsd: 0.99,
+            retainedMetrics: null,
+            tokens: { input: 500, cache: null, output: 70, thinking: 160 },
+            agentVersion: "2.1.280",
+            reportedAgentVersion: "2.1.280",
+            agentVersionCheck: "match",
+          });
+      }),
+    );
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "complete",
+        data: {
+          state: "complete",
+          trial_id: trialId,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+            steps: [{ step_id: 1, source: "agent", message: "streamed-final" }],
+            final_metrics: {
+              total_prompt_tokens: 900,
+              total_completion_tokens: 120,
+              total_cost_usd: 0.25,
+            },
+          },
+        },
+      });
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, reference, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(fetchTranscript).toHaveBeenCalled());
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    await act(async () => ingest());
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript?.agentVersion).toBe("2.1.280"),
+    );
+    const current = mounted.result.current.resources.transcript!;
+    expect(current.tokens.thinking).toBe(160);
+    expect(current.tokens.input).toBe(900);
+    expect(current.tokens.output).toBe(120);
+    expect(current.costUsd).toBe(0.25);
+    expect(current.steps.some((s) => s.detail === "streamed-final")).toBe(true);
+  });
 });

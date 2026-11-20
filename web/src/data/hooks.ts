@@ -1509,7 +1509,7 @@ interface LiveTranscriptSnapshot extends LiveTranscriptResult {
   readonly key: string;
 }
 
-/** Keep recorded CLI versions and retained usage when playback replaces the transcript. */
+/** Keep recorded CLI versions, retained usage and known thinking counts across playback. */
 function withRecordedVersion(
   live: Transcript | undefined,
   recorded: Transcript | undefined,
@@ -1517,16 +1517,18 @@ function withRecordedVersion(
   if (!live || !recorded) return live;
   // A finished row's stream is a replay: its "running" previews are history, not the trial's state.
   const replaying = live.status === "running" && (recorded.status === "complete" || recorded.status === "error");
-  // Never promote a partial mid-replay preview subtotal into a finished trial's header.
-  const mergedTokens = {
-    ...recorded.tokens,
+  // Apply recorded thinking independently of retained metrics; never promote a replay subtotal.
+  const baseTokens = replaying || recorded.retainedMetrics ? recorded.tokens : live.tokens;
+  const tokens = {
+    ...baseTokens,
     thinking: recorded.tokens.thinking ?? (replaying ? null : (live.tokens.thinking ?? null)),
   };
   return {
     ...live,
+    tokens,
     // A replay also takes the row's billed cost: the live estimate would read as final.
-    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: mergedTokens } : {}),
-    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: mergedTokens } : {}),
+    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource } : {}),
+    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
     agentVersionCheck: recorded.agentVersionCheck,
