@@ -31,4 +31,4 @@
   at: "2026-11-20T02:02:41Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named by the source_network.py mapping; the change is one comment in tool_proxy_variables, which this note does not describe; not re-read"
+  method: "Dependency-only: named by the source_network.py mapping. Searched the note with rg -i 'npm|notifier|tool_proxy|NPM_CONFIG|JAVA_TOOL|YARN': 3 hits, all pnpm in the polling-guard parser section (lines 153, 154, 751), none on build proxy tool settings; its one source_network.py passage (line 992) is the proxy port check, which this comment-only change does not touch. The rest of the note was not read"
