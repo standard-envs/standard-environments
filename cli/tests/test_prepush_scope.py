@@ -2212,18 +2212,19 @@ def _venv_canary(monkeypatch: pytest.MonkeyPatch, log: Path) -> None:
     monkeypatch.setattr(gate, "execute_gate", start)
 
 
+@pytest.mark.parametrize("target_inside", [False, True], ids=["outside", "inside"])
 def test_a_pushed_tree_with_a_linked_venv_is_refused_before_any_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_inside: bool
 ) -> None:
-    """A clean pushed worktree whose ignored `.venv` links to a sibling's starts no
-    project command and is told the fix in one line."""
+    """A linked `.venv`, inside or outside the tree, starts no project command and
+    is told the fix in one line."""
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    sha = _commit(repo, {".gitignore": ".venv\n", "note.md": "x\n"})
-    sibling = tmp_path / "sibling" / ".venv"
-    sibling.mkdir(parents=True)
-    (repo / ".venv").symlink_to(sibling)
+    sha = _commit(repo, {".gitignore": ".venv\n.venv-real/\n", "note.md": "x\n"})
+    target = repo / ".venv-real" if target_inside else tmp_path / "sibling" / ".venv"
+    target.mkdir(parents=True)
+    (repo / ".venv").symlink_to(target)
     log = tmp_path / "canary.log"
     _venv_canary(monkeypatch, log)
     monkeypatch.chdir(repo)
@@ -2232,7 +2233,7 @@ def test_a_pushed_tree_with_a_linked_venv_is_refused_before_any_check(
             ["note.md"], [gate.PushedGroup(sha, ["note.md"])], gate=True
         )
     message = str(refused.value)
-    assert f"{repo.resolve()}/.venv" in message and str(sibling) in message
+    assert f"{repo.resolve()}/.venv" in message and str(target) in message
     assert "remove the link, then run `uv sync`" in message
     assert "UV_PROJECT_ENVIRONMENT unset" in message
     assert "\n" not in message
