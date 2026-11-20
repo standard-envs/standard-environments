@@ -856,3 +856,34 @@ async def test_the_admins_refresh_now_stores_a_gateway_providers_listing(
     stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
     assert stored is not None and [m.display_name for m in stored] == ["nano"]
     assert wakes == ["platform_models"]
+
+
+async def test_the_admins_refresh_of_a_gateway_provider_with_no_gateway_answers_502(
+    client, api_app, session, users, wakes
+) -> None:
+    """36: Refresh-now for `deepseek` where no LiteLLM gateway is wired asks nothing, so
+    it answers 502 naming the missing gateway, not a 200 that read nothing."""
+    import dataclasses
+
+    from ge_api.deps import get_model_catalogs
+    from ge_api.testing import as_user
+
+    sessions = worker_sessions(session)
+    service = _service(sessions, _Gateway())
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=None
+    )
+    try:
+        response = await client.post(
+            "/settings/credentials/catalogs/refresh",
+            params={"provider": "deepseek"},
+            headers=as_user(users["admin"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 502, response.text
+    assert "deepseek: no LiteLLM gateway is configured" in response.text
+    assert await platform_catalogs.stored_gateway_models(session, "deepseek") is None
+    assert wakes == []

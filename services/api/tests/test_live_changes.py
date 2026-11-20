@@ -984,8 +984,8 @@ async def test_a_reconnect_runs_its_callbacks_but_the_first_connect_does_not(
 async def test_a_platform_listing_refresh_wakes_every_viewers_pickers(
     isolated_engine, session, users
 ) -> None:
-    """Devin, PR 1906: a platform listing stored by a sync sends `platform_models`,
-    which any signed-in viewer may hear."""
+    """A platform listing stored by a sync sends `platform_models`, which any signed-in
+    viewer may hear."""
     from ge_api.services.live_changes import notify_platform_model_pages
 
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)

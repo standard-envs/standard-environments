@@ -487,7 +487,9 @@ roster and answers `provider_unavailable` in the judge picker. A list that comes
 empty, the public one or a gateway's, fails the pass and keeps its row, because a
 provider that answers with no models has failed rather than listed none; the start
 pass names the provider in its warning and asks again after its failure backoff, and
-Refresh answers 502 with it. A failed `/model/info` read leaves that provider's row,
+Refresh answers 502 with it. Refresh of a gateway provider named on a server with no
+LiteLLM gateway answers 502 too (`no LiteLLM gateway is configured`), while the pass
+over every provider skips the gateway providers there. A failed `/model/info` read leaves that provider's row,
 names it in `PlatformCatalogUnavailable`, and does not stop the other providers' rows
 from storing. The row keeps no gateway identity (`endpoint` is the literal
 `platform-gateway`), so deployments sharing a database share each provider's row, and

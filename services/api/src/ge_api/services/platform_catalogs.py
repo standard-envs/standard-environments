@@ -204,6 +204,9 @@ async def _gateway_catalog(proxy: LiteLlmProxyClient, provider_id: str) -> Model
 
 def _refusal(catalog: ModelCatalog) -> str | None:
     """Why *catalog* may not replace a stored row (not fresh, or no models), or None."""
+    # Review (an empty gateway listing is a valid answer that replaces the row) does not
+    # hold: a gateway with no models for a provider has failed to list, not listed none,
+    # and deployments sharing a database would all lose the row (Code rule 9).
     if catalog.freshness is not CatalogFreshness.FRESH or not catalog.models:
         return f"{catalog.reason or 'no models listed'}"
     return None
@@ -253,7 +256,11 @@ async def refresh_platform_catalogs(
         if await _store_changed(sessions, pid, live):
             changed.append(pid)
     for pid in gateway_providers():
-        if proxy is None or (providers is not None and pid not in providers):
+        if providers is not None and pid not in providers:
+            continue
+        if proxy is None:
+            if providers is not None:
+                failures[pid] = "no LiteLLM gateway is configured"
             continue
         try:
             listed = await _gateway_catalog(proxy, pid)

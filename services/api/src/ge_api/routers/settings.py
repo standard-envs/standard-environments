@@ -925,8 +925,8 @@ async def refresh_credential_catalog(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     cleared = catalogs.clear_cache(provider)
     # Review (a gateway provider answers 200 with `cleared=[]` when no proxy is wired)
-    # does not hold: each gateway row keeps a clearable cache, so `cleared` names it
-    # (probed on the real service: 200 `{"cleared":["deepseek"]}`), so that 200 is true.
+    # does not hold: each gateway row keeps a clearable cache, so `cleared` names it;
+    # with no proxy wired the refresh below answers 502 naming the missing gateway.
     if provider is not None and not cleared and provider not in gateway_providers():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
