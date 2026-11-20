@@ -14,8 +14,14 @@ from test_gcp_batch_runner import (
     _typed,
 )
 
-from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
-from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.gcp_batch.client import (
+    CANCELLED,
+    RUNNING,
+    SCHEDULED,
+    SUCCEEDED,
+    ReservationHold,
+)
+from ge_core.gcp_batch.handle import AdvanceTarget, GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import GLOBAL_CPUS_METRIC
 from ge_core.gcp_batch.testing import FakeReservations
@@ -309,9 +315,18 @@ async def test_pause_adopts_a_batch_create_whose_response_was_lost(
     assert parked.parked_for_pause and h.reservations.held == {}
 
 
-async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled(
+@pytest.mark.parametrize(
+    "case",
+    ["launch", "launch-stale-lookup", "move", "move-with-unrecorded-predecessor"],
+)
+@pytest.mark.parametrize(
+    "reserve_first_on_restart", [True, False], ids=["reservation-client", "fallback"]
+)
+async def test_pause_releases_exact_precreate_orphan_holds_after_restart(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    reserve_first_on_restart: bool,
 ) -> None:
     """A replacement worker can park only after checking its predecessor's hold."""
     h = _quota_bound(tmp_path)
@@ -319,6 +334,30 @@ async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled
     assert isinstance(reservations, FakeReservations)
     observer = PauseObserver()
     spec = h.spec()
+    during_move = case.startswith("move")
+    predecessor = None
+    if during_move:
+        handle = await h.launch(spec, observer=observer)
+        typed = _typed(handle)
+        first = typed.agent
+        assert first.job_name and first.region and first.zone and first.machine_type
+        predecessor = first.reservation
+        assert predecessor is not None
+        if case == "move-with-unrecorded-predecessor":
+            typed.agent = first.model_copy(
+                update={"reservation": None, "reservation_state": None}
+            )
+        typed.advance_pending = AdvanceTarget(
+            candidate_index=0,
+            region=first.region,
+            zone=first.zone,
+            machine_type=first.machine_type,
+        )
+        await h.runner._write_handle(typed)
+        h.batch.set_state(first.job_name, CANCELLED)
+    else:
+        handle = await h.runner.submit(spec)
+    accepted = list(h.batch.requests)
     reserve = reservations.reserve
 
     async def lose_insert(name: str, *, zone: str, machine_type: str):
@@ -329,42 +368,98 @@ async def test_pause_releases_a_precreate_orphan_after_reserve_first_is_disabled
     with monkeypatch.context() as lost:
         lost.setattr(reservations, "reserve", lose_insert)
         with pytest.raises(RuntimeError, match="reservation insert response lost"):
-            await h.launch(spec, observer=observer)
-    [orphan] = reservations.held
+            await h.runner.status(handle, observer=observer)
+    prior_releases = list(reservations.released)
+    [orphan] = [name for name in reservations.held if name != predecessor]
+    pending_holds = list(reservations.held)
+    if during_move:
+        assert orphan.endswith("-agent-r1-res")
     reservations.held[f"{orphan}-other"] = reservations.held[orphan]
-    h.settings = h.settings.model_copy(update={"reserve_first": False})
-    _restart_preparation_runner(h, tmp_path / "worker-without-reserve-first")
+    h.settings = h.settings.model_copy(
+        update={"reserve_first": reserve_first_on_restart}
+    )
+    _restart_preparation_runner(h, tmp_path / "replacement-worker")
     handle = await h.runner.read_handle(spec.job_id)
     assert handle is not None and _typed(handle).agent.reservation is None
-    assert _typed(handle).advance_pending is None and h.batch.requests == []
+    assert (_typed(handle).advance_pending is not None) == during_move
+    assert h.batch.requests == accepted
 
     async def cleanup(name: str) -> bool:
         """Delete only the exact hold handed to the Pause cleanup client."""
-        assert name == orphan
+        assert name in (orphan, predecessor)
         hold = await reservations.find(name)
-        assert hold is not None
+        if hold is None:
+            return False
         await reservations.release(name, zone=hold.zone)
         return True
 
+    if case == "launch-stale-lookup":
+        find = reservations.find
+        old_hold = await find(orphan)
+        assert old_hold is not None
+
+        async def find_stale_hold(name: str) -> ReservationHold | None:
+            """Let Compute's listing briefly show the just-released hold."""
+            return old_hold if name == orphan else await find(name)
+
+        monkeypatch.setattr(reservations, "find", find_stale_hold)
+
     observer.paused = True
-    clients = await h.runner.client_channels()
-    monkeypatch.setattr(
-        h.runner,
-        "_clients",
-        replace(clients, reservations=None, release_pause_reservation=cleanup),
-    )
+    if not reserve_first_on_restart:
+        clients = await h.runner.client_channels()
+        monkeypatch.setattr(
+            h.runner,
+            "_clients",
+            replace(clients, reservations=None, release_pause_reservation=cleanup),
+        )
     saved = h.handles.rows[handle.job_id]
     reservations.release_errors = [TimeoutError("delete unconfirmed")]
     with pytest.raises(TimeoutError, match="delete unconfirmed"):
         await h.runner.status(handle, observer=observer)
     assert h.handles.rows[handle.job_id] == saved
-    assert orphan in reservations.held and h.batch.requests == []
+    assert orphan in reservations.held and h.batch.requests == accepted
 
     parked = await h.runner.status(handle, observer=observer)
     assert parked.parked_for_pause and parked.job_id == handle.job_id
-    assert reservations.released == [orphan]
+    assert sorted(reservations.released) == sorted([*prior_releases, *pending_holds])
     assert set(reservations.held) == {f"{orphan}-other"}
-    assert h.batch.requests == []
+    assert h.batch.requests == accepted
+
+
+async def test_pause_releases_the_next_attempt_hold_without_a_move_intent(
+    tmp_path: Path,
+) -> None:
+    """An existing Batch job can leave a next-attempt hold without a move record."""
+    h = _quota_bound(tmp_path)
+    reservations = h.reservations
+    assert isinstance(reservations, FakeReservations)
+    h.batch.async_cancel = True
+    observer = PauseObserver()
+    spec = h.spec()
+    handle = await h.launch(spec, observer=observer)
+    typed = _typed(handle)
+    first = typed.agent
+    assert first.job_name and first.reservation and first.zone and first.machine_type
+    await reservations.release(first.reservation, zone=first.zone)
+    orphan = f"{batch_job_id(spec.job_id, BatchPhase.AGENT, first.attempt + 1)}-res"
+    assert await reservations.reserve(
+        orphan, zone=first.zone, machine_type=first.machine_type
+    )
+    typed.agent = first.model_copy(
+        update={"reservation": None, "reservation_state": None}
+    )
+    assert typed.advance_pending is None
+    await h.runner._write_handle(typed)
+
+    observer.paused = True
+    handle = await h.runner.status(handle, observer=observer)
+    assert h.batch.cancelled == [first.job_name]
+    assert orphan in reservations.held
+    h.batch.set_state(first.job_name, CANCELLED)
+    parked = await h.runner.status(handle, observer=observer)
+    assert parked.parked_for_pause and parked.job_id == spec.job_id
+    assert orphan in reservations.released and reservations.held == {}
+    assert len(h.batch.requests) == 1
 
 
 @pytest.mark.parametrize("running_before_pause", [True, False])
