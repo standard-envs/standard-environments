@@ -13,6 +13,11 @@ from urllib.parse import urlsplit
 
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.host_companions import with_companions, with_platform_hosts
+from ge_core.harbor.reviewed_hosts import (
+    INSTALLER_HOSTS,
+    REVIEWED_HOSTS,
+    SHARED_STORAGE_HOSTS,
+)
 from ge_core.task_tree import TaskPath
 
 _PORT = 3128
@@ -100,6 +105,21 @@ def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
     )
 
 
+def _with_installer_hosts(hosts: tuple[str, ...]) -> tuple[str, ...]:
+    """*hosts*, then the reviewed setup hosts of each harness whose installer they name
+    (job 08cdb18a); shared installer and storage hosts stay the task's to list."""
+    named = set(hosts)
+    shared = {*INSTALLER_HOSTS, *SHARED_STORAGE_HOSTS}
+    downloads = (
+        host
+        for reviewed in REVIEWED_HOSTS.values()
+        if named.intersection(reviewed.installers)
+        for host in reviewed.setup
+        if host not in shared
+    )
+    return tuple(dict.fromkeys([*hosts, *downloads]))
+
+
 def _proxy_rules() -> str:
     return f"""table inet ge_build_proxy {{
  chain output {{
@@ -152,7 +172,7 @@ class BuildNetwork:
         platform_hosts: bool = False,
     ) -> None:
         """`policy` is what the daemon may fetch, `run_policy` (if given) what RUN steps
-        reach on their own port; `platform_hosts` adds the shared build hosts."""
+        reach on their own port; `platform_hosts` marks a task image build."""
         self.name, self.root, self.policy = name, root, policy
         self.platform_hosts = platform_hosts
         self.run_policy = run_policy
@@ -162,6 +182,13 @@ class BuildNetwork:
         self.network = name + "-network"
         self.proxy_url: str | None = None
         self.run_proxy_url: str | None = None
+
+    def _approved_hosts(self, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        """A task image build adds the shared build hosts and its installers' downloads;
+        other builds, such as Skill2Env generation, add only the companions."""
+        if self.platform_hosts:
+            return with_platform_hosts(_with_installer_hosts(hosts))
+        return with_companions(hosts)
 
     def _write_public_policy(self, name: str, content: str) -> None:
         path = self.policy_root / name
@@ -211,11 +238,7 @@ class BuildNetwork:
                     {
                         "name": name + "-approved",
                         "whitelist": True,
-                        "matchers": list(
-                            with_platform_hosts(policy.allowed_hosts)
-                            if self.platform_hosts
-                            else with_companions(policy.allowed_hosts)
-                        ),
+                        "matchers": list(self._approved_hosts(policy.allowed_hosts)),
                     }
                     for name, _, policy in listeners
                 ],

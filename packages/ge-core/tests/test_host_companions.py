@@ -1,10 +1,12 @@
 """Companion hosts: reviewed redirect targets an allowlist carries with their source."""
 
 import json
+from types import MappingProxyType
 
 import pytest
 
-from ge_core.harbor.harness_hosts import INSTALLER_HOSTS
+from ge_core.harbor import source_network
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, HarnessHosts
 from ge_core.harbor.host_companions import (
     BUILD_PLATFORM_HOSTS,
     COMPANIONS,
@@ -131,6 +133,26 @@ def test_huggingface_carries_its_cdn_hosts():
     assert "us.gcp.cdn.hf.co" not in with_companions(["github.com"])
 
 
+async def _answer_inspections(*args, **kwargs):
+    """Answer the inspections BuildNetwork.start makes."""
+    if args[:2] == ("image", "inspect"):
+        return "sha256:" + "a" * 64
+    if args[0] == "inspect":
+        return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+    return ""
+
+
+def _approved(tmp_path, hosts):
+    """A task.toml build allowlist naming *hosts*, read back as its policy."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        f"allowed_hosts = {json.dumps(hosts)}\n"
+    )
+    return read_build_network_policy(root)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("parent", ["github.com", "huggingface.co", "go.dev"])
 async def test_download_host_companions_reach_both_build_and_run_proxies(
@@ -144,17 +166,8 @@ async def test_download_host_companions_reach_both_build_and_run_proxies(
         f'allowed_hosts = ["{parent}"]\n'
     )
     policy = read_build_network_policy(root)
-
-    async def command(*args, **kwargs):
-        """Answer the inspections start makes."""
-        if args[:2] == ("image", "inspect"):
-            return "sha256:" + "a" * 64
-        if args[0] == "inspect":
-            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
-        return ""
-
     network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
-    await network.start(command)
+    await network.start(_answer_inspections)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
     for bypass in proxy["bypasses"]:
@@ -208,3 +221,105 @@ def test_a_platform_host_brings_its_companions() -> None:
     """Codex, PR 1298: a build reaches NodeSource without listing it, so node-gyp's
     `nodejs.org` must follow from the platform list too."""
     assert "nodejs.org" in with_platform_hosts(["github.com"])
+
+
+#: Each reviewed installer host and the one download host it adds to a task image build.
+_INSTALLER_DOWNLOADS = [
+    (
+        "antigravity.google",
+        "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+    ),
+    ("claude.ai", "downloads.claude.ai"),
+    ("cursor.com", "downloads.cursor.com"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("installer", "download"), _INSTALLER_DOWNLOADS)
+async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
+    tmp_path, installer, download
+):
+    """Job 08cdb18a: a task image's agy install was refused its manifest host. Builds
+    reach each installer's one download host and no other setup host of its row."""
+    policy = _approved(tmp_path, [installer])
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        # The whole list, as `nodejs.org` is a shared installer host the platform list
+        # carries anyway: any other shared, GCS or vendor host that leaks fails here.
+        assert bypass["matchers"] == list(with_platform_hosts([installer, download]))
+    assert with_companions([installer]) == (installer,)
+
+
+def test_the_runner_recipe_takes_the_installer_rule():
+    """The runner image imports `source_network`, so the registry it reads stays plain
+    data: the runner contract refuses a code loader anywhere in that import closure."""
+    from ge_core import runner_contract
+
+    assert runner_contract.recipe_ingredient()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("installer", "download"), _INSTALLER_DOWNLOADS)
+async def test_an_installer_download_stays_out_of_other_build_networks(
+    tmp_path, installer, download
+):
+    """Skill2Env generation builds without `platform_hosts`, so a creator's policy that
+    names an installer host gets no download host from it."""
+    policy = _approved(tmp_path, [installer])
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert download not in bypass["matchers"]
+
+
+@pytest.mark.asyncio
+async def test_a_registry_row_alone_gives_a_new_installer_its_download(
+    tmp_path, monkeypatch
+):
+    """A CLI whose `REVIEWED_HOSTS` row names its installer needs no build-network edit;
+    its shared and GCS setup hosts stay out."""
+    row = HarnessHosts(
+        setup=("dl.example-cli.dev", "registry.npmjs.org", "storage.googleapis.com"),
+        inference=(),
+        installers=("example-cli.dev",),
+    )
+    monkeypatch.setattr(
+        source_network, "REVIEWED_HOSTS", MappingProxyType({"example-cli": row})
+    )
+    policy = _approved(tmp_path, ["example-cli.dev"])
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert "dl.example-cli.dev" in bypass["matchers"]
+        assert "storage.googleapis.com" not in bypass["matchers"]
+        assert "registry.npmjs.org" not in bypass["matchers"]
+
+
+@pytest.mark.asyncio
+async def test_a_shared_storage_host_in_a_setup_list_stays_the_tasks(
+    tmp_path, monkeypatch
+):
+    """Builds skip any `SHARED_STORAGE_HOSTS` entry a setup list names, so a new
+    bucket host is one registry line, not an edit to the build network."""
+    row = HarnessHosts(
+        setup=("dl.example-cli.dev", "blob.example-storage.net"),
+        inference=(),
+        installers=("example-cli.dev",),
+    )
+    monkeypatch.setattr(
+        source_network, "REVIEWED_HOSTS", MappingProxyType({"example-cli": row})
+    )
+    monkeypatch.setattr(
+        source_network, "SHARED_STORAGE_HOSTS", ("blob.example-storage.net",)
+    )
+    policy = _approved(tmp_path, ["example-cli.dev"])
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(_answer_inspections)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        assert "dl.example-cli.dev" in bypass["matchers"]
+        assert "blob.example-storage.net" not in bypass["matchers"]

@@ -1,0 +1,41 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-19T23:36:23Z"
+  kind: reread
+  status: pass
+  method: "pytest + host dump"
+  details: "_with_installer_hosts adds exactly one reviewed download host per installer (run.app updater, downloads.claude.ai, downloads.cursor.com); new test fails without it; COMPANIONS unchanged"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T00:10:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the installer paragraph against HarnessHosts.installers, _with_installer_hosts and BuildNetwork._approved_hosts; ran test_host_companions.py (79 passed); the note's other sections were not re-read"
+  details: "Installer hosts now come from REVIEWED_HOSTS' installers field and apply only to task image builds (platform_hosts), not Skill2Env generation"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T00:52:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the installer paragraph and the REVIEWED_HOSTS sentence against reviewed_hosts.py, harness_hosts' re-export and runner_contract._recipe_sources; ran test_runner_contract.py and the Skill2Env plugin tests; other sections not re-read"
+  details: "The registry rows moved to reviewed_hosts.py so the runner image's import closure stays free of code loaders"
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T00:52:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the installer paragraph and the REVIEWED_HOSTS sentence against reviewed_hosts.py, harness_hosts' re-export and runner_contract._recipe_sources; ran test_runner_contract.py and the Skill2Env plugin tests; other sections not re-read"
+  details: "The registry rows moved to reviewed_hosts.py so the runner image's import closure stays free of code loaders"
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T02:15:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the installer download host paragraph against _with_installer_hosts and the new SHARED_STORAGE_HOSTS tuple in reviewed_hosts.py; other sections not re-read"
+  details: "The GCS exclusion is now registry data (SHARED_STORAGE_HOSTS), not a literal in source_network.py; the paragraph names it"
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/agent-installer-hosts"
+  at: "2026-11-20T02:16:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the source_network.py mapping. Searched the note with rg -i 'installer|reviewed_hosts|REVIEWED_HOSTS|SHARED_STORAGE|storage\\.googleapis|_with_installer_hosts|_approved_hosts': 0 hits; its one source_network.py passage (line 992) is the proxy port check, which the shared-host filter does not touch. The rest of the note was not read"

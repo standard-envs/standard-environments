@@ -77,6 +77,21 @@ one bucket path, so a task that needs it lists it in `allowed_hosts`, where the 
 approval shows it. `registry.gitlab.com`'s row (#1483) still carries it, because GitLab serves
 image layers to GCP callers from there, so a task listing that registry also gives its RUN
 steps every bucket.
+Agent CLI installers that a task image runs itself download from a second host. A
+harness's `installers` field in `REVIEWED_HOSTS` names its install script's host. A task
+image build (`platform_hosts`, never Skill2Env generation) that lists one also reaches that
+harness's setup hosts, minus the shared installer hosts and the bucket hosts in
+`SHARED_STORAGE_HOSTS`, today `storage.googleapis.com` (`_with_installer_hosts` in
+`source_network.py`), so a new CLI or bucket host needs only a registry line.
+The rows live in `reviewed_hosts.py`, which imports nothing that loads code: the batch runner
+image imports `source_network`, and `runner_contract` refuses a code loader in that closure.
+`antigravity.google`, `claude.ai` and `cursor.com` are listed today, adding one host each:
+the agy installer's manifest on the
+`antigravity-cli-auto-updater-974169037036.us-central1.run.app` updater (refused in job
+08cdb18a), `downloads.claude.ai` and `downloads.cursor.com`. They are not companions, so no
+agent's setup hosts change. agy's release bucket on `storage.googleapis.com` is still the
+task's to list, and a task listing `claude.ai` only for sign-in also gets
+`downloads.claude.ai` in its build.
 `github.com` sends an archive, tarball or zipball to `codeload.github.com`, a release download to
 `release-assets.githubusercontent.com` and a `/raw/` link to `raw.githubusercontent.com`; every
 harness lists all three already, so no agent's setup hosts change. `huggingface.co` sends a

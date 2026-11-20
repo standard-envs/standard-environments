@@ -40,7 +40,8 @@ covers:
 # Harness Release Catalog
 
 Release rows carry no hosts (2026-10-19). A vendor CLI's reviewed setup and sign-in hosts
-are a `REVIEWED_HOSTS` row in `harness_hosts.py`, which needs no release feed: Claude Code,
+are a `REVIEWED_HOSTS` row in `reviewed_hosts.py` (plain data `harness_hosts` re-exports),
+which needs no release feed: Claude Code,
 Codex, Gemini CLI, Antigravity CLI, Grok Build and Cursor CLI have one. Cursor's inference
 host is `api2.cursor.sh`, measured from a signed-in `agent models` on 2026-11-16. Setup hosts add to what
 `harness_hosts` derives, and inference hosts are opened beside the run's route; a vendor CLI
