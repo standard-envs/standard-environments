@@ -8,6 +8,7 @@ import json
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from public_analysis_support import _labelled, _pass
 from temporalio.testing import ActivityEnvironment
@@ -266,17 +267,32 @@ async def test_a_released_savepoint_asks_at_the_outer_commit(
     session, users, monkeypatch
 ):
     """A savepoint's release is no commit: the listing's ask waits for the outermost
-    one, as the rebuild's own ask does."""
+    one, while a rolled-back savepoint's benchmark ask and run-end flag are dropped."""
     listing, *_ = await _listed(session)
+    other, *_ = await _listed(session)
     tried: list[tuple] = []
     monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 0))
     async with worker_sessions(session)() as writer, writer.begin():
         async with writer.begin_nested():
             request_rebuilds(writer, [("benchmark", listing.benchmark_id)])
+        with pytest.raises(RuntimeError):
+            async with writer.begin_nested():
+                request_rebuilds(
+                    writer,
+                    [
+                        ("benchmark", listing.benchmark_id),
+                        ("benchmark", other.benchmark_id),
+                    ],
+                    run_finished=True,
+                )
+                raise RuntimeError("savepoint rolled back")
         await drain_beside()
         assert tried == []
     await drain_beside()
-    assert (LISTING, listing.benchmark_id, False) in tried
+    assert sorted(tried) == [
+        ("benchmark", listing.benchmark_id, False),
+        (LISTING, listing.benchmark_id, False),
+    ]
 
 
 async def _stamp(session, listing, *, refreshed, stamped, built) -> None:

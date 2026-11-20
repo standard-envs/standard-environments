@@ -6,11 +6,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session, SessionTransaction
 
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.services.pass_timing import pass_lap, timed_pass
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
 RUN_FINISHED_KEY = "ge_analyze_rebuilds_run_finished"
+_FRAMES_KEY = "ge_analyze_rebuild_frames"
 #: The kind of a public listing's refresh, keyed by its benchmark. It runs in its own
 #: workflow, so no pass over the benchmark's boards delays it.
 LISTING = "listing"
@@ -29,6 +31,23 @@ Owner = tuple[str, UUID]
 _starter: Callable[[str, UUID, bool], Awaitable[None]] | None = None
 #: The sessions this process's start pass reads; with none, no failure retries it.
 _sessions: async_sessionmaker[AsyncSession] | None = None
+
+
+@dataclass(slots=True)
+class RebuildAskFrame:
+    """One transaction or savepoint frame of pending rebuild asks and their causes."""
+
+    owners: set[Owner] = field(default_factory=set)
+    run_finished: set[Owner] = field(default_factory=set)
+    causes: dict[Owner, set[str]] = field(default_factory=dict)
+
+    def merge(self, child: RebuildAskFrame) -> None:
+        """Union a released savepoint's asks, run-end flags, and causes into self."""
+        self.owners.update(child.owners)
+        self.run_finished.update(child.run_finished)
+        for owner, labels in child.causes.items():
+            if owner in child.owners and labels:
+                self.causes.setdefault(owner, set()).update(labels)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,16 +74,140 @@ def set_rebuild_starter(
         _sessions = None
 
 
+def _mirror_root(session: Session, root_frame: RebuildAskFrame | None) -> None:
+    """Keep REBUILD_KEY and RUN_FINISHED_KEY pointing at the surviving root sets."""
+    if root_frame is not None and root_frame.owners:
+        session.info[REBUILD_KEY] = root_frame.owners
+    else:
+        session.info.pop(REBUILD_KEY, None)
+    if root_frame is not None and root_frame.run_finished:
+        session.info[RUN_FINISHED_KEY] = root_frame.run_finished
+    else:
+        session.info.pop(RUN_FINISHED_KEY, None)
+
+
+def _frames(
+    session: Session, *, create: bool = False
+) -> dict[SessionTransaction, RebuildAskFrame]:
+    """Pending ask frames on *session* keyed by innermost SessionTransaction."""
+    frames: dict[SessionTransaction, RebuildAskFrame] | None = session.info.get(
+        _FRAMES_KEY
+    )
+    if frames is None:
+        if not create:
+            return {}
+        frames = {}
+        session.info[_FRAMES_KEY] = frames
+    root = session.get_transaction()
+    if root is not None and (root_frame := frames.get(root)) is not None:
+        if root_frame.owners and session.info.get(REBUILD_KEY) is not root_frame.owners:
+            ext = set(session.info.get(REBUILD_KEY) or ())
+            root_frame.owners.clear()
+            root_frame.owners.update(ext)
+            for gone in list(root_frame.causes):
+                if gone not in root_frame.owners:
+                    root_frame.causes.pop(gone, None)
+        if (
+            root_frame.run_finished
+            and session.info.get(RUN_FINISHED_KEY) is not root_frame.run_finished
+        ):
+            root_frame.run_finished.clear()
+            root_frame.run_finished.update(session.info.get(RUN_FINISHED_KEY) or ())
+        if not root_frame.owners and not root_frame.run_finished:
+            frames.pop(root, None)
+    if not frames:
+        session.info.pop(_FRAMES_KEY, None)
+    return frames
+
+
+def root_rebuild_frame(session: Session) -> RebuildAskFrame:
+    """The surviving root transaction frame on *session* (empty if none asked)."""
+    frames = _frames(session)
+    root = session.get_transaction()
+    if root is not None and (frame := frames.get(root)) is not None:
+        return frame
+    return RebuildAskFrame()
+
+
+def rebuild_causes(session: AsyncSession) -> dict[Owner, tuple[str, ...]]:
+    """Surviving sorted cause labels per owner in *session*'s root ask frame."""
+    frame = root_rebuild_frame(session.sync_session)
+    return {
+        owner: tuple(sorted(labels))
+        for owner, labels in frame.causes.items()
+        if owner in frame.owners and labels
+    }
+
+
+def commit_rebuild_frame(session: Session) -> RebuildAskFrame | None:
+    """On savepoint commit, merge its frame into its parent and return None;
+    on outermost commit, pop and return the surviving root frame."""
+    frames = _frames(session)
+    if not frames:
+        _mirror_root(session, None)
+        return None
+    nested = session.get_nested_transaction()
+    if nested is not None:
+        child = frames.pop(nested, None)
+        if child is not None and nested.parent is not None:
+            parent = frames.setdefault(nested.parent, RebuildAskFrame())
+            parent.merge(child)
+            if nested.parent is session.get_transaction():
+                _mirror_root(session, parent)
+        if not frames:
+            session.info.pop(_FRAMES_KEY, None)
+        return None
+    root_tx = session.get_transaction()
+    root = frames.pop(root_tx, None) if root_tx is not None else None
+    session.info.pop(_FRAMES_KEY, None)
+    _mirror_root(session, None)
+    return root
+
+
+def discard_rebuild_frame(
+    session: Session, previous: SessionTransaction | None = None
+) -> None:
+    """Discard an ended savepoint's uncommitted frame, or all frames when root ends."""
+    if previous is not None and previous.parent is not None:
+        frames = session.info.get(_FRAMES_KEY)
+        if frames is not None:
+            frames.pop(previous, None)
+            if not frames:
+                session.info.pop(_FRAMES_KEY, None)
+        return
+    session.info.pop(_FRAMES_KEY, None)
+    session.info.pop(REBUILD_KEY, None)
+    session.info.pop(RUN_FINISHED_KEY, None)
+
+
 def request_rebuilds(
-    session: AsyncSession, owners: Iterable[Owner], *, run_finished: bool = False
+    session: AsyncSession,
+    owners: Iterable[Owner],
+    *,
+    run_finished: bool = False,
+    cause: str | None = None,
 ) -> None:
     """Ask for these owners' rebuilds once this session's outermost commit succeeds;
     *run_finished* (a run's end, or a listed setup's last board) skips the gap."""
     asked = set(owners)
-    info = session.sync_session.info
-    info.setdefault(REBUILD_KEY, set()).update(asked)
+    if not asked:
+        return
+    sync = session.sync_session
+    tx = sync.get_nested_transaction() or sync.get_transaction() or sync._autobegin_t()
+    frames = _frames(sync, create=True)
+    frame = frames.get(tx)
+    if frame is None:
+        frame = RebuildAskFrame()
+        frames[tx] = frame
+        sync.info[_FRAMES_KEY] = frames
+    frame.owners.update(asked)
     if run_finished:
-        info.setdefault(RUN_FINISHED_KEY, set()).update(asked)
+        frame.run_finished.update(asked)
+    if cause is not None:
+        for owner in asked:
+            frame.causes.setdefault(owner, set()).add(cause)
+    if sync.get_nested_transaction() is None:
+        _mirror_root(sync, frame)
 
 
 def start_rebuilds(

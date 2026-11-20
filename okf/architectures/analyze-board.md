@@ -1183,7 +1183,13 @@ and clear.
 A job end that ends its run, a removal or a task change asks for its owner's rebuild after
 the commit (`drain`, `request_rebuilds`), so a board moves with nobody viewing it; a job of
 a run still going marks its boards held and asks nothing (2026-11-17), and one with no
-trial marks nothing. Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
+trial marks nothing. Pending asks, run-end flags and per-owner cause labels are held in frames
+keyed by the innermost `SessionTransaction` (`RebuildAskFrame`, starting the session's root
+transaction before the first statement when none is active): a released savepoint unions its
+frame into its parent (`commit_rebuild_frame`), a rolled-back or closed savepoint or session
+discards that transaction's uncommitted frame (`discard_rebuild_frame` on `after_transaction_end`),
+the `before_commit` listing hook reads the surviving root frame (`root_rebuild_frame`), and only
+the outermost commit pops and starts each surviving owner once (2026-11-19). Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
 model-groups page, the stored leaderboard page and its groups summary) and the Zero
 permission pass (`/sync/authorize`) answer at once with what is stored and start nothing.
 An owed mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable

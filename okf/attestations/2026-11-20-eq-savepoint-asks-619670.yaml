@@ -1,0 +1,24 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent:gemini-4-argon-high"
+  at: "2026-11-20T01:37:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ask registry paragraph in okf/architectures/analyze-board.md against analyze_rebuild.py (RebuildAskFrame, request_rebuilds, commit_rebuild_frame, discard_rebuild_frame, root_rebuild_frame, rebuild_causes), db/session.py (_start_rebuilds_after_commit, _forget_rebuild_savepoint, _forget_rebuilds), and public_benchmarks.py (ask_listings_on_commit), and verified test_analyze_board_marks.py, test_public_listing_asks.py, and test_analyze_hold_during_run.py pass."
+- note: "okf/architectures/campaigns.md"
+  by: "agent:gemini-4-argon-high"
+  at: "2026-11-20T01:39:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/architectures/campaigns.md against the transaction-scoped ask registry in analyze_rebuild.py and db/session.py; campaign board mark and ask behavior is unchanged and now participates in savepoint-scoped ask framing."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent:gemini-4-argon-high"
+  at: "2026-11-20T01:51:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ask registry paragraph in okf/architectures/analyze-board.md and okf/architectures/campaigns.md against analyze_rebuild.py (RebuildAskFrame, request_rebuilds with _autobegin_t, commit_rebuild_frame, discard_rebuild_frame, root_rebuild_frame, rebuild_causes), db/session.py (_start_rebuilds_after_commit, _end_rebuild_transaction on after_transaction_end), and public_benchmarks.py (ask_listings_on_commit), and verified test_analyze_board_marks.py and test_public_listing_asks.py pass."
+- note: "okf/architectures/campaigns.md"
+  by: "agent:gemini-4-argon-high"
+  at: "2026-11-20T01:51:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ask registry paragraph in okf/architectures/analyze-board.md and okf/architectures/campaigns.md against analyze_rebuild.py (RebuildAskFrame, request_rebuilds with _autobegin_t, commit_rebuild_frame, discard_rebuild_frame, root_rebuild_frame, rebuild_causes), db/session.py (_start_rebuilds_after_commit, _end_rebuild_transaction on after_transaction_end), and public_benchmarks.py (ask_listings_on_commit), and verified test_analyze_board_marks.py and test_public_listing_asks.py pass."

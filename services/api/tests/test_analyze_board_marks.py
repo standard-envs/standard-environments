@@ -852,30 +852,111 @@ async def test_a_partition_no_rebuild_stored_yet_reads_as_building(session, user
 async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
     isolated_engine, monkeypatch
 ):
-    """A family that fails in its savepoint leaves an earlier family's ask standing, and
-    the rollback of the whole transaction forgets it."""
-    started: list[tuple[str, object]] = []
+    """A released savepoint unions its causes into the outer ask, a rolled-back one
+    discards its causes, run-end flag, mark and ask, and outer rollback starts none."""
+    started: list[tuple[str, object, bool]] = []
 
-    async def start(kind, owner, _run_finished):
+    async def start(kind, owner, run_finished):
         """Record the start instead of calling Temporal."""
-        started.append((kind, owner))
+        started.append((kind, owner, run_finished))
 
     monkeypatch.setattr(analyze_rebuild, "_starter", start)
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    kept, forgotten = ("benchmark", uuid4()), ("benchmark", uuid4())
+    owner_a, owner_b = ("benchmark", uuid4()), ("benchmark", uuid4())
+    board_a, board_b = uuid4(), uuid4()
     async with factory() as session:
-        await session.execute(sa.select(1))
-        request_rebuilds(session, [kept])
+        await analyze_parts.mark_boards(session, [board_a])
+        request_rebuilds(session, [owner_a], cause="definition")
+        async with session.begin_nested():
+            request_rebuilds(session, [owner_a], cause="removal")
         with pytest.raises(RuntimeError):
             async with session.begin_nested():
+                await analyze_parts.mark_boards(session, [board_b])
+                request_rebuilds(
+                    session,
+                    [owner_a, owner_b],
+                    run_finished=True,
+                    cause="run_completion",
+                )
                 raise RuntimeError("this family failed")
+        assert analyze_rebuild.rebuild_causes(session) == {
+            owner_a: ("definition", "removal")
+        }
         await session.commit()
+        assert analyze_rebuild.rebuild_causes(session) == {}
     async with factory() as session:
-        await session.execute(sa.select(1))
-        request_rebuilds(session, [forgotten])
+        assert set(await analyze_parts.marks_of(session, [board_a, board_b])) == {
+            board_a
+        }
+        await analyze_parts.mark_boards(session, [board_b])
+        request_rebuilds(session, [owner_b], cause="definition")
+        async with session.begin_nested():
+            request_rebuilds(
+                session, [owner_b], run_finished=True, cause="run_completion"
+            )
         await session.rollback()
-    await asyncio.sleep(0)
-    assert started == [kept]
+        assert analyze_rebuild.rebuild_causes(session) == {}
+    await background.drain_beside()
+    assert started == [(*owner_a, False)]
+
+
+async def test_closing_a_session_or_savepoint_discards_uncommitted_rebuild_asks(
+    isolated_engine, monkeypatch
+):
+    """Closing a session or savepoint without commit drops its asks, including pre-SQL
+    asks, while a closed nested savepoint leaves the outer transaction's ask intact."""
+    started: list[tuple[str, object, bool]] = []
+
+    async def start(kind, owner, run_finished):
+        """Record the start instead of calling Temporal."""
+        started.append((kind, owner, run_finished))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner_a, owner_b, owner_c = (
+        ("benchmark", uuid4()),
+        ("benchmark", uuid4()),
+        ("benchmark", uuid4()),
+    )
+    board_a = uuid4()
+    async with factory() as session:
+        await analyze_parts.mark_boards(session, [board_a])
+        request_rebuilds(session, [owner_a], run_finished=True, cause="definition")
+    assert analyze_rebuild.rebuild_causes(session) == {}
+    assert not (
+        {REBUILD_KEY, RUN_FINISHED_KEY, analyze_rebuild._FRAMES_KEY}
+        & session.sync_session.info.keys()
+    )
+    await session.execute(sa.select(1))
+    await session.commit()
+    await background.drain_beside()
+    assert started == []
+
+    request_rebuilds(session, [owner_b], cause="removal")
+    await session.close()
+    assert analyze_rebuild.rebuild_causes(session) == {}
+    assert not (
+        {REBUILD_KEY, RUN_FINISHED_KEY, analyze_rebuild._FRAMES_KEY}
+        & session.sync_session.info.keys()
+    )
+    await session.execute(sa.select(1))
+    await session.commit()
+    await background.drain_beside()
+    assert started == []
+
+    await session.execute(sa.select(1))
+    assert await analyze_parts.marks_of(session, [board_a]) == {}
+    request_rebuilds(session, [owner_a], cause="definition")
+    await session.begin_nested()
+    request_rebuilds(
+        session, [owner_a, owner_c], run_finished=True, cause="run_completion"
+    )
+    await session.run_sync(lambda s: s.get_nested_transaction().close())
+    assert analyze_rebuild.rebuild_causes(session) == {owner_a: ("definition",)}
+    await session.commit()
+    await session.close()
+    await background.drain_beside()
+    assert started == [(*owner_a, False)]
 
 
 async def test_a_board_whose_owner_is_gone_keeps_its_mark(session, users, monkeypatch):
