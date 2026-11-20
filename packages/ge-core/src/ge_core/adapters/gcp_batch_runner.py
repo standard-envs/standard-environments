@@ -1239,11 +1239,18 @@ class GcpBatchRunner:
         if record.state == RUNNING or record.runner_preparation_held_at is not None:
             return None
         target = typed.advance_pending
-        if (
-            record.state in LIVE_STATES
-            and target is not None
-            and target.release_for_quota
-            and target.quota_held_before_running is not None
+        quota_release = (
+            target if target is not None and target.release_for_quota else None
+        )
+        if record.state in LIVE_STATES and (
+            record.reservation_state == "consumed"
+            or (
+                quota_release is not None
+                and (
+                    quota_release.quota_held_before_running is not None
+                    or typed.budget_expired
+                )
+            )
         ):
             return None
         looks = []
@@ -1254,7 +1261,7 @@ class GcpBatchRunner:
             ceiling = timedelta(seconds=self._settings.placement_total_seconds)
             looks.append(typed.placement_started_at + ceiling)
         since = record.scheduled_at or record.created_at
-        if record.state == SCHEDULED and since is not None:
+        if record.state == SCHEDULED and since is not None and quota_release is None:
             timeout = timedelta(seconds=self._settings.placement_timeout_seconds)
             looks.append(since + timeout)
         return min(looks, default=None)
@@ -3626,8 +3633,6 @@ class GcpBatchRunner:
                     update={"advance_pending": target}
                 )
             quota_cancel_ran = running or target.quota_held_before_running is not None
-            if quota_cancel_ran and typed.budget_expired:
-                typed = typed.model_copy(update={"budget_expired": False})
             if view.state not in LIVE_STATES and view.state != CANCELLED:
                 typed = self._apply_quota_hold(typed, False)
                 record = typed.live()

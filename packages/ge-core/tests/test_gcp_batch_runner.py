@@ -3350,6 +3350,9 @@ async def test_a_reserved_phase_releases_its_hold_while_global_quota_is_paced(
     handle = await h.runner.status(handle, observer=observer)
     quota_started = _typed(handle).agent.quota_held_at
     assert quota_started == h.now
+    assert handle.next_look_at == quota_started + timedelta(
+        seconds=h.settings.quota_hold_total_seconds
+    )
     assert h.batch.cancelled == [first.job_name]
     assert first.reservation in h.reservations.held  # type: ignore[attr-defined]
 
@@ -3390,6 +3393,49 @@ async def test_a_reserved_phase_releases_its_hold_while_global_quota_is_paced(
     h.capacity.project[GLOBAL_CPUS_METRIC] = (36.0, 36.0)
     await h.runner.status(handle, observer=observer)
     assert h.batch.cancelled == [first.job_name]
+
+
+async def test_quota_recovery_during_the_recheck_keeps_the_original_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the queued Batch job when quota returns before requesting cancellation."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer=observer)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    exhausted = (32.0, 32.0)
+    recovered = (64.0, 0.0)
+    h.capacity.project[GLOBAL_CPUS_METRIC] = exhausted
+    observer.current_answer = SettledPlacement(
+        0,
+        "e2-standard-4",
+        {"metric": GLOBAL_CPUS_METRIC, "wave_size": 0, "group_size": 8},
+    )
+    read_project_quota = h.capacity.project_quotas
+    snapshots: list[tuple[float, float]] = []
+
+    async def recover_after_project_read() -> dict[str, tuple[float, float]]:
+        """Return the observed quota and make the next read see recovered capacity."""
+        snapshot = await read_project_quota()
+        snapshots.append(snapshot[GLOBAL_CPUS_METRIC])
+        h.capacity.project[GLOBAL_CPUS_METRIC] = recovered
+        return snapshot
+
+    monkeypatch.setattr(h.capacity, "project_quotas", recover_after_project_read)
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    h.now += timedelta(seconds=h.settings.placement_timeout_seconds + 1)
+    handle = await h.runner.status(handle, observer=observer)
+
+    assert h.batch.cancelled == []
+    assert snapshots == [exhausted, recovered]
+    assert handle.status is RunStatus.RUNNING and len(h.batch.requests) == 1
+    phase = _typed(handle)
+    assert phase.advance_pending is None
+    assert phase.agent.job_name == first.job_name
+    assert phase.agent.reservation == first.reservation
+    assert h.reservations.released == []  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(
@@ -3490,6 +3536,9 @@ async def test_a_scheduled_job_with_a_reservation_in_use_is_not_cancelled_for_qu
     live = _typed(handle).agent
     assert live.reservation_state == "consumed"
     assert live.quota_held_at is None
+    h.now += timedelta(seconds=h.settings.placement_timeout_seconds + 1)
+    handle = await h.runner.status(handle)
+    assert handle.next_look_at is None
     assert h.batch.cancelled == []
     assert h.reservations.released == []  # type: ignore[attr-defined]
 
@@ -3728,6 +3777,54 @@ async def test_a_quota_hold_has_its_own_longer_ceiling(tmp_path: Path) -> None:
     handle = await h.runner.status(handle, observer=obs)
     assert handle.status is RunStatus.FAILED
     assert handle.failure_reason == "capacity_unavailable"
+
+
+@pytest.mark.parametrize("outcome", [SUCCEEDED, CANCELLED])
+async def test_a_latched_quota_expiry_outlasts_a_late_running_observation(
+    tmp_path: Path,
+    outcome: str,
+) -> None:
+    """Settle a latched expiry as a capacity failure after Batch reports RUNNING."""
+    h = _quota_bound(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.launch(spec)
+    first = _typed(handle).agent
+    assert first.job_name is not None and first.reservation is not None
+    h.batch.set_state(
+        first.job_name, SCHEDULED, at=h.now, description="CODE_QUOTA_CHECK_FAILED"
+    )
+    handle = await h.runner.status(handle)
+    assert h.batch.cancelled == [first.job_name]
+
+    h.now += timedelta(seconds=h.settings.quota_hold_total_seconds + 1)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert _typed(handle).budget_expired
+    assert handle.next_look_at is None
+
+    h.batch.set_state(first.job_name, RUNNING, at=h.now)
+    handle = await h.runner.status(handle)
+    running = _typed(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert running.advance_pending is not None
+    assert running.agent.reservation == first.reservation
+    assert h.reservations.released == []  # type: ignore[attr-defined]
+
+    if outcome == SUCCEEDED:
+        await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    h.now += timedelta(seconds=1)
+    h.batch.set_state(first.job_name, outcome, at=h.now)
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert handle.status is RunStatus.FAILED
+    assert handle.failure_reason == "capacity_unavailable"
+    assert handle.failure_retryable is True
+    assert running.budget_expired
+    assert typed.advance_pending is None and not typed.cancel_requested
+    assert h.batch.cancelled == [first.job_name, first.job_name]
+    assert h.reservations.released == [first.reservation]  # type: ignore[attr-defined]
+    assert len(h.batch.requests) == 1
 
 
 async def test_a_globally_paced_trial_survives_the_base_placement_timeout(
