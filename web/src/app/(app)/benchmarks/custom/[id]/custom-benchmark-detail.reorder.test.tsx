@@ -152,7 +152,7 @@ it("ignores a drag that did not start in the list, such as a file from the deskt
 });
 
 it("moves a row from page 2 to the top and back to the bottom, following it across pages", async () => {
-  serve(Array.from({ length: 150 }, (_, index) => member(index + 1)));
+  serve(Array.from({ length: 101 }, (_, index) => member(index + 1)));
   const order = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
   const user = userEvent.setup();
 
@@ -173,32 +173,32 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
   expect(screen.getByRole("menuitem", { name: "Move to bottom" })).toBeEnabled();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
+  expect(screen.getByText("101–101 of 101")).toBeInTheDocument();
   await user.selectOptions(pageSize, "50");
-  expect(screen.getByText("1–50 of 150")).toBeInTheDocument();
+  expect(screen.getByText("1–50 of 101")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await user.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
-  await chooseRowAction(user, "task-120-fork", "Move to top");
+  expect(screen.getByText("101–101 of 101")).toBeInTheDocument();
+  await chooseRowAction(user, "task-101-fork", "Move to top");
 
-  expect(screen.getByText("1–50 of 150")).toBeInTheDocument();
-  expect(rowNames()[0]).toBe("task-120-fork");
-  expect(screen.getByRole("status")).toHaveTextContent("Moved task-120-fork to position 1 of 150.");
-  expect(screen.getByRole("button", { name: "Actions for task-120-fork" })).toHaveFocus();
+  expect(screen.getByText("1–50 of 101")).toBeInTheDocument();
+  expect(rowNames()[0]).toBe("task-101-fork");
+  expect(screen.getByRole("status")).toHaveTextContent("Moved task-101-fork to position 1 of 101.");
+  expect(screen.getByRole("button", { name: "Actions for task-101-fork" })).toHaveFocus();
 
-  await chooseRowAction(user, "task-120-fork", "Move to bottom");
-  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
-  expect(rowNames().at(-1)).toBe("task-120-fork");
-  expect(screen.getByRole("status")).toHaveTextContent("Moved task-120-fork to position 150 of 150.");
+  await chooseRowAction(user, "task-101-fork", "Move to bottom");
+  expect(screen.getByText("101–101 of 101")).toBeInTheDocument();
+  expect(rowNames().at(-1)).toBe("task-101-fork");
+  expect(screen.getByRole("status")).toHaveTextContent("Moved task-101-fork to position 101 of 101.");
 
-  await chooseRowAction(user, "task-120-fork", "Move to top");
+  await chooseRowAction(user, "task-101-fork", "Move to top");
   await user.click(screen.getByRole("button", { name: "Save order" }));
-  const ids = Array.from({ length: 150 }, (_, index) => member(index + 1).task.id);
-  expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[119], ...ids.filter((_, index) => index !== 119)], ids);
+  const ids = Array.from({ length: 101 }, (_, index) => member(index + 1).task.id);
+  expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[100], ...ids.filter((_, index) => index !== 100)], ids);
 });
 
 it("keeps selection and unsaved order when the page size changes", async () => {
-  serve(Array.from({ length: 150 }, (_, index) => member(index + 1)));
+  serve(Array.from({ length: 101 }, (_, index) => member(index + 1)));
   const order = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
   const user = userEvent.setup();
 
@@ -209,7 +209,7 @@ it("keeps selection and unsaved order when the page size changes", async () => {
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await user.selectOptions(await screen.findByLabelText("per page"), "50");
 
-  expect(screen.getByText("1–50 of 150")).toBeInTheDocument();
+  expect(screen.getByText("1–50 of 101")).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
   expect(screen.getByRole("button", { name: "Save order" })).toBeEnabled();
@@ -219,7 +219,7 @@ it("keeps selection and unsaved order when the page size changes", async () => {
   expect(rowNames().slice(0, 2)).toEqual(["task-2-fork", "task-1-fork"]);
 
   await user.click(screen.getByRole("button", { name: "Save order" }));
-  const ids = Array.from({ length: 150 }, (_, index) => member(index + 1).task.id);
+  const ids = Array.from({ length: 101 }, (_, index) => member(index + 1).task.id);
   expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[1], ids[0], ...ids.slice(2)], ids);
 });
 

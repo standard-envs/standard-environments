@@ -17,6 +17,7 @@ import {
   requestSkillSharing,
   withdrawSkillSharing,
 } from "@/data/skill2env-client";
+import { canSelectTrial, MAX_SELECTED_TRIALS, toggleTrialSelection } from "./skill2env-trial-selection";
 
 /** Adds an exact owned task version to a benchmark or requests explicitly selected trial sharing. */
 export function Skill2EnvTaskActions({
@@ -250,18 +251,10 @@ export function Skill2EnvTaskActions({
                             <input
                               type="checkbox"
                               checked={trialIds.includes(run.trialId)}
-                              disabled={
-                                !trialIds.includes(run.trialId) && trialIds.length >= 1000
-                              }
+                              disabled={!canSelectTrial(trialIds, run.trialId)}
                               onChange={(event) => {
                                 const checked = event.target.checked;
-                                setTrialIds((ids) =>
-                                  checked
-                                    ? ids.length < 1000 && !ids.includes(run.trialId)
-                                      ? [...ids, run.trialId]
-                                      : ids
-                                    : ids.filter((id) => id !== run.trialId),
-                                );
+                                setTrialIds((ids) => toggleTrialSelection(ids, run.trialId, checked));
                               }}
                             />
                             {run.agent} · {displayModelName(run.model)} ·{" "}
@@ -298,7 +291,7 @@ export function Skill2EnvTaskActions({
                           : "Load more trials"}
                       </button>
                     ) : null}
-                    <p>{trialIds.length} of 1000 trials selected.</p>
+                    <p>{trialIds.length} of {MAX_SELECTED_TRIALS} trials selected.</p>
                   </>
                 )
               ) : (

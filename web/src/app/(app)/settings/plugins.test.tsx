@@ -344,7 +344,7 @@ it.each([
   const first = renderPlugins();
 
   const harness = await screen.findByRole("combobox", { name: "Harness" });
-  expect(within(harness).getByRole("option", { name: "antigravity-cli" })).toBeInTheDocument();
+  expect(await within(harness).findByRole("option", { name: "antigravity-cli" })).toBeInTheDocument();
   const modelSelect = screen.getByRole("combobox", { name: "antigravity-cli model" });
   expect(within(modelSelect).getByRole("option", { name: /Gemini 3.8 Flash/ })).toBeInTheDocument();
   expect(modelSelect).toHaveValue(AGY_MODEL.providerModelId);
@@ -530,7 +530,9 @@ it("picks a graph harness on an API key the gateway can call", async () => {
   expect(await within(saved).findByRole("combobox", { name: "langgraph route" })).toHaveValue(`byok:${ANTHROPIC_KEY_ID}`);
   expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
   const reviewer = screen.getByRole("group", { name: "How the reviewer role runs" });
-  await user.selectOptions(within(reviewer).getByRole("combobox", { name: "Harness" }), "langgraph");
+  const reviewerHarness = within(reviewer).getByRole("combobox", { name: "Harness" });
+  await within(reviewerHarness).findByRole("option", { name: "langgraph" });
+  await user.selectOptions(reviewerHarness, "langgraph");
   expect(await within(reviewer).findByRole("combobox", { name: "langgraph route" })).toHaveValue(`byok:${ANTHROPIC_KEY_ID}`);
   await user.click(await within(reviewer).findByRole("option", { name: /Claude Sonnet 5\.5/ }));
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -578,7 +580,11 @@ it("offers a plugin pick no platform-key route", async () => {
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([unpicked]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
   vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
-  stubAgentRoster({ items: [codex] });
+  const roster = stubAgentRoster({ items: [codex] });
+  const respond = roster.verdicts.getMockImplementation()!;
+  let releaseRoster!: () => void;
+  const pendingRoster = new Promise<void>((resolve) => { releaseRoster = resolve; });
+  roster.verdicts.mockImplementation(async (...args) => { await pendingRoster; return respond(...args); });
   nav.go(`/settings?section=plugins&plugin=${UNSET.plugin}`);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -586,7 +592,12 @@ it("offers a plugin pick no platform-key route", async () => {
     </QueryClientProvider>,
   );
 
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
+  const harness = await screen.findByRole("combobox", { name: "Harness" });
+  expect(within(harness).getByRole("option", { name: "loading harnesses…" })).toBeInTheDocument();
+  const codexOption = within(harness).findByRole("option", { name: "codex" });
+  await act(async () => releaseRoster());
+  await codexOption;
+  await user.selectOptions(harness, "codex");
   const route = await screen.findByRole("combobox", { name: "codex route" });
   expect(within(route).getByRole("option", { name: /anthropic_api_key_main/ })).toBeInTheDocument();
   expect(within(route).queryByRole("option", { name: /owner's key/ })).not.toBeInTheDocument();

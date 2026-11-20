@@ -15,6 +15,13 @@ vi.mock("@/lib/zero-reads", () => ({
 vi.mock("@/data/custom-benchmarks-client", () => ({fetchCustomBenchmarkJson: fakes.read}));
 afterEach(() => {cleanup(); fakes.zero = undefined; fakes.read.mockReset();});
 
+/** Open Details once and wait for the browser's toggle event. */
+async function openDetails(container: HTMLElement) {
+  const details = container.querySelector("details")!;
+  const toggled = new Promise<void>((resolve) => details.addEventListener("toggle", () => resolve(), {once: true}));
+  await act(async () => {fireEvent.click(details.querySelector("summary")!); await toggled;});
+}
+
 /** A split row and a disconnected client whose live part has not arrived. */
 function disconnected() {
   const boardId = "00000000-0000-4000-8000-0000000000bb";
@@ -36,9 +43,7 @@ it("reads the authorized page once when Details opens while the replica is disco
   fakes.read.mockResolvedValue(fullPage);
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
   expect(fakes.read).not.toHaveBeenCalled();
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   expect(await screen.findAllByText("0.2750")).toHaveLength(2);
   expect(fakes.read).toHaveBeenCalledTimes(1);
 });
@@ -47,9 +52,7 @@ it("reads a pre-digest page while disconnected", async () => {
   const {row, boardId} = disconnected();
   fakes.read.mockResolvedValue(fixture);
   const {container} = render(<Evidence row={{...row, evidence_digest: undefined}} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   expect(await screen.findAllByText("0.2750")).toHaveLength(2);
   expect(fakes.read).toHaveBeenCalledTimes(1);
 });
@@ -59,9 +62,7 @@ it("shows unavailable after one failed offline read", async () => {
   let reject: (error: Error) => void = /** Wait until the request starts. */ () => undefined;
   fakes.read.mockReturnValue(new Promise(/** Retain the rejection until loading is visible. */ (_resolve, fail) => {reject = fail;}));
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   expect(screen.getByRole("status")).toHaveTextContent("Loading task grades…");
   await act(/** Fail the authorized read after loading appears. */ async () => reject(new Error("offline")));
   expect(screen.getByRole("alert")).toHaveTextContent("Task grades are unavailable.");
@@ -75,9 +76,7 @@ it.each(["changed", "unchanged"])("does not attach newer REST grades to a discon
     evidence: fixture.items[0].evidence.map(item => ({...item, score: 0.9}))};
   fakes.read.mockResolvedValue({...fixture, items: [changed]});
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   expect(await screen.findByText("Task grades are unavailable.")).toBeInTheDocument();
   expect(screen.queryByText("0.9000")).toBeNull();
   expect(fakes.read).toHaveBeenCalledTimes(1);
@@ -88,9 +87,7 @@ it("abandons an in-flight fallback on reconnect and takes the live part", async 
   let resolve: (value: unknown) => void = () => undefined;
   fakes.read.mockReturnValue(new Promise((done) => {resolve = done;}));
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   await waitFor(() => expect(fakes.read).toHaveBeenCalledTimes(1));
   act(reconnect);
   await act(async () => resolve(fixture));
@@ -104,9 +101,7 @@ it.each(["page", "selection", "offset", "sort", "identity", "count", "configurat
   let resolve: (value: unknown) => void = () => undefined;
   fakes.read.mockReturnValue(new Promise((done) => {resolve = done;}));
   const {container, rerender} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   await waitFor(() => expect(fakes.read).toHaveBeenCalledTimes(1));
   const signal = fakes.read.mock.calls[0][1].signal as AbortSignal;
   if (change === "identity") disconnected();
@@ -123,24 +118,20 @@ it.each(["page", "selection", "offset", "sort", "identity", "count", "configurat
   expect(fakes.read).toHaveBeenCalledTimes(1);
 });
 
-it("does not start REST when a panel opened connected later disconnects", () => {
+it("does not start REST when a panel opened connected later disconnects", async () => {
   const {row, boardId, reconnect, disconnect} = disconnected();
   reconnect();
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   act(disconnect);
   expect(fakes.read).not.toHaveBeenCalled();
 });
 
-it("keeps the live grades after reconnect when the identity does not change", () => {
+it("keeps the live grades after reconnect when the identity does not change", async () => {
   const {row, boardId, reconnect, disconnect, publish} = disconnected();
   reconnect();
   const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   act(() => publish([{digest, content: fixture.items[0].evidence}]));
   expect(screen.getAllByText("0.2750")).toHaveLength(2);
   act(disconnect);
@@ -153,13 +144,11 @@ it("keeps the live grades after reconnect when the identity does not change", ()
   expect(fakes.read).not.toHaveBeenCalled();
 });
 
-it("shows unavailable after an open connected panel changes identity offline, then follows Zero on reconnect", () => {
+it("shows unavailable after an open connected panel changes identity offline, then follows Zero on reconnect", async () => {
   const {row, boardId, reconnect, disconnect, publish} = disconnected();
   reconnect();
   const {container, rerender} = render(<Evidence row={row} benchmarkId={boardId} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   act(disconnect);
   rerender(<Evidence row={row} benchmarkId={boardId} sort={["mean_score:desc"]} />);
   expect(screen.getByText("Task grades are unavailable.")).toBeInTheDocument();
@@ -180,9 +169,7 @@ it("uses the dataset model audience, offset and sort on its one-shot read", asyn
   const row = {...model, evidence: [], evidence_count: raw.evidence.length,
     evidence_part: JSON.stringify(["pageEvidence", pageId, group]), evidence_ref: {page: {settingsId: group, owner: "dataset" as const}, pageId, boardId}};
   const {container} = render(<Evidence row={row} benchmarkId={boardId} ownerKind="dataset" audience="public" offset={50} sort={["mean_score:desc"]} />);
-  const details = container.querySelector("details")!;
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  await openDetails(container);
   expect(await screen.findAllByText("0.2750")).toHaveLength(2);
   expect(fakes.read).toHaveBeenCalledTimes(1);
   expect(String(fakes.read.mock.calls[0][0])).toContain(`/datasets/${boardId}/leaderboard/model-groups?limit=50&offset=50&sort=mean_score%3Adesc&kind=public`);

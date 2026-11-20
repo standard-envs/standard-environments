@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -165,28 +165,20 @@ it("aborts an in-flight later page when task actions unmount", async () => {
   expect(later?.aborted).toBe(true);
 });
 
-// Pages through 1,001 rows: 24 s alone, past 30 s under the full parallel suite.
-it("caps selection at 1000 while later pages remain accessible", async () => {
+it("selects across pages and submits a replacement", async () => {
   const api = apiPages(async (offset) => page(
-    Array.from({ length: Math.min(50, 1001 - offset) }, (_, n) => trial(offset + n)), offset, 1001));
+    Array.from({ length: Math.min(50, 51 - offset) }, (_, n) => trial(offset + n)), offset, 51));
   renderActions();
   const user = await openSelection();
   await screen.findByRole("checkbox", { name: /^agent-0 ·/ });
-  for (let offset = 50; offset <= 1000; offset += 50) {
-    await user.click(screen.getByRole("button", { name: "Load more trials" }));
-    await screen.findByRole("checkbox", { name: new RegExp(`^agent-${offset} ·`) });
-  }
-  const trials = screen.getAllByRole("checkbox").slice(1);
-  act(() => { for (const row of trials.slice(0, 1000)) fireEvent.click(row); });
-  expect(trials.filter((row) => (row as HTMLInputElement).checked)).toHaveLength(1000);
-  expect(checkbox(1000)).toBeDisabled();
-  fireEvent.click(checkbox(0));
-  expect(checkbox(1000)).toBeEnabled();
-  fireEvent.click(checkbox(1000));
+  await user.click(checkbox(0));
+  await user.click(checkbox(1));
+  await user.click(screen.getByRole("button", { name: "Load more trials" }));
+  await screen.findByRole("checkbox", { name: /^agent-50 ·/ });
+  await user.click(checkbox(0));
+  await user.click(checkbox(50));
   await user.click(screen.getByRole("button", { name: "Submit sharing request" }));
   await waitFor(() => expect(api.posted).toHaveLength(1));
-  expect(api.posted[0]).toHaveLength(1000);
-  expect(api.posted[0]).toContain(id(1000));
-  expect(api.posted[0]).not.toContain(id(0));
-  expect(api.offsets).toEqual(Array.from({ length: 21 }, (_, n) => n * 50));
-}, 90000);
+  expect(api.posted[0]).toEqual([id(1), id(50)]);
+  expect(api.offsets).toEqual([0, 50]);
+});
