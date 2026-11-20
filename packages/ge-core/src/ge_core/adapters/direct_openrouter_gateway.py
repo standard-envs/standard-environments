@@ -544,7 +544,7 @@ class DirectOpenRouterGateway(ModelGateway):
         except _Failure as exc:
             return self._unavailable(credential, exc.reason)
         if credential is None:
-            # The public list is a stored row (37): this live read holds nothing, so no
+            # The public list is a stored row: this live read holds nothing, so no
             # `_one_flight`, cache or 429 deadline (Review: each is process memory,
             # Code rule 13, and a cap needs an incident, Code rule 12); submit load,
             # pool use included: ticket 37-admission-stored-row.
@@ -769,7 +769,7 @@ class DirectOpenRouterGateway(ModelGateway):
                 ):
                     raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
                 async with self._slots:
-                    # Stamp at send: the store keeps the snapshot stamped newest (37).
+                    # Stamp at send: the store keeps the snapshot stamped newest.
                     sent_at = self._clock()
                     response = await self._transport.get(
                         f"{endpoint}/models",
@@ -798,7 +798,7 @@ class DirectOpenRouterGateway(ModelGateway):
                     ).total_seconds()
                 except (TypeError, ValueError):
                     delay = 0
-            # A cleared flight leaves no deadline, and a keyless read holds none (37).
+            # A cleared flight leaves no deadline, and a keyless read holds none.
             if credential is not None and generation == self._generation:
                 now = self._clock()
                 # Every edited key is a new cache key; drop the lapsed deadlines.

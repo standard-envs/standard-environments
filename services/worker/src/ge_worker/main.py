@@ -643,7 +643,7 @@ async def serve(settings: WorkerSettings) -> None:
                 else None
             )
             # One pass per start: a deploy that adds a stored provider list fills its
-            # row now, before the first hourly row is due (37).
+            # row now, before the first hourly row is due.
             catalog_sync = (
                 asyncio.create_task(_sync_platform_catalogs_at_start(service, settings))
                 if "control" in queues

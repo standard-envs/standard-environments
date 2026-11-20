@@ -297,7 +297,7 @@ the API serves it as a bounded, searchable page instead. It is the only provider
 with a search route, so it is the only list the roster pages. Every other
 provider's list is embedded whole. `single_provider_catalog`
 (`services/api/src/ge_api/services/model_catalogs.py`) reads one provider's catalog,
-which for OpenRouter is the stored public row (37), and the router applies `rank_and_filter_models`
+which for OpenRouter is the stored public row, and the router applies `rank_and_filter_models`
 to page and search that retained snapshot without re-hitting the provider per
 keystroke.
 

@@ -1,4 +1,4 @@
-"""A public provider list as one stored row (37): a sync writes it, a read takes it."""
+"""A public provider list as one stored row: a sync writes it, a read takes it."""
 
 from __future__ import annotations
 

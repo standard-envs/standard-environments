@@ -439,8 +439,8 @@ A user-funded route also records the key it was admitted on
 (`job_gateway_routes.credential_secret_ref`, migration 466). The worker's
 `resolve_gateway_api_key` refuses to launch once an edit has replaced that key.
 
-The public OpenRouter list is one stored row, not a list each API process holds
-(37). `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
+The public OpenRouter list is one stored row, not a list each API process holds.
+`platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
 `models` JSONB, `observed_at`; migration `20261119_platform_catalogs`). A display
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
 `StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's

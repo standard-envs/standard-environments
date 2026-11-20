@@ -917,7 +917,7 @@ async def refresh_credential_catalog(
     ),
 ) -> CatalogRefreshRead:
     """Drop the platform-wide cache so the next read re-fetches (191) and store each
-    public list now (37). Admin only: each call spends shared provider quota."""
+    public list now. Admin only: each call spends shared provider quota."""
     del principal
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)

@@ -50,7 +50,7 @@ __all__ = [
 
 
 class StoredCatalog(Protocol):
-    """A public catalog a database row owns (37): a display read takes it, no fetch."""
+    """A public catalog a database row owns: a display read takes it, no fetch."""
 
     async def read(self) -> ModelCatalog | None:
         """The stored snapshot, or None before the first sync wrote it."""
@@ -166,7 +166,7 @@ class GatewayCatalogSource:
 
     @property
     def has_stored_list(self) -> bool:
-        """Whether this row's display reads take a stored snapshot (37)."""
+        """Whether this row's display reads take a stored snapshot."""
         return self._stored is not None
 
     def clear_cache(self) -> None:
@@ -185,7 +185,7 @@ class GatewayCatalogSource:
                 self._stored is not None
                 and freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
             ):
-                # 37: display reads take the stored row; admission stays live. Review
+                # Display reads take the stored row; admission stays live. Review
                 # (no admission or rate limit before this read) does not hold: Code
                 # rule 12 bars a cap with no incident; rule 13 bars holding the list.
                 return await self._stored.read() or unavailable_catalog(
@@ -251,7 +251,7 @@ class ModelCatalogService:
         return tuple(pid for pid in self._sources if self.has_platform_key(pid))
 
     def stored_provider_ids(self) -> tuple[str, ...]:
-        """The providers whose public list is a stored row, which a sync keeps (37)."""
+        """The providers whose public list is a stored row, which a sync keeps."""
         return tuple(
             pid
             for pid, source in self._sources.items()
@@ -437,7 +437,7 @@ def build_model_catalog_service(
         elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)
         elif provider.access_mode is AccessMode.API_KEY:
-            # 37: a public gateway row reads its display list from `stored(row)`. Review
+            # A public gateway row reads its display list from `stored(row)`. Review
             # (a caller without `stored`) does not hold: the CLI's one-shot sites fetch
             # live on purpose, and a cache for them would be the holder rule 13 forbids.
             sources[provider.id] = GatewayCatalogSource(
