@@ -220,7 +220,7 @@ async def test_an_older_shape_measures_part_and_its_task_parts_rebuild_mid_run(
     absent = listing.source_digests[ANALYSIS]
     assert absent.startswith(public_benchmarks._ABSENT)
     built = await _parts(session, listing)
-    task_part = f"{public_benchmarks.BYTASK}:{next(iter(public_benchmarks.MEASURED))}"
+    task_part = f"{public_benchmarks.BYTASK}:{next(iter(public_benchmarks.MEASURED))}:0"
     for name in (MEASURES, task_part):
         older = {k: v for k, v in built[name].items() if k != next(iter(built[name]))}
         await session.execute(

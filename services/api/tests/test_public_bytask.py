@@ -1,5 +1,5 @@
-"""The public `bytask:<measure>` parts hold each carried measure's mean per member task
-and model group, behind the page's By task card, over the stranger's pool only."""
+"""The public `bytask:<measure>:<n>` parts hold each carried measure's mean per member
+task and model group, behind the page's By task card, over the stranger's pool only."""
 
 from __future__ import annotations
 
@@ -13,11 +13,19 @@ from public_analysis_support import (
     _pass,
     _signed_out_page,
 )
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
-from test_public_benchmarks import _expire, _parts, _refresh, _second_run
+from test_public_benchmarks import (
+    _expire,
+    _listed,
+    _parts,
+    _refresh,
+    _second_run,
+    _users,
+)
 from test_public_measures import _measured, _stranger_document, _unstored
 
-from ge_api.db.tables import CustomBenchmarkTask, PublicBenchmarkPart
+from ge_api.db.tables import CustomBenchmarkTask, PublicBenchmark, PublicBenchmarkPart
 from ge_api.services import public_benchmarks
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.public_benchmarks import MEASURED, MEASURES, refresh_listing
@@ -31,9 +39,25 @@ def _rounded(value):
 
 
 def _bytask(parts: dict) -> dict:
-    """The listing's per-task parts by measure."""
+    """Join each measure's numbered parts as the public reader does."""
     prefix = f"{public_benchmarks.BYTASK}:"
-    return {k.removeprefix(prefix): v for k, v in parts.items() if k.startswith(prefix)}
+    grouped = {}
+    for name, part in parts.items():
+        if name.startswith(prefix):
+            measure, number = name.removeprefix(prefix).rsplit(":", 1)
+            grouped.setdefault(measure, {})[int(number)] = part
+    joined = {}
+    for measure, chunks in grouped.items():
+        assert sorted(chunks) == list(range(len(chunks)))
+        groups = chunks[0]["groups"]
+        assert all(chunk["groups"] == groups for chunk in chunks.values())
+        joined[measure] = {
+            "groups": groups,
+            "tasks": [
+                task for number in sorted(chunks) for task in chunks[number]["tasks"]
+            ],
+        }
+    return joined
 
 
 def _figures(part: dict) -> dict[tuple[str, str, str], tuple]:
@@ -197,18 +221,28 @@ async def test_the_copy_and_the_keyed_read_give_the_same_cells(
         for found in (copied, read)
     ]
     assert built[0] == built[1]
-    assert built[0][f"{public_benchmarks.BYTASK}:reward"].tasks
+    assert built[0][f"{public_benchmarks.BYTASK}:reward:0"].tasks
 
 
-async def test_a_held_measures_part_holds_every_task_part(session, users):
+async def test_a_held_measures_part_holds_every_task_part(session, users, monkeypatch):
     """Mid-run the per-task parts wait with `measures`; the run's end rebuilds them."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 10)
     listing, benchmark, tasks = await _labelled(session)
     await _refresh(session, listing)
-    before = _bytask(await _parts(session, listing))
+    stored = await _parts(session, listing)
+    before = _bytask(stored)
+    before_chunks = {
+        name: value for name, value in stored.items() if name.startswith("bytask:")
+    }
+    assert "bytask:reward:3" in before_chunks
     going = await _going_run(session, benchmark, tasks[0])
     await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
     await _refresh(session, listing)
-    assert _bytask(await _parts(session, listing)) == before
+    held = await _parts(session, listing)
+    assert _bytask(held) == before
+    assert {
+        name: value for name, value in held.items() if name.startswith("bytask:")
+    } == before_chunks
     going.status = RunStatus.SUCCEEDED
     await session.flush()
     await _refresh(session, listing)
@@ -270,7 +304,7 @@ async def test_a_measures_part_missing_a_task_part_is_rebuilt_even_mid_run(
     await session.execute(
         sa.delete(PublicBenchmarkPart).where(
             PublicBenchmarkPart.listing_id == listing.listing_id,
-            PublicBenchmarkPart.part == f"{public_benchmarks.BYTASK}:reward",
+            PublicBenchmarkPart.part == f"{public_benchmarks.BYTASK}:reward:0",
         )
     )
     await _going_run(session, benchmark, tasks[0])
@@ -291,3 +325,130 @@ async def test_the_signed_out_page_leaves_the_task_parts_for_their_own_query(
     assert MEASURES in page
     assert _bytask(page) == {}
     assert set(_bytask(await _parts(session, listing))) == set(MEASURED)
+
+
+async def test_large_by_task_parts_round_trip_in_chunks(session, users, monkeypatch):
+    """A board larger than one public chunk keeps every task exactly once."""
+    import public_analysis_support as support
+
+    monkeypatch.setattr(support, "SIZES", (20, 20, 10, 3))
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    legacy = f"{public_benchmarks.BYTASK}:reward"
+    names = sorted(name for name in parts if name.startswith(f"{legacy}:"))
+    assert names == [f"{legacy}:0", f"{legacy}:1"]
+    assert legacy not in parts
+    chunks = [parts[name] for name in names]
+    assert all(len(part["tasks"]) <= public_benchmarks.CHUNK for part in chunks)
+    assert chunks[0]["groups"] == chunks[1]["groups"]
+    actual = [(task["org"], task["name"]) for part in chunks for task in part["tasks"]]
+    assert actual == sorted((task.org, task.name) for task in tasks)
+    assert len(actual) == len(set(actual)) == len(tasks)
+    document = await _stranger_document(session, listing, benchmark)
+    keys = [config["key"] for config in document["configurations"]]
+    groups = [row["group"] for row in parts[MEASURES]["rows"]]
+    public = dict(zip(keys, groups, strict=True))
+    want = {
+        (*cell["task"].split("/", 1), public[cell["config"]]): (
+            _rounded(cell["mean"]),
+            cell["n"],
+        )
+        for cell in document["cells"]
+        if cell["key"] == "reward"
+    }
+    figures = _figures(_bytask(parts)["reward"])
+    assert {key: value for key, value in figures.items() if value != (None, 0)} == want
+
+
+async def test_a_missing_last_chunk_is_rebuilt_even_mid_run(
+    session, users, monkeypatch
+):
+    """A lost final chunk is not mistaken for a complete, shorter measure."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 10)
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    missing = "bytask:reward:3"
+    assert missing in before
+    await session.execute(
+        sa.delete(PublicBenchmarkPart).where(
+            PublicBenchmarkPart.listing_id == listing.listing_id,
+            PublicBenchmarkPart.part == missing,
+        )
+    )
+    await _going_run(session, benchmark, tasks[0])
+    await _refresh(session, listing)
+    assert (await _parts(session, listing))[missing] == before[missing]
+
+
+async def test_legacy_upgrade_and_shrink_are_atomic_for_readers(
+    isolated_engine, monkeypatch
+):
+    """Readers see the complete legacy or chunked set across each committed change."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, benchmark, tasks, _ = await _listed(seed)
+        await _refresh(seed, listing)
+        legacy = _bytask(await _parts(seed, listing))
+        await seed.execute(
+            sa.delete(PublicBenchmarkPart).where(
+                PublicBenchmarkPart.listing_id == listing.listing_id,
+                PublicBenchmarkPart.part.like("bytask:%"),
+            )
+        )
+        seed.add_all(
+            PublicBenchmarkPart(
+                listing_id=listing.listing_id,
+                part=f"bytask:{key}",
+                content=content,
+                digest=public_benchmarks._digest(content),
+            )
+            for key, content in legacy.items()
+        )
+        listing.source_digests = {
+            key: value
+            for key, value in listing.source_digests.items()
+            if not key.startswith("bytask:")
+        } | {
+            public_benchmarks.SHAPE: (
+                "1b833750f44914ae49ce8a374a227113f84e7db852b693a84db8986266695295"
+            )
+        }
+        await seed.commit()
+
+    async with factory() as reader, factory() as writer:
+        old = await _parts(reader, listing)
+        assert {key for key in old if key.startswith("bytask:")} == {
+            f"bytask:{key}" for key in MEASURED
+        }
+        current = await writer.get(PublicBenchmark, listing.listing_id)
+        await _refresh(writer, current)
+        before_commit = await _parts(reader, listing)
+        assert {k: v for k, v in before_commit.items() if k.startswith("bytask:")} == {
+            k: v for k, v in old.items() if k.startswith("bytask:")
+        }
+        await writer.commit()
+        upgraded = await _parts(reader, listing)
+        assert not any(f"bytask:{key}" in upgraded for key in MEASURED)
+        assert _bytask(upgraded) == legacy
+        assert "bytask:reward:1" in upgraded
+
+        await writer.execute(
+            sa.delete(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+                CustomBenchmarkTask.task_id == tasks[1].task_id,
+            )
+        )
+        await _refresh(writer, current)
+        before_shrink = await _parts(reader, listing)
+        assert {k: v for k, v in before_shrink.items() if k.startswith("bytask:")} == {
+            k: v for k, v in upgraded.items() if k.startswith("bytask:")
+        }
+        await writer.commit()
+        shrunk = await _parts(reader, listing)
+        assert "bytask:reward:1" not in shrunk
+        assert "bytask:reward" not in shrunk
+        assert len(_bytask(shrunk)["reward"]["tasks"]) == 1
