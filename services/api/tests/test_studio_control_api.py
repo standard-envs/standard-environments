@@ -2940,7 +2940,7 @@ async def test_a_dripping_studio_progress_read_ends_within_the_studio_load_timeo
     endpoint_id = await _create_studio_endpoint(client, headers)
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
-    monkeypatch.setattr(studio_control, "PROBE_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(studio_control, "PROBE_TIMEOUT_SECONDS", 0.25)
     api_app.state.endpoint_transport = _DrippingServer(
         _STUDIO_ROUTES, "/v1/load-progress"
     )
@@ -2953,6 +2953,8 @@ async def test_a_dripping_studio_progress_read_ends_within_the_studio_load_timeo
         timeout=5,
     )
     assert progress.status_code == 502, progress.text
+    # The error names the snapshot's own 0.25 s, not the load's deadline.
+    assert "within 0.25 seconds" in progress.text, progress.text
 
 
 async def test_a_dripping_status_after_a_good_post_load_refresh_ends_the_load(

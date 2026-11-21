@@ -33,3 +33,24 @@
   status: unknown
   method: "Dependency-only: Named because self_hosted_probe.py changed (it now exports PROBE_TIMEOUT_SECONDS, the same 10 s per-read bound as before). Searched the note for timeout, _TIMEOUT, 10 s and probe read: its only timeout text (line 142) is a Studio load measurement, which this change does not touch. The rest was not re-read."
   details: "self_hosted_probe.py names its 10 s per-read bound PROBE_TIMEOUT_SECONDS; the value and behaviour are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T09:47:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/settings-credentials.json changed. Searched the body for settings-credentials, Studio and deadline: the hits describe other paragraphs and the guide layout, none this one. Not re-read otherwise."
+  details: "The Studio deadline paragraph now gives each wait (load, post-load check, unload, progress) and the accepted-unload message."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T09:47:34Z"
+  kind: reread
+  status: pass
+  method: "PR 2529 round 1: re-read the Studio deadline sentence against studio_control._studio_deadline (the error now names the time allowed); the rest of the note was not re-read."
+  details: "Says the deadline error names the seconds that call allowed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T09:47:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because studio_control.py changed (only the deadline error's wording). Searched the body for Studio, studio_control and deadline: its Studio lines describe load-progress subjects and in-use events, which this change does not touch. Not re-read otherwise."
+  details: "No live-event behaviour changed."

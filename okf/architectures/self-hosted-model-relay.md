@@ -325,8 +325,8 @@ rows are never rewritten.
    deadline starts after its wait for running trials and covers the DNS lookup, key read
    and `/v1/load`, and the post-load `refresh_endpoint` and `/v1/status` then get the rest
    of the lease (at least its 120 s margin), so a slow load still finishes and the task
-   ends inside its lease, failing with "Studio did not finish answering within 600
-   seconds" otherwise; unload's covers the endpoint read, `/v1/unload` and the refresh
+   ends inside its lease, failing with "Studio did not finish answering within N seconds",
+   N the time that call allowed, otherwise; unload's covers the endpoint read, `/v1/unload` and the refresh
    after it (run under the endpoint's lock), a refresh past it answering that Studio
    unloaded the model; and the progress route's reads, each bounded by the probe's
    `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s, each answering 502 when

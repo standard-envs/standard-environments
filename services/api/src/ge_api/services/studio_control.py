@@ -265,6 +265,7 @@ async def _studio_deadline(when: float) -> AsyncIterator[None]:
     raising a `StudioControlError` the routes and the load task already report."""
     # 2026-11-21, PR 2499 parity (reproduced): httpx's timeout bounds each read, so a
     # server dripping bytes held a load task past its settings lease without end.
+    allowed = max(when - asyncio.get_running_loop().time(), 0.0)
     deadline = asyncio.timeout_at(when)
     try:
         async with deadline:
@@ -273,9 +274,7 @@ async def _studio_deadline(when: float) -> AsyncIterator[None]:
         if not deadline.expired():
             raise
         raise StudioControlError(
-            504,
-            f"Studio did not finish answering within "
-            f"{STUDIO_LOAD_TIMEOUT_SECONDS:g} seconds",
+            504, f"Studio did not finish answering within {allowed:.3g} seconds"
         ) from exc
 
 
