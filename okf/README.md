@@ -203,6 +203,7 @@ Empirical findings, provider evaluations, probe matrices, and audit records:
 - [Research: Market Landscape for Agent Tasks and Evaluation (October 2026)](research/market-landscape-2026-10.md)
 - [Research: Sandbox and Cloud Compute Prices (October 2026)](research/sandbox-pricing-2026-10.md)
 - [Prepared comparison read mechanism experiment (2026-10-20)](research/zero-comparison-2026-10-20.md)
+- [RandomBench hardening (November 2026)](research/randombench-hardening-2026-11/README.md)
 
 ### 6. [Schemas](schemas/)
 Formal JSON and TOML contracts, data models, and specification standards:
