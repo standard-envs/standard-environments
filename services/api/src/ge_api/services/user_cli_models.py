@@ -438,6 +438,17 @@ def last_attempt(entry: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(entry.get("checked_at") or entry["listed_at"])
 
 
+def _legacy_group_newer(
+    versions: Mapping[str, Any], kind: str, key: str, version: str
+) -> bool:
+    """An outgoing worker wrote the shared entry after this key's last try."""
+    legacy = group_entries(versions, kind).get(version)
+    own = group_entries(versions, key).get(version)
+    return legacy is not None and (
+        own is None or last_attempt(legacy) > last_attempt(own)
+    )
+
+
 def _without_group(
     row: UserCliModels, group: ListingGroup
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -624,6 +635,12 @@ async def request_unlisted_groups(
                         held is not None
                         and _tried(held.versions, group.key, version, members)
                         and not _catalog_fields_pending(row, held, group.key, version)
+                        and not (
+                            listed.per_credential
+                            and _legacy_group_newer(
+                                held.versions, kind.value, group.key, version
+                            )
+                        )
                     ):
                         continue
                     # Review (2026-11-18), shown invalid: the read above takes no lock,

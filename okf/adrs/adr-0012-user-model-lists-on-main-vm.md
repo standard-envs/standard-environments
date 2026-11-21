@@ -103,8 +103,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Each live key's refusal moves without another key's models or listing metadata;
    a newer per-key success keeps its models despite a later failed legacy recheck.
    An outgoing old writer can still store a kind entry during deploy; the new reader
-   ignores it until the key is listed again. Downgrade restores the newest good live
-   list and authoritative live-key refusals to the shared kind.
+   ignores it, and the worker start pass queues live keys whose own latest try is older.
+   Downgrade restores the newest good live list and live-key refusals to the shared kind.
 2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
    provider's models API. Gateway-only keys get a mandatory provider check at save;

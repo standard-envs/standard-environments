@@ -498,3 +498,60 @@ async def test_an_old_writer_adds_a_second_key_to_a_new_request(session):
     )
     [second] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
     assert second.sign_in == B
+
+
+async def test_start_pass_requeues_keys_whose_old_worker_wrote_a_newer_kind_list(
+    session,
+):
+    """An old worker's completed refresh is not lost behind an older per-key list."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await _list(session, user_id, key)
+    await _ask(session, user_id, A)
+    await record_listing(
+        session,
+        group=ListingGroup(user_id=user_id, harness=OPENAI, kind=KEY),
+        version="*",
+        models=MODELS[:1],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    row.requested = []  # The outgoing worker completed its kind-wide claim.
+    await session.flush()
+    await _list(session, user_id, B)  # B already has a newer per-key result.
+
+    assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 1
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert [request["sign_in"] for request in row.requested] == [str(A)]
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert claim.sign_in == A
+    await record_listing(
+        session,
+        group=claim,
+        version="*",
+        models=MODELS[:1],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 0
+
+
+async def test_a_queued_per_key_refresh_only_marks_its_own_refusal_pending(session):
+    """The current request shape changes only the selected refused key to pending."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await _list(session, user_id, key, refused=True)
+    await _ask(session, user_id, A)
+    first = await session.get(UserCredential, A)
+    second = await session.get(UserCredential, B)
+    a = await user_listed_catalog(session, MODEL_PROVIDERS[OPENAI], first, version=None)
+    b = await user_listed_catalog(
+        session, MODEL_PROVIDERS[OPENAI], second, version=None
+    )
+    assert a.reason == "listing"
+    assert b.reason == "credential_unusable"
