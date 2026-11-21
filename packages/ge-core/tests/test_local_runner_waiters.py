@@ -519,11 +519,15 @@ def _assert_intent_deadline(
     state: RuntimeState,
     look_at: datetime | None,
     before: datetime,
+    after: datetime,
 ) -> None:
-    """The look left the relaunch's intent unclaimed and armed its expiry deadline."""
+    """The look left the relaunch's intent unclaimed and armed that intent's expiry,
+    which a call from *before* to *after* puts one timeout past its write."""
     timeout = timedelta(seconds=runner._launch_intent_timeout_seconds)
+    rounding = timedelta(milliseconds=1)
     assert state is RuntimeState.UNKNOWN
-    assert look_at is not None and before < look_at <= datetime.now(UTC) + timeout
+    assert look_at is not None
+    assert before + timeout - rounding <= look_at <= after + timeout + rounding
 
 
 def _bookkeeping_size(waiters: local_runner_waiters.LocalSupervisorWaiters) -> int:
@@ -760,9 +764,10 @@ async def test_non_blocking_recovery_leaves_a_relaunchs_intent_published_after_i
     state, look_at = await asyncio.to_thread(
         runner._watch_surviving_runtime, job_id, supervisor_exited=True
     )
+    after = datetime.now(UTC)
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
-    _assert_intent_deadline(runner, state, look_at, before)
+    _assert_intent_deadline(runner, state, look_at, before, after)
 
 
 async def test_a_look_whose_stage_another_look_cleared_leaves_a_relaunchs_intent(
@@ -791,9 +796,10 @@ async def test_a_look_whose_stage_another_look_cleared_leaves_a_relaunchs_intent
     state, look_at = await asyncio.to_thread(
         runner._watch_surviving_runtime, job_id, supervisor_exited=True
     )
+    after = datetime.now(UTC)
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
-    _assert_intent_deadline(runner, state, look_at, before)
+    _assert_intent_deadline(runner, state, look_at, before, after)
 
 
 async def test_publication_waiter_without_a_stage_nonce_leaves_a_relaunchs_intent(
