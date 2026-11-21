@@ -12,7 +12,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -46,9 +45,6 @@ OWNER_FILE = "owner.pid"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-#: How long a dying gate waits for the lanes writing into its folders to stop.
-_STOP_WAIT_SECONDS = 5.0
-_STOP_POLL_SECONDS = 0.05
 #: Scopes open in this process, innermost last: one signal reaps them all.
 _ACTIVE: list[_Owned] = []
 #: Whether the process already registered its one exit hook for those scopes.
@@ -107,20 +103,12 @@ def _forget_worktree(path: Path) -> None:
     )
 
 
-def _clean_all(deadline: float = _STOP_WAIT_SECONDS) -> None:
-    """Remove every scope this process holds, after a bounded wait for the lanes that
-    write into them to stop; a lane still running keeps its folder."""
-    stop = time.monotonic() + deadline
-    while _any_lanes_alive() and time.monotonic() < stop:
-        time.sleep(_STOP_POLL_SECONDS)
+def _clean_all() -> None:
+    """Remove every scope this process holds and no lane still writes into; a folder a
+    lane keeps is left for the next gate's prune, which skips live owners."""
     for owned in reversed(list(_ACTIVE)):
         if not _lanes_alive(owned.path):
             owned.clean()
-
-
-def _any_lanes_alive() -> bool:
-    """Whether any scope this process holds still has a lane writing into it."""
-    return any(_lanes_alive(owned.path) for owned in _ACTIVE)
 
 
 def _remove(path: Path) -> None:

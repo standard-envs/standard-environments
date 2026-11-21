@@ -9,7 +9,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -358,37 +357,40 @@ def test_an_unmarked_registration_is_left_alone(tmp_path, monkeypatch) -> None:
     assert tree.is_dir()
 
 
-def test_a_dying_gate_waits_for_its_lane_then_cleans(tmp_path) -> None:
-    """The bounded wait exists so a lane that is stopping can finish: the folder goes
-    once its marker is cleared, and stays while the marker is there."""
+def test_a_dying_gate_keeps_a_folder_its_lane_still_uses(tmp_path) -> None:
+    """A lane still writing keeps its folder rather than losing it under a write: the
+    dying gate leaves it for the next prune, which skips live owners."""
     root = _gate_root(tmp_path)
     folder = root / "ge-prepush-tree-busy"
     folder.mkdir()
-    record_lane(folder, os.getpid())
-    owned = gate_temp._Owned(folder)
-    gate_temp._ACTIVE.append(owned)
-    threading.Timer(0.3, lambda: forget_lane(folder, os.getpid())).start()
-
-    gate_temp._clean_all(deadline=5.0)
-
-    assert not folder.exists(), "the wait did not outlast the lane's stop"
-
-
-def test_a_dying_gate_keeps_a_folder_its_lane_still_uses(tmp_path) -> None:
-    """A lane that never stops keeps its folder rather than losing it under a write."""
-    root = _gate_root(tmp_path)
-    folder = root / "ge-prepush-tree-busy-still"
-    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
     record_lane(folder, os.getpid())
     owned = gate_temp._Owned(folder)
     gate_temp._ACTIVE.append(owned)
 
-    gate_temp._clean_all(deadline=0.1)
+    gate_temp._clean_all()
 
     assert folder.is_dir(), "a folder a live lane writes into was removed"
-    forget_lane(folder, os.getpid())
+    assert prune_gate_temp_dirs(root=root) == []
+    assert folder.is_dir(), "the next prune took a folder its lane still uses"
+
+
+def test_the_next_prune_removes_it_once_its_lane_is_gone(tmp_path) -> None:
+    """Nothing is lost by leaving it: the folder goes on the next pass."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-busy"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    record_lane(folder, os.getpid())
+    owned = gate_temp._Owned(folder)
+    gate_temp._ACTIVE.append(owned)
+    gate_temp._clean_all()
     gate_temp._ACTIVE.remove(owned)
-    owned.clean()
+
+    forget_lane(folder, os.getpid())
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert folder in removed
     assert not folder.exists()
 
 
