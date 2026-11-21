@@ -129,6 +129,7 @@ export function TrialGradingRetryControl({
   });
   // A no-output trial's one-task rerun; the kept key replays a lost response.
   const latestIntent = useRef<LatestVersionKey | undefined>(undefined);
+  const [latestTrial, setLatestTrial] = useState<string | null>(null);
   const latestVersion = useMutation({
     mutationFn: (offer: LatestVersionRerun) => {
       latestIntent.current = latestVersionKey(latestIntent.current, [offer.taskId]);
@@ -140,6 +141,7 @@ export function TrialGradingRetryControl({
       );
     },
     onSuccess: async () => {
+      setLatestTrial(trialId);
       latestIntent.current = undefined;
       await Promise.all([
         invalidateTrialDetail(queryClient, trialId, devUserId),
@@ -147,6 +149,8 @@ export function TrialGradingRetryControl({
       ]);
     },
   });
+  const latestDone = latestTrial === trialId ? latestVersion.data : null;
+  const latestError = latestTrial === trialId ? latestVersion.error : null;
   useEffect(() => {
     if (replacementJobId === null) return;
     if (active) {
@@ -187,11 +191,9 @@ export function TrialGradingRetryControl({
   ) : null;
   if (!state.data.retryable) {
     const offer = state.data.latestVersionRerun;
-    // T55: no agent output, so this trial's task runs at its newer version; a
-    // finished press keeps its notice after the refreshed detail drops the offer.
-    // Review finding shown invalid: the offer is a point-in-time read like the
-    // Runs list's retry state; a stale press gets the API's 409, not a new run.
-    if (offer || latestVersion.data) {
+    // No agent output: the offer runs this trial's task alone, and a finished press
+    // keeps its notice; a stale offer is refused by the API rather than launching.
+    if (offer || latestDone) {
       return (
         <>
           {replacement}
@@ -209,7 +211,7 @@ export function TrialGradingRetryControl({
               />
             </>
           ) : null}
-          {latestVersion.data ? (
+          {latestDone ? (
             <span
               role="status"
               aria-label="Use latest version result"
@@ -217,16 +219,16 @@ export function TrialGradingRetryControl({
             >
               Started a new run on this trial&apos;s newer version.
               <Link
-                href={`${sourceHref(runGroupSource(latestVersion.data))}?view=runs&group=${latestVersion.data.groupId}`}
+                href={`${sourceHref(runGroupSource(latestDone))}?view=runs&group=${latestDone.groupId}`}
                 className={buttonVariants({ size: "sm" })}
               >
                 Open the new run
               </Link>
             </span>
           ) : null}
-          {latestVersion.error ? (
+          {latestError ? (
             <span role="alert" className="text-err">
-              {latestVersion.error.message}
+              {latestError.message}
             </span>
           ) : null}
         </>

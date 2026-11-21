@@ -285,6 +285,50 @@ function rerunGroupWire() {
   };
 }
 
+it("does not carry a finished rerun to another trial", async () => {
+  /** A cached control reused for trial B must not claim A's new run. */
+  const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return Response.json(rerunGroupWire(), { status: 202 });
+      const other = String(url).includes(OTHER);
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: other
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await screen.findByRole("status", { name: "Use latest version result" });
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await screen.findByText("grading retry unavailable");
+  expect(
+    screen.queryByRole("status", { name: "Use latest version result" }),
+  ).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open the new run" })).toBeNull();
+});
+
 it("offers a one-task rerun when the agent left no output", async () => {
   /** T55: the trial page replaces the unavailable Retry grading with Use latest
    *  version for this trial's own task, never the whole group. */

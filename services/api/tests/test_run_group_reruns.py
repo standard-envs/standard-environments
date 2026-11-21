@@ -792,6 +792,15 @@ async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
         },
     }
     session.add(trial)
+    # The paired case: a recorded agent result in the same eligible group keeps
+    # no rerun offer, so removing the no-output gate would fail this assertion.
+    session.add(Job(job_id=jobs[forks[1].task_id], harbor_payload={}, n_total_trials=1))
+    recorded = _api_trial(jobs[forks[1].task_id], forks[1], 1, void=False)
+    recorded.harbor_payload = {
+        "agent_result": {"completed": True},
+        "_ge_evidence_authority": "batch_attested",
+    }
+    session.add(recorded)
     await session.commit()
     fixed = await _repoint(session, forks[0])
     await _repoint(session, forks[1])  # another family moved, which this page omits
@@ -801,6 +810,11 @@ async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
     assert detail.json()["grading_retry_reason"] == (
         "source agent failed; rerun the agent"
     )
+    recorded_detail = await client.get(
+        f"/trials/{recorded.trial_id}", headers=as_user(OWNER)
+    )
+    assert recorded_detail.status_code == 200, recorded_detail.text
+    assert recorded_detail.json()["latest_version_rerun"] is None
     offer = detail.json()["latest_version_rerun"]
     assert offer == {
         "group_id": first["group_id"],

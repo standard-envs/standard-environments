@@ -707,6 +707,10 @@ async def test_a_repeat_of_a_launching_one_task_press_answers_its_run(
     assert landed.status_code == 202, landed.text
     assert again.status_code == 202, again.text
     assert again.json()["group_id"] == landed.json()["group_id"]
+    assert [child["task_id"] for child in landed.json()["children"]] == [str(pushed)]
+    async with factory() as check:
+        cells = {c.ordinal: c for c in await _cells(check, started["campaign_id"])}
+    assert cells[1].state == "open"
 
 
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(

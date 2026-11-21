@@ -84,6 +84,8 @@ async def rerun_request(
 ) -> RunGroupSubmitRequest | ComparisonRerun | CampaignRejoin | RerunReplay:
     """*group_id*'s launch again over its source's tasks now, or only its failed tasks
     that moved to newer versions; *newer_task_id* runs that one eligible task alone."""
+    # The router validates the request and this service takes its fields, as `scope`;
+    # a schema object here would couple the service to the wire shape.
     group = await session.get(RunGroup, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
