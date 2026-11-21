@@ -892,6 +892,47 @@ async def test_a_mint_landing_inside_a_stops_revoke_is_still_revoked(
     assert await _asks(session) == []
 
 
+async def test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key(
+    client, session, users, gateway, api_app
+):
+    """A stop whose empty lookup answers after the owner is reactivated and the grant's
+    re-check ran must still leave the key the mint made revoked and unconfirmed."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    looked_up, go_on = asyncio.Event(), asyncio.Event()
+    stopping: list[asyncio.Task] = []
+
+    async def wait_inside_revoke() -> None:
+        """Hold the stop between its lookup and its delete until the grant is done."""
+        looked_up.set()
+        await go_on.wait()
+
+    async def deactivate_start_the_stop_and_reactivate() -> None:
+        """Run the stop to its lookup while the owner is inactive, then reactivate."""
+        for active in (False, True):
+            await session.execute(
+                sa.update(User).where(User.user_id == OWNER).values(is_active=active)
+            )
+            await session.commit()
+            if not active:
+                store.after_lookup = wait_inside_revoke
+                stopping.append(asyncio.create_task(_drain(session, store, api_app)))
+                await looked_up.wait()
+
+    store.before["mint"] = deactivate_start_the_stop_and_reactivate
+
+    made = await _se_key(client)
+    go_on.set()
+    await stopping[0]
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert ("mint", prefix) in [call[:2] for call in store.calls]
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
 def _stop_an_owner_mid_mint(session, store: _KeyStore, api_app) -> None:
     """Before the mint lands, deactivate the owner, run the stop, then reactivate."""
 

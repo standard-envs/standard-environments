@@ -1153,9 +1153,8 @@ def test_the_recorded_notice_carries_the_attributes_the_parse_reads() -> None:
 
 
 def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Received:
-    """A real call record's notice (logbook Step 22) as the client library hands it
-    over; *fields* replace its object metadata, None removing one, and while the owner,
-    session, start and call id remain it is renamed as `object_name` names it."""
+    """A recorded call notice (logbook Step 22) with *fields* set in its metadata, None
+    dropping one; given owner, session and call id it is named as `object_name` does."""
     message = json.loads(
         (DATA / "gateway_calls" / "call-record-notice.json").read_text()
     )[0]["message"]
@@ -1165,8 +1164,9 @@ def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Re
         resource = json.loads(data)
         merged = {**resource["metadata"], **fields}
         resource["metadata"] = meta = {k: v for k, v in merged.items() if v is not None}
-        if {"user_id", "session", "started_at", "call_id"} <= meta.keys():
-            stamp = meta["started_at"].replace(":", "").replace("-", "")
+        if {"user_id", "session", "call_id"} <= meta.keys():
+            started = meta.get("started_at", "unknown")
+            stamp = started.replace(":", "").replace("-", "")
             _rename(
                 attributes,
                 resource,

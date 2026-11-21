@@ -1259,9 +1259,15 @@ the key no longer works; a revoke that lands while the key is being made may be 
 key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
 took its row with it, so the re-check writes the ask alone. `stop_se_key` revokes on every ask
 whose key no longer works, even when `released_at` is already set, and on every ask for a released
-row even while its key works, since nothing mints a released key again. A stop can look the alias up
-before the mint and commit `released_at` after the grant's re-check wrote its ask; until
-2026-11-15 that ask then found the row released, did nothing, and left the new LiteLLM key live
+row even while its key works, since nothing mints a released key again. It commits `released_at`
+before the alias lookup, so a grant whose re-check runs after that commit finds the row released
+and writes the ask, and one whose re-check ran first had already minted a key that lookup finds
+(`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`); a failed revoke
+leaves the row released and its ask kept. Until 2026-11-21 the stop committed `released_at` after
+the revoke, so an empty lookup answered after the owner was reactivated and the mint confirmed left
+that key live with nothing to revoke it. Until 2026-11-15 a stop that looked the alias up before
+the mint and released the row after the grant's re-check wrote its ask left the key live too, as
+that ask found the row released and did nothing
 (`test_a_mint_landing_inside_a_stops_revoke_is_still_revoked`). A repeated revoke costs one
 `/key/list` call and logs no error.
 

@@ -128,8 +128,8 @@ async def stop_se_key(
     prefix: str,
     gateway_id: str | None,
 ) -> None:
-    """Revoke an SE key's LiteLLM key by alias on every ask once it no longer works or
-    a stop released it, and commit; a deleted row stops on its ask's gateway."""
+    """Release an SE key's row, commit, then revoke its LiteLLM key by alias on every
+    ask once it stops working or was released; a deleted row uses its ask's gateway."""
     access = await session.get(SeKeyAccess, prefix, populate_existing=True)
     if access is not None:
         # A mint can land after the stop that released the row, and nothing mints a
@@ -137,13 +137,14 @@ async def stop_se_key(
         if access.released_at is None and await _still_works(session, access):
             return
         gateway_id = access.gateway_id
+        # Released before the lookup (review 2026-11-21), so a mint that lands during
+        # it finds the row released and the grant asks for another stop.
+        access.released_at = datetime.now(UTC)
+        await session.commit()
     # A gateway dropped from the retired list has no client here, so only shutting that
     # gateway down stops its keys; an unreleased row would retry an ask nothing serves.
     if gateway_id is not None and gateway_id in lifecycle.gateway_ids:
         await lifecycle.revoke_se_key(prefix, gateway_id=gateway_id)
-    if access is not None:
-        access.released_at = datetime.now(UTC)
-    await session.commit()
 
 
 async def grant_se_key(
