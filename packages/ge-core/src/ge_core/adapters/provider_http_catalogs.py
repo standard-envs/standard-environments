@@ -130,8 +130,8 @@ def _parse_catalog(body: bytes, secret: str) -> Any:
 
 
 class _HttpCatalog:
-    """One provider's HTTP catalog, listed live and held nowhere: the operator's
-    platform key lists it, a caller's own key is the fallback."""
+    """One provider's HTTP catalog, held nowhere: a display read takes its stored row,
+    admission and a caller with no stored reader list live."""
 
     ENDPOINT: str
     _PREFER_SUPPLIED_CREDENTIAL = False

@@ -267,7 +267,8 @@ class ModelCatalogService:
         return tuple(pid for pid in self._sources if self.has_platform_key(pid))
 
     def stored_provider_ids(self) -> tuple[str, ...]:
-        """The providers whose public list is a stored row, which a sync keeps."""
+        """The providers whose list is a stored row a sync keeps: public lists and
+        direct providers that have a platform key."""
         return tuple(
             pid
             for pid, source in self._sources.items()

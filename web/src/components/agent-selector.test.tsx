@@ -1325,6 +1325,69 @@ describe("AgentSelector", () => {
     expect(loadCredentialModels).toHaveBeenCalledTimes(2);
   });
 
+  it("asks a held credential listing again when the viewer's listings change (PR 2552)", async () => {
+    installFakeEventSource();
+    const { Wrapper } = liveWrapper();
+    const providerModelId = "cheaperinference/acme-model";
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      modelRoutes: [
+        {
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+        },
+      ],
+    };
+    const byokTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const listed = { ...model("acme-model"), harborModelName: providerModelId, provider: "cheaperinference" };
+    // A stored list is read at any age: its price was observed 25 h before it loaded.
+    const aged = {
+      ...listed,
+      price: { ...listed.price, observedAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() },
+    };
+    const loadCredentialModels = vi.fn().mockResolvedValue({ items: [aged], total: 1, freshness: "fresh" });
+    const onCredentialListingsChange = vi.fn();
+
+    render(
+      <Wrapper>
+        <AgentSelector
+          {...selectorRoster([routed])}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          devUserId="dev-contributor"
+          loadCredentialModels={loadCredentialModels}
+          onCredentialListingsChange={onCredentialListingsChange}
+        />
+      </Wrapper>,
+    );
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+    // The API reports a stored list as fresh at any age; the picker shows it as reported.
+    await waitFor(() =>
+      expect(onCredentialListingsChange).toHaveBeenLastCalledWith(
+        new Map([[OTHER_CREDENTIAL_ID, expect.objectContaining({ freshness: "fresh" })]]),
+      ),
+    );
+
+    // A sweep or Refresh models stores a new group list; the held record is asked again.
+    await act(async () => {
+      emitChange(["listings:dev-contributor"]);
+    });
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();

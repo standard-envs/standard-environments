@@ -570,7 +570,9 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   ].filter((value) => !Number.isNaN(value));
   if (deadlines.length === 0) return undefined;
   // A deadline already past at load is a stored list read at any age: asking again
-  // returns the same row, so it waits for a roster change, not a timer.
+  // returns the same row, so it waits for a listing or roster event, not a timer.
+  // Review (PR 2552), shown invalid: it stays `fresh` as the API reports it; its
+  // prices are the last sync's, and admission lists live.
   const earliest = Math.min(...deadlines);
   return earliest <= loadedAt ? undefined : Math.max(earliest, window);
 }
@@ -805,6 +807,16 @@ export function AgentSelector({
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
+  // A stored list changed (a sweep or Refresh models): held records are asked again.
+  useEffect(() => {
+    const subject = liveSubject.listings(viewerId);
+    if (!live || !subject || targetCredentialIds === "") return undefined;
+    return live.add([subject], () => {
+      for (const controller of inFlightRef.current.values()) controller.abort();
+      inFlightRef.current.clear();
+      setListingRecords(new Map());
+    });
+  }, [live, viewerId, targetCredentialIds]);
   // A roster read after a held listing is the later word (a refresh reached it): the
   // record is dropped and asked again, once per roster read, never on a timer.
   const askedAfterRoster = useRef(new Map<string, string>());

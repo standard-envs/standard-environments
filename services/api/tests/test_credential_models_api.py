@@ -637,9 +637,8 @@ async def test_an_admission_read_lists_live_and_reads_old_prices_stale(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """Codex r1 P1 (PR 423): CheaperInference prices are valid for 24 hours, so an
-    admission read never serves a week-old listing as fresh. The picker no longer
-    makes that read (it takes the stored list), so this one asks the service."""
+    """Codex r1 P1 (PR 423): an admission read never serves a week-old CheaperInference
+    listing as fresh; the picker takes the stored list, so this asks the service."""
     from ge_api.db.tables import UserCredential
     from ge_api.services.model_catalogs import credential_ref
     from ge_core.ports.model_gateway import CatalogFreshness, FreshnessRequirement
@@ -1075,6 +1074,59 @@ async def test_a_stored_account_read_answers_from_one_snapshot_of_its_group(
 
     assert stored is not None
     assert [model.provider_model_id for model in stored.models] == ["glm-5.3"]
+
+
+async def test_a_group_with_only_a_failed_listing_lists_each_key_live(
+    client: httpx.AsyncClient,
+    api_app,
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """PR 2552: a failed listing names no owner, so it is no key's answer; each key of
+    the group asks its provider rather than showing the failure another key met."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import UserCliModels, UserCredential
+    from ge_api.services.user_cli_models import ListingGroup, record_listing
+    from ge_core.cli_listing import listing_provider_id
+    from ge_core.models.credential import CredentialKind
+
+    ids, asked, service = await _two_cheaperinference_keys(
+        client, api_app, session, monkeypatch, users
+    )
+    user_id = (await session.get(UserCredential, ids["first"])).user_id
+    await session.execute(sa.delete(UserCliModels))
+    await record_listing(
+        session,
+        group=ListingGroup(
+            user_id=user_id,
+            harness=listing_provider_id(MODEL_PROVIDERS["cheaperinference"]),
+            kind=CredentialKind.API_KEY,
+        ),
+        version="*",
+        models=[],
+        reason="provider_unavailable",
+        reported_version=None,
+    )
+    await session.flush()
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        listed = {
+            name: await client.get(
+                f"/settings/credentials/{ids[name]}/models",
+                headers=as_user(users["contributor"]),
+            )
+            for name in ("first", "second")
+        }
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert {
+        name: [item["provider_model_id"] for item in response.json()["items"]]
+        for name, response in listed.items()
+    } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
+    assert sorted(asked) == ["first", "second"]
 
 
 @pytest.mark.parametrize(

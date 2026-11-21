@@ -110,3 +110,17 @@
   status: pass
   method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read and listed_catalog in services/model_catalogs.py; other sections were not re-read."
   details: "The listed_with check and the list answered come from one read of the group row (PR 2552 round 2)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:39:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph and the own-key route paragraph against agent-selector.tsx (the listings subscription, rosterObservedAt) and StoredAccountCatalogs.read in services/model_catalogs.py (a group with only failed listings reads live); the rest of the note was not re-read."
+  details: "Round 3 of PR 2552: a listings event drops held credential listings; any key of a group with only failed listings lists live."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:39:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read (the failed-only group branch); other sections were not re-read."
+  details: "A key of a group with only failed listings lists live (PR 2552 round 3)."
