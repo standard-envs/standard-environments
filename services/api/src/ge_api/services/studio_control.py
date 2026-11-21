@@ -28,6 +28,7 @@ from ge_api.services.endpoints import (
     EditSuperseded,
     EndpointNotFound,
     EndpointRefused,
+    ProbeSuperseded,
     Resolver,
     _lock,
     _probe_target,
@@ -686,9 +687,8 @@ async def begin_load(
                     job.state = "failed"
                     job.error = "endpoint routing changed during load"
                 except EndpointRefused:
-                    # refresh_endpoint flushes registered rows before raising on
-                    # a partial gateway refusal; commit them the same way the
-                    # manual refresh route's `_persist_partial` does.
+                    # A partial gateway refusal flushes its registered rows first, and
+                    # ProbeSuperseded leaves a newer catalog: commit, then check status.
                     try:
                         await fresh_session.commit()
                         async with _studio_deadline(deadline):
@@ -780,16 +780,20 @@ async def unload(
             "after it; the model list updates at the next refresh",
         ) from exc
     # The gateway writes run past the deadline: cut, they would orphan a deployment.
-    refreshed, _ = await refresh_endpoint(
-        session,
-        store,
-        settings,
-        proxy,
-        endpoint,
-        transport=transport,
-        resolver=resolver,
-        prior_probe=probed,
-    )
+    try:
+        refreshed, _ = await refresh_endpoint(
+            session,
+            store,
+            settings,
+            proxy,
+            endpoint,
+            transport=transport,
+            resolver=resolver,
+            prior_probe=probed,
+        )
+    except ProbeSuperseded:
+        # A newer refresh committed its catalog first; the lock re-read it here.
+        return endpoint
     return refreshed
 
 

@@ -408,14 +408,16 @@ async def test_a_dripping_post_load_status_ends_within_the_studio_load_timeout(
     assert lease is None
 
 
+@pytest.mark.parametrize("held", ["/v1/load-progress", "/v1/status"])
 async def test_a_dripping_studio_progress_read_ends_within_the_studio_load_timeout(
     client: httpx.AsyncClient,
     users: dict[str, str],
     api_app,
     monkeypatch: pytest.MonkeyPatch,
+    held: str,
 ) -> None:
-    """A Studio that never finishes `/v1/load-progress` gets the page 502 at the
-    deadline rather than holding its request open."""
+    """A Studio that never finishes `/v1/load-progress`, or the `/v1/status` read after
+    it answers, gets the page 502 at the snapshot bound rather than a held request."""
     from ge_api.services import studio_control
 
     headers = as_user(users["contributor"])
@@ -424,8 +426,9 @@ async def test_a_dripping_studio_progress_read_ends_within_the_studio_load_timeo
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(studio_control, "PROBE_TIMEOUT_SECONDS", 0.25)
+    answered = {"phase": "ready", "bytes_loaded": 1, "bytes_total": 1, "fraction": 1.0}
     api_app.state.endpoint_transport = _DrippingServer(
-        _STUDIO_ROUTES, "/v1/load-progress"
+        {**_STUDIO_ROUTES, ("GET", "/v1/load-progress"): (200, answered)}, held
     )
     progress = await asyncio.wait_for(
         client.get(
@@ -540,3 +543,96 @@ async def test_a_trial_drain_longer_than_the_studio_timeout_still_loads(
     job = api_app.state.studio_loads[UUID(endpoint_id)]
     await asyncio.wait_for(job.task, timeout=10)
     assert job.state == "loaded", job.error
+
+
+def _owner_refresh_during(client, headers, endpoint_id, server, monkeypatch):
+    """Patch `probe_now` so that after its probe, Studio lists a second model and the
+    owner's Refresh models commits it, then the older probe is handed back."""
+    from ge_api.services import studio_control
+
+    real_probe_now = studio_control.probe_now
+
+    async def probe_then_owner_refresh(*args, **kwargs):
+        """Probe Studio, then let a newer refresh commit before returning."""
+        probed = await real_probe_now(*args, **kwargs)
+        server.routes[("GET", "/v1/models")] = (
+            200,
+            studio_api.UNSLOTH_STUDIO_TWO_MODELS,
+        )
+        assert len((await _refresh(client, headers, endpoint_id))["models"]) == 2
+        return probed
+
+    monkeypatch.setattr(studio_control, "probe_now", probe_then_owner_refresh)
+
+
+async def _listed(session: AsyncSession, endpoint_id: str) -> set[str]:
+    """The model ids the endpoint's catalog still lists."""
+    from ge_api.db.tables import EndpointModel
+
+    rows = await session.scalars(
+        sa.select(EndpointModel.model_id).where(
+            EndpointModel.endpoint_id == UUID(endpoint_id),
+            EndpointModel.disappeared_at.is_(None),
+        )
+    )
+    return set(rows)
+
+
+async def test_a_load_keeps_a_newer_catalog_the_owner_refreshed_meanwhile(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A load's post-load probe, older than an owner's refresh that committed while
+    it waited for the endpoint lock, does not drop the models that refresh found."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    server = FakeServer(_loaded_routes())
+    api_app.state.endpoint_transport = server
+    _owner_refresh_during(client, headers, endpoint_id, server, monkeypatch)
+    accepted = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert accepted.status_code == 202, accepted.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(job.task, timeout=10)
+    assert job.state == "loaded", job.error
+    assert "unsloth/Qwen3.5-4B-GGUF" in await _listed(session, endpoint_id)
+
+
+async def test_an_unload_keeps_a_newer_catalog_the_owner_refreshed_meanwhile(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unload's refresh probe, older than an owner's refresh that committed first,
+    returns the newer catalog instead of dropping the models it found."""
+    headers = as_user(users["contributor"])
+    server = FakeServer(
+        {
+            **_STUDIO_ROUTES,
+            ("POST", "/v1/unload"): (
+                200,
+                {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"},
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = server
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    _owner_refresh_during(client, headers, endpoint_id, server, monkeypatch)
+    unloaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/unload",
+        headers=headers,
+    )
+    assert unloaded.status_code == 200, unloaded.text
+    assert len(unloaded.json()["models"]) == 2
+    assert "unsloth/Qwen3.5-4B-GGUF" in await _listed(session, endpoint_id)

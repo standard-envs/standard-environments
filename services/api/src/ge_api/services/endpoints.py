@@ -1168,6 +1168,8 @@ async def refresh_endpoint(
     if prior_probe is not None:
         # The catalog is dated from what the server answered, not from the merge.
         now, target, result = prior_probe
+        if endpoint.last_probe_at is not None and endpoint.last_probe_at > now:
+            raise ProbeSuperseded("a newer probe committed while this one waited")
     else:
         now = datetime.now(UTC)
         target, result = await _probe_at(

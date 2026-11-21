@@ -208,6 +208,7 @@ async def _refresh_lane_facts(
     resolver: Resolver | None,
     transport: EndpointTransport | None,
     refresh_cache: dict[UUID, float],
+    refresh_deadline: float | None = None,
 ) -> None:
     """Best-effort live `/v1/status` refresh before judging candidates, so a
     model the principal unloaded from Studio's own UI is not admitted on
@@ -221,7 +222,10 @@ async def _refresh_lane_facts(
         if now - refresh_cache.get(endpoint_id, -STUDIO_LANE_REFRESH_SECONDS)
         >= STUDIO_LANE_REFRESH_SECONDS
     }
-    if not due:
+    loop = asyncio.get_running_loop()
+    # One window per tick: every pass under the admission lock shares the first's end.
+    when = refresh_deadline or loop.time() + STUDIO_LANE_REFRESH_SECONDS
+    if not due or when <= loop.time():
         return
     endpoints = (
         await session.scalars(
@@ -235,7 +239,7 @@ async def _refresh_lane_facts(
     # 2026-11-21, PR 2499 parity (reproduced): a server dripping bytes under the 10 s
     # per-read bound held this pass, and the admission lock, without end.
     # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
-    deadline = asyncio.timeout(STUDIO_LANE_REFRESH_SECONDS)
+    deadline = asyncio.timeout_at(when)
     try:
         async with deadline:
             # Least recently refreshed first, so one endpoint that holds the pass
@@ -586,6 +590,7 @@ async def studio_admission_for_tick(
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
     refresh_cache: dict[UUID, float] | None = None,
+    refresh_deadline: float | None = None,
     proxy: LiteLlmProxyClient | None = None,
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
     load_jobs: dict[UUID, StudioLoadJob] | None = None,
@@ -611,6 +616,9 @@ async def studio_admission_for_tick(
 
     `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
     caller that blocks it for another reason frees its capacity (433).
+
+    `refresh_deadline` (loop time) ends the live refresh, so every pass in one tick
+    shares one window instead of each opening its own.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
@@ -621,6 +629,7 @@ async def studio_admission_for_tick(
             resolver=resolver,
             transport=transport,
             refresh_cache=refresh_cache if refresh_cache is not None else {},
+            refresh_deadline=refresh_deadline,
         )
     load_triggering = (
         store is not None

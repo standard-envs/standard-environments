@@ -96,3 +96,9 @@
   status: unknown
   method: "Dependency-only: named because studio_admission.py changed. Searched the body for Studio, studio_admission and refresh: no hit describes the admission refresh pass. Not re-read otherwise."
   details: "No worker-loop behaviour this note states changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T21:19:28Z"
+  kind: reread
+  status: pass
+  method: "Reread the Studio load/unload/progress paragraph against studio_control.py (load post-steps, unload's ProbeSuperseded catch, progress reads) and endpoints.refresh_endpoint's prior_probe check; corrected the lease promise to the Studio reads and added the superseded-probe rule."

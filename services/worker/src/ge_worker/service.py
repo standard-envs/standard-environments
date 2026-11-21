@@ -370,6 +370,7 @@ from ge_worker.schema_gate import (
 )
 from ge_worker.settings import WorkerSettings
 from ge_worker.studio_admission import (
+    STUDIO_LANE_REFRESH_SECONDS,
     StudioTickAdmission,
     reserve_lanes,
     studio_admission_for_tick,
@@ -5798,6 +5799,7 @@ class JobService:
         *,
         loads: bool,
         candidate_job_ids: set[UUID] | None = None,
+        refresh_deadline: float | None = None,
     ) -> StudioTickAdmission:
         """One Studio admission read; `loads=False` withholds the sessionmaker,
         so the pass reads lanes without starting any model load (423 + 433)."""
@@ -5806,6 +5808,7 @@ class JobService:
             store=self._services.secrets,
             settings=self._services.settings,
             refresh_cache=self._studio_lane_refresh_at,
+            refresh_deadline=refresh_deadline,
             proxy=self._services.litellm_proxy,
             sessionmaker=self._sessionmaker if loads else None,
             load_jobs=self._studio_load_jobs,
@@ -5831,11 +5834,19 @@ class JobService:
         # A cap RUNNING trials already fill blocks a job whatever else happens,
         # so skip those up front instead of one per pass (433 Codex P1).
         skipped: set[UUID] = set(cap_alone.cap_full_job_ids)
+        # Every pass below shares one live-refresh window, however many it takes.
+        refresh_deadline = (
+            asyncio.get_running_loop().time() + STUDIO_LANE_REFRESH_SECONDS
+        )
         # Settle the group blocks with loads off: a load is a side effect, and a
         # job its group will block must never start one (423 + 433).
         for _passes in range(await self._joint_admission_bound(session)):
             studio = await self._studio_pass(
-                session, skipped, loads=False, candidate_job_ids=candidate_job_ids
+                session,
+                skipped,
+                loads=False,
+                candidate_job_ids=candidate_job_ids,
+                refresh_deadline=refresh_deadline,
             )
             group = await run_group_concurrency_for_tick(
                 session,
@@ -5860,6 +5871,7 @@ class JobService:
             skipped | withheld,
             loads=True,
             candidate_job_ids=candidate_job_ids,
+            refresh_deadline=refresh_deadline,
         )
         for job_id in withheld:
             studio.blocked_job_ids.append(job_id)

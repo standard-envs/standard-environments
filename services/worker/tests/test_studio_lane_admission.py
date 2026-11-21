@@ -808,3 +808,39 @@ async def test_a_check_cut_by_the_window_is_not_retried_in_the_same_tick(
         )
 
     assert transport.calls == 1
+
+
+async def test_every_pass_in_a_tick_shares_one_refresh_window(
+    session, users, monkeypatch
+) -> None:
+    """With two dripping endpoints, a second pass in the same tick does not open a
+    new window for the endpoint the first pass's window never reached."""
+    from ge_worker import studio_admission
+
+    for n in (1, 2):
+        alias = f"sh-0000034{n}-drip"
+        await _endpoint(
+            session, users, label=f"studio-drip-{n}", alias=alias, parallel_slots=4
+        )
+        session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    transport = _DrippingStatus(active_model=None, parallel_slots=None)
+    cache: dict = {}
+    started = asyncio.get_running_loop().time()
+
+    for _ in range(2):
+        await asyncio.wait_for(
+            studio_admission_for_tick(
+                session,
+                store=_UnusedStore(),
+                settings=Settings(),
+                resolver=_FakeResolver(),
+                transport=transport,
+                refresh_cache=cache,
+                refresh_deadline=started + 0.5,
+            ),
+            timeout=5,
+        )
+
+    assert transport.calls == 1
