@@ -122,6 +122,9 @@ async def store_platform_catalog(
             ).where(PlatformCatalog.provider_id == provider_id)
         )
     ).one_or_none()
+    # Review (an older row stamped by a fast host clock blocks refreshes) does not hold:
+    # it refuses only while database time is behind that stamp, and no skew incident is
+    # recorded; the next start pass or admin Refresh past it replaces the row.
     if before is not None and before.observed_at > catalog.observed_at:
         return False
     values = {

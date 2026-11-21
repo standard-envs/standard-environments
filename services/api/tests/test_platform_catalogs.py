@@ -402,6 +402,33 @@ async def test_a_refresh_orders_by_the_database_clock_not_the_fetchers(
     assert row is not None and len(row.models) == 2
 
 
+async def test_the_stored_time_follows_the_database_clock_when_the_process_clock_is_off(
+    session, wakes, monkeypatch
+) -> None:
+    """A process clock a year ahead stamps nothing: the row has the database's time."""
+    skewed = datetime.now(UTC) + timedelta(days=365)
+
+    class SkewedClock(datetime):
+        """A `datetime` whose `now` answers the skewed process clock."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Answer the skewed time."""
+            return skewed
+
+    monkeypatch.setattr(platform_catalogs, "datetime", SkewedClock)
+    sessions = worker_sessions(session)
+    opened = await session.scalar(sa.select(sa.func.clock_timestamp()))
+
+    await refresh_platform_catalogs(
+        sessions, _service(sessions, _Gateway(_catalog(skewed, "acme/alpha")))
+    )
+
+    closed = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    row = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert row is not None and opened <= row.observed_at <= closed
+
+
 async def test_a_refresh_sent_first_never_replaces_one_sent_later(
     isolated_engine, wakes
 ) -> None:
