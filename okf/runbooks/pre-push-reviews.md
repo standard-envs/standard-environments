@@ -250,6 +250,12 @@ behaviour changed adds:
    at a time, stopping at the first hop that has any. A nested `conftest.py` importing
    the file runs its folder; a test root's own conftest does not run the root.
 
+Since 2026-11-21 the hook also runs the web tests whose source names a changed file outside
+`web/`, such as `services/api/openapi.json`, which several web tests read. They run on their own,
+with no lint of files nobody changed, and the hook prints them as `web tests naming a changed
+file`. A full web run already includes them. Before then a push that changed no `web/` file ran
+no web test, so a web test reading the API contract was skipped when only the API changed.
+
 `ge-okf surface <base>` draws the same selection as graph nodes (`okf/surface.html`),
 and `ge-okf graph` adds a layer linking each test to the files it is aimed at. The
 hook prints what the push touched, what moved in each file, the tests chosen and how

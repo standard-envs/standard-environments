@@ -110,10 +110,13 @@ only the platform rotates it, and the runner writes it as `GROK_AUTH_JSON_PATH`.
 A Meta API key (provider `meta`, kind `api_key` only, since 2026-11-20) drives
 muse-code: `env_for` hands it as `META_API_KEY` and unsets `MUSE_CODE_BASE_URL`, so
 the CLI runs against its native endpoint and no base-URL override is offered. The
-credential form names it "Meta" and offers one API-key paste field and no OAuth field.
-Before 2026-11-21 it showed the lower-case id and a generic hint. A web test checks the
-client's known-provider list and descriptor table against the API's `CredentialProvider`
-enum, except `self_hosted`, which is never a vault row. Since
+web catalog labels it "Meta" on saved rows and in the edit form, and gives it one API-key
+paste field with a "Meta dashboard API key" hint and no OAuth descriptor. The add form's
+dropdown already read "Meta", from the API's `credential_options`. Before 2026-11-21
+saved rows and the edit form showed the lower-case id and the hint was the generic
+"Paste the credential". A web test checks the client's known-provider list and
+descriptor table against the API's `CredentialProvider` enum, except `self_hosted`,
+which is never a vault row. Since
 2026-10-27 an in-app plugin run and a Task QA session hand their CLI the same value a trial
 gets (`credential.agent_secret`), so a grok plugin run holds that copy too.
 Provider support is specific; no universal OAuth path is implied. The runner

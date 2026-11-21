@@ -1538,6 +1538,30 @@ def test_selected_python_tests_run_through_the_bounded_runner(
     assert "-n" not in command
 
 
+def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A web test that reads a changed API file runs by itself, a file no web test names
+    runs nothing, and a full web run already includes the reader."""
+    monkeypatch.chdir(tmp_path)
+    tests = tmp_path / "web/src/lib"
+    tests.mkdir(parents=True)
+    (tests / "catalog.test.ts").write_text('read("../services/api/openapi.json")\n')
+    (tests / "other.test.ts").write_text("it('works', () => {})\n")
+    (tmp_path / "web/node_modules").mkdir()
+    monkeypatch.setattr(gate, "link_zero_packages", lambda: None)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    vitest = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
+    gate.execute(["services/api/openapi.json"])
+    assert commands == [[*vitest, "src/lib/catalog.test.ts"]]
+    commands.clear()
+    gate.execute(["services/api/unread.json"])
+    assert commands == []
+    gate.execute(["services/api/openapi.json"], full_web=True)
+    assert commands == [vitest]
+
+
 def test_full_cli_option_cannot_select_repository_wide_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

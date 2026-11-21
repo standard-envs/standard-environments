@@ -232,6 +232,26 @@ def existing(paths: list[str]) -> list[str]:
     return [path for path in paths if Path(path).is_file()]
 
 
+@functools.cache
+def _web_test_texts(tree: str) -> tuple[tuple[str, str], ...]:
+    """Read every web test file under *tree*'s `web/src`."""
+    return tuple(
+        (str(test.relative_to(tree)), test.read_text(errors="ignore"))
+        for suffix in WEB_SOURCE_TEST_SUFFIXES
+        for test in sorted(Path(tree, "web/src").rglob(f"*{suffix}"))
+    )
+
+
+def web_readers(paths: list[str]) -> list[str]:
+    """Web tests naming a changed file outside `web/`, such as the API contract."""
+    named = [path for path in paths if not path.startswith("web/")]
+    return [
+        test
+        for test, text in _web_test_texts(str(Path.cwd()))
+        if any(path in text for path in named)
+    ]
+
+
 def run(command: list[str], **options: Any) -> None:
     """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`."""
     subprocess.run(command, check=True, **options)
@@ -1483,7 +1503,8 @@ def execute(
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
     web_paths = existing([path for path in paths if test_kind(path) == "web"])
-    if web_paths or full_web:
+    readers = [] if full_web else [t for t in web_readers(paths) if t not in web_paths]
+    if web_paths or readers or full_web:
         ensure_web_dependencies()
     if python_paths and lint_python:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
@@ -1557,11 +1578,28 @@ def execute(
         )
     if full_web:
         run(["pnpm", "--dir", "web", "exec", "vitest", "run"])
-    elif web_paths:
+    elif web_paths or readers:
         relative_web_paths = [path.removeprefix("web/") for path in web_paths]
-        if lint_web:
+        if readers:
+            print(
+                f"pre-push: web tests naming a changed file: {', '.join(readers)}",
+                flush=True,
+            )
+        if lint_web and relative_web_paths:
             run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
-        run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
+        reader_paths = [path.removeprefix("web/") for path in readers]
+        run(
+            [
+                "pnpm",
+                "--dir",
+                "web",
+                "exec",
+                "vitest",
+                "run",
+                *relative_web_paths,
+                *reader_paths,
+            ]
+        )
 
 
 def execute_gate(
