@@ -1926,10 +1926,28 @@ async def _await_pid_written(
     return int(pid_file.read_text().splitlines()[0])
 
 
+class _PidReadinessClients(set[asyncio.StreamWriter]):
+    """Track the readiness server's accepted client writers."""
+
+    def __init__(self) -> None:
+        """Start with an open server and no clients."""
+        super().__init__()
+        self.closing = False
+
+    def register(self, writer: asyncio.StreamWriter) -> bool:
+        """Track a writer before starting its reader."""
+        if self.closing:
+            writer.close()
+            return False
+        self.add(writer)
+        return True
+
+
 async def _close_pid_readiness(
-    server: asyncio.Server, clients: set[asyncio.StreamWriter]
+    server: asyncio.Server, clients: _PidReadinessClients
 ) -> None:
     """Close the readiness server and its clients before process cleanup."""
+    clients.closing = True
     server.close()
     for client in tuple(clients):
         client.close()
@@ -1963,11 +1981,12 @@ async def test_pid_readiness_shutdown_closes_a_stalled_client(
     """Server cleanup finishes even when a connected client sends nothing."""
     monkeypatch.delattr(asyncio.Server, "close_clients", raising=False)
     connected = asyncio.Event()
-    clients: set[asyncio.StreamWriter] = set()
+    clients = _PidReadinessClients()
 
     async def stall(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Hold a real connection until the server or client closes it."""
-        clients.add(writer)
+        if not clients.register(writer):
+            return
         connected.set()
         try:
             await reader.read()
@@ -1990,6 +2009,56 @@ async def test_pid_readiness_shutdown_closes_a_stalled_client(
         await server.wait_closed()
 
 
+async def test_pid_readiness_shutdown_closes_a_late_registered_client() -> None:
+    """An accepted transport cannot outlive shutdown before registration runs."""
+    loop = asyncio.get_running_loop()
+    transport_attached = asyncio.Event()
+    clients = _PidReadinessClients()
+
+    async def hold(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Keep the client open until the server closes it."""
+        try:
+            await reader.read()
+        finally:
+            clients.discard(writer)
+            writer.close()
+            await writer.wait_closed()
+
+    def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Register the writer before scheduling its reader."""
+        if clients.register(writer):
+            asyncio.create_task(hold(reader, writer))
+
+    class DeferredProtocol(asyncio.StreamReaderProtocol):
+        """Run connection_made one turn after the transport is attached."""
+
+        def connection_made(self, transport: asyncio.BaseTransport) -> None:
+            """Expose the gap before the stream callback receives its writer."""
+            transport_attached.set()
+            loop.call_soon(super().connection_made, transport)
+
+    server = await loop.create_server(
+        lambda: DeferredProtocol(asyncio.StreamReader(), client_connected_cb=accept),
+        "127.0.0.1",
+        0,
+    )
+    client_task = asyncio.create_task(
+        asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
+    )
+    await asyncio.wait_for(transport_attached.wait(), timeout=5)
+    assert not clients
+    try:
+        async with asyncio.timeout(1):
+            await _close_pid_readiness(server, clients)
+    finally:
+        _, client = await client_task
+        client.close()
+        await client.wait_closed()
+        for writer in tuple(clients):
+            writer.close()
+        await server.wait_closed()
+
+
 async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
     tmp_path: Path,
 ) -> None:
@@ -1998,7 +2067,7 @@ async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
     pid_file_opened: asyncio.Future[None] = loop.create_future()
     pid_written: asyncio.Future[int] = loop.create_future()
     allow_write = asyncio.Event()
-    clients: set[asyncio.StreamWriter] = set()
+    clients = _PidReadinessClients()
 
     async def record_pid(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -2021,8 +2090,8 @@ async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
 
     def accept_pid(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Track an accepted client before its reader task can be scheduled."""
-        clients.add(writer)
-        asyncio.create_task(record_pid(reader, writer))
+        if clients.register(writer):
+            asyncio.create_task(record_pid(reader, writer))
 
     readiness_server = await asyncio.start_server(accept_pid, "127.0.0.1", 0)
     readiness_port = readiness_server.sockets[0].getsockname()[1]
