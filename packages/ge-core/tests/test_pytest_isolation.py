@@ -4,6 +4,7 @@ read."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import sys
 from pathlib import Path
@@ -48,3 +49,34 @@ async def test_read_fifo_line_fails_when_the_writer_exits_without_a_line(
     )
     assert await read_fifo_line(fifo, timeout=5.0) == "ready\n"
     assert await writer.wait() == 0
+
+
+async def test_read_fifo_line_closes_the_fifo_when_its_reader_cannot_register(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loop that refuses the FIFO's reader raises that error with the FIFO's
+    descriptor already closed."""
+    fifo = tmp_path / "ready.fifo"
+    os.mkfifo(fifo)
+    real_open = os.open
+    opened: list[int] = []
+
+    def recording_open(path: Path, flags: int) -> int:
+        """Open as `os.open` does, keeping the descriptor to check afterwards."""
+        opened.append(real_open(path, flags))
+        return opened[-1]
+
+    def refuse(fd: int, callback: object) -> None:
+        """Fail as a selector that cannot watch one more descriptor."""
+        raise OSError(errno.EMFILE, "selector full")
+
+    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_reader", refuse)
+    with pytest.raises(OSError, match="selector full"):
+        await read_fifo_line(fifo, timeout=1.0)
+    monkeypatch.undo()
+
+    [fd] = opened
+    with pytest.raises(OSError) as closed:
+        os.fstat(fd)
+    assert closed.value.errno == errno.EBADF

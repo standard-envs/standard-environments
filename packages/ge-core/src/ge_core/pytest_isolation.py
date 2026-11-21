@@ -69,8 +69,8 @@ async def read_fifo_line(fifo: Path, timeout: float = 30.0) -> str:
         if b"\n" in chunks[-1] and not line.done():
             line.set_result(b"".join(chunks).decode())
 
-    loop.add_reader(fd, readable)
     try:
+        loop.add_reader(fd, readable)
         return await asyncio.wait_for(line, timeout)
     finally:
         loop.remove_reader(fd)

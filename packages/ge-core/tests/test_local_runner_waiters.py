@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -513,6 +514,18 @@ def _job_with_staged_launch(runner: LocalHarborRunner) -> tuple[UUID, Path, str]
     return job_id, job_dir, nonce
 
 
+def _assert_intent_deadline(
+    runner: LocalHarborRunner,
+    state: RuntimeState,
+    look_at: datetime | None,
+    before: datetime,
+) -> None:
+    """The look left the relaunch's intent unclaimed and armed its expiry deadline."""
+    timeout = timedelta(seconds=runner._launch_intent_timeout_seconds)
+    assert state is RuntimeState.UNKNOWN
+    assert look_at is not None and before < look_at <= datetime.now(UTC) + timeout
+
+
 def _bookkeeping_size(waiters: local_runner_waiters.LocalSupervisorWaiters) -> int:
     """Entries across every per-job map and set the waiters keep."""
     return sum(len(v) for v in vars(waiters).values() if isinstance(v, (dict, set)))
@@ -743,11 +756,13 @@ async def test_non_blocking_recovery_leaves_a_relaunchs_intent_published_after_i
     monkeypatch.setattr(
         local_runner_waiters, "try_recover_staged_publication", recover_then_relaunch
     )
-    await asyncio.to_thread(
+    before = datetime.now(UTC)
+    state, look_at = await asyncio.to_thread(
         runner._watch_surviving_runtime, job_id, supervisor_exited=True
     )
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    _assert_intent_deadline(runner, state, look_at, before)
 
 
 async def test_a_look_whose_stage_another_look_cleared_leaves_a_relaunchs_intent(
@@ -772,11 +787,13 @@ async def test_a_look_whose_stage_another_look_cleared_leaves_a_relaunchs_intent
     monkeypatch.setattr(
         local_runner_waiters, "observed_stage_nonce", cleared_then_relaunched
     )
-    await asyncio.to_thread(
+    before = datetime.now(UTC)
+    state, look_at = await asyncio.to_thread(
         runner._watch_surviving_runtime, job_id, supervisor_exited=True
     )
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    _assert_intent_deadline(runner, state, look_at, before)
 
 
 async def test_publication_waiter_without_a_stage_nonce_leaves_a_relaunchs_intent(
