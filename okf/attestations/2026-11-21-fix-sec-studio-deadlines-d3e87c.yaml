@@ -54,3 +54,45 @@
   status: unknown
   method: "Dependency-only: Named because studio_control.py changed (only the deadline error's wording). Searched the body for Studio, studio_control and deadline: its Studio lines describe load-progress subjects and in-use events, which this change does not touch. Not re-read otherwise."
   details: "No live-event behaviour changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T10:11:33Z"
+  kind: reread
+  status: pass
+  method: "PR 2529 round 1: re-read the Studio deadline paragraph against studio_control begin_load.run and unload (probe_now under the deadline, refresh_endpoint with prior_probe outside it), _read_live, and the admission refresh sentence against studio_admission._refresh_one (stamped in finally); the tracked-progress, drain and gateway-write tests fail on the old code and pass. The rest of the note was not re-read."
+  details: "Says only Studio's reads after a load or unload are bounded, gateway writes are not, a tracked load's timed-out progress read shows no numbers, unload's lock wait stays unbounded and why, and a cut admission check is stamped so later passes skip it."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T10:11:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because endpoints.py gained probe_now, a public wrapper of _probe_at for studio_control. Searched the ADR for refresh, probe and Studio: it records the relay decision, not the refresh call shape. Not re-read otherwise."
+  details: "endpoints.py adds probe_now; refresh behaviour is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T10:11:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because studio_control.py changed (the post-load and unload probes run under the deadline and the gateway writes after it). Searched the body for Studio, studio_control and refresh_endpoint: its Studio lines describe load-progress subjects and in-use events, unchanged here. Not re-read otherwise."
+  details: "No live-event behaviour changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T10:11:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed. Searched the body for settings-credentials, Studio and deadline: the hits describe other paragraphs and the guide layout. Not re-read otherwise."
+  details: "The Studio deadline paragraph now separates load and unload waits from progress readings, says gateway updates are never cut, and that a tracked load's timed-out reading shows no numbers."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T10:11:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because studio_admission.py changed (a cut check is stamped when it ended). Searched the body for STUDIO_LANE_REFRESH_SECONDS and studio_admission: its PR 410 history paragraph states the 30 s throttle, which still holds. Not re-read otherwise."
+  details: "Admission refresh timing within a tick changed; the throttle the note states did not."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T10:11:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because studio_admission.py changed. Searched the body for Studio, studio_admission and refresh: no hit describes the admission refresh pass. Not re-read otherwise."
+  details: "No worker-loop behaviour this note states changed."
