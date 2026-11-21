@@ -1,0 +1,135 @@
+"""37: the start-up public list fetch is asked again after a failure until it stores."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from ge_api.db.tables import PlatformCatalog
+from ge_api.testing import worker_sessions
+from ge_core.adapters.factory import build_services
+from ge_core.config import GcpBatchSettings, Settings
+from ge_core.models.credential import CredentialProvider
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelPrice,
+)
+from ge_worker import main
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+_T0 = datetime(2026, 11, 19, 9, tzinfo=UTC)
+
+
+def _live() -> ModelCatalog:
+    """One OpenRouter model as the gateway answers a keyless read."""
+    model = CatalogModel(
+        provider_model_id="acme/alpha",
+        harbor_model_name="openrouter/acme/alpha",
+        display_name="acme/alpha",
+        context_length=8192,
+        input_modalities=("text",),
+        output_modalities=("text",),
+        supported_parameters=("tools",),
+        price=ModelPrice(
+            input_usd_per_token=Decimal("0.000002"),
+            output_usd_per_token=Decimal("0.000002"),
+            input_cache_read_usd_per_token=Decimal("0.0000002"),
+            observed_at=_T0,
+        ),
+        provider="openrouter",
+    )
+    return ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=None,
+        endpoint="https://openrouter.ai/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=(model,),
+        observed_at=_T0,
+        fresh_until=_T0 + timedelta(minutes=5),
+        stale_until=_T0 + timedelta(minutes=30),
+        provider_total=1,
+    )
+
+
+class _Gateway:
+    """The live side: answers each keyless read with the next of *answers*."""
+
+    def __init__(self, *answers: ModelCatalog) -> None:
+        """Hold the answers in the order they are given, and start with no ask seen."""
+        self.answers = list(answers)
+        self.asked: list[FreshnessRequirement] = []
+
+    async def list_models(self, credential, freshness):
+        """The next answer, recording how fresh the read asked to be."""
+        self.asked.append(freshness)
+        return self.answers.pop(0)
+
+
+async def test_a_failed_start_fetch_is_asked_again_until_the_row_is_stored(
+    session, tmp_path, caplog
+) -> None:
+    """A 429 at deploy leaves no row; the start pass waits one backoff and asks again,
+    so the row is stored without a restart."""
+    down = replace(
+        _live(),
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        reason=CatalogUnavailableReason.PROVIDER_RATE_LIMITED,
+    )
+    gateway = _Gateway(down, _live())
+    services = replace(
+        build_services(
+            Settings(gcpbatch=GcpBatchSettings(), data_dir=tmp_path / "data")
+        ),
+        model_gateway=gateway,
+    )
+    service = JobService(worker_sessions(session), services, WorkerSettings())
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    caplog.set_level(logging.INFO, logger="ge_worker")
+    await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
+
+    row = await session.get(PlatformCatalog, "openrouter")
+    assert row is not None
+    assert [model["provider_model_id"] for model in row.models] == ["acme/alpha"]
+    assert waits == [5]
+    assert len(gateway.asked) == 2
+    assert "platform catalog sync at start failed type=PlatformCatalogUnavailable" in (
+        caplog.text
+    )
+    assert "synced platform catalogs at start changed=1" in caplog.text
+
+
+async def test_a_start_fetch_cancelled_during_its_backoff_exits_clean() -> None:
+    """Shutdown cancels a retry waiting out its backoff: the task ends cancelled, with
+    no further fetch and no other error."""
+    sync = AsyncMock(side_effect=RuntimeError("openrouter down"))
+    service = SimpleNamespace(sync_platform_catalogs=sync)
+    waiting = asyncio.Event()
+
+    async def wait(seconds: float) -> None:
+        """Hold the backoff open until cancelled."""
+        waiting.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(main._sync_platform_catalogs_at_start(service, wait))
+    await asyncio.wait_for(waiting.wait(), 2)
+    task.cancel()
+    finished = await asyncio.gather(task, return_exceptions=True)
+    assert isinstance(finished[0], asyncio.CancelledError)
+    assert task.cancelled()
+    assert sync.await_count == 1

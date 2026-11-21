@@ -51,6 +51,7 @@ from ge_api.services.job_logs import (
     lane_output_storage_for,
     live_relay_store_for,
 )
+from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.services.workos_invitations import WorkOSInvitations
@@ -176,11 +177,13 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
     if service is None:
         services = get_services(request)
         api = getattr(request.app.state, "api_settings", None) or get_api_settings()
+        factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
         service = build_model_catalog_service(
             services.model_gateway,
             secret_store=services.secrets,
             catalog_refresh_seconds=api.catalog_refresh_seconds,
             catalog_keys=resolved_catalog_keys(api),
+            stored=stored_platform_catalogs(factory),
         )
         request.app.state.model_catalogs = service
     return service

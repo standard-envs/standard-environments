@@ -234,6 +234,7 @@ from ge_api.db.tables.market import (
     RfqSubmission,
 )
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
+from ge_api.db.tables.platform_catalogs import PlatformCatalog
 from ge_api.db.tables.review import Review, ReviewComment, Submission
 from ge_api.db.tables.run_groups import (
     BenchmarkMembershipSnapshot,
@@ -580,6 +581,7 @@ __all__ = [
     "StoredCredentialUsage",
     "UserPluginPick",
     "UserCliModels",
+    "PlatformCatalog",
     "UserCapability",
     "ValidityGateResult",
     "ValidityGateRun",

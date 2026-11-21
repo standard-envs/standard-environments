@@ -144,6 +144,10 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.platform_catalogs import (
+    refresh_platform_catalogs,
+    stored_platform_catalogs,
+)
 from ge_api.services.plugin_runs import (
     extra_role_payers,
     freeze_judge_route,
@@ -803,6 +807,7 @@ class JobService:
             services.model_gateway,
             secret_store=services.secrets,
             catalog_keys=resolved_catalog_keys(get_api_settings()),
+            stored=stored_platform_catalogs(sessionmaker),
         )
         self._settings = settings
         self._trial_watcher = trial_watcher or TrialWatcher()
@@ -6934,6 +6939,14 @@ class JobService:
         if errors:
             raise RuntimeError("harness release sync failed -- " + "; ".join(errors))
         return sum(outcome.synced or 0 for outcome in report.outcomes)
+
+    async def sync_platform_catalogs(self) -> int:
+        """Fetch each public provider list into its row; a changed list notifies open
+        pickers once, and a failed fetch keeps its row."""
+        changed = await refresh_platform_catalogs(
+            self._sessionmaker, self._model_catalogs
+        )
+        return len(changed)
 
     async def sync_workos_identities(self) -> int:
         """Drain WorkOS deletions, then fill profiles; a failure logs ERROR."""

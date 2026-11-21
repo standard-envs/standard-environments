@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 
+from ge_api.services.platform_catalogs import store_platform_catalog
 from ge_api.testing import as_user
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
@@ -31,6 +32,14 @@ class _FakeGateway:
         # no credential too -- a caller's own key is no longer required.
         credential_id = credential.credential_id if credential is not None else None
         return dataclasses.replace(self.catalog, credential_id=credential_id)
+
+
+async def _serve(api_app, session, catalog: ModelCatalog) -> None:
+    """Answer *catalog* from the gateway and store it as the public row (37)."""
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, model_gateway=_FakeGateway(catalog)
+    )
+    await store_platform_catalog(session, "openrouter", catalog)
 
 
 async def _register_openrouter_credential(
@@ -79,14 +88,12 @@ def _bulk_models(count: int) -> tuple[CatalogModel, ...]:
 
 
 async def test_search_finds_a_model_past_the_old_512_cutoff_by_exact_id(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """An exact-id search finds model 550 of a 600-model stored snapshot."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
-    )
+    await _serve(api_app, session, _catalog(credential_id, _bulk_models(600)))
 
     response = await client.get(
         "/agents/openrouter/models?q=vendor/model-0550", headers=headers
@@ -101,14 +108,12 @@ async def test_search_finds_a_model_past_the_old_512_cutoff_by_exact_id(
 
 
 async def test_pagination_covers_the_whole_snapshot_without_duplicates_or_omissions(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """Paging by 100 returns all 600 stored models exactly once."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
-    )
+    await _serve(api_app, session, _catalog(credential_id, _bulk_models(600)))
 
     seen: list[str] = []
     offset = 0
@@ -129,15 +134,12 @@ async def test_pagination_covers_the_whole_snapshot_without_duplicates_or_omissi
 
 
 async def test_response_serializes_has_more(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
     """PR 236, CodeRabbit minor: a plain @property never reaches the wire."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(600))),
-    )
+    await _serve(api_app, session, _catalog(credential_id, _bulk_models(600)))
 
     first_page = await client.get(
         "/agents/openrouter/models?limit=100&offset=0", headers=headers
@@ -153,8 +155,9 @@ async def test_response_serializes_has_more(
 
 
 async def test_search_ranks_exact_and_prefix_ahead_of_substring(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """An exact name match ranks above a prefix match, then a substring-only match."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     models = (
@@ -174,10 +177,7 @@ async def test_search_ranks_exact_and_prefix_ahead_of_substring(
             display_name="Ling",
         ),
     )
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(credential_id, models)),
-    )
+    await _serve(api_app, session, _catalog(credential_id, models))
 
     response = await client.get("/agents/openrouter/models?q=ling", headers=headers)
 
@@ -192,8 +192,9 @@ async def test_search_ranks_exact_and_prefix_ahead_of_substring(
 
 
 async def test_free_only_filter_keeps_zero_priced_models_and_drops_paid(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
+    """The free-only filter keeps zero-priced models and drops paid ones."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     observed = datetime(2026, 9, 3, tzinfo=UTC)
@@ -221,10 +222,7 @@ async def test_free_only_filter_keeps_zero_priced_models_and_drops_paid(
             price=paid_price,
         ),
     )
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(credential_id, models)),
-    )
+    await _serve(api_app, session, _catalog(credential_id, models))
 
     response = await client.get(
         "/agents/openrouter/models?free_only=true", headers=headers
@@ -237,16 +235,13 @@ async def test_free_only_filter_keeps_zero_priced_models_and_drops_paid(
 
 
 async def test_revoking_the_credential_falls_back_to_the_public_platform_catalog(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
     """193: revoking a BYO key no longer empties the search -- the openrouter
     row's list endpoint needs no credential, so the platform catalog remains."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(credential_id, _bulk_models(3))),
-    )
+    await _serve(api_app, session, _catalog(credential_id, _bulk_models(3)))
 
     before = await client.get("/agents/openrouter/models", headers=headers)
     assert before.status_code == 200, before.text
@@ -267,7 +262,7 @@ async def test_revoking_the_credential_falls_back_to_the_public_platform_catalog
 
 
 async def test_no_openrouter_credential_still_reaches_the_public_platform_catalog(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str]
 ) -> None:
     """193: the paged search answers a caller with no OpenRouter credential
     from the public platform catalog, fresh, with the live eligible count."""
@@ -284,10 +279,7 @@ async def test_no_openrouter_credential_still_reaches_the_public_platform_catalo
             display_name="Paid Model",
         ),
     )
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        model_gateway=_FakeGateway(_catalog(None, models)),
-    )
+    await _serve(api_app, session, _catalog(None, models))
 
     response = await client.get("/agents/openrouter/models", headers=headers)
 

@@ -663,6 +663,12 @@ def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
     assert "harness-release-sync" not in {row.schedule_id for row in disabled}
 
 
+def test_no_row_polls_a_public_provider_list() -> None:
+    """The stored public lists are written by the start pass and the admin Refresh, so
+    no schedule row names `sync_platform_catalogs`."""
+    assert "sync_platform_catalogs" not in {row.method for row in _every_row()}
+
+
 async def test_the_harness_release_sweep_catalogs_the_newest_codex(
     session, isolated_engine, monkeypatch
 ) -> None:

@@ -68,15 +68,18 @@ LIVE_KINDS: dict[
 }
 
 
+async def notify_platform_model_pages(session: AsyncSession) -> None:
+    """Queue `platform_models` on *session*; it goes out when the caller commits."""
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "platform_models")))
+
+
 async def wake_platform_model_pages(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     """Send `platform_models`, so open rosters and judge pickers re-read the listing
     a background refresh replaced after their read answered."""
     async with sessions() as session:
-        await session.execute(
-            sa.select(sa.func.pg_notify(LIVE_CHANNEL, "platform_models"))
-        )
+        await notify_platform_model_pages(session)
         await session.commit()
 
 

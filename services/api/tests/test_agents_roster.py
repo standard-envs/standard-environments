@@ -28,6 +28,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     select_credentials_for_job,
 )
+from ge_api.services.platform_catalogs import store_platform_catalog
 from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -1263,9 +1264,11 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
 async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
+    """A retained-gateway harness lists the stored OpenRouter models as its choices."""
     from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
@@ -1338,6 +1341,7 @@ async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
         gateway_route_lifecycle=object(),
         model_gateway=gateway,
     )
+    await store_platform_catalog(session, "openrouter", gateway.catalog)
 
     response = await client.get("/agents?limit=200", headers=headers)
 
@@ -1352,6 +1356,7 @@ async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
 async def test_a_model_past_the_roster_page_is_reachable_via_search(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
@@ -1432,6 +1437,7 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
         gateway_route_lifecycle=object(),
         model_gateway=gateway,
     )
+    await store_platform_catalog(session, "openrouter", gateway.catalog)
 
     response = await client.get("/agents?limit=200", headers=headers)
 
@@ -3679,15 +3685,16 @@ class _RosterGateway:
 
 
 async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesses(
-    client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str], monkeypatch
 ) -> None:
+    """The stored OpenRouter list reaches only the harnesses Harbor resolves to it,
+    and a roster read makes no gateway call."""
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
     from ge_api.deps import get_harness_registry
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,
-        FreshnessRequirement,
         ModelCatalog,
         ModelPrice,
     )
@@ -3743,6 +3750,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
     api_app.state.services = dataclasses.replace(
         api_app.state.services, model_gateway=gateway
     )
+    await store_platform_catalog(session, "openrouter", gateway.catalog)
     clear_native_agent_cache()
     try:
         response = await client.get("/agents?limit=200", headers=headers)
@@ -3769,15 +3777,13 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
     assert by_name["aider"]["state"] == "unavailable"
     assert by_name["aider"]["model_catalog"]["choices"] == []
     assert by_name["claude-code"]["model_catalog"]["choices"] == []
-    assert len(gateway.calls) == 1
-    credential, freshness = gateway.calls[0]
-    assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
     assert "secret_ref" not in response.text
-    assert credential is None  # 193: the public row is fetched with no caller key
+    # 37: the public list is the stored row, so a roster read never reaches OpenRouter.
+    assert gateway.calls == []
 
 
 async def test_pinned_provider_support_gates_the_openrouter_roster(
-    client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
+    client: httpx.AsyncClient, api_app, session, users: dict[str, str], monkeypatch
 ) -> None:
     """Harbor 0.22 enforces provider support inside each agent's ``run()``.
 
@@ -3841,6 +3847,7 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
     api_app.state.services = dataclasses.replace(
         api_app.state.services, model_gateway=gateway
     )
+    await store_platform_catalog(session, "openrouter", gateway.catalog)
     clear_native_agent_cache()
     try:
         response = await client.get("/agents?limit=200", headers=headers)

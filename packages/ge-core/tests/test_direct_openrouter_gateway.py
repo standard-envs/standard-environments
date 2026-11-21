@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import itertools
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_core.adapters.direct_openrouter_gateway import (
+    CatalogTransport,
     DirectOpenRouterGateway,
     HttpResponse,
 )
@@ -79,14 +84,18 @@ def _credential() -> ModelCredentialRef:
 
 
 def _gateway(
-    transport: _RecordingTransport, *, secret_store: _SecretStore
+    transport: CatalogTransport,
+    *,
+    secret_store: _SecretStore,
+    clock: Callable[[], datetime] = lambda: datetime(2026, 9, 8, 12, tzinfo=UTC),
 ) -> DirectOpenRouterGateway:
+    """A gateway over `transport`; `clock` defaults to one fixed instant."""
     return DirectOpenRouterGateway(
         secret_store=secret_store,
         transport=transport,
         resolver=_Resolver(),
         base_url="https://openrouter.example/api/v1",
-        clock=lambda: datetime(2026, 9, 8, 12, tzinfo=UTC),
+        clock=clock,
     )
 
 
@@ -191,20 +200,200 @@ async def test_a_credentialed_fetch_still_sends_the_bearer_header() -> None:
     assert call["headers"] == {"Authorization": "Bearer or-test-secret-never-render"}
 
 
-async def test_keyless_and_credentialed_fetches_cache_independently() -> None:
-    """193: the anonymous catalog and a credential-scoped fetch never collide
-    in the single-flight cache (same path, a `None`-safe key)."""
+async def test_a_keyless_read_is_never_held_while_a_credentials_is() -> None:
+    """37: the public list is a stored row, so a keyless read fetches and holds
+    nothing; a credential's own list keeps its cache until ticket 38."""
     body = _OPENROUTER_FIXTURE.read_bytes()
     transport = _RecordingTransport(body)
     gateway = _gateway(transport, secret_store=_SecretStore())
+    credential = _credential()
 
-    await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    await gateway.list_models(_credential(), FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    await gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
 
-    # One fetch reused across the two keyless calls, plus one for the
-    # distinct credentialed call -- never a shared cache entry.
+    assert len(transport.calls) == 3  # two keyless fetches, one held credentialed
+
+
+async def test_a_public_read_leaves_no_entry_in_the_gateway() -> None:
+    """37: after a keyless read the gateway's cache, flights and retry deadlines
+    hold nothing, so no process keeps the public list in memory."""
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+
+    await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert (gateway._cache, gateway._flights, gateway._retry_at) == ({}, {}, {})
+
+
+class _FailingTransport(_RecordingTransport):
+    """A transport whose every read times out (no status) or answers one status."""
+
+    def __init__(self, status: int | None, headers: dict[str, str]) -> None:
+        """Keep the one failure each read answers with."""
+        super().__init__(b"")
+        self._status = status
+        self._headers = headers
+
+    async def get(self, url, **kwargs):
+        """Record the read, then raise a timeout or answer the status."""
+        self.calls.append({"url": url, **kwargs})
+        if self._status is None:
+            raise TimeoutError
+        return HttpResponse(status_code=self._status, headers=self._headers, body=b"")
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "reason"),
+    [
+        (None, {}, CatalogUnavailableReason.PROVIDER_TIMEOUT),
+        (429, {"retry-after": "30"}, CatalogUnavailableReason.PROVIDER_RATE_LIMITED),
+        (503, {}, CatalogUnavailableReason.PROVIDER_UNAVAILABLE),
+    ],
+)
+async def test_a_failed_keyless_read_is_unavailable_and_holds_no_deadline(
+    status, headers, reason
+) -> None:
+    """37 (Review): a live public-list failure answers an unavailable catalog with its
+    reason, and the next read fetches again since a keyless read holds no deadline."""
+    transport = _FailingTransport(status, headers)
+    gateway = _gateway(transport, secret_store=_SecretStore())
+
+    first = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    second = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert (first.freshness, first.reason, first.models) == (
+        CatalogFreshness.UNAVAILABLE,
+        reason,
+        (),
+    )
+    assert second.reason is reason
     assert len(transport.calls) == 2
+
+
+class _SlowFirstTransport(_RecordingTransport):
+    """A transport whose first read waits for `release`; later reads answer at once."""
+
+    def __init__(self, body: bytes) -> None:
+        """Keep the body and the event that frees the first read."""
+        super().__init__(body)
+        self.release = asyncio.Event()
+
+    async def get(self, url, **kwargs):
+        """Record the read and hold only the first one until released."""
+        first = not self.calls
+        response = await super().get(url, **kwargs)
+        if first:
+            await self.release.wait()
+        return response
+
+
+async def test_a_read_sent_first_is_stamped_first_though_its_reply_lands_last() -> None:
+    """37 (Review): a read sent first and answered last must not be stamped newer,
+    or the store would keep its older list over the later read's."""
+    ticks = itertools.count()
+    transport = _SlowFirstTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(
+        transport,
+        secret_store=_SecretStore(),
+        clock=lambda: (
+            datetime(2026, 9, 8, 12, tzinfo=UTC) + timedelta(seconds=next(ticks))
+        ),
+    )
+    slow = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    )
+    await asyncio.sleep(0)
+    fast = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    transport.release.set()
+    earlier = await slow
+
+    assert earlier.observed_at is not None and fast.observed_at is not None
+    assert earlier.observed_at < fast.observed_at
+
+
+class _RaisingTransport:
+    """A transport that fails the test if anything reaches OpenRouter."""
+
+    def __init__(self) -> None:
+        """Start with no request seen."""
+        self.calls: list[str] = []
+
+    async def get(self, url, **kwargs):
+        """Record the request, then fail the test."""
+        self.calls.append(url)
+        raise AssertionError("this read must not reach OpenRouter")
+
+
+class _StoredRow:
+    """The stored public row, as the API's reader answers it."""
+
+    def __init__(self, catalog) -> None:
+        """Hold the catalog the row answers with."""
+        self._catalog = catalog
+
+    async def read(self):
+        """Answer with the held catalog."""
+        return self._catalog
+
+
+async def _stored_source(transport):
+    """A catalog source over *transport* whose stored row holds a real snapshot."""
+    from ge_core.adapters.model_catalogs import GatewayCatalogSource
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    snapshot = await _gateway(
+        _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes()),
+        secret_store=_SecretStore(),
+    ).list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    source = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        _gateway(transport, secret_store=_SecretStore()),
+        stored=_StoredRow(snapshot),
+    )
+    return source, snapshot
+
+
+async def test_a_roster_read_answers_from_the_row_while_the_transport_raises() -> None:
+    """37: a display read of the public list is the stored row, no HTTP."""
+    transport = _RaisingTransport()
+    source, snapshot = await _stored_source(transport)
+
+    catalog = await source.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert catalog.models == snapshot.models
+    assert catalog.freshness is CatalogFreshness.FRESH
+    assert transport.calls == []
+
+
+async def test_admission_keeps_its_live_fetch_beside_a_stored_row() -> None:
+    """`ADMISSION_FRESH` still fetches the live list beside a stored row."""
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    source, _ = await _stored_source(transport)
+
+    await source.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert len(transport.calls) == 1
+
+
+async def test_a_missing_row_answers_unavailable_without_fetching() -> None:
+    """37: before the first sync there is no row; a read says so and never fetches."""
+    from ge_core.adapters.model_catalogs import GatewayCatalogSource
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    transport = _RaisingTransport()
+    source = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        _gateway(transport, secret_store=_SecretStore()),
+        stored=_StoredRow(None),
+    )
+
+    catalog = await source.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert transport.calls == []
 
 
 class _BlockingTransport(_RecordingTransport):
@@ -222,14 +411,15 @@ async def test_refresh_during_an_in_flight_fetch_forces_a_refetch() -> None:
     be undone when that fetch lands; the next read fetches again."""
     transport = _BlockingTransport(_OPENROUTER_FIXTURE.read_bytes())
     gateway = _gateway(transport, secret_store=_SecretStore())
+    credential = _credential()
     first = asyncio.create_task(
-        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+        gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await asyncio.sleep(0)
     gateway.clear_cache()
     transport.release.set()
     await first
-    await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert len(transport.calls) == 2
 
 
@@ -269,19 +459,20 @@ async def test_a_joiner_after_refresh_starts_a_fresh_flight() -> None:
     pre-refresh flight; it fetches anew and only the new result is cached."""
     transport = _BlockingTransport(_OPENROUTER_FIXTURE.read_bytes())
     gateway = _gateway(transport, secret_store=_SecretStore())
+    credential = _credential()
     first = asyncio.create_task(
-        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+        gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await asyncio.sleep(0)
     gateway.clear_cache()
     second = asyncio.create_task(
-        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+        gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await asyncio.sleep(0)
     transport.release.set()
     await asyncio.gather(first, second)
     assert len(transport.calls) == 2
-    await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert len(transport.calls) == 2  # the post-refresh result is the cached one
 
 
@@ -301,14 +492,17 @@ async def test_a_429_landing_after_refresh_leaves_no_retry_deadline() -> None:
     fetch for the retry window; the next read fetches immediately."""
     transport = _RateLimitedThenOkTransport(_OPENROUTER_FIXTURE.read_bytes())
     gateway = _gateway(transport, secret_store=_SecretStore())
+    credential = _credential()
     first = asyncio.create_task(
-        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+        gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await asyncio.sleep(0)
     gateway.clear_cache()
     transport.release.set()
     await first
-    catalog = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    catalog = await gateway.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
     assert len(transport.calls) == 2
     assert catalog.freshness is CatalogFreshness.FRESH
 
@@ -327,16 +521,21 @@ async def test_a_stale_flight_cannot_erase_the_newer_flights_retry_deadline() ->
     clear the rate-limit deadline the replacement fetch recorded."""
     transport = _SlowOkThenFast429Transport(_OPENROUTER_FIXTURE.read_bytes())
     gateway = _gateway(transport, secret_store=_SecretStore())
+    credential = _credential()
     first = asyncio.create_task(
-        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+        gateway.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     )
     await asyncio.sleep(0)
     gateway.clear_cache()
-    limited = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    limited = await gateway.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
     assert limited.reason is CatalogUnavailableReason.PROVIDER_RATE_LIMITED
     transport.release.set()
     await first
-    held = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    held = await gateway.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
     assert held.reason is CatalogUnavailableReason.PROVIDER_RATE_LIMITED
     assert len(transport.calls) == 2  # the deadline stood; no third fetch
 

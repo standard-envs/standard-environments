@@ -801,7 +801,9 @@ switch that should be on, CLI a model catalog needs that is missing from `PATH`,
 install that cannot prove its pin (the chain is in `okf/architectures/harbor-fork-chain.md`,
 manifest `/opt/ge/harbor-wheels.json`); lanes and platform catalogs follow from a background
 task. `GET /health/capabilities` (admins only) returns the same list plus harness-registry
-admission; `/health/ready` stays generic. On the VM, docker is `off_by_design`.
+admission; `/health/ready` stays generic. `catalog:openrouter` reads `on` while its list is
+stored, whatever the provider answers now; an outage shows as the worker's failed
+pass and the admin Refresh's 502, not as `off` here. On the VM, docker is `off_by_design`.
 `GE_GCPBATCH__LEGACY_TREES_MIGRATED` is gone (#710, 2026-10-17): pre-U9 trees are read only
 from the shared CAS, and a VM env file that still sets it is ignored.
 

@@ -2912,7 +2912,16 @@ async def validate_models_for_selected_credential(
                 # One rule with the roster: `enumeration_credential` (192).
                 chosen = enumeration_credential(row, held, selected=credential)
                 ref = credential_ref(chosen) if chosen is not None else None
-                served_cache[row.id] = await service.catalog(row.id, credential=ref)
+                # A stored public list is for display; a launch asks live.
+                served_cache[row.id] = await service.catalog(
+                    row.id,
+                    credential=ref,
+                    freshness=(
+                        FreshnessRequirement.ADMISSION_FRESH
+                        if row.id in service.stored_provider_ids()
+                        else FreshnessRequirement.DISPLAY_ALLOW_STALE
+                    ),
+                )
                 if rejected_elsewhere(
                     served_cache[row.id], credential
                 ) or borrowed_catalog(row, served_cache[row.id], credential):
@@ -3297,18 +3306,20 @@ async def _refuse_a_gateway_tier_without_effort(
     gateway_model: str,
     agent_kwargs: Mapping[str, object],
 ) -> None:
-    """The same rule on a gateway route whose CLI can pass a level; the route's fresh
-    catalog says whether the model lists tiers the CLI can take."""
+    """The same rule on a gateway route whose CLI can pass a level; the route's catalog,
+    read once on first need, says whether the model lists tiers the CLI can take."""
     if catalogs is None:
         return
     provider, _, _ = gateway_model.partition("/")
+    catalog: ModelCatalog | None = None
     for agent in agents:
         option = _effort_option(agent, provider)
         if option is None or option.name in agent_kwargs:
             continue
-        catalog = await catalogs.catalog(
-            provider, freshness=FreshnessRequirement.ADMISSION_FRESH
-        )
+        if catalog is None:
+            catalog = await catalogs.catalog(
+                provider, freshness=FreshnessRequirement.ADMISSION_FRESH
+            )
         # A stale catalog cannot say the model lists tiers, so it refuses nothing.
         if catalog.freshness is not CatalogFreshness.FRESH:
             continue

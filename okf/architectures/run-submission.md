@@ -729,7 +729,11 @@ refuses a launch before it starts, and the judge-certification ($0.01) and opera
 
 A run may carry one reasoning effort for its single native agent. Since 2026-11-09 a
 gateway launch whose CLI can pass a level and whose model lists a tier it can take must
-name one (`_refuse_a_gateway_tier_without_effort`, below). A gateway launch with nothing
+name one (`_refuse_a_gateway_tier_without_effort`, below). That check reads the
+provider's list live (`ADMISSION_FRESH`), once per launch on the first CLI that needs
+it, so a gateway launch makes at most two live list fetches (this one and the
+launch-options check) and an OpenRouter outage refuses it at once; the stored public
+row serves display reads only. A gateway launch with nothing
 to choose freezes the catalog row's reasoning on its route instead
 (`_with_catalog_reasoning`, and the own-key path from its admitted row): whether the
 model takes an effort and the provider's default, read allow-stale, so an unreadable

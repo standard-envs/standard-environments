@@ -35,12 +35,13 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
+from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
     Analysis,
     PluginRoleSettings,
@@ -141,6 +142,10 @@ from ge_api.services.follow_origin import (
     write_user_follow_origin,
 )
 from ge_api.services.model_catalogs import credential_models_catalog
+from ge_api.services.platform_catalogs import (
+    PlatformCatalogUnavailable,
+    refresh_platform_catalogs,
+)
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
@@ -896,9 +901,13 @@ async def delete_user_credential(
     "/credentials/catalogs/refresh",
     response_model=CatalogRefreshRead,
     summary="Refresh a live provider model catalog now, ahead of its TTL",
-    responses={409: {"description": "The named provider has no refreshable catalog."}},
+    responses={
+        409: {"description": "The named provider has no refreshable catalog."},
+        502: {"description": "A stored public list could not be fetched."},
+    },
 )
 async def refresh_credential_catalog(
+    request: Request,
     principal: Admin,
     catalogs: ModelCatalogs,
     provider: str | None = Query(
@@ -907,8 +916,8 @@ async def refresh_credential_catalog(
         "`openai`, `google`; omitted clears every cached catalog.",
     ),
 ) -> CatalogRefreshRead:
-    """Drop the platform-wide cache so the next read re-fetches (191). Admin only:
-    each call spends shared provider quota (CodeRabbit, PR 262)."""
+    """Drop the platform-wide cache so the next read re-fetches (191) and store each
+    public list now. Admin only: each call spends shared provider quota."""
     del principal
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
@@ -918,6 +927,13 @@ async def refresh_credential_catalog(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"provider {provider!r} has no refreshable catalog",
         )
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    try:
+        await refresh_platform_catalogs(sessions, catalogs, provider)
+    except PlatformCatalogUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+        ) from exc
     return CatalogRefreshRead(cleared=list(cleared))
 
 

@@ -51,6 +51,7 @@ async def lifecycle(monkeypatch, tmp_path):
     service = SimpleNamespace(
         publish_runner_policy=AsyncMock(),
         prepare_runner_images=AsyncMock(),
+        sync_platform_catalogs=AsyncMock(return_value=False),
         watch_supervisors=Mock(),
         close=AsyncMock(side_effect=lambda: events.append("service closed")),
         _lane_output_storage=object(),
@@ -588,6 +589,32 @@ async def test_queued_scores_are_projected_once_by_the_process_serving_scores(
             lifecycle.project_queued.assert_awaited_once_with(lifecycle.sessionmaker)
         else:
             lifecycle.project_queued.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    ("serves", "stores"),
+    [(["control"], True), (["shared", "control"], True), (["scores"], False)],
+)
+async def test_public_lists_are_stored_once_by_the_process_serving_control(
+    lifecycle, serves, stores
+):
+    """Only the process serving `control` stores each public provider list as it
+    starts, so a deploy that adds a provider fills its row at once."""
+    lifecycle.settings.serves = serves
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.sleep(0.05)
+        if stores:
+            lifecycle.service.sync_platform_catalogs.assert_awaited_once_with()
+        else:
+            lifecycle.service.sync_platform_catalogs.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

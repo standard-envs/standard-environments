@@ -1,0 +1,35 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-37-openrouter-catalog-stored"
+  at: "2026-11-19T17:48:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through db/tables/__init__.py and live-events.md. Searched the body for platform_catalogs, platform_models, DISPLAY_ALLOW_STALE, build_model_catalog_service, catalogs/refresh, catalog_public, public OpenRouter and model list; no match. The rest of the note was not read."
+  details: "Ticket 37: a platform_catalogs table is registered in db/tables/__init__.py and live-events.md gained a sentence."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-37-openrouter-catalog-stored"
+  at: "2026-11-19T17:48:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through docs_seed/run-setup.json. Searched the body for run-setup, run-setup-agent-p, model list, platform_catalogs and platform_catalogs, platform_models, DISPLAY_ALLOW_STALE, build_model_catalog_service, catalogs/refresh, catalog_public, public OpenRouter and model list; only a line about importing split run-setup bindings, which the sentence does not touch. The rest of the note was not read."
+  details: "Ticket 37: one sentence added to run-setup-agent-p in docs_seed/run-setup.json."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-37-openrouter-catalog-stored"
+  at: "2026-11-19T18:08:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through web/src/data/hooks.ts, where only a comment on credentials.refreshCatalog changed. Searched the body for refreshCatalog, platform_models, clear_cache, catalogs/refresh, Refresh catalog and credentials.refresh; no match. The rest of the note was not read."
+  details: "Ticket 37: a comment in web/src/data/hooks.ts now says the catalog refresh notifies platform_models when the stored public list changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-37-openrouter-catalog-stored (agent2)"
+  at: "2026-11-19T19:55:10Z"
+  kind: reread
+  status: pass
+  method: "Read the added catalog:openrouter sentence in 'Deployment switches and the capability report' against capabilities.catalog_capabilities (catalogs.catalog(provider_id) at the display level), StoredPlatformCatalog.read (a stored row answers FRESH; no row is None, so the report says off) and the admin refresh handler (PlatformCatalogUnavailable answers 502). The rest of the runbook was not re-read."
+  details: "States what catalog:openrouter means now that its list is a stored row (2370 review finding 3, ruled by the orchestrator)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-37-openrouter-catalog-stored (agent2)"
+  at: "2026-11-20T01:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because run-submission.md changed (one sentence on the gateway-launch effort check reading the provider list live). Searched the body for ADMISSION_FRESH, DISPLAY_ALLOW_STALE, platform_catalogs, catalog_public, launch-options, _refuse_a_gateway_tier_without_effort, gateway launch, live list, model list, OpenRouter, platform-catalog-sync and sync_platform_catalogs; the only hit is the method text of an older attestation on upload slots, not a statement about launches or provider lists. The rest of the note was not read."
+  details: "Ticket 37 round 4: run-submission.md gained a sentence that the launch effort check fetches the list live; this note carries no text on it. It no longer gains a housekeeping row (the hourly row was removed)."

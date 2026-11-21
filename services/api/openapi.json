@@ -54146,7 +54146,7 @@
     },
     "/settings/credentials/catalogs/refresh": {
       "post": {
-        "description": "Drop the platform-wide cache so the next read re-fetches (191). Admin only:\neach call spends shared provider quota (CodeRabbit, PR 262).",
+        "description": "Drop the platform-wide cache so the next read re-fetches (191) and store each\npublic list now. Admin only: each call spends shared provider quota.",
         "operationId": "refreshCredentialCatalog",
         "parameters": [
           {
@@ -54191,6 +54191,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "502": {
+            "description": "A stored public list could not be fetched."
           }
         },
         "summary": "Refresh a live provider model catalog now, ahead of its TTL",

@@ -159,6 +159,30 @@ async def _ask_unsourced_listings(
         return
 
 
+async def _sync_platform_catalogs_at_start(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Store each public provider list at start; a failure is logged and tried after
+    `_backoff_delay` until it succeeds or stops."""
+    attempt = 0
+    while True:
+        try:
+            changed = await service.sync_platform_catalogs()
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "platform catalog sync at start failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("synced platform catalogs at start changed=%d", changed)
+        return
+
+
 async def _drain_automatic_retries(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
@@ -608,6 +632,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: a deploy that adds a stored provider list fills its
+            # row now; the admin Refresh is the only other writer.
+            catalog_sync = (
+                asyncio.create_task(_sync_platform_catalogs_at_start(service))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that adds a listing part or field asks each
             # listing's pass here, where the release has already stopped the old runner.
             listing_asks = (
@@ -672,6 +703,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("automatic retry decisions", retry_decisions),
                     *refreshes,
                     ("runner image preparation", runner_images),
+                    ("platform catalog sync", catalog_sync),
                     ("unsourced listing asks", listing_asks),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
