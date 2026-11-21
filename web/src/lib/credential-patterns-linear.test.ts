@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { CREDENTIAL_PATTERNS, redactSecrets, replaceShape } from "./credential-patterns.mjs";
 
+const JWT = "eyJabcdefgh.abcdefgh.abcdefgh";
 const PIECES = [
   "eyJ",
+  JWT,
+  "é",
   "-",
   ".",
   "abcdefgh",
@@ -40,6 +43,15 @@ describe("linear credential shapes", () => {
       }
     });
   }
+
+  it("masks whole JWTs, including several and ones after `-` or non-ASCII text", () => {
+    const { pattern } = CREDENTIAL_PATTERNS.find((shape) => shape.name === "oauth-jwt")!;
+    for (const text of [JWT, `${JWT} ${JWT}`, `eyJ-${JWT}`, `éeyJ-${JWT}`, `x ${JWT}.`]) {
+      const masked = replaceShape("oauth-jwt", pattern, text, "[x]");
+      expect(masked, text).not.toContain(JWT);
+      expect(masked, text).toBe(text.replace(pattern, "[x]"));
+    }
+  });
 
   // 2026-11-21 (PR 2568, Greptile): on main 256 KiB of `eyJ-` took 17 s to redact;
   // V8 already ran the PEM case in 48 ms, which this keeps linear.

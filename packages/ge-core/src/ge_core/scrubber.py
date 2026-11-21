@@ -106,9 +106,8 @@ _PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 
 
 def _jwt_resume(text: str, start: int) -> int:
-    """Past *start*'s base64url run once its `\\beyJ` failed: every later `eyJ` in
-    that run reaches the same end, so it fails too. After a character `\\b` may count
-    as a word (any non-ASCII one, as a Unicode pattern does), it steps one instead."""
+    """Past a failed `\\beyJ`'s base64url run, where every later `eyJ` fails too; one
+    step after a character `\\b` may count as a word (any non-ASCII one in Unicode)."""
     before = text[start - 1] if start else " "
     if before == "_" or before.isalnum() or not before.isascii():
         return start + 1
@@ -135,6 +134,9 @@ _LINEAR_RULES: dict[
     "oauth-jwt": ("eyJ", _jwt_resume, len),
     "private-key": ("-----BEGIN ", lambda _text, start: start + 1, _pem_window),
 }
+# Review (PR 2573, Devin) shown invalid: custom-agent source hashes moving is intended;
+# scrubber.py is in their behavior closure, so any change to it moves them (#2519 did),
+# and a row whose hash differs is rebuilt on its next read (source_identity.py:25-27).
 
 
 class LinearShape:
@@ -153,7 +155,7 @@ class LinearShape:
         `regex` module) may run on past the end, so it searches all of *text*."""
         end = len(text) if partial else self._window(text)
         extra = {"partial": True} if partial else {}
-        at = pos
+        at = max(pos, 0)
         while at < end and 0 <= (start := text.find(self._literal, at)) < end:
             match = self.compiled.match(text, start, end, **extra)
             if match:

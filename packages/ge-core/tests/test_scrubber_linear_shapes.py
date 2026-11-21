@@ -53,6 +53,9 @@ def test_a_linear_shape_finds_and_masks_exactly_what_its_pattern_does(name):
         assert [m.span() for m in shape.finditer(text)] == [
             m.span() for m in plain.finditer(text)
         ], text
+        assert [m.span() for m in shape.finditer(text, -3)] == [
+            m.span() for m in plain.finditer(text, -3)
+        ], text
         found, expected = shape.search(text), plain.search(text)
         assert (found and found.span()) == (expected and expected.span()), text
         assert bool(shape.fullmatch(text)) == bool(plain.fullmatch(text)), text
