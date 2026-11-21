@@ -64,3 +64,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched campaigns.md, in-app-docs.md, skill2env-authoring.md and task-qa.md for stored custom-benchmark rounds, a rebuild_benchmark rounds lap, scores_updating and StoredBenchmark. No matches. Read the scores_updating sentence in run-submission.md at the by-tasks totals: it is the family projection queue on POST /runs/by-tasks, not the rounds page. Not read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T00:24:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for Run scores, stored rounds, scores_updating and computed_at: no matches. Named because docs_seed/custom-benchmarks.json is in its covers list and that seed gained the Run scores paragraph, which custom-benchmarks.md now states. Not read otherwise."
