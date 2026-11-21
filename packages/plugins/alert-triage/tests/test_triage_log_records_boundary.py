@@ -191,10 +191,11 @@ def test_a_read_that_ends_after_the_window_is_refused():
 def test_the_logging_client_drops_an_entry_outside_the_window_it_was_sent():
     """Logging may return an entry outside the query's window; the client keeps only those inside it."""
     inside = {"insertId": "in", "timestamp": "2026-11-08T09:30:00Z", "logName": AUDIT, "textPayload": "ok"}
+    later = {"insertId": "late", "timestamp": "2026-11-08T11:00:00Z", "logName": AUDIT, "textPayload": UNRELATED}
 
     def answer(request: httpx.Request) -> httpx.Response:
-        """Answer with one entry inside the window and one months before it, as a misbehaving server might."""
-        return httpx.Response(200, json={"entries": [HELD, inside]})
+        """Answer with entries before, inside and after the window, as a misbehaving server might."""
+        return httpx.Response(200, json={"entries": [HELD, inside, later]})
 
     client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
     start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
@@ -290,3 +291,9 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
         )
     )
     assert proof._alert_has_closed(tmp_path, "inside") is False
+
+
+def test_a_staged_alert_with_no_receipt_time_gives_no_window():
+    """A staged alert missing `received_at` stops the run with a clear error instead of reading with any window."""
+    with pytest.raises(ValueError, match="no received_at"):
+        triage_run._received_at({"subject": "an alert"})
