@@ -607,11 +607,6 @@ async def behind_forks_summary(
         raise http_error(exc) from exc
 
 
-def _serve_stored(covered: bool) -> bool:
-    """Whether this read serves the stored rounds; option B adds `and not marked`."""
-    return covered
-
-
 @router.get(
     "/{benchmark_id}/rounds",
     response_model=CustomBenchmarkRoundsPage,
@@ -634,6 +629,9 @@ async def list_benchmark_rounds(
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     header = await session.get(StoredBenchmarkRounds, benchmark_id)
+    # Captured before the coverage read: a later refresh can see a generation this
+    # viewer was not authorized to read.
+    authorized_at = None if header is None else header.computed_at
     covered = False
     if header is not None:
         covered = await viewer_may_read_stored_page(
@@ -648,7 +646,8 @@ async def list_benchmark_rounds(
                 header.page_trial_ids,
             ),
         )
-    if header is not None and _serve_stored(covered):
+    rounds = None
+    if header is not None and covered and authorized_at is not None:
         rounds = await stored_rounds_page(
             session,
             header,
@@ -656,8 +655,9 @@ async def list_benchmark_rounds(
             limit=limit,
             offset=offset,
             group_id=group_id,
+            authorized_at=authorized_at,
         )
-    else:
+    if rounds is None:
         rounds = await custom_benchmark_rounds(
             session,
             row.benchmark,

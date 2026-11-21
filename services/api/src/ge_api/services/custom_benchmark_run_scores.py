@@ -1,7 +1,6 @@
 """A private benchmark's rounds: one run group's attempt at one target configuration.
 
-A rebuild stores them for a covered reader; a live read uses the same eligible-trial
-logic as the public leaderboard, with this benchmark's task source and pool key.
+A rebuild stores them for a covered reader; a live read uses the same trials.
 """
 
 from __future__ import annotations
@@ -9,6 +8,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -22,10 +22,8 @@ from ge_api.db.tables import (
     CustomBenchmark,
     RunGroup,
     RunGroupTask,
-    RunGroupTaskRevision,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
-    Task,
     Trial,
 )
 from ge_api.leaderboard_serialization import public_configuration
@@ -43,15 +41,10 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.leaderboard_groups import private_group_scope, saved_groups
 from ge_api.services.retained_metrics import retained_metrics_from_row
-from ge_api.services.run_group_membership import group_job_membership
-from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.score_state import scores_state
-from ge_api.services.task_access import visible_to
-from ge_api.services.visibility import (
-    run_group_evidence_allowed,
-    trial_evidence_allowed,
-)
+from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
 
@@ -87,128 +80,6 @@ class StoredRoundsWrite:
     named_run_group_ids: list[UUID]
     task_ids: list[UUID]
     page_trial_ids: list[UUID]
-
-
-def private_group_scope(
-    benchmark_id: UUID, owner_id: str, principal: Principal
-) -> RoundScope:
-    """Authorized run groups of one benchmark: a trial joins by its lineage root job,
-    which is a launched child or a slot replacement; the group id pools its rounds."""
-    group = sa.orm.aliased(RunGroup, name="scored_group")
-    member = sa.orm.aliased(RunGroupTask, name="scored_group_task")
-    launched = group_job_membership(
-        group_ids=sa.select(RunGroup.group_id).where(
-            RunGroup.custom_benchmark_id == benchmark_id
-        )
-    )
-    slot_task = sa.orm.aliased(Task, name="newer_slot_task")
-    # Each slot's newer versions this reader may read: a counted regrade grades on the
-    # newest one, and a changed task's evidence needs that task's own access.
-    newer = (
-        sa.select(
-            RunGroupTask.group_id,
-            RunGroupTask.task_id.label("slot_task_id"),
-            Task.task_id,
-            Task.digest.label("task_digest"),
-        )
-        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-        .join(slot_task, slot_task.task_id == RunGroupTask.task_id)
-        .join(Task, pinned_version_of(ran=slot_task, pinned=Task))
-        .where(
-            RunGroup.custom_benchmark_id == benchmark_id,
-            benchmark_evaluation_access(principal),
-            run_group_evidence_allowed(principal),
-            Task.task_id != slot_task.task_id,
-            visible_to(principal),
-        )
-        .cte("newer_versions")
-        .prefix_with("MATERIALIZED")
-    )
-
-    def ran_in_slot(group_id: Any, slot: Any) -> sa.ColumnElement[bool]:
-        """The trial ran the slot's committed version or its group's recorded draft."""
-        drafted = (
-            sa.select(1)
-            .where(
-                RunGroupTaskRevision.group_id == group_id,
-                RunGroupTaskRevision.task_id == Trial.task_id,
-                RunGroupTaskRevision.revision_digest == Trial.task_digest,
-            )
-            .correlate_except(RunGroupTaskRevision)
-            .exists()
-        )
-        return sa.and_(
-            slot.task_id == Trial.task_id,
-            sa.or_(slot.task_digest == Trial.task_digest, drafted),
-        )
-
-    def lineage(statement: sa.Select[Any]) -> sa.Select[Any]:
-        """Keep trials of a task some group of this benchmark selected, or of a newer
-        version of it the reader may read; `rounds` keys each to its root's slot."""
-        # One EXISTS over both sets keeps main's semi-join; an OR of two EXISTS ran
-        # per harbor trial (RandomBench, 2026-11-03: 0.08 s to 1.4 s).
-        slots = sa.union_all(
-            sa.select(
-                RunGroupTask.group_id, RunGroupTask.task_id, RunGroupTask.task_digest
-            )
-            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
-            .where(
-                RunGroup.custom_benchmark_id == benchmark_id,
-                benchmark_evaluation_access(principal),
-                run_group_evidence_allowed(principal),
-            ),
-            sa.select(newer.c.group_id, newer.c.task_id, newer.c.task_digest),
-        ).subquery("lineage_slots")
-        pinned = (
-            sa.select(1)
-            .select_from(slots)
-            .where(ran_in_slot(slots.c.group_id, slots.c))
-            .correlate(Trial)
-            .exists()
-        )
-        return statement.where(pinned, trial_evidence_allowed(principal))
-
-    def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
-        """Join the group that launched the lineage root and the slot it launched in."""
-        regraded = (
-            sa.select(1)
-            .select_from(newer)
-            .where(
-                newer.c.group_id == member.group_id,
-                newer.c.slot_task_id == member.task_id,
-                newer.c.task_id == Trial.task_id,
-                newer.c.task_digest == Trial.task_digest,
-            )
-            .correlate(member, Trial)
-            .exists()
-        )
-        return (
-            statement.join(launched, launched.c.job_id == root_agent_job.job_id)
-            .join(
-                group,
-                sa.and_(
-                    group.group_id == launched.c.group_id,
-                    group.custom_benchmark_id == benchmark_id,
-                    benchmark_evaluation_access(principal, group),
-                    run_group_evidence_allowed(principal, group),
-                ),
-            )
-            .join(
-                member,
-                sa.and_(
-                    member.group_id == group.group_id,
-                    member.task_id == launched.c.task_id,
-                ),
-            )
-            .where(sa.or_(ran_in_slot(group.group_id, member), regraded))
-        )
-
-    return RoundScope(
-        restrict_lineage=lineage,
-        restrict_rounds=rounds,
-        round_pool=sa.cast(group.group_id, sa.Text),
-        slot_task_id=member.task_id,
-    )
 
 
 def _ratio(
@@ -258,9 +129,7 @@ async def _ranked_rounds(
     for_store: bool = False,
 ) -> tuple[CustomBenchmarkRounds, list[StoredRoundSource]]:
     """Rank one page of rounds, or every round when the store asks.
-
-    A store build skips the live task-state read; `limit` None omits the page clause.
-    """
+    A store build skips the live task-state read; `limit` None omits the page clause."""
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
     if for_store:
         updating, stale = False, False
@@ -500,28 +369,50 @@ async def stored_rounds_page(
     principal: Principal,
     limit: int,
     offset: int,
+    authorized_at: datetime,
     group_id: UUID | None = None,
-) -> CustomBenchmarkRounds:
-    """One page of stored rounds, re-filtering failures the way a live page does."""
-    filters = [StoredBenchmarkRoundRow.benchmark_id == header.benchmark_id]
+) -> CustomBenchmarkRounds | None:
+    """One page of the authorized generation, or None once that generation is gone."""
+    found = (
+        await session.execute(
+            sa.select(StoredBenchmarkRounds.unattributed_failures).where(
+                StoredBenchmarkRounds.benchmark_id == header.benchmark_id,
+                StoredBenchmarkRounds.computed_at == authorized_at,
+            )
+        )
+    ).one_or_none()
+    if found is None:
+        return None
+    filters = [
+        StoredBenchmarkRoundRow.benchmark_id == header.benchmark_id,
+        StoredBenchmarkRounds.computed_at == authorized_at,
+    ]
     if group_id is not None:
         filters.append(StoredBenchmarkRoundRow.group_id == group_id)
+    generation = (
+        StoredBenchmarkRounds.benchmark_id == StoredBenchmarkRoundRow.benchmark_id
+    )
     total = int(
         await session.scalar(
             sa.select(sa.func.count())
             .select_from(StoredBenchmarkRoundRow)
+            .join(StoredBenchmarkRounds, generation)
             .where(*filters)
         )
         or 0
     )
     ranked = set(
         await session.scalars(
-            sa.select(StoredBenchmarkRoundRow.group_id).where(*filters).distinct()
+            sa.select(StoredBenchmarkRoundRow.group_id)
+            .join(StoredBenchmarkRounds, generation)
+            .where(*filters)
+            .distinct()
         )
     )
     page_rows = list(
         await session.scalars(
             sa.select(StoredBenchmarkRoundRow)
+            .join(StoredBenchmarkRounds, generation)
             .where(*filters)
             .order_by(
                 StoredBenchmarkRoundRow.complete.desc(),
@@ -540,7 +431,7 @@ async def stored_rounds_page(
         item
         for item in (
             CustomBenchmarkUnattributedFailuresRead.model_validate(raw)
-            for raw in header.unattributed_failures
+            for raw in found.unattributed_failures
         )
         if group_id in (None, item.group_id)
         and (item.group_id in shown or (offset == 0 and item.group_id not in ranked))
@@ -585,6 +476,16 @@ async def _stored_flag_scope(
     benchmark = await session.get(CustomBenchmark, header.benchmark_id)
     if benchmark is None:
         return [], []
+    visible = await session.scalar(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == header.benchmark_id,
+            RunGroup.group_id == group_id,
+            benchmark_evaluation_access(principal),
+            run_group_evidence_allowed(principal),
+        )
+    )
+    if visible is None:
+        return [], []
     tasks = list(
         await session.scalars(
             sa.select(RunGroupTask.task_id)
@@ -597,9 +498,6 @@ async def _stored_flag_scope(
             )
         )
     )
-    # `leaderboard_groups` imports this module, so the import stays inside the call.
-    from ge_api.services.leaderboard_groups import saved_groups
-
     covering = [
         group.group_id
         for group in saved_groups(await benchmark_owner(benchmark).definitions(session))

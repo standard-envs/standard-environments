@@ -177,15 +177,15 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   }, [settledKey, refresh]);
 }
 
-/** The benchmark's rounds; they re-read as the viewer's runs change and while scores are
- *  stored, and `useMembersRefreshOnSettle` re-reads them as each listed group settles. */
+/** The benchmark's rounds; they re-read as the viewer's runs change and when stored
+ *  scores commit, and `useMembersRefreshOnSettle` re-reads them as each listed group settles. */
 export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
   const queryKey = customBenchmarkKeys.rounds(devUserId, benchmarkId);
   const rounds = useQuery({
     queryKey,
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
   });
-  useLiveSubjects([liveSubject.userRuns(devUserId), rounds.data?.scoresUpdating && liveSubject.scores], queryKey);
+  useLiveSubjects([liveSubject.userRuns(devUserId), liveSubject.scores], queryKey);
   return rounds;
 }
 

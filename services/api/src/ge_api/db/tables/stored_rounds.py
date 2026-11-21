@@ -15,9 +15,7 @@ from ge_api.db.base import Base, created_at
 
 class StoredBenchmarkRounds(Base):
     """The rounds one rebuild stored for a benchmark, built in the owner's principal.
-
-    A read with no row is still served live.
-    """
+    A read with no row is still served live."""
 
     __tablename__ = "stored_benchmark_rounds"
 

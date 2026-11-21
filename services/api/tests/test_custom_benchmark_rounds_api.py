@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import count
@@ -20,10 +22,13 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Analysis,
     AnalyzeGroupStats,
+    AnalyzeModelStats,
     CompletedRound,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -52,7 +57,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import analyze_parts
 from ge_api.services.analyze_rebuild import REBUILD_KEY
-from ge_api.services.analyze_stats import rebuild_benchmark
+from ge_api.services.analyze_stats import mark_family_boards, rebuild_benchmark
 from ge_api.services.completed_rounds import round_members
 from ge_api.services.custom_benchmark_run_scores import (
     custom_benchmark_rounds,
@@ -1647,3 +1652,168 @@ async def test_a_hidden_run_does_not_light_stored_round_flags(
     await session.flush()
     own = await _rounds(client, page, group_id=str(owned_id))
     assert (own.json()["scores_updating"], own.json()["scores_stale"]) == (True, False)
+
+
+@contextmanager
+def _notified(session) -> Iterator[list[tuple]]:
+    """The parameters of each `pg_notify` the session's engine sends in the block."""
+    sent: list[tuple] = []
+
+    def _record(_conn, _cursor, statement, parameters, *_args) -> None:
+        """Keep the parameters of a notify."""
+        if "pg_notify" in statement:
+            sent.append(tuple(parameters))
+
+    engine = session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+
+async def test_a_replaced_generation_is_served_live(client, session, users) -> None:
+    """A page replaced after authorization is served live, not from the new rows."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _store(session, benchmark)
+    session.info["score_projector"] = False
+    header = await session.get(StoredBenchmarkRounds, benchmark.benchmark_id)
+    assert header is not None
+    authorized_at = header.computed_at
+    async with worker_sessions(session)() as nested, nested.begin():
+        stored = await nested.scalar(
+            sa.select(StoredBenchmarkRoundRow).where(
+                StoredBenchmarkRoundRow.benchmark_id == benchmark.benchmark_id
+            )
+        )
+        assert stored is not None
+        stored.score = 9.9
+        stored.payload = {**stored.payload, "score": 9.9}
+        stamped = await nested.get(StoredBenchmarkRounds, benchmark.benchmark_id)
+        assert stamped is not None
+        stamped.computed_at = authorized_at + timedelta(seconds=5)
+    response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    scores = [row["score"] for row in response.json()["items"]]
+    assert 9.9 not in scores
+    assert scores == [1.0]
+
+
+async def test_a_store_notifies_scores(session, users) -> None:
+    """Storing rounds notifies the open scores subject in the same commit."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await drain_score_queue(session, rebuild=False)
+    with _notified(session) as sent:
+        await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    assert ("ge_live_changes", "scores") in sent
+
+
+async def test_a_family_with_no_board_still_owns_rounds(session, users) -> None:
+    """A held family outside every saved comparison still owns a rounds rebuild."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    await _group(session, benchmark, tasks[1:])
+    await _save_comparisons(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": str(uuid4()),
+                "name": "Other",
+                "legacy": False,
+                "task_ids": [str(tasks[0].task_id)],
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["1.0.0"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+            }
+        ],
+    )
+    owners = await mark_family_boards(session, {(tasks[1].org, tasks[1].name)})
+    boards = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(AnalyzeGroupStats)
+        .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+    )
+    models = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(AnalyzeModelStats)
+        .where(AnalyzeModelStats.benchmark_id == benchmark.benchmark_id)
+    )
+    assert (boards, models) == (0, 0)
+    assert ("benchmark", benchmark.benchmark_id) in owners
+
+
+async def test_a_hidden_named_run_ignores_a_marked_legacy_board(
+    client, session, users
+) -> None:
+    """A named run the viewer cannot see ignores a marked legacy board."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    owned = await _group(session, benchmark, tasks[:1])
+    await _trial(session, owned, tasks[0], reward=1.0)
+    hidden = await _group(session, benchmark, tasks[1:], submitted_by=ADMIN)
+    hidden.owner_only = True
+    await session.flush()
+    await _trial(session, hidden, tasks[1], reward=0.0, submitted_by=ADMIN)
+    benchmark_id, hidden_id = benchmark.benchmark_id, hidden.group_id
+    await _store(session, benchmark)
+    session.info["score_projector"] = False
+    page = SimpleNamespace(benchmark_id=benchmark_id)
+    await analyze_parts.mark_boards(session, [await _legacy_board(session, page)])
+    await session.flush()
+    named = await _rounds(client, page, group_id=str(hidden_id))
+    assert named.status_code == 200, named.text
+    assert named.json()["scores_updating"] is False
+    whole = await _rounds(client, page)
+    assert whole.json()["scores_updating"] is True
+
+
+async def test_a_failed_second_store_keeps_the_first_rounds(
+    session, users, monkeypatch
+) -> None:
+    """A store that fails while writing the header keeps the previous rounds."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _store(session, benchmark)
+    assert await _stored_counts(session, benchmark.benchmark_id) == (1, 1)
+    real_add = AsyncSession.add
+
+    def _fail_header(self, obj, *args, **kwargs):
+        """Raise on the stored header and add every other object."""
+        if isinstance(obj, StoredBenchmarkRounds):
+            raise RuntimeError("stored header failed")
+        return real_add(self, obj, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "add", _fail_header)
+    passed = await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    assert passed.failed is True
+    assert await _stored_counts(session, benchmark.benchmark_id) == (1, 1)
+
+
+async def test_stored_offset_matches_the_live_page(
+    client, session, users, monkeypatch
+) -> None:
+    """The second stored round matches the live page at the same offset."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    higher = await _group(session, benchmark, tasks)
+    lower = await _group(session, benchmark, tasks)
+    await _trial(session, higher, tasks[0], reward=1.0)
+    await _trial(session, lower, tasks[0], reward=0.0)
+    await _store(session, benchmark)
+    session.info["score_projector"] = False
+    stored = await _rounds(client, benchmark, limit=1, offset=1)
+    assert stored.status_code == 200, stored.text
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.viewer_may_read_stored_page",
+        _deny_stored,
+    )
+    live = await _rounds(client, benchmark, limit=1, offset=1)
+    assert live.status_code == 200, live.text
+    assert _round_rows(live.json()) == _round_rows(stored.json())
+    assert stored.json()["items"][0]["score"] == 0.0

@@ -968,8 +968,9 @@ The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu 
 scores the owner's run groups per target configuration. A round is one run group, one
 evaluation-config digest and one attempt number. After a pass, a covered reader
 (`viewer_may_read_stored_page`) is served the rows stored at the end of
-`rebuild_benchmark`; with no header, or when that coverage excludes the reader, the
-read is still the live build. A stored read keeps `scores_updating` on while a mark is
+`rebuild_benchmark`; with no header, when that coverage excludes the reader, or when
+the header's `computed_at` moved after it was authorized, the read is still the live
+build. A stored read keeps `scores_updating` on while a mark is
 held on the boards this read passes (every group board and the judge board, or, for a
 named run, the comparison groups whose definition covers that run) or the score queue
 holds one of the tasks this read covers; `scores_stale` stays a failed projection, and
@@ -1460,7 +1461,7 @@ owner is not an admin). `test_follow_origin.py` covers each rule.
   until it settles. Groups already settled in that first answer change nothing, since
   the page's own reads hold them; a group settling between those reads and that answer
   leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
-  viewer's runs appearing, finishing or going (`user_runs:`) and, while scores are being stored, on the score drain
+  viewer's runs appearing, finishing or going (`user_runs:`) and when stored scores commit
   (`scores`), so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
   A saved order re-seeds the table's local order in place, so the launcher and

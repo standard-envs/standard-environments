@@ -40,7 +40,6 @@ from ge_api.schemas import (
     LeaderboardGroupTaskChoice,
 )
 from ge_api.services.benchmark_access import benchmark_evaluation_access
-from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -63,9 +62,16 @@ from ge_api.services.leaderboard_scoring import (
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import fetch_rows
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.run_visibility import pinned_version_of
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import run_group_evidence_allowed, visible_to
+from ge_api.services.task_access import visible_to as task_visible_to
+from ge_api.services.visibility import (
+    run_group_evidence_allowed,
+    trial_evidence_allowed,
+    visible_to,
+)
 from ge_core.ports.identity import Principal
 
 LEGACY_GROUP_ID = UUID(int=0)
@@ -138,6 +144,128 @@ async def benchmark_group_evidence(
         .where(*scope),
     )
     return benchmark_evidence(benchmark, principal), slots, runs
+
+
+def private_group_scope(
+    benchmark_id: UUID, owner_id: str, principal: Principal
+) -> RoundScope:
+    """Authorized run groups of one benchmark: a trial joins by its lineage root job,
+    which is a launched child or a slot replacement; the group id pools its rounds."""
+    group = sa.orm.aliased(RunGroup, name="scored_group")
+    member = sa.orm.aliased(RunGroupTask, name="scored_group_task")
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == benchmark_id
+        )
+    )
+    slot_task = sa.orm.aliased(Task, name="newer_slot_task")
+    # Each slot's newer versions this reader may read: a counted regrade grades on the
+    # newest one, and a changed task's evidence needs that task's own access.
+    newer = (
+        sa.select(
+            RunGroupTask.group_id,
+            RunGroupTask.task_id.label("slot_task_id"),
+            Task.task_id,
+            Task.digest.label("task_digest"),
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .join(slot_task, slot_task.task_id == RunGroupTask.task_id)
+        .join(Task, pinned_version_of(ran=slot_task, pinned=Task))
+        .where(
+            RunGroup.custom_benchmark_id == benchmark_id,
+            benchmark_evaluation_access(principal),
+            run_group_evidence_allowed(principal),
+            Task.task_id != slot_task.task_id,
+            task_visible_to(principal),
+        )
+        .cte("newer_versions")
+        .prefix_with("MATERIALIZED")
+    )
+
+    def ran_in_slot(group_id: Any, slot: Any) -> sa.ColumnElement[bool]:
+        """The trial ran the slot's committed version or its group's recorded draft."""
+        drafted = (
+            sa.select(1)
+            .where(
+                RunGroupTaskRevision.group_id == group_id,
+                RunGroupTaskRevision.task_id == Trial.task_id,
+                RunGroupTaskRevision.revision_digest == Trial.task_digest,
+            )
+            .correlate_except(RunGroupTaskRevision)
+            .exists()
+        )
+        return sa.and_(
+            slot.task_id == Trial.task_id,
+            sa.or_(slot.task_digest == Trial.task_digest, drafted),
+        )
+
+    def lineage(statement: sa.Select[Any]) -> sa.Select[Any]:
+        """Keep trials of a task some group of this benchmark selected, or of a newer
+        version of it the reader may read; `rounds` keys each to its root's slot."""
+        # One EXISTS over both sets keeps main's semi-join; an OR of two EXISTS ran
+        # per harbor trial (RandomBench, 2026-11-03: 0.08 s to 1.4 s).
+        slots = sa.union_all(
+            sa.select(
+                RunGroupTask.group_id, RunGroupTask.task_id, RunGroupTask.task_digest
+            )
+            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+            .where(
+                RunGroup.custom_benchmark_id == benchmark_id,
+                benchmark_evaluation_access(principal),
+                run_group_evidence_allowed(principal),
+            ),
+            sa.select(newer.c.group_id, newer.c.task_id, newer.c.task_digest),
+        ).subquery("lineage_slots")
+        pinned = (
+            sa.select(1)
+            .select_from(slots)
+            .where(ran_in_slot(slots.c.group_id, slots.c))
+            .correlate(Trial)
+            .exists()
+        )
+        return statement.where(pinned, trial_evidence_allowed(principal))
+
+    def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
+        """Join the group that launched the lineage root and the slot it launched in."""
+        regraded = (
+            sa.select(1)
+            .select_from(newer)
+            .where(
+                newer.c.group_id == member.group_id,
+                newer.c.slot_task_id == member.task_id,
+                newer.c.task_id == Trial.task_id,
+                newer.c.task_digest == Trial.task_digest,
+            )
+            .correlate(member, Trial)
+            .exists()
+        )
+        return (
+            statement.join(launched, launched.c.job_id == root_agent_job.job_id)
+            .join(
+                group,
+                sa.and_(
+                    group.group_id == launched.c.group_id,
+                    group.custom_benchmark_id == benchmark_id,
+                    benchmark_evaluation_access(principal, group),
+                    run_group_evidence_allowed(principal, group),
+                ),
+            )
+            .join(
+                member,
+                sa.and_(
+                    member.group_id == group.group_id,
+                    member.task_id == launched.c.task_id,
+                ),
+            )
+            .where(sa.or_(ran_in_slot(group.group_id, member), regraded))
+        )
+
+    return RoundScope(
+        restrict_lineage=lineage,
+        restrict_rounds=rounds,
+        round_pool=sa.cast(group.group_id, sa.Text),
+        slot_task_id=member.task_id,
+    )
 
 
 def benchmark_evidence(benchmark: CustomBenchmark, principal: Principal) -> sa.CTE:

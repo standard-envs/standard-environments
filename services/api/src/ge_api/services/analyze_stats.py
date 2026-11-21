@@ -160,6 +160,7 @@ from ge_api.services.visibility import (
     trial_visible_to,
     visible_to,
 )
+from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
@@ -2242,6 +2243,8 @@ async def _write_stored_rounds(session: AsyncSession, benchmark_id: UUID) -> Non
         )
         for source in written.sources
     )
+    # An open Run scores tab waits on this subject; the commit is what wakes it.
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "scores")))
 
 
 async def rebuild_benchmark(
@@ -2685,7 +2688,6 @@ async def mark_family_boards(
                 kind.kind == "benchmark"
                 and not boards
                 and not models
-                and jobs is not None
                 and await _rounds_owner(session, owner_id, held, counted)
             )
             if boards or models or rounds:
