@@ -1205,7 +1205,9 @@ graded from such a trial, and the replacements graded from those, as ingest does
 the source failure is stored (`fail_stored_attempt`, #2524). The walk passes through a
 replacement with no score, and stores the source's failure on each one not yet failed,
 since ingest of a retry reads that failure up the whole chain (#2563); one already
-failed with no score keeps its own failure. Only an agent failure is passed on, so the
+failed with no score keeps its own failure, and its replacements take that failure when
+it is an agent failure, as ingest of a retry reads its own source's stored agent failure
+before the root's. Only an agent failure is passed on, so the
 grader-refusal backfill's verifier failure leaves replacements scored. A replacement whose
 provenance names no trial is rewritten only when its source job ran one trial, the case
 ingest reads, and a trial rewritten this way is not classified again later in the same

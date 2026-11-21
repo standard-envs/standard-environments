@@ -15,8 +15,10 @@ from ge_api.services.attempt_outcome_backfill import (
     fail_stored_attempt,
 )
 from ge_core.harbor.attempt_outcome import (
+    AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
     VERIFIER_NOT_SCORED,
     AttemptFailure,
 )
@@ -314,6 +316,39 @@ async def test_a_retry_whose_grade_all_errored_passes_its_source_failure_on(
             await session.refresh(trial)
             failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
             assert failure["code"] == AGENT_NO_MODEL_CALLS
+
+
+async def test_a_retry_of_a_retry_failed_on_its_own_takes_that_retry_s_failure(
+    session, users
+) -> None:
+    """Ingest of a retry reads its own source's stored agent failure before the root's,
+    so the walk passes on the failure of a retry it leaves failed, not the root's."""
+    failed = await _scored_in(session, _trial(412), await _batch_job(session))
+    own = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "sandbox lost", True)
+    stamped = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: own.projection()}
+    earlier = await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=stamped),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+    nested = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=earlier.trial_id),
+    )
+    replaced: list[UUID] = []
+    root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+
+    await fail_stored_attempt(session, failed, root, replaced=replaced)
+
+    await session.flush()
+
+    assert replaced == [nested.trial_id]
+    codes = []
+    for trial in (earlier, nested):
+        await session.refresh(trial)
+        codes.append(trial.harbor_payload.get(ATTEMPT_FAILURE_KEY, {}).get("code"))
+    assert codes == [AGENT_ENVIRONMENT_ERROR, AGENT_ENVIRONMENT_ERROR]
 
 
 async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_limit(

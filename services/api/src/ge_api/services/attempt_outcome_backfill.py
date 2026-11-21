@@ -288,24 +288,34 @@ async def _walk_replacements(
     session: AsyncSession, trial: Trial, failure: AttemptFailure, *, done: set[UUID]
 ) -> AsyncIterator[tuple[Trial, AttemptFailure]]:
     """Yield each replacement graded from *trial*, directly or down a chain, that agent
-    *failure* fails, with that failure; one in *done* is skipped, each reached added."""
+    *failure* fails, with the failure ingest stores; one in *done* is skipped."""
     done.add(trial.trial_id)
     # Only a stored agent failure fails the replacements, as ingest reads it back.
     inherited = recorded_agent_failure({ATTEMPT_FAILURE_KEY: failure.projection()})
     if inherited is None:
         return
     # A worklist, since a retry chain has no depth limit (#2524).
-    pending = [trial]
+    pending = [(trial, inherited)]
     while pending:
-        for replacement, scored in await _graded_replacements(session, pending.pop()):
+        source, carried = pending.pop()
+        for replacement, scored in await _graded_replacements(session, source):
             if replacement.trial_id in done:
                 continue
             done.add(replacement.trial_id)
-            pending.append(replacement)
-            # Ingest of a later retry walks up through this one whatever its rewards
-            # (#2563); one already failed with no score to rewrite keeps its failure.
-            if scored or ATTEMPT_OUTCOME_KEY not in (replacement.harbor_payload or {}):
-                yield replacement, inherited
+            payload = replacement.harbor_payload or {}
+            # Review (#2563, stamping a retry with no rewards): only ingest inserts a
+            # Trial row (`results.py`), so no trial stamped here is still running, and
+            # ingest of a retry of a failed agent stores that failure whatever its
+            # rewards.
+            if scored or ATTEMPT_OUTCOME_KEY not in payload:
+                pending.append((replacement, carried))
+                yield replacement, carried
+            else:
+                # One already failed keeps its failure, and ingest of its own retries
+                # reads that stored agent failure before the root's (#2563).
+                pending.append(
+                    (replacement, recorded_agent_failure(payload) or carried)
+                )
 
 
 async def _graded_replacements(

@@ -1674,9 +1674,8 @@ async def _ensure_submission(
     so the submission is rebuilt from the output directory -- and it must be,
     because `jobs.job_id` is a foreign key to it.
 
-    Idempotent through Harbor's id: re-importing the same directory finds the
-    job row we already wrote and reuses its `job_id` rather than creating a
-    second submission that would split one job's trials across two records.
+    Idempotent through Harbor's id: *existing* is the caller's `_imported_submission`
+    row for a re-imported directory, reused here so one job's trials stay on one record.
     """
     if existing is not None:
         return existing, False
