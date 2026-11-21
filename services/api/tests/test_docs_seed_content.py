@@ -491,6 +491,13 @@ def test_run_setup_harness_options_table_follows_the_pinned_harnesses():
         assert listed.get(harness, {}) == offered, harness
 
 
+def test_review_guide_says_the_placeholder_is_hidden():
+    """The review guide says the placeholder page is absent from the nav and refused."""
+    text = _inline(_block("review", "review-declare-it-note")["content"])
+    assert "not in the navigation" in text
+    assert "refused for every identity" in text
+
+
 def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     """The table skips `disable web search`, so the sentence above it says most pinned
     harnesses offer it and gives its values; a pin that changes either fails here."""

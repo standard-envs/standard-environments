@@ -1,0 +1,13 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "lane7/2475-hide-review-nav"
+  at: "2026-11-21T20:48:45Z"
+  kind: reread
+  status: pass
+  method: "Read the route-stub bullet against web/src/lib/nav.ts (the row is kept, visible is always false) and web/src/components/route-stub.tsx (a missing row is permitted). The rest of the note was not read."
+  details: "The Review nav row stays and is never shown, so the stub refuses /review for every identity."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane7/2475-hide-review-nav"
+  at: "2026-11-21T20:50:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for Review, navigation, and /review. Hits are in-app navigation memory, guide order, the Open Code Review traces artifact, and the sentence that each navigation section has a top-level guide. That sentence still holds because the Review row and its guide remain. The rest of the note was not read."
