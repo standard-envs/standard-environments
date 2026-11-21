@@ -171,10 +171,11 @@ async def grant_se_key(
         _log_pending(prefix, exc)
         await session.rollback()
         return False
+    bearer = se_key_bearer(key)
     try:
         await lifecycle.mint_se_key(
             prefix=prefix,
-            bearer=se_key_bearer(key),
+            bearer=bearer,
             user_id=user_id,
             # The mint runs in the request that issued the key (review 2026-11-10), so
             # LiteLLM's whole-day duration ends seconds after the key's own expiry.
@@ -200,7 +201,10 @@ async def grant_se_key(
         # The row stays released (review 2026-11-21): reopened, a stop after the owner's
         # reactivation would keep the key a lost mint made.
         # A failed mint asks a stop: its key may exist, and a release still committing
-        # is unseen; with no stop, the ask keeps a working key (review 2026-11-21).
+        # is unseen; with no stop, the ask leaves the key blocked (review 2026-11-21).
+        # Review note: that key stays blocked on purpose. It makes no call, so no
+        # recorded call confirms it; its owner, told it reaches no models, issues
+        # another, and the stop deletes it once the SE key stops working.
         if not minted or not still_works or stopped_meanwhile:
             session.add(
                 GatewaySyncAsk(
@@ -208,6 +212,14 @@ async def grant_se_key(
                 )
             )
         elif access is not None:
+            # The read ends here, so the unblock's call holds no pooled connection,
+            # and the grant unblocks only a confirmed key (review 2026-11-21).
+            await session.commit()
+            # Review note: a failed or cancelled unblock is not retried and reports no
+            # models, since the grant cannot tell if LiteLLM applied it. Replacing the
+            # key always works, while reporting true could hide a still-blocked key; an
+            # applied one serves its owner, and its first recorded call confirms it.
+            await lifecycle.unblock_se_key(bearer=bearer)
             access.minted_at = datetime.now(UTC)
         await session.flush()
         reaches = await se_key_reaches_models(session, prefix)
@@ -216,6 +228,8 @@ async def grant_se_key(
         _log_pending(prefix, exc)
         await session.rollback()
         # Unchecked, a revoke during the mint may have gone unseen: fail closed.
+        # Review note: no ask is written if this revoke fails; its stop would keep an
+        # unreleased key that still works, and stops it once the key stops working.
         with suppress(Exception):
             await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
         return False

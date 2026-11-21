@@ -282,7 +282,25 @@ async def test_minting_names_the_owner_and_never_sends_the_key(
         "ge_se_key": "0123456789ab",
     }
     assert {k: body[k] for k in ("duration",) if k in body} == duration
+    assert body["blocked"] is True
     assert SE_KEY not in json.dumps(body)
+
+
+async def test_an_se_key_is_unblocked_by_its_bearer(tmp_path: Path) -> None:
+    """LiteLLM's `/key/unblock` takes the `sk-` key itself and hashes it to find the
+    token, so the unblock names the bearer the key was minted with."""
+    seen: list[tuple[str, str, dict]] = []
+    bearer = se_key_bearer(SE_KEY)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Answer as `/key/unblock` does for a key it holds."""
+        _record(seen, request)
+        return httpx.Response(200, json={"token": "hashed-token", "blocked": False})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await _lifecycle(http, tmp_path).unblock_se_key(bearer=bearer)
+
+    assert seen == [("POST", "/key/unblock", {"key": bearer})]
 
 
 @pytest.mark.parametrize(

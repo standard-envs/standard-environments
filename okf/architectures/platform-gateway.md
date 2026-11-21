@@ -1302,10 +1302,30 @@ and writes the ask, and one whose re-check ran first had already minted a key th
 was lost may make its key after that lookup, and the re-check cannot see a release still
 committing, so the grant writes the ask whenever the mint did not answer
 (`test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing`); with no stop, that ask's
-stop finds the key unreleased and working and leaves it live
-(`test_a_lost_mint_with_no_stop_keeps_its_working_key`). Until 2026-11-21 a lost mint whose
+stop finds the key unreleased and working and leaves it in LiteLLM, still blocked
+(`test_a_lost_mint_with_no_stop_keeps_its_key_blocked`). Until 2026-11-21 a lost mint whose
 re-check found the key working and unreleased wrote no ask, so a stop still committing then left
-the late key live. A failed revoke
+the late key live. Since 2026-11-21 `mint_se_key` sends `blocked: true`, so LiteLLM 1.100.4
+answers every call the key makes with 401 until the grant posts `/key/unblock` with the bearer
+(probe 2026-11-21). The grant posts it only once its re-check confirms the key, just before it
+stamps `minted_at`, and a failed unblock (404 for a missing key) takes the grant's fail-closed
+revoke (`test_a_failed_unblock_revokes_the_blocked_key`). It commits the re-check's read first, so
+the call holds no pooled connection (`test_the_unblock_holds_no_database_transaction`); a stop
+that deletes the key before the unblock, or a key deleted during it, leaves no live key
+(`test_a_stop_landing_before_the_unblock_leaves_no_live_key`,
+`test_a_key_deleted_during_the_unblock_is_revoked`). A key LiteLLM makes after its answer was
+lost therefore serves no call, so no recorded call confirms it through `store_call_records` as
+one did before; its owner, told the key reaches no models, issues another. A call on it gets
+LiteLLM's 401 `Key is blocked`, which the API keys guide's refusal table lists with the step to
+revoke it and create a new key (`test_the_guide_lists_each_refusal_the_gateway_gives`). If the
+grant's revoke fails after an unblock LiteLLM applied but never answered, the row stays
+unreleased, so revoking the SE key still deletes the key
+(`test_an_unblock_whose_answer_was_lost_is_revoked`,
+`test_a_lost_unblock_whose_revoke_failed_is_stopped_with_its_se_key`). `/key/list` still returns
+a blocked key, so a later stop finds and
+deletes it. Before 2026-11-21 such a key was minted unblocked and served its owner's calls. Job
+route and judge-certification keys are not minted blocked: LiteLLM picks their text and returns
+it only in its answer, so a key made after a lost answer is held by no one. A failed revoke
 leaves the row released and its ask kept. The re-check reads the row after its works check, so a
 stop that commits while that check runs is seen as a release, and the key a lost mint made after
 that stop's empty lookup is revoked by the ask
