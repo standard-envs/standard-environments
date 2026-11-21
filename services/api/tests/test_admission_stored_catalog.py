@@ -28,6 +28,7 @@ from test_jobs_api import (  # noqa: F401  (task is a fixture)
 )
 from test_platform_catalogs import (  # noqa: F401  (wakes is a fixture)
     _ENDPOINT,
+    _GATEWAY_ID,
     _catalog,
     _Gateway,
     _openai_service,
@@ -36,7 +37,13 @@ from test_platform_catalogs import (  # noqa: F401  (wakes is a fixture)
 )
 
 from ge_api.db.clock import database_now
-from ge_api.db.tables import JobSubmission, PlatformCatalog, RunGroup, UserCredential
+from ge_api.db.tables import (
+    GatewayPlatformCatalog,
+    JobSubmission,
+    PlatformCatalog,
+    RunGroup,
+    UserCredential,
+)
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
@@ -291,12 +298,19 @@ async def test_a_row_that_no_longer_validates_reads_as_no_row(session, caplog) -
     """A stored model missing a required field: both readers say no row and log it, and
     admission asks OpenRouter live (#6)."""
     sessions = worker_sessions(session)
+    stale = [{"provider_model_id": "acme/alpha", "price": None}]
+    now = await database_now(session)
     session.add(
         PlatformCatalog(
-            provider_id="openrouter",
-            endpoint=_ENDPOINT,
-            models=[{"provider_model_id": "acme/alpha", "price": None}],
-            observed_at=await database_now(session),
+            provider_id="openrouter", endpoint=_ENDPOINT, models=stale, observed_at=now
+        )
+    )
+    session.add(
+        GatewayPlatformCatalog(
+            gateway_id=_GATEWAY_ID,
+            provider_id="deepseek",
+            models=stale,
+            observed_at=now,
         )
     )
     await session.flush()
@@ -304,14 +318,14 @@ async def test_a_row_that_no_longer_validates_reads_as_no_row(session, caplog) -
     caplog.set_level(logging.ERROR, logger="ge_api.services.platform_catalogs")
 
     assert await StoredPlatformCatalog(sessions, "openrouter").read() is None
-    assert await stored_gateway_models(session, "openrouter") is None
+    assert (
+        await stored_gateway_models(session, "deepseek", gateway_id=_GATEWAY_ID) is None
+    )
     await _admit(session, _service(sessions, gateway), "acme/alpha")
 
     assert len(gateway.asked) == 1
-    assert any(
-        "openrouter" in r.getMessage() and r.levelno == logging.ERROR
-        for r in caplog.records
-    )
+    logged = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert all(any(p in m for m in logged) for p in ("openrouter", "deepseek"))
 
 
 def _platform(api_app, session, tmp_path, gateway: _Gateway) -> None:
