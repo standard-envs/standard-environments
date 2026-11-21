@@ -1093,11 +1093,14 @@ async def test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing(
     go_on.set()
     await stopping[0]
     prefix = made["api_key"]["prefix"]
+    revoke = ("revoke_se_key", prefix, store.gateway_id)
+    assert store.named("revoke_se_key") == [revoke]
     store.live.add(prefix)
     await _drain(session, store, api_app)
 
     assert made["reaches_models"] is False
     assert store.live == set()
+    assert store.named("revoke_se_key") == [revoke, revoke]
     assert await _asks(session) == []
     assert await _minted_at(session, prefix) is None
 
