@@ -149,8 +149,8 @@ async def _seed_edited_member(factory, storage, tmp_path):
             "An edit worth saving.\n",
             expected_revision=draft.current_revision_id,
         )
-        # The upload and the benchmark append are separate requests in production;
-        # one transaction would mark the board before its own commit projects scores.
+        # Upload and append are separate requests in production; one transaction would
+        # mark the board before its commit projects scores, which lock_order refuses.
         await seed.commit()
         benchmark = await create_custom_benchmark(seed, OWNER, FIELDS)
         await append_owned_tasks(
