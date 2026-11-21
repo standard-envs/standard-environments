@@ -179,7 +179,11 @@ def test_deploy_prunes_inside_the_release_turn_and_never_on_a_skipped_merge() ->
     assert jobs["apply"]["concurrency"]["group"] == "production-deploy"
     names = [step.get("name") for step in jobs["apply"]["steps"]]
     at = names.index("Delete superseded builds of the hosted images")
-    assert names.index("Move beast's dataset worker to the release") < at
+    assert (
+        names.index("Move beast's dataset worker to the release")
+        < at
+        < names.index("Record the outcome")
+    )
     step = jobs["apply"]["steps"][at]
     assert step["if"] == "env.SUPERSEDED != 'true'"
     assert 'prune_hosted_images.py --delete --release "sha-${COMMIT}"' in step["run"]
