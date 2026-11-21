@@ -32,8 +32,8 @@ function emitted(): string {
   return text;
 }
 
-describe("credential-patterns.d.mts", () => {
-  it("is what tsc emits from credential-patterns.mjs, below its header", async () => {
+describe("credential-patterns.d.mts", /** Hold the committed declarations to the .mjs. */ () => {
+  it("is what tsc emits from credential-patterns.mjs, below its header", /** Emit and compare. */ async () => {
     const fresh = emitted();
 
     expect(fresh).toContain("export function redactSecrets");

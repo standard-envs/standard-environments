@@ -2,16 +2,17 @@
 // Regenerate from web/ with `pnpm exec vitest run src/lib/credential-patterns-types.test.ts -u`.
 // Review (pre-push), shown invalid: `key?: null`, `onPrepare?: null` and the `any`s are what web
 // already infers from the .mjs on main (same TS2345 and TS2322); typing the .mjs is another change.
+/** Whether a field name holds credentials under the key policy: sensitive and not listed safe. */
 export function isSensitiveKey(key: any): boolean;
 /** Whether global exact-value replacement cannot corrupt ordinary output. */
 export function isSafeExactSecret(secret: any): boolean;
+/** Replace each registered exact secret in text, then anything credential-shaped, with a marker. */
 export function redactSecrets(text: any, exactSecrets?: any[]): string;
 /** Scrub JSON source without discarding its original non-secret byte layout. */
 export function redactJsonText(text: any, exactSecrets?: any[]): string;
 /**
- * Scrub an artifact as data, before JSON escaping changes what the scrubber
- * can see. Numbers are never rewritten; object keys change only when the key
- * itself contains credential material.
+ * Scrub an artifact as data, before JSON escaping changes what the scrubber can see.
+ * Numbers are never rewritten; a key changes only when it holds credential material.
  */
 export function redactArtifact(value: any, exactSecrets?: any[], key?: null): any;
 /** Exact-match inventory without ever returning or logging the matched value. */
