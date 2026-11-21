@@ -82,13 +82,18 @@ HEAD = "d" * 40
 
 @pytest.mark.parametrize(
     ("params", "stored"),
-    [({}, REVISION), ({"revision": REVISION}, REVISION), ({"refresh": "true"}, HEAD)],
+    [
+        ({}, REVISION),
+        ({"revision": REVISION}, REVISION),
+        ({"refresh": "true"}, HEAD),
+        ({"revision": REVISION, "refresh": "true"}, REVISION),
+    ],
 )
 async def test_a_commit_the_server_chose_is_stored(
     client, session, monkeypatch, params, stored
 ):
     """The catalog pin, named in the request or not, and the HEAD a Refresh resolves
-    are commits the server chose, so each gets its row under that commit."""
+    are commits the server chose; a named revision wins over a Refresh."""
     stub_upstream(monkeypatch, [], {"main.py": 9})
 
     async def head(client, repo):
