@@ -719,6 +719,8 @@ async def test_an_agent_retry_checks_its_model_against_the_list_it_primed(
     stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
     assert (stored is None) is down
     locked = next(at for at, (what, _) in enumerate(events) if what == "lock")
+    # The fetch, and every commit before it, comes before the source job's lock.
+    assert events[locked] == ("lock", 1), events
     before_fetch = [
         at for at, (what, asked) in enumerate(events) if what == "commit" and asked == 0
     ]

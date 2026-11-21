@@ -56,3 +56,17 @@
   status: pass
   method: "Ticket 37 follow-up, PR 2586 review (2026-11-21): read the agent-retry sentence in each note against retry_agent_job's three branches (a gateway route skips the model check, a native one passes model_admission to validate_models_for_selected_credential, a priced model_route re-admits through DirectOpenRouterGateway.prepare_run, which reads the key's own list from its fresh cache or list_models); the rest of each note was not re-read."
   details: "Says a native retry's model check reads the stored row and a priced own-key retry checks its key's own list through prepare_run, as before."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T22:03:36Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up, PR 2586 review round 2 (2026-11-21): read the agent-retry sentence in each note against retry_agent_job, which returns a replacement found by retry_of_job_id before the native model check and before prepare_run; the rest of each note was not re-read."
+  details: "Says a retry whose replacement already exists returns it with neither check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T22:03:36Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up, PR 2586 review round 2 (2026-11-21): read the agent-retry sentence in each note against retry_agent_job, which returns a replacement found by retry_of_job_id before the native model check and before prepare_run; the rest of each note was not re-read."
+  details: "Says a retry whose replacement already exists returns it with neither check."
