@@ -454,10 +454,12 @@ read serves a list as old as the last of those two writes. `store_platform_catal
 holds a per-provider advisory lock from its read to the commit and leaves a row whose
 `observed_at` is newer than
 the snapshot, so two writers cannot both report a change and a slow fetch cannot
-replace a newer list; the gateway stamps every catalog when it sends the request, not
-when the reply lands, so a fetch sent first never outranks one sent after it. The
-`platform_models` event goes out only when the
-stored models differ, and a failed fetch leaves the row (the admin route answers 502
+replace a newer list; `refresh_platform_catalogs` stamps each catalog with the
+database's `clock_timestamp()` read just before it asks, not the fetching process's
+clock and not when the reply lands, so a fetch sent first never outranks one sent after
+it, from whichever process. The
+`platform_models` event goes out when the row is first written or its endpoint or
+models differ, and a failed fetch leaves the row (the admin route answers 502
 with the provider's reason). The start pass asks again after a failure-only backoff
 (`_backoff_delay`, 5 to 30 seconds) until it stores, so a rate limit at deploy leaves a
 picker without OpenRouter for seconds, not until the next restart. Two fetchers stay:

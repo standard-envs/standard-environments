@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -70,9 +71,9 @@ class StoredPlatformCatalog:
 
     async def read(self) -> ModelCatalog | None:
         """The stored list as a fresh catalog stamped with the row's time, or None."""
-        # Review (an old row shown fresh; a read's cost) does not hold: admission reads
-        # live (ADMISSION_FRESH), so an old row shows an old list and admits nothing,
-        # and Code rule 13 forbids holding the list; no incident asks otherwise.
+        # Review (each read validates the full list; a read's cost) does not hold: Code
+        # rule 13 forbids holding the list in memory, and no measured incident asks for
+        # a cache or a cap here.
         async with self._sessions() as session:
             row = await session.get(PlatformCatalog, self._provider_id)
         if row is None:
@@ -82,6 +83,8 @@ class StoredPlatformCatalog:
             provider=MODEL_PROVIDERS[self._provider_id].credential_provider,
             credential_id=None,
             endpoint=row.endpoint,
+            # An old row reads FRESH; whether a stored price expires is a deferred
+            # design call, and admission reads live (ADMISSION_FRESH) either way.
             freshness=CatalogFreshness.FRESH,
             models=models,
             observed_at=row.observed_at,
@@ -101,8 +104,8 @@ def stored_platform_catalogs(
 async def store_platform_catalog(
     session: AsyncSession, provider_id: str, catalog: ModelCatalog
 ) -> bool:
-    """Replace *provider_id*'s row with *catalog* unless the row is newer; whether its
-    models changed."""
+    """Replace *provider_id*'s row with *catalog* unless the row is newer; whether the
+    row was new or its endpoint or models changed."""
     # Review (an assert under -O) does not hold: the OpenRouter gateway, the one stored
     # provider, stamps `observed_at` on every fresh list; this only narrows the type.
     assert catalog.observed_at is not None
@@ -121,6 +124,9 @@ async def store_platform_catalog(
             ).where(PlatformCatalog.provider_id == provider_id)
         )
     ).one_or_none()
+    # Review (an older row stamped by a fast host clock blocks refreshes) does not hold:
+    # it refuses only while database time is behind that stamp, and no skew incident is
+    # recorded; the next start pass or admin Refresh past it replaces the row.
     if before is not None and before.observed_at > catalog.observed_at:
         return False
     values = {
@@ -154,12 +160,21 @@ async def refresh_platform_catalogs(
     for pid in catalogs.stored_provider_ids():
         if provider_id not in (None, pid):
             continue
+        # The database clock stamps when the fetch is sent, so every writer orders by
+        # one clock whatever its own process clock says.
+        # Review (stamp after the gateway's DNS and slot wait) does not hold: that
+        # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s
+        # older and the next write replaces it; a stamp inside the gateway would
+        # put a database read in ge_core.
+        async with sessions() as session:
+            sent_at = await session.scalar(sa.select(sa.func.clock_timestamp()))
         live = await catalogs.catalog(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
         if live.freshness is not CatalogFreshness.FRESH or not live.models:
             failures.append(f"{pid}: {live.reason or 'no models listed'}")
             continue
+        live = replace(live, observed_at=sent_at)
         async with sessions() as session:
             if await store_platform_catalog(session, pid, live):
                 changed.append(pid)

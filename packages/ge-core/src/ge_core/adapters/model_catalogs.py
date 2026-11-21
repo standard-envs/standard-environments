@@ -179,8 +179,8 @@ class GatewayCatalogSource:
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        """List the models: a public provider's display read takes the stored row, its
-        admission read goes live, and any other provider reads by the caller's key."""
+        """List the models: given a store, a public provider's display read takes the
+        stored row; without one, or for admission, it goes live; others read by key."""
         if self._provider.catalog_public:
             # 193: one shared anonymous catalog; a caller's key adds nothing.
             if (

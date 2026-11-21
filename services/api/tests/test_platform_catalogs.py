@@ -26,12 +26,16 @@ from ge_api.services.platform_catalogs import (
     stored_platform_catalogs,
 )
 from ge_api.testing import worker_sessions
-from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.adapters.model_catalogs import (
+    build_model_catalog_service,
+    unavailable_catalog,
+)
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
     CredentialRole,
 )
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -93,6 +97,22 @@ class _Gateway:
         if self.catalog is None:
             raise AssertionError("this read must not reach OpenRouter")
         return self.catalog
+
+
+class _SlowGateway(_Gateway):
+    """A live side that says it was asked, then holds its answer until released."""
+
+    def __init__(self, catalog: ModelCatalog) -> None:
+        """Hold *catalog* to answer with, and the two events a test waits on."""
+        super().__init__(catalog)
+        self.asked_now = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def list_models(self, credential, freshness):
+        """Say the ask went out, then answer once released."""
+        self.asked_now.set()
+        await self.release.wait()
+        return await super().list_models(credential, freshness)
 
 
 def _service(sessions, gateway: _Gateway):
@@ -160,8 +180,9 @@ async def test_a_provider_id_has_no_length_cap_but_may_not_be_empty(session) -> 
         await session.flush()
 
 
-async def test_a_store_reports_a_change_only_when_the_models_differ(session) -> None:
-    """A write of an identical list later moves the row's time and sends no event."""
+async def test_a_store_reports_a_change_when_the_row_is_new_or_differs(session) -> None:
+    """A first write, a new endpoint or any model difference reports a change; the same
+    list later only moves the row's time."""
     first = _catalog(_T0, "acme/alpha")
 
     assert await store_platform_catalog(session, "openrouter", first) is True
@@ -185,6 +206,17 @@ async def test_a_store_reports_a_change_only_when_the_models_differ(session) -> 
             session,
             "openrouter",
             _catalog(later, "acme/alpha", "acme/beta", price="0.000003"),
+        )
+        is True
+    )
+    assert (
+        await store_platform_catalog(
+            session,
+            "openrouter",
+            replace(
+                _catalog(later, "acme/alpha", "acme/beta", price="0.000003"),
+                endpoint="https://proxy.example/api/v1",
+            ),
         )
         is True
     )
@@ -264,10 +296,45 @@ async def test_a_native_launch_admits_only_what_openrouter_lists_now(session) ->
     assert set(gateway.asked) == {FreshnessRequirement.ADMISSION_FRESH}
 
 
+async def test_a_native_launch_is_refused_while_openrouter_is_down(session) -> None:
+    """The row still lists the model, but a launch asks live and is refused with
+    provider_unavailable."""
+    sessions = worker_sessions(session)
+    await store_platform_catalog(
+        session, "openrouter", _catalog(_T0, "acme/alpha", "acme/retired")
+    )
+    down = unavailable_catalog(
+        MODEL_PROVIDERS["openrouter"],
+        "openrouter",
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+    )
+    gateway = _Gateway(down)
+    credential = UserCredential(
+        credential_id=uuid4(),
+        user_id="user-openrouter",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="file:openrouter",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="provider_unavailable"):
+        await validate_models_for_selected_credential(
+            session,
+            models=["openrouter/acme/retired"],
+            selected={CredentialRole.AGENT: credential},
+            catalogs=[],
+            service=_service(sessions, gateway),
+        )
+
+    assert set(gateway.asked) == {FreshnessRequirement.ADMISSION_FRESH}
+    row = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert row is not None and len(row.models) == 2
+
+
 async def test_a_roster_read_answers_from_the_row_while_openrouter_raises(
     session,
 ) -> None:
-    """The ticket's first test: a display read of the public list never fetches."""
+    """A display read of the public list never fetches."""
     sessions = worker_sessions(session)
     live = _catalog(_T0, "acme/alpha")
     await store_platform_catalog(session, "openrouter", live)
@@ -315,6 +382,95 @@ async def test_a_refresh_that_changes_only_the_endpoint_reports_and_wakes(
     row = await session.get(PlatformCatalog, "openrouter")
     assert row is not None and row.endpoint == moved
     assert wakes == ["platform_models", "platform_models"]
+
+
+async def test_a_refresh_orders_by_the_database_clock_not_the_fetchers(
+    session, wakes
+) -> None:
+    """A fetcher whose own clock runs behind still replaces an earlier fetch's list."""
+    sessions = worker_sessions(session)
+    ahead = _catalog(_T0 + timedelta(hours=1), "acme/alpha")
+    behind = _catalog(_T0, "acme/alpha", "acme/beta")
+
+    await refresh_platform_catalogs(sessions, _service(sessions, _Gateway(ahead)))
+    changed = await refresh_platform_catalogs(
+        sessions, _service(sessions, _Gateway(behind))
+    )
+
+    assert changed == ("openrouter",)
+    row = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert row is not None and len(row.models) == 2
+
+
+async def test_the_stored_time_follows_the_database_clock_when_the_process_clock_is_off(
+    session, wakes, monkeypatch
+) -> None:
+    """A process clock a year ahead stamps nothing: the row has the database's time."""
+    skewed = datetime.now(UTC) + timedelta(days=365)
+
+    class SkewedClock(datetime):
+        """A `datetime` whose `now` answers the skewed process clock."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Answer the skewed time."""
+            return skewed
+
+    monkeypatch.setattr(platform_catalogs, "datetime", SkewedClock)
+    sessions = worker_sessions(session)
+    opened = await session.scalar(sa.select(sa.func.clock_timestamp()))
+
+    await refresh_platform_catalogs(
+        sessions, _service(sessions, _Gateway(_catalog(skewed, "acme/alpha")))
+    )
+
+    closed = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    row = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert row is not None and opened <= row.observed_at <= closed
+
+
+async def test_a_refresh_sent_first_never_replaces_one_sent_later(
+    isolated_engine, wakes
+) -> None:
+    """A fetch held open is stamped when it was sent, so finishing second it leaves the
+    newer list, whatever either fetcher's own clock says."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    slow = _SlowGateway(_catalog(_T0 + timedelta(hours=1), "acme/alpha"))
+    quick = _Gateway(_catalog(_T0, "acme/alpha", "acme/beta"))
+    first = asyncio.ensure_future(
+        refresh_platform_catalogs(factory, _service(factory, slow))
+    )
+    await asyncio.wait_for(slow.asked_now.wait(), 5)
+
+    assert await refresh_platform_catalogs(factory, _service(factory, quick)) == (
+        "openrouter",
+    )
+    slow.release.set()
+    assert await asyncio.wait_for(first, 5) == ()
+
+    async with factory() as check:
+        row = await check.get(PlatformCatalog, "openrouter")
+    assert row is not None and len(row.models) == 2
+    assert wakes == ["platform_models"]
+
+
+async def test_a_named_refresh_for_another_provider_never_asks_the_stored_one(
+    session, wakes
+) -> None:
+    """A refresh named for `claude-code` leaves OpenRouter's row and fetch alone."""
+    sessions = worker_sessions(session)
+    gateway = _Gateway()
+
+    assert (
+        await refresh_platform_catalogs(
+            sessions, _service(sessions, gateway), "claude-code"
+        )
+        == ()
+    )
+
+    assert gateway.asked == []
+    assert await session.get(PlatformCatalog, "openrouter") is None
+    assert wakes == []
 
 
 async def test_a_live_list_with_no_model_fails_the_pass_and_says_why(
@@ -409,6 +565,7 @@ async def test_the_admins_refresh_now_answers_502_and_keeps_the_row(
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 502, response.text
+    assert "openrouter: provider_timeout" in response.json()["detail"]
     row = await session.get(PlatformCatalog, "openrouter")
     assert row is not None and len(row.models) == 1
     assert wakes == []
