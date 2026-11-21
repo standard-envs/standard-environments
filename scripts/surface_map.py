@@ -977,7 +977,7 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
         if change.behaves_differently:
             direct = {
                 **_through_routes(current, change),
-                **_aimed_at(current, aimed, change.path, change.names, uses),
+                **_aimed_at(current, aimed, change.path, change.names),
                 **_through_package(current, change.path),
             }
             found = (
@@ -986,6 +986,8 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
+            # Importers add to the tests the rules above chose, dropping none.
+            found = {**_importers(current, change.path, change.names, uses), **found}
             if change.gone:
                 found = {**found, **linked(current, change.path)}
         chosen[change.path] = found
@@ -997,24 +999,35 @@ def _aimed_at(
     aimed: dict[str, frozenset[str]],
     path: str,
     names: frozenset[str],
-    uses: Counter[str],
 ) -> dict[str, str]:
-    """Tests aimed at *path*, or importing it themselves when it is not scaffolding;
-    one that only imports it must mention a changed name."""
-    modules = frozenset(dotted_names(path))
+    """Tests aimed at *path*; one that only imports it must mention a changed name."""
     found: dict[str, str] = {}
     for test in current.tests:
-        if path not in aimed[test] and not (
-            uses[path] < SCAFFOLD
-            and modules & current.imports[test]
-            and names & current.words[test]
-        ):
+        if path not in aimed[test]:
             continue
         kind = current.links[test][path]
         if kind == "import" and names and not names & current.words[test]:
             continue
         found[test] = kind
     return found
+
+
+def _importers(
+    current: SurfaceMap, path: str, names: frozenset[str], uses: Counter[str]
+) -> dict[str, str]:
+    """Tests importing *path* themselves and mentioning a changed name, whatever their
+    three rarest links (#2537); none for scaffolding or a change that names nothing."""
+    if not names or uses[path] >= SCAFFOLD:
+        return {}
+    modules = frozenset(dotted_names(path))
+    return {
+        test: current.links[test][path]
+        for test in current.tests
+        # Sources sharing a dotted name link its importers to only one of them.
+        if path in current.links[test]
+        and modules & current.imports[test]
+        and names & current.words[test]
+    }
 
 
 def _through_package(current: SurfaceMap, path: str) -> dict[str, str]:

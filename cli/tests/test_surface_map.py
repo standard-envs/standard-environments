@@ -223,6 +223,39 @@ def test_a_test_importing_the_file_itself_runs_beside_three_rarer_links() -> Non
     assert _chosen(current, _names()) == common
 
 
+def test_an_importer_leaves_the_fallback_when_no_test_is_aimed_at_the_file() -> None:
+    """With no test aimed at the file, every test linking to it still runs, and so does
+    the one importing it itself."""
+    rare = {f"services/api/src/ge_api/r{n}.py": "def page(): ...\n" for n in range(3)}
+    rarer = "".join(f"from ge_api.r{n} import page\n" for n in range(3))
+    direct = "services/api/tests/test_direct.py"
+    helped = "services/api/tests/test_helped.py"
+    importing = "from ge_api.visibility import count\n"
+    tests = {
+        direct: rarer + importing,
+        helped: rarer + "from visibility_support import count\n",
+        "services/api/tests/visibility_support.py": importing,
+    }
+    current = _map({SOURCE: "def count(): ...\n", **rare}, tests)
+    assert not any(SOURCE in aim for aim in current.aimed().values())
+    assert _chosen(current, _names("count")) == {direct, helped}
+
+
+def test_an_import_of_a_shared_dotted_name_selects_only_the_file_it_links() -> None:
+    """Two scripts named `run` share a dotted name, and a test importing `run` links to
+    only one of them, so a change to the other neither selects it nor crashes."""
+    first, second = "scripts/run.py", "cli/scripts/run.py"
+    test = "cli/tests/test_run.py"
+    current = _map(
+        {first: "def launch(): ...\n", second: "def launch(): ...\n"},
+        {test: "from run import launch\n"},
+    )
+    other = first if second in current.links[test] else second
+    assert other not in current.links[test]
+    change = sm.Change(other, frozenset({"launch"}), behaves_differently=True)
+    assert test not in _chosen(current, change)
+
+
 def test_a_changed_name_used_by_a_route_handler_runs_the_tests_calling_it() -> None:
     """074e827a1's shape: the fix is proven by a test calling the route."""
     router = "services/api/src/ge_api/routers/runs.py"

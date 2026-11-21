@@ -10,3 +10,15 @@
   kind: reread
   status: pass
   method: "Read the map-selection step lists in both notes against _aimed_at, select, SurfaceMap.aimed and SurfaceMap.imports in scripts/surface_map.py, and test_a_test_importing_the_file_itself_runs_beside_three_rarer_links"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2537-selection-gap"
+  at: "2026-11-21T15:10:41Z"
+  kind: reread
+  status: pass
+  method: "Reread the map-selection steps in both notes against select, _aimed_at, _importers, SurfaceMap.links and SurfaceMap.imports in scripts/surface_map.py after the review fixes, and the three #2537 tests in cli/tests/test_surface_map.py (83 passed)"
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/2537-selection-gap"
+  at: "2026-11-21T15:10:41Z"
+  kind: reread
+  status: pass
+  method: "Reread the map-selection steps in both notes against select, _aimed_at, _importers, SurfaceMap.links and SurfaceMap.imports in scripts/surface_map.py after the review fixes, and the three #2537 tests in cli/tests/test_surface_map.py (83 passed)"
