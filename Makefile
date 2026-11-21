@@ -74,11 +74,12 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath "$(CURDIR)/.githooks"
-# Every remote's push URL is asked about without this shell's GIT_SSH_COMMAND, which the
-# next shell may not set, then with it, since it outranks the core.sshCommand written here.
+# Each push URL, whole on its line since a path may hold spaces, is asked about without this
+# shell's GIT_SSH_COMMAND, which the next shell may lack, then with it, as it outranks ours.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
 		missing=; \
 		refused=; \
+		nl=$$(printf '\n_'); IFS=$${nl%_}; set -f; \
 		for remote in $$(git remote); do \
 			for url in $$(git remote get-url --push --all "$$remote" 2>/dev/null); do \
 				(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || missing=$$url; \

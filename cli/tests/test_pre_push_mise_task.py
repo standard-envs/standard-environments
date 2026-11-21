@@ -148,6 +148,8 @@ def test_a_push_without_mise_is_refused_and_says_why(tmp_path, monkeypatch) -> N
 GITHUB = ["-G", "--", "git@github.com"]
 #: That `ssh -G` call made through the command `make install-hooks` writes.
 KEPT = ["-o", "ServerAliveInterval=60", *GITHUB]
+#: The `ssh -G` call that converts a wrapper's named keepalive, reading no ssh_config.
+WRAPPED = ["-F", "/dev/null", *KEPT]
 #: Keeps the caller's global and system git config out of each SSH test.
 NO_GIT_CONFIG = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -285,7 +287,7 @@ def test_git_ssh_command_outranks_core_ssh_command(
             "git@github.com:acme/repo.git",
             {
                 "env": {"GIT_SSH_COMMAND": "corp-ssh -o ServerAliveInterval=60"},
-                "keepalive_argv": KEPT,
+                "keepalive_argv": WRAPPED,
             },
         ),
         ("git@github.com:acme/repo.git", {"keepalive_argv": GITHUB}),
@@ -433,7 +435,7 @@ def test_install_hooks_keeps_the_keepalive_ssh_config_gives(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("remotes", "env", "warns"),
+    ("remotes", "env", "written", "warns"),
     [
         (
             {
@@ -441,25 +443,34 @@ def test_install_hooks_keeps_the_keepalive_ssh_config_gives(tmp_path) -> None:
                 "fork": "git@github.com:me/repo.git",
             },
             {},
+            True,
             False,
         ),
         (
             {"origin": "git@github.com:acme/repo.git"},
             {"GIT_SSH_COMMAND": "ssh -o ServerAliveInterval=60"},
+            True,
             False,
         ),
         (
             {"origin": "git@github.com:acme/repo.git"},
             {"GIT_SSH_COMMAND": "ssh -i ~/.ssh/deploy"},
             True,
+            True,
         ),
+        ({"origin": "/Volumes/Team weekly:repo.git"}, {}, False, False),
     ],
-    ids=["ssh-fork", "keepalive-only-in-this-shell", "exported-command-has-none"],
+    ids=[
+        "ssh-fork",
+        "keepalive-only-in-this-shell",
+        "exported-command-has-none",
+        "local-path-with-a-space",
+    ],
 )
-def test_install_hooks_writes_the_keepalive_a_later_push_needs(
-    tmp_path, remotes, env, warns
+def test_install_hooks_writes_the_keepalive_only_an_ssh_push_needs(
+    tmp_path, remotes, env, written, warns
 ) -> None:
-    """Review: install-hooks asks every remote's push URL without the shell's own
+    """Review: install-hooks asks each whole push URL without the shell's own
     GIT_SSH_COMMAND, and warns when that command, which outranks ours, has none."""
     if shutil.which("make") is None:
         pytest.skip("make is not installed")
@@ -494,7 +505,7 @@ def test_install_hooks_writes_the_keepalive_a_later_push_needs(
 
     git = ["git", "config", "core.sshCommand"]
     kept = subprocess.run(git, cwd=repo, env=base, capture_output=True, text=True)
-    assert kept.stdout.strip() == "ssh -o ServerAliveInterval=60"
+    assert kept.stdout.strip() == ("ssh -o ServerAliveInterval=60" if written else "")
     assert ("GIT_SSH_COMMAND outranks" in done.stderr) == warns, done.stderr
 
 

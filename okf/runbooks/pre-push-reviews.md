@@ -108,8 +108,8 @@ runs (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `ssh`), only its answer to
 `-o ServerAliveInterval=0 -o ServerAliveInterval=60` sends none and is refused. An
 interval counts only above zero and under that 361 s cutoff, so `ServerAliveInterval=600`
 is refused too. For a command that is not `ssh`, plain `ssh -G` is asked with the first
-`ServerAliveInterval` its text names, so OpenSSH reads its units (`10m` is 600 s and is
-refused). A `GIT_SSH` program,
+`ServerAliveInterval` its text names and `-F /dev/null`, so OpenSSH reads its units
+(`10m` is 600 s and is refused) and an ssh_config the wrapper does not use cannot fail it. A `GIT_SSH` program,
 which git runs only when neither command is set, is not checked. The refusal names the
 setting to change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, with
 `-o ServerAliveInterval=60` ahead of any interval it has, else `make install-hooks`. That

@@ -30,8 +30,8 @@ configured=$(git config --get core.sshCommand || true)
 command=${GIT_SSH_COMMAND-$configured}
 # git runs $GIT_SSH only when neither command is set, and that program keeps its own.
 [ -n "$command" ] || [ -z "${GIT_SSH-}" ] || exit 0
-# OpenSSH keeps the first ServerAliveInterval it is given, in its own time units, so the
-# interval is what `ssh -G` reports for git's port, given a wrapper's first named value.
+# OpenSSH keeps the first ServerAliveInterval it is given, so the interval is what `ssh -G`
+# reports for git's port; a wrapper's named value is converted by `ssh -G -F /dev/null`.
 case ${command:-ssh} in
   ssh | ssh\ * | */ssh | */ssh\ *) ask=${command:-ssh} given= ;;
   *)
@@ -43,6 +43,6 @@ case ${command:-ssh} in
 esac
 # Review (pre-push), shown invalid: no pipefail. An ssh that fails prints no interval,
 # which already refuses, and `sed` reads to the end, so no writer stops on SIGPIPE.
-interval=$(sh -c "$ask \"\$@\"" ssh ${given:+-o "ServerAliveInterval=$given"} -G \
+interval=$(sh -c "$ask \"\$@\"" ssh ${given:+-F /dev/null -o "ServerAliveInterval=$given"} -G \
   ${port:+-p "$port"} -- "$host" 2>/dev/null | sed -n 's/^serveraliveinterval //p')
 [ "${interval:-0}" -gt 0 ] && [ "$interval" -lt "$cutoff" ]
