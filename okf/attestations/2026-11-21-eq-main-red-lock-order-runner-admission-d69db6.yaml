@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/main-red-lock-order-runner-admission"
+  at: "2026-11-21T20:43:40Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark-append paragraph (task locks before the benchmark lock, ownership and live state checked under them) against append_owned_tasks and the two race tests in test_skill2env_benchmark_feedback.py; searched the body for seed, transaction, lock order, stage, families, deadlock and the test file's name, and the only match is its sources entry; the rest of the note was not re-read"
+  details: "Only the test seed _seed_edited_member changed: it now commits the uploaded, edited task before creating the benchmark and appending, as the separate upload and append requests do; append locking and every behavior the note states are unchanged."
