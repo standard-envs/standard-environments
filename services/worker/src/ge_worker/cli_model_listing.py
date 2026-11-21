@@ -304,7 +304,11 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
         # Every sign-in of the group is revoked: nothing of it may be listed or kept.
         async with sessions() as session, session.begin():
             await drop_listing_group(
-                session, user_id=claim.user_id, harness=claim.harness, kind=claim.kind
+                session,
+                user_id=claim.user_id,
+                harness=claim.harness,
+                kind=claim.kind,
+                sign_in=claim.sign_in,
             )
         return False
     binary: Path | None = None
@@ -351,18 +355,21 @@ async def _sign_ins(
     claim: ListingClaim,
     provider: ModelProvider,
 ) -> list[UUID]:
-    """The group's live sign-ins in trying order: those it was asked through, the one
-    that listed its good list, the rest newest first, refused ones last."""
+    """The group's live sign-ins in asking, lister, newest and refused order;
+    a per-key group uses its one key."""
+    live_keys = [
+        UserCredential.user_id == claim.user_id,
+        UserCredential.provider == provider.credential_provider,
+        UserCredential.kind == claim.kind,
+        UserCredential.revoked_at.is_(None),
+    ]
+    if claim.sign_in is not None:
+        live_keys.append(UserCredential.credential_id == claim.sign_in)
     async with sessions() as session:
         live = list(
             await session.scalars(
                 sa.select(UserCredential.credential_id)
-                .where(
-                    UserCredential.user_id == claim.user_id,
-                    UserCredential.provider == provider.credential_provider,
-                    UserCredential.kind == claim.kind,
-                    UserCredential.revoked_at.is_(None),
-                )
+                .where(*live_keys)
                 .order_by(
                     UserCredential.created_at.desc(), UserCredential.credential_id
                 )
@@ -370,8 +377,8 @@ async def _sign_ins(
         )
         held = await read_listing(session, user_id=claim.user_id, harness=claim.harness)
     versions = {} if held is None else held.versions
-    lister = last_listed_with(versions, claim.kind.value)
-    refused = unusable_sign_ins(versions, claim.kind.value)
+    lister = last_listed_with(versions, claim.key)
+    refused = unusable_sign_ins(versions, claim.key)
     asked = [str(sign_in) for sign_in in claim.asked]
 
     def rank(credential_id: UUID) -> tuple[int, int]:
@@ -604,12 +611,20 @@ async def _write(
             if await session.scalar(live.with_for_update(read=True)) is None:
                 await _end_lease(session, claim)
                 return
-        elif attempts or found:
-            # As on main, a failed or unrun listing is stored only while a sign-in
-            # the sweep tried, or found when it tried none, is live.
-            checked = [a.credential_id for a in attempts] or list(found)
+        elif attempts:
+            shown = next(a for a in attempts if a.result is result)
             live = sa.select(UserCredential.credential_id).where(
-                UserCredential.credential_id.in_(checked),
+                UserCredential.credential_id == shown.credential_id,
+                UserCredential.user_id == claim.user_id,
+                UserCredential.revoked_at.is_(None),
+                UserCredential.fingerprint == shown.fingerprint,
+            )
+            if await session.scalar(live.with_for_update(read=True)) is None:
+                await _end_lease(session, claim)
+                return
+        elif found:
+            live = sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(found),
                 UserCredential.user_id == claim.user_id,
                 UserCredential.revoked_at.is_(None),
             )

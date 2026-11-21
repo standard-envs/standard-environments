@@ -73,6 +73,7 @@ from ge_api.services.user_cli_models import (
     ListingGroup,
     forget_sign_in,
     listing_groups,
+    listing_sign_in,
     record_listing,
     request_sign_in_listings,
 )
@@ -1447,8 +1448,8 @@ async def _store_or_request_listings(
     credential: UserCredential,
     listed: ModelCatalog | None,
 ) -> None:
-    """Store a gateway key's validated catalog as its group's list, or queue its
-    groups for the main VM's sweep."""
+    """Store a gateway key's validated catalog as its group's list (its own, on a
+    per-key row), or queue its groups for the main VM's sweep."""
     if listed is None:
         await request_sign_in_listings(
             session,
@@ -1460,12 +1461,14 @@ async def _store_or_request_listings(
         return
     models = [model_to_json(model) for model in listed.models]
     for row in listing_groups(credential.provider, credential.kind):
+        harness = listing_provider_id(row)
         await record_listing(
             session,
             group=ListingGroup(
                 user_id=credential.user_id,
-                harness=listing_provider_id(row),
+                harness=harness,
                 kind=credential.kind,
+                sign_in=listing_sign_in(harness, credential.credential_id),
             ),
             version=UNVERSIONED,
             models=models,

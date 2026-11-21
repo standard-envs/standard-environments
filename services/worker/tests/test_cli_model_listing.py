@@ -628,6 +628,72 @@ async def test_claude_lists_over_anthropics_models_api(
     assert row.requested == []
 
 
+# Review (PR 2579): direct-key sweeps share these worker fixtures and assertions;
+# the repository does not impose a test-file line limit.
+async def test_google_sweep_keeps_each_keys_result_separate(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """A refused key does not replace or borrow a different key's models."""
+    keys = ("google-test-key-one", "google-test-key-two")
+    ids = []
+    for index, secret in enumerate(keys):
+        ids.append(
+            await _seed(
+                sessions,
+                store,
+                harness="google",
+                version="*",
+                provider=CredentialProvider.GOOGLE,
+                kind=CredentialKind.API_KEY,
+                secret=secret,
+                label=f"google key {index}",
+                request=False,
+            )
+        )
+    asked = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Refuse the first key and return a model only to the second."""
+        secret = request.headers["x-goog-api-key"]
+        asked.append(secret)
+        if secret == keys[0]:
+            return httpx.Response(401)
+        assert secret == keys[1]
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=2) == 1
+        assert await run_listing_sweep(deps, limit=2) == 1
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    entries = row.versions["*"]
+    assert sorted(asked) == sorted(keys)
+    assert entries[str(ids[0])]["models"] == []
+    assert entries[str(ids[0])]["reason"] == "credential_unusable"
+    assert entries[str(ids[0])]["unusable"] == [str(ids[0])]
+    assert [model["id"] for model in entries[str(ids[1])]["models"]] == [
+        "gemini-3.1-pro"
+    ]
+    assert entries[str(ids[1])]["reason"] is None
+    assert row.requested == []
+    from ge_api.services.user_cli_models import request_unlisted_groups
+
+    async with sessions() as session, session.begin():
+        assert await request_unlisted_groups(session, baked={"google": "*"}) == 0
+
+
 async def test_google_reflected_key_never_reaches_stored_models(
     isolated_engine, sessions, store, tmp_path, monkeypatch
 ) -> None:
@@ -635,7 +701,7 @@ async def test_google_reflected_key_never_reaches_stored_models(
     import ge_core.adapters.provider_http_catalogs as catalogs
 
     secret = "goog-test-sensitive-key-123456789"
-    await _seed(
+    credential_id = await _seed(
         sessions,
         store,
         harness="google",
@@ -672,8 +738,8 @@ async def test_google_reflected_key_never_reaches_stored_models(
     assert secret not in stored
     assert "gemini-3.1-pro" not in stored
     assert "provider-rejected-response-marker" not in stored
-    assert row.versions["*"]["api_key"]["models"] == []
-    assert row.versions["*"]["api_key"]["reason"] == "invalid_response"
+    assert row.versions["*"][str(credential_id)]["models"] == []
+    assert row.versions["*"][str(credential_id)]["reason"] == "invalid_response"
 
 
 async def test_the_baked_clis_version_names_the_list_whatever_was_asked(
@@ -966,3 +1032,257 @@ async def test_the_worker_lists_only_where_its_switch_is_on(
         assert group["listed_with"] == str(credential_id)
     else:
         assert listed == 0 and len(row.requested) == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_reason", "expected_models"),
+    [
+        ("empty", "invalid_response", []),
+        ("refused", "credential_unusable", []),
+        ("unavailable", None, ["gemini-old"]),
+        ("success", None, ["gemini-new"]),
+    ],
+)
+async def test_a_replaced_direct_key_keeps_old_models_only_until_a_definite_result(
+    isolated_engine,
+    sessions,
+    store,
+    tmp_path,
+    outcome,
+    expected_reason,
+    expected_models,
+):
+    """A replacement preserves the old list until its own result is definite."""
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_api.services.model_catalogs import user_listed_catalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    key = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="AIza" + "Old8mYw" * 5,
+        request=False,
+    )
+    calls = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """The initial key lists old models; the replacement has the chosen result."""
+        calls.append(1)
+        if len(calls) == 1:
+            model = "gemini-old"
+        elif outcome == "refused":
+            return httpx.Response(401)
+        elif outcome == "unavailable":
+            return httpx.Response(503)
+        else:
+            model = "embedding-only" if outcome == "empty" else "gemini-new"
+        methods = ["embedContent"] if model == "embedding-only" else ["generateContent"]
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": f"models/{model}",
+                        "supportedGenerationMethods": methods,
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=1) == 1
+        async with sessions() as session, session.begin():
+            await replace_credential_secret(
+                session,
+                store,
+                credential_id=key,
+                user_id="lister",
+                secret="AIza" + "New8mYw" * 5,
+                salt=SALT,
+            )
+        async with sessions() as session:
+            row = await read_listing(session, user_id="lister", harness="google")
+            assert [m["id"] for m in row.versions["*"][str(key)]["models"]] == [
+                "gemini-old"
+            ]
+        assert await run_listing_sweep(deps, limit=1) == 1
+    async with sessions() as session:
+        credential = await session.get(UserCredential, key)
+        catalog = await user_listed_catalog(
+            session, MODEL_PROVIDERS["google"], credential, version=None
+        )
+        row = await read_listing(session, user_id="lister", harness="google")
+        assert [
+            model["id"] for model in row.versions["*"][str(key)]["models"]
+        ] == expected_models
+    assert catalog.reason == expected_reason
+    assert [model.provider_model_id for model in catalog.models] == expected_models
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("stale_result", ["empty", "success"])
+async def test_an_old_keys_failed_listing_cannot_decide_its_replacement(
+    isolated_engine, sessions, store, tmp_path, stale_result
+):
+    """An old in-flight outcome cannot decide the replacement's listing."""
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_api.services.user_cli_models import request_sign_in_listings
+
+    key = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="AIza" + "Old8mYw" * 5,
+        request=False,
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """Pause the old key's second listing until its replacement commits."""
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "models/gemini-old",
+                            "supportedGenerationMethods": ["generateContent"],
+                        }
+                    ]
+                },
+            )
+        started.set()
+        await release.wait()
+        if stale_result == "success":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "models/gemini-stale",
+                            "supportedGenerationMethods": ["generateContent"],
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/embedding-only",
+                        "supportedGenerationMethods": ["embedContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=1) == 1
+        async with sessions() as session, session.begin():
+            await request_sign_in_listings(
+                session,
+                user_id="lister",
+                credential_id=key,
+                provider=CredentialProvider.GOOGLE,
+                kind=CredentialKind.API_KEY,
+            )
+        running = asyncio.create_task(run_listing_sweep(deps, limit=1))
+        await started.wait()
+        try:
+            async with sessions() as session, session.begin():
+                await replace_credential_secret(
+                    session,
+                    store,
+                    credential_id=key,
+                    user_id="lister",
+                    secret="AIza" + "New8mYw" * 5,
+                    salt=SALT,
+                )
+        finally:
+            release.set()
+        await running
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    assert [model["id"] for model in row.versions["*"][str(key)]["models"]] == [
+        "gemini-old"
+    ]
+    assert row.requested
+
+
+async def test_refresh_of_a_waiting_old_request_lists_each_key_once(
+    isolated_engine, sessions, store, tmp_path
+):
+    """A Refresh covered by an old request does not duplicate provider calls."""
+    secrets = ("google-old-ask-key-a", "google-old-ask-key-b")
+    ids = [
+        await _seed(
+            sessions,
+            store,
+            harness="google",
+            version="*",
+            provider=CredentialProvider.GOOGLE,
+            kind=CredentialKind.API_KEY,
+            secret=secret,
+            label=f"old ask {index}",
+            request=False,
+        )
+        for index, secret in enumerate(secrets)
+    ]
+    async with sessions() as session, session.begin():
+        row = await read_listing(session, user_id="lister", harness="google")
+        old = {
+            key: value for key, value in row.requested[0].items() if key != "sign_in"
+        }
+        old["asked"] = [str(key) for key in ids]
+        row.requested = [old]
+        await session.flush()
+        assert (
+            await request_listing(
+                session,
+                user_id="lister",
+                harness="google",
+                kind=CredentialKind.API_KEY,
+                version="*",
+                asked=ids[0],
+                sign_in=ids[0],
+            )
+            is False
+        )
+    calls = []
+
+    def respond(request):
+        """Count the exact key used by each real provider listing."""
+        calls.append(request.headers["x-goog-api-key"])
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=1) == 1
+        assert await run_listing_sweep(deps, limit=1) == 1
+        assert await run_listing_sweep(deps, limit=1) == 0
+    assert sorted(calls) == sorted(secrets)

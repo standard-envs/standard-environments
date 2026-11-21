@@ -156,6 +156,9 @@ class ListingRow:
     version_prefix: str = ""
     #: False when one list serves every version (an API, not the CLI, lists).
     per_version: bool = True
+    #: True when each key lists on its own, since keys of one provider can see
+    #: different models; False when one list serves all of a kind's sign-ins.
+    per_credential: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a CLI row missing what it runs with, or half an auth-token pair."""
@@ -244,6 +247,7 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                     provider_id=provider.id,
                     kind=ListingKind.MODELS_API,
                     per_version=False,
+                    per_credential=True,
                 )
                 for provider in MODEL_PROVIDERS.values()
                 if provider.catalog_source is CatalogSource.LIVE_ENUMERATED

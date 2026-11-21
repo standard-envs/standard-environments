@@ -22,12 +22,14 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.user_cli_models import (
     UNVERSIONED,
+    ListingGroup,
     ListingVersionRefused,
     group_entries,
-    last_listed_with,
     legacy_request_sign_ins,
     listing_key,
+    listing_sign_in,
     read_listing,
+    request_covers,
     unusable_sign_ins,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
@@ -87,6 +89,17 @@ class CredentialScope:
 _LISTING_FOLLOWS = 3
 
 
+def _group_of(provider: ModelProvider, credential: UserCredential) -> ListingGroup:
+    """The listing group `credential` reads: its kind's, or its own on a per-key row."""
+    harness = listing_provider_id(provider)
+    return ListingGroup(
+        user_id=credential.user_id,
+        harness=harness,
+        kind=credential.kind,
+        sign_in=listing_sign_in(harness, credential.credential_id),
+    )
+
+
 async def _group_queued(
     session: AsyncSession,
     row: UserCliModels | None,
@@ -96,14 +109,16 @@ async def _group_queued(
     """True when `credential`'s group has a pending request, group-shaped or legacy."""
     if row is None or not row.requested:
         return False
-    group = credential.kind.value
-    if any(pending.get("kind") == group for pending in row.requested):
+    group = _group_of(provider, credential)
+    if any(request_covers(pending, group) for pending in row.requested):
         return True
     legacy = legacy_request_sign_ins(row.requested)
     if not legacy:
         return False
     if credential.credential_id in legacy:
         return True
+    if group.sign_in is not None:
+        return False
     return bool(
         await session.scalar(
             sa.select(
@@ -163,7 +178,7 @@ async def listed_catalog(
 
     if key is None:
         return unavailable(CatalogUnavailableReason.LISTING_UNSUPPORTED)
-    group = credential.kind.value
+    group = _group_of(provider, credential).key
     versions = row.versions if row is not None else {}
     entries = group_entries(versions, group)
     queued = await _group_queued(session, row, credential, provider)
@@ -210,7 +225,7 @@ async def listed_catalog(
 
 
 class StoredAccountCatalogs:
-    """Each credential's group list as `user_cli_models` holds it, read on a request's
+    """Each credential's own list as `user_cli_models` holds it, read on a request's
     own session, one read at a time since a session runs one statement at once."""
 
     def __init__(self, session: AsyncSession) -> None:
@@ -221,8 +236,7 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The group's stored list for the key it was listed with, or a refused key's
-        own refusal; None to list live: another key, a gone one or a failed group."""
+        """The key's stored list or refusal; a missing or failed list reads live."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
@@ -232,19 +246,19 @@ class StoredAccountCatalogs:
                 user_id=row.user_id,
                 harness=listing_provider_id(provider),
             )
-            versions = stored.versions if stored is not None else {}
-            kind, mine = row.kind.value, str(row.credential_id)
-            taken = last_listed_with(versions, kind)
-            # A refused key reads its own refusal, whoever owns the list; a failed-only
-            # group names no owner, so no other key is bound to its failure.
-            if mine not in unusable_sign_ins(versions, kind) and (
-                (taken is not None and taken != mine)
-                or (taken is None and group_entries(versions, kind))
-            ):
-                return None
-            return await listed_catalog(
+            catalog = await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
+            refused = str(row.credential_id) in unusable_sign_ins(
+                stored.versions if stored is not None else {},
+                _group_of(provider, row).key,
+            )
+            if catalog.reason not in (
+                None,
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+            ) and not (refused and catalog.reason is CatalogUnavailableReason.LISTING):
+                return None
+            return catalog
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:
