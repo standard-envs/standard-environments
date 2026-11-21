@@ -68,3 +68,10 @@
   status: pass
   method: "Read the Credentials guide description against the edited guide and gateway-scoped refresh; other guide sections were not reverified."
   details: "The public list is shared while each gateway list serves that gateway."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T17:54:03Z"
+  kind: reread
+  status: pass
+  method: "Read the stored catalog and refresh passage against the merged T14 readers and configured-gateway refresh; other sections were not reverified."
+  details: "The public list and configured gateway provider lists refresh into their respective stored rows."
