@@ -389,9 +389,7 @@ async def test_a_request_for_a_revoked_sign_in_is_dropped_unrun(
     """A request for a group whose only sign-in is revoked is dropped unrun."""
     credential_id = await _agy(sessions, store, request=False)
     async with sessions() as session, session.begin():
-        await revoke_credential(
-            session, store, credential_id=credential_id, user_id="lister"
-        )
+        await revoke_credential(session, credential_id=credential_id, user_id="lister")
         # A refresh that enqueued just before the revoke committed.
         await request_listing(
             session,
@@ -452,7 +450,7 @@ def _revoke_after_listing(
         results.append(await listed(*args))
         async with sessions() as session, session.begin():
             await revoke_credential(
-                session, store, credential_id=credential_id, user_id="lister"
+                session, credential_id=credential_id, user_id="lister"
             )
         return results[-1]
 

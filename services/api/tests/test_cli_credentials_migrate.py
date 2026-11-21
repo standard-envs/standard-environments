@@ -234,7 +234,6 @@ async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
     )
     await revoke_credential(
         session,
-        files,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
@@ -314,7 +313,6 @@ async def test_material_a_revoke_failed_to_delete_is_left_behind(
     )
     await revoke_credential(
         session,
-        files,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )

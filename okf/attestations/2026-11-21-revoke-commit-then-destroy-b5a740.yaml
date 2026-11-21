@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/revoke-commit-then-destroy"
+  at: "2026-11-21T17:35:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for delete_user_credential, DELETE /settings/credentials, revoke_credential, secret_ref, collect_orphaned and orphan; task-qa.md line 857 says the launch refuses an unusable credential before it reads secret_ref, which still holds, since every reader of a credential blob checks revoked state first. The other four name none of them. Notes were not read in full."
+  details: "The credential DELETE route commits the revoke and then deletes the blob, revoke_credential lost its store argument, and the orphan sweep skips refs only retired rows name; test_durability.py changed only a revoke_credential call."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/revoke-commit-then-destroy"
+  at: "2026-11-21T17:35:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for delete_user_credential, DELETE /settings/credentials, revoke_credential, secret_ref, collect_orphaned and orphan; task-qa.md line 857 says the launch refuses an unusable credential before it reads secret_ref, which still holds, since every reader of a credential blob checks revoked state first. The other four name none of them. Notes were not read in full."
+  details: "The credential DELETE route commits the revoke and then deletes the blob, revoke_credential lost its store argument, and the orphan sweep skips refs only retired rows name; test_durability.py changed only a revoke_credential call."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/revoke-commit-then-destroy"
+  at: "2026-11-21T17:35:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for delete_user_credential, DELETE /settings/credentials, revoke_credential, secret_ref, collect_orphaned and orphan; task-qa.md line 857 says the launch refuses an unusable credential before it reads secret_ref, which still holds, since every reader of a credential blob checks revoked state first. The other four name none of them. Notes were not read in full."
+  details: "The credential DELETE route commits the revoke and then deletes the blob, revoke_credential lost its store argument, and the orphan sweep skips refs only retired rows name; test_durability.py changed only a revoke_credential call."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/revoke-commit-then-destroy"
+  at: "2026-11-21T17:35:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for delete_user_credential, DELETE /settings/credentials, revoke_credential, secret_ref, collect_orphaned and orphan; task-qa.md line 857 says the launch refuses an unusable credential before it reads secret_ref, which still holds, since every reader of a credential blob checks revoked state first. The other four name none of them. Notes were not read in full."
+  details: "The credential DELETE route commits the revoke and then deletes the blob, revoke_credential lost its store argument, and the orphan sweep skips refs only retired rows name; test_durability.py changed only a revoke_credential call."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/revoke-commit-then-destroy"
+  at: "2026-11-21T17:35:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for delete_user_credential, DELETE /settings/credentials, revoke_credential, secret_ref, collect_orphaned and orphan; task-qa.md line 857 says the launch refuses an unusable credential before it reads secret_ref, which still holds, since every reader of a credential blob checks revoked state first. The other four name none of them. Notes were not read in full."
+  details: "The credential DELETE route commits the revoke and then deletes the blob, revoke_credential lost its store argument, and the orphan sweep skips refs only retired rows name; test_durability.py changed only a revoke_credential call."

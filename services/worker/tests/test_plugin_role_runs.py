@@ -719,9 +719,7 @@ async def test_a_revoke_during_a_launchs_refresh_finishes_and_starts_nothing(
         """Revoke the reader's sign-in once its refresh is in flight."""
         await in_call.wait()
         async with sessions() as session, session.begin():
-            await revoke_credential(
-                session, store, credential_id=reader_id, user_id=ADMIN
-            )
+            await revoke_credential(session, credential_id=reader_id, user_id=ADMIN)
         revoked.set()
 
     _answer_refreshes(monkeypatch, handler)

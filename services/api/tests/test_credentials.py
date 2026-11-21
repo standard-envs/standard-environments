@@ -1127,6 +1127,162 @@ async def test_revoking_a_default_clears_it_and_it_cannot_be_redesignated(
     assert "revoked" in redesignated.json()["detail"]
 
 
+async def _secret_ref(session: AsyncSession, credential_id: str) -> str:
+    """The vault ref the credential row names."""
+    ref = await session.scalar(
+        sa.select(UserCredential.secret_ref).where(
+            UserCredential.credential_id == UUID(credential_id)
+        )
+    )
+    assert ref is not None
+    return ref
+
+
+async def test_a_revoke_commits_before_it_destroys_the_secret(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store: LocalFileSecretStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A vault delete that fails after the commit leaves the credential revoked, never
+    live without its secret, and asking again destroys the blob."""
+    headers = as_user(users["contributor"])
+    created = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+    path = f"/settings/credentials/{created['credential_id']}"
+    ref = await _secret_ref(session, created["credential_id"])
+    real_delete, asked = secret_store.delete, []
+
+    async def refuse_the_first(secret_ref: str) -> None:
+        asked.append(secret_ref)
+        if len(asked) == 1:
+            raise OSError("vault unavailable")
+        await real_delete(secret_ref)
+
+    monkeypatch.setattr(secret_store, "delete", refuse_the_first)
+
+    first = await client.delete(path, headers=headers)
+
+    assert first.status_code == 200, first.text
+    assert first.json()["revoked_at"] is not None
+    assert await secret_store.get(ref)
+
+    again = await client.delete(path, headers=headers)
+
+    assert again.status_code == 200, again.text
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(ref)
+
+
+async def test_the_service_revoke_leaves_the_secret_for_the_caller_to_destroy(
+    session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
+) -> None:
+    """The vault is outside the DB transaction, so a revoke that rolls back must not
+    have destroyed the blob: the delete follows the commit, in the caller."""
+    credential = await _anthropic_key(session, secret_store, users)
+    ref = credential.secret_ref
+
+    await revoke_credential(
+        session, credential_id=credential.credential_id, user_id=users["contributor"]
+    )
+
+    assert credential.revoked_at is not None
+    assert await secret_store.get(ref) == FAKE_ANTHROPIC_KEY
+
+
+async def test_the_sweep_reaps_material_only_a_revoked_credential_names(
+    session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
+) -> None:
+    """A delete that failed after the revoke committed leaves the blob behind, and the
+    revoked row still names it; that row no longer counts as a reference."""
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    live = await _anthropic_key(session, secret_store, users, label="live")
+    revoked = await _anthropic_key(
+        session, secret_store, users, secret=FAKE_ANTHROPIC_KEY_2, label="gone"
+    )
+    await revoke_credential(
+        session, credential_id=revoked.credential_id, user_id=users["contributor"]
+    )
+
+    swept = await collect_orphaned_secrets(session, secret_store)
+
+    assert swept == [revoked.secret_ref]
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(revoked.secret_ref)
+    assert await secret_store.get(live.secret_ref) == FAKE_ANTHROPIC_KEY
+
+
+async def test_the_sweep_reaps_material_only_a_released_gateway_route_names(
+    session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
+) -> None:
+    """The rule covers every row kind that marks its material destroyed: a released
+    gateway route no longer keeps its key in the vault."""
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    job_id = uuid4()
+    gateway_ref = secret_store.reference_for(f"gateway:https://gateway.test:{job_id}")
+    await secret_store.put_at(gateway_ref, "sk-funded-gateway-key")
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"ge-job-{job_id}",
+                model="openrouter/openai/gpt-4.1",
+                token_id="gateway-token-id",
+                secret_ref=gateway_ref,
+                released_at=datetime.now(UTC),
+            ),
+        )
+    )
+    await session.flush()
+
+    swept = await collect_orphaned_secrets(session, secret_store)
+
+    assert swept == [gateway_ref]
+
+
+async def test_the_sweep_keeps_a_blob_a_revoked_row_and_a_live_row_both_name(
+    session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
+) -> None:
+    """Only a retired row's claim is dropped: a live gateway route naming the same
+    blob keeps it, so a secret in use is never swept."""
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    credential = await _anthropic_key(session, secret_store, users)
+    await revoke_credential(
+        session, credential_id=credential.credential_id, user_id=users["contributor"]
+    )
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            status=RunStatus.RUNNING,
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"ge-job-{job_id}",
+                model="openrouter/openai/gpt-4.1",
+                token_id="gateway-token-id",
+                secret_ref=credential.secret_ref,
+            ),
+        )
+    )
+    await session.flush()
+
+    swept = await collect_orphaned_secrets(session, secret_store)
+
+    assert swept == []
+    assert await secret_store.get(credential.secret_ref) == FAKE_ANTHROPIC_KEY
+
+
 async def test_short_credential_is_refused(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -1662,7 +1818,6 @@ async def test_revoked_credential_still_joins(
 
     await revoke_credential(
         session,
-        secret_store,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
@@ -1687,28 +1842,23 @@ async def test_revoked_credential_still_joins(
 
 
 async def test_revocation_destroys_the_material(
-    session: AsyncSession, users: dict[str, str], secret_store
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store: LocalFileSecretStore,
 ) -> None:
     """A revoked token that still resolves is a revocation nobody performed."""
-    credential = await register_credential(
-        session,
-        secret_store,
-        user_id=users["contributor"],
-        provider=CredentialProvider.ANTHROPIC,
-        kind=CredentialKind.API_KEY,
-        label="personal_key",
-        secret=FAKE_ANTHROPIC_KEY,
-        salt=SALT,
-    )
-    ref = credential.secret_ref
+    headers = as_user(users["contributor"])
+    created = (
+        await client.post("/settings/credentials", json=_body(), headers=headers)
+    ).json()
+    ref = await _secret_ref(session, created["credential_id"])
 
-    await revoke_credential(
-        session,
-        secret_store,
-        credential_id=credential.credential_id,
-        user_id=users["contributor"],
+    revoked = await client.delete(
+        f"/settings/credentials/{created['credential_id']}", headers=headers
     )
 
+    assert revoked.status_code == 200, revoked.text
     with pytest.raises(SecretNotFound):
         await secret_store.get(ref)
 
@@ -1760,7 +1910,6 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
 
     await revoke_credential(
         session,
-        secret_store,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
@@ -1835,7 +1984,6 @@ async def test_revoking_a_judge_only_login_cancels_the_job_it_still_funds(
 
     await revoke_credential(
         session,
-        secret_store,
         credential_id=judge_login.credential_id,
         user_id=owner,
     )
@@ -1921,7 +2069,6 @@ async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) 
                 async with factory() as revoker:
                     await revoke_credential(
                         revoker,
-                        store,
                         credential_id=credential_id,
                         user_id=user_id,
                     )
@@ -2237,7 +2384,6 @@ async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
             async with factory() as winner:
                 won = await revoke_credential(
                     winner,
-                    store,
                     credential_id=credential_id,
                     user_id=user_id,
                 )
@@ -2246,7 +2392,6 @@ async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
 
             replay = await revoke_credential(
                 stale,
-                store,
                 credential_id=credential_id,
                 user_id=user_id,
             )
@@ -2496,7 +2641,6 @@ async def test_live_secrets_feeds_the_artifact_scrubber(
     )
     await revoke_credential(
         session,
-        secret_store,
         credential_id=dead.credential_id,
         user_id=users["contributor"],
     )
@@ -4792,7 +4936,6 @@ async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
     )
     await revoke_credential(
         session,
-        secret_store,
         credential_id=bound.credential_id,
         user_id=users["contributor"],
     )
@@ -4849,7 +4992,6 @@ async def test_reresolve_for_retry_refuses_the_sole_or_default_candidate(
     )
     await revoke_credential(
         session,
-        secret_store,
         credential_id=bound.credential_id,
         user_id=users["contributor"],
     )
@@ -5728,7 +5870,6 @@ async def test_rotation_preserves_log_context_but_revocation_prevents_refresh(
         ) == [original]
         await revoke_credential(
             session,
-            secret_store,
             credential_id=credential.credential_id,
             user_id=users["contributor"],
         )
@@ -5833,7 +5974,7 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
         if calls == 2:
             async with factory() as revoker:
                 await revoke_credential(
-                    revoker, store, credential_id=revoked.credential_id, user_id=user_id
+                    revoker, credential_id=revoked.credential_id, user_id=user_id
                 )
                 await revoker.commit()
         return httpx.Response(
@@ -6082,7 +6223,6 @@ async def test_a_revoked_credential_cannot_be_replaced(
     credential = await _anthropic_key(session, secret_store, users)
     await revoke_credential(
         session,
-        secret_store,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
@@ -6681,13 +6821,9 @@ async def test_revoking_a_sign_in_keeps_its_groups_list_for_the_others(
     await _listed(session, kept.credential_id)
     await _listed(session, gone.credential_id, reason="credential_unusable")
 
-    await revoke_credential(
-        session, secret_store, credential_id=gone.credential_id, user_id=user_id
-    )
+    await revoke_credential(session, credential_id=gone.credential_id, user_id=user_id)
     shared, _ = await _codex_group(session, user_id=user_id)
-    await revoke_credential(
-        session, secret_store, credential_id=kept.credential_id, user_id=user_id
-    )
+    await revoke_credential(session, credential_id=kept.credential_id, user_id=user_id)
 
     assert shared["models"] and shared["listed_with"] == str(kept.credential_id)
     assert shared["unusable"] == []
@@ -7117,9 +7253,7 @@ async def test_a_task_secret_with_no_saved_token_names_the_settings_entry(
         )
 
     first = await _save_hf(session, secret_store, user)
-    await revoke_credential(
-        session, secret_store, credential_id=first.credential_id, user_id=user
-    )
+    await revoke_credential(session, credential_id=first.credential_id, user_id=user)
     with pytest.raises(TaskSecretMissing, match="Settings"):
         await resolve_task_secrets(
             session, secret_store, user_id=user, names={"HF_TOKEN"}

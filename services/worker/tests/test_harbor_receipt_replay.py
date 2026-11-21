@@ -405,7 +405,6 @@ async def test_r17a_scrubber_drift_keeps_identical_direct_and_manual_replay_no_w
 
     await revoke_credential(
         session,
-        secrets,
         credential_id=old_credential.credential_id,
         user_id=users["contributor"],
     )

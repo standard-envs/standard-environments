@@ -2929,7 +2929,6 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
     await session.flush()
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -7650,7 +7649,6 @@ async def test_a_launch_is_refused_when_its_injected_credential_was_revoked(
     await session.flush()
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -7949,7 +7947,6 @@ async def test_an_uncertified_capture_skips_the_live_preview(
     )
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8259,7 +8256,6 @@ async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
     job.gateway_route.released_at = datetime.now(UTC)
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8324,7 +8320,6 @@ async def test_a_revoked_logins_entry_stays_until_its_last_run_on_its_gateway_re
     await session.flush()
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8409,7 +8404,6 @@ async def test_a_finished_job_leaves_a_revoked_logins_entry_for_the_cleanup_pass
     alias = lifecycle.registered[0].alias
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8445,7 +8439,6 @@ async def test_the_release_step_asks_for_the_cleanup_of_a_revoked_logins_entry(
     alias = lifecycle.registered[0].alias
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8522,7 +8515,6 @@ async def test_a_revoke_whose_ask_was_lost_is_cleaned_at_the_next_reconcile(
     set_gateway_cleanup_starter(down)
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8647,7 +8639,6 @@ async def test_the_login_entry_sweep_reaches_entries_behind_a_page_all_refused(
         job.status = RunStatus.SUCCEEDED
         await revoke_credential(
             session,
-            service._services.secrets,
             credential_id=credential.credential_id,
             user_id="dev-contributor",
         )
@@ -8724,7 +8715,6 @@ async def test_a_revoked_logins_running_job_keeps_its_key_and_entry_until_it_fin
     alias = lifecycle.registered[0].alias
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -8838,7 +8828,6 @@ async def test_a_finished_jobs_judge_release_leaves_a_revoked_logins_entry_to_th
     )
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -9353,7 +9342,6 @@ async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
         resolved = await resolve(session_, *args)
         await revoke_credential(
             session_,
-            service._services.secrets,
             credential_id=saved.credential_id,
             user_id="dev-contributor",
         )
@@ -9423,7 +9411,6 @@ async def test_an_unreleased_plugin_route_holds_a_stale_logins_entry_till_it_lap
     else:
         await revoke_credential(
             session,
-            service._services.secrets,
             credential_id=credential.credential_id,
             user_id="dev-contributor",
         )
@@ -9531,7 +9518,6 @@ async def test_the_cleanup_pass_leaves_a_running_plugin_route_of_a_revoked_login
     await session.flush()
     await revoke_credential(
         session,
-        service._services.secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )

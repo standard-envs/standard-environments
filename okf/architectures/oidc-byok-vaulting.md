@@ -92,7 +92,10 @@ the store, so it works on either, and keeps the refs only settings hold
 (`settings_secret_refs`, empty since the Batch worker's key was retired for
 impersonation, so that key's vault copy is now swept as an orphan). It matches refs
 by their hex, not their backend prefix, so after a migration the file store's
-rollback copy survives.
+rollback copy survives. A blob that only a revoked, released, purged or revoked-endpoint
+row names is swept too (2026-11-21): the row's marker records that its material was
+destroyed on purpose, and a revoke whose delete failed after its commit leaves exactly
+that blob.
 `--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks credentialed launch captures. Only a missing
 object is a missing secret: a key wrapped for another reference, a tampered body,
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking
@@ -170,7 +173,10 @@ the stored secret (same fingerprint) skips them as a no-op. A changed one then g
 through `replace_credential_secret`, which swaps `secret_ref`, `fingerprint`,
 `hint` and `expires_at` under the admission lock (as revoke takes it), then the
 refresh lock, then the registry lock. The
-id, default flag and history stay. Replacing the secret, or revoking the row, also takes that
+id, default flag and history stay. `DELETE /settings/credentials/{id}` commits the revoke
+first (`revoke_credential` no longer deletes the blob), then deletes the blob and logs
+`credential revoke: cleanup pending` if that fails. A second `DELETE` on the revoked row,
+or the orphan sweep, then removes the blob. Replacing the secret, or revoking the row, also takes that
 credential out of its model-list groups (`forget_sign_in` on `user_cli_models`,
 [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)), and revoking a kind's last live
 sign-in drops that group's lists. A replaced secret, like a new credential, then queues a

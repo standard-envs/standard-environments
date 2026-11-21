@@ -236,9 +236,7 @@ async def test_a_launch_waits_for_a_revoke_in_flight_then_is_refused(
             await claim_credential_use(other, credential_id)
 
     async with factory() as revoker, revoker.begin():
-        await revoke_credential(
-            revoker, store, credential_id=credential_id, user_id=OWNER
-        )
+        await revoke_credential(revoker, credential_id=credential_id, user_id=OWNER)
         launching = asyncio.create_task(launch())
         finished, _ = await asyncio.wait({launching}, timeout=0.3)
         assert not finished
@@ -307,9 +305,7 @@ async def test_a_claim_refuses_a_credential_the_launch_could_not_use_and_stamps_
                 .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
             )
         elif state == "revoked":
-            await revoke_credential(
-                session, store, credential_id=credential_id, user_id=OWNER
-            )
+            await revoke_credential(session, credential_id=credential_id, user_id=OWNER)
         else:
             await session.execute(
                 sa.delete(UserCredential).where(

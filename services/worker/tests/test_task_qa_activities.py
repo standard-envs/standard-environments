@@ -202,9 +202,7 @@ async def _lose_access(sessions, store, write: str) -> None:
     async with sessions() as db, db.begin():
         if write == "revoke-credential":
             credential_id = await db.scalar(sa.select(UserCredential.credential_id))
-            await revoke_credential(
-                db, store, credential_id=credential_id, user_id=ADMIN
-            )
+            await revoke_credential(db, credential_id=credential_id, user_id=ADMIN)
         elif write == "switch-off":
             principal = await DatabasePrincipalRepository.read_principal(db, ADMIN)
             assert principal is not None

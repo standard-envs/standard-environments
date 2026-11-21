@@ -3003,10 +3003,10 @@ async def test_running_poll_skips_preview_when_bound_secret_is_missing(
     await _bind(session, job, credential)
     await revoke_credential(
         session,
-        store_,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
+    await store_.delete(credential.secret_ref)  # the route's delete after the commit
 
     outcome = await service.poll(session, job)
     await _drain_live_previews(service)
@@ -3530,10 +3530,10 @@ async def test_revoked_bound_secret_cannot_leak_into_terminal_preview(
     job.output_dir = str(output)
     await revoke_credential(
         session,
-        secrets,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
+    await secrets.delete(credential.secret_ref)  # the route's delete after the commit
     runner.status_value = RunStatus.FAILED
     runner.collect_error = FileNotFoundError("aggregate result unavailable")
 
@@ -4070,7 +4070,6 @@ async def test_an_unusable_credential_nacks_the_job_with_the_reason(
     )
     await revoke_credential(
         session,
-        store_,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )
@@ -5086,7 +5085,6 @@ async def test_revoking_mid_run_does_not_unmask_the_artifacts(
 
     await revoke_credential(
         session,
-        store_,
         credential_id=credential.credential_id,
         user_id="dev-contributor",
     )

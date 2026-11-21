@@ -1856,12 +1856,11 @@ async def set_default_credential(
 
 async def revoke_credential(
     session: AsyncSession,
-    store: SecretStore,
     *,
     credential_id: UUID,
     user_id: str,
 ) -> UserCredential:
-    """Revoke now; delete the original and let bounded cleanup purge retained copies.
+    """Revoke now; the caller deletes the secret once this commits, as an edit does.
 
     Idempotent: revoking twice returns the same row untouched, because the
     caller retrying after a timeout must not get an error for the state they
@@ -1910,7 +1909,6 @@ async def revoke_credential(
     if credential.revoked_at is not None:
         return credential
     moment = datetime.now(UTC)
-    await store.delete(credential.secret_ref)
     credential.is_default = False
     revoked_at = moment
     credential.revoked_at = revoked_at
@@ -1951,12 +1949,18 @@ async def revoke_credential(
     return credential
 
 
-async def _referenced_secret_refs(session: AsyncSession) -> set[str]:
+async def _referenced_secret_refs(
+    session: AsyncSession, *, retired: bool = True
+) -> set[str]:
+    """Every ref a row names; `retired=False` drops rows whose material is gone."""
     referenced: set[str] = set()
     for column in _SECRET_REFERENCE_COLUMNS:
-        referenced.update(
-            ref for ref in await session.scalars(sa.select(column)) if ref
-        )
+        stmt = sa.select(column)
+        if not retired:
+            stmt = stmt.where(
+                _SECRET_OWNER_RETIRED[column.class_.__tablename__].is_(None)
+            )
+        referenced.update(ref for ref in await session.scalars(stmt) if ref)
     return referenced
 
 
@@ -1980,14 +1984,13 @@ async def collect_orphaned_secrets(
     dry_run: bool = False,
     limit: int | None = None,
 ) -> list[str]:
-    """Sweep at most `limit` refs no row or `keep` names, matched by hex across
+    """Sweep at most `limit` refs no live row or `keep` names, matched by hex across
     backends so a migrated store's rollback copy survives; dry-run only reports."""
     if limit is not None and limit < 0:
         raise ValueError("limit must be zero or more")
     await lock_secret_registry(session)
-    referenced = {
-        _secret_hex(ref) for ref in (await _referenced_secret_refs(session)) | set(keep)
-    }
+    live_refs = await _referenced_secret_refs(session, retired=False)
+    referenced = {_secret_hex(ref) for ref in live_refs | set(keep)}
     orphaned = sorted(
         [ref async for ref in store.iter_refs() if _secret_hex(ref) not in referenced]
     )[:limit]

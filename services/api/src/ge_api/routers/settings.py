@@ -884,7 +884,6 @@ async def delete_user_credential(
     try:
         credential = await revoke_credential(
             session,
-            services.secrets,
             credential_id=credential_id,
             user_id=principal.user_id,
         )
@@ -898,6 +897,15 @@ async def delete_user_credential(
                 "not imply access to it"
             ),
         ) from exc
+    # Commit the revoke, then destroy the blob; a failed delete leaves a revoked row
+    # whose blob the next DELETE or the orphan sweep removes.
+    await session.commit()
+    try:
+        await services.secrets.delete(credential.secret_ref)
+    except Exception:
+        logger.exception(
+            "credential revoke: cleanup pending for %s", credential.secret_ref
+        )
     return _read(credential)
 
 
