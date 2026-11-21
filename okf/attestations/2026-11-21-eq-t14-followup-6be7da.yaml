@@ -33,3 +33,17 @@
   status: pass
   method: "Re-read the heardRevision sentence against LiveEvents after the frames registry fold (one map holds the time and the revision); the rest of the note was not re-read."
   details: "Follow-up to PR 2552: registry fold after review nit; text unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:09:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the heardRevision paragraph against LiveEvents.heardRevision after the Devin finding: it is a place in one sequence of frames and recoveries, not a count of the subject's changes; the rest of the note was not re-read."
+  details: "Wording fix on PR 2562 round 1."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:09:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph's heardRevision phrase against live-events.tsx; other sections were not re-read."
+  details: "Wording fix on PR 2562 round 1."

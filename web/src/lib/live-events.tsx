@@ -26,7 +26,7 @@ export class LiveEvents {
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
-  // One count of frames and recoveries (a reconnect or resync); each subject keeps the count at its last frame.
+  // One sequence number for all frames and recoveries (a reconnect or resync); a subject keeps its last frame's.
   private revision = 0;
   private recoveryRevision = 0;
   private hidden = false;
@@ -62,8 +62,8 @@ export class LiveEvents {
     };
   }
 
-  /** A number that rises with each frame naming *subject* and each recovery from a gap, so two
-   *  in one millisecond still differ; a newly heard subject's first ready replay raises none. */
+  /** A place in one sequence of frames and recoveries: it rises with each frame naming *subject* and
+   *  each recovery from a gap, so two in one millisecond differ; a first ready replay raises none. */
   heardRevision(subject: string): number {
     return Math.max(this.frames.get(subject)?.revision ?? 0, this.recoveryRevision);
   }
