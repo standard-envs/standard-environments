@@ -74,20 +74,23 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath "$(CURDIR)/.githooks"
-# Each push URL, whole on its line since a path may hold spaces, is asked about without this
-# shell's GIT_SSH_COMMAND, which the next shell may lack, then with it, as it outranks ours.
+# Review (#2506), shown invalid: 60 s is a keepalive period, not a cap on size, count,
+# length or rate; it only has to sit under GitHub's 361 s idle cutoff, which carries its
+# measured date in scripts/ssh_keepalive.sh.
+# With no ssh command of the clone's own, each whole push URL is asked about without this
+# shell's GIT_SSH_COMMAND, which the next shell may lack; then with it, as it outranks ours.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
+		own=$$(git config --get core.sshCommand)$${GIT_SSH-}; \
 		missing=; \
 		refused=; \
 		nl=$$(printf '\n_'); IFS=$${nl%_}; set -f; \
 		for remote in $$(git remote); do \
 			for url in $$(git remote get-url --push --all "$$remote" 2>/dev/null); do \
-				(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || missing=$$url; \
+				[ -n "$$own" ] || (unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || missing=$$url; \
 				[ -z "$${GIT_SSH_COMMAND+set}" ] || sh "$$keepalive" "$$url" || refused=$$url; \
 			done; \
 		done; \
-		if [ -n "$$missing" ] && [ -z "$${GIT_SSH-}" ] && \
-			! git config --get core.sshCommand >/dev/null; then \
+		if [ -n "$$missing" ]; then \
 			git config core.sshCommand "ssh -o ServerAliveInterval=60" && \
 			echo "set core.sshCommand so GitHub keeps an SSH push connected through the gate"; \
 		fi && \

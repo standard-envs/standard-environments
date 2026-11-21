@@ -116,7 +116,8 @@ setting to change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, with
 target asks the same script about every remote's push URL, without the shell's own
 `GIT_SSH_COMMAND` (which outranks `core.sshCommand` and may be unset in the next shell).
 It sets `core.sshCommand` to `ssh -o ServerAliveInterval=60` only when one URL has no
-keepalive, the clone has no `core.sshCommand` and no `GIT_SSH` is set. When the shell's
+keepalive, the clone has no `core.sshCommand` and no `GIT_SSH` is set; with either set it
+asks nothing for that write, since no answer could change it. When the shell's
 own `GIT_SSH_COMMAND` still has no keepalive, the target warns that it outranks
 `core.sshCommand` and names the same fix as the hook's refusal. A push to a URL
 that is no remote is not covered, and its refusal names that setting to make by hand. A keepalive ssh_config already gives stays,

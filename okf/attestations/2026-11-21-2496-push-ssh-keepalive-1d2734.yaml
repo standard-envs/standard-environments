@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh after the wrapper probe gained -F /dev/null; other sections not re-read"
   details: "Paragraph now says a wrapper's named interval is converted by plain ssh -G with -F /dev/null, so an ssh_config the wrapper does not use cannot fail the check"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:59:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against the Makefile install-hooks target after round 4; other sections not re-read"
+  details: "Paragraph now says install-hooks asks nothing for its write when the clone has its own core.sshCommand or GIT_SSH"

@@ -343,9 +343,10 @@ def test_a_push_that_stays_connected_reaches_the_gate(tmp_path, url, keepalive) 
         ("-o ServerAliveInterval=0 -o ServerAliveInterval=60", False),
         ("-o ServerAliveInterval=60 -o ServerAliveInterval=0", True),
         ("-o ServerAliveInterval=600", False),
+        ("-o ServerAliveInterval=361", False),
         ("-o ServerAliveInterval=360", True),
     ],
-    ids=["zero-first", "keepalive-first", "past-cutoff", "under-cutoff"],
+    ids=["zero-first", "keepalive-first", "past-cutoff", "at-cutoff", "under-cutoff"],
 )
 def test_the_keepalive_the_real_ssh_sends_decides(
     tmp_path, options, reaches_gate
@@ -459,12 +460,24 @@ def test_install_hooks_keeps_the_keepalive_ssh_config_gives(tmp_path) -> None:
             True,
         ),
         ({"origin": "/Volumes/Team weekly:repo.git"}, {}, False, False),
+        (
+            {
+                "origin": (
+                    "https://github.com/acme/repo.git",
+                    "git@github.com:acme/repo.git",
+                )
+            },
+            {},
+            True,
+            False,
+        ),
     ],
     ids=[
         "ssh-fork",
         "keepalive-only-in-this-shell",
         "exported-command-has-none",
         "local-path-with-a-space",
+        "ssh-push-url-beside-an-https-fetch",
     ],
 )
 def test_install_hooks_writes_the_keepalive_only_an_ssh_push_needs(
@@ -483,10 +496,18 @@ def test_install_hooks_writes_the_keepalive_only_an_ssh_push_needs(
     } | NO_GIT_CONFIG
     base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
     subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
-    for name, url in remotes.items():
+    for name, urls in remotes.items():
+        fetch, push = (urls, None) if isinstance(urls, str) else urls
         subprocess.run(
-            ["git", "remote", "add", name, url], cwd=repo, env=base, check=True
+            ["git", "remote", "add", name, fetch], cwd=repo, env=base, check=True
         )
+        if push is not None:
+            subprocess.run(
+                ["git", "remote", "set-url", "--push", name, push],
+                cwd=repo,
+                env=base,
+                check=True,
+            )
     _command(
         tmp_path / "bin",
         "ssh",
@@ -558,14 +579,27 @@ def test_install_hooks_fails_when_the_keepalive_is_not_written(tmp_path) -> None
 def test_install_hooks_leaves_the_clones_own_ssh_alone(
     tmp_path, preset, env, expected
 ) -> None:
-    """A clone's own `core.sshCommand` stays as it was, and none is written over a
-    GIT_SSH program, since `core.sshCommand` outranks GIT_SSH (review)."""
+    """A clone's own `core.sshCommand` stays as it was, none is written over a GIT_SSH
+    program, which it would outrank, and neither is asked about, as no answer counts."""
     if shutil.which("make") is None:
         pytest.skip("make is not installed")
     repo = tmp_path / "repo"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    base = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    asked = tmp_path / "asked"
+    _command(tmp_path / "bin", "ssh", f"open({str(asked)!r}, 'a').write('asked')\n")
     git = ["git", "config", "core.sshCommand"]
     if preset is not None:
         subprocess.run([*git, preset], cwd=repo, env=base, check=True)
@@ -580,6 +614,7 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
 
     kept = subprocess.run(git, cwd=repo, env=base, capture_output=True, text=True)
     assert kept.stdout.strip() == expected
+    assert not asked.exists()
 
 
 def _run_task_script(
