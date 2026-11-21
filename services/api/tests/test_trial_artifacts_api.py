@@ -4435,6 +4435,163 @@ async def test_download_fails_closed_on_duplicate_key_credential_objects(
     assert "someone@example.com" not in response.text
 
 
+async def test_download_preserves_explicit_draft_3_dependency_strings(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Only explicitly declared Draft 3 dependency strings retain property names."""
+    from jsonschema import Draft3Validator, Draft7Validator
+
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    saved_login = {
+        "refresh_token": "saved-composite-token",
+        "account": "acct-1",
+        "email": "someone@example.com",
+    }
+    credential = json.dumps(saved_login)
+    parameters = {
+        "dependencies": {"credit_card": "billing_address"},
+        "$schema": Draft3Validator.META_SCHEMA["$schema"],
+        "type": "object",
+        "properties": {
+            "credit_card": {"type": "string"},
+            "billing_address": {"type": "string"},
+        },
+    }
+    newer_parameters = {
+        "$schema": Draft7Validator.META_SCHEMA["$schema"],
+        "type": "object",
+        "dependencies": {"credit_card": "billing_address"},
+    }
+    task = await _task(
+        session, name="draft-3-dependency-string", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    document = json.loads(trajectory.read_text())
+    document["agent"]["tool_definitions"] = [
+        {
+            "type": "function",
+            "function": {"name": "billing", "parameters": parameters},
+        },
+        {"name": "newer", "parameters": newer_parameters},
+    ]
+    trajectory.write_text(json.dumps(document))
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    definitions = response.json()["agent"]["tool_definitions"]
+    result = definitions[0]["function"]["parameters"]
+    assert result["dependencies"] == {"credit_card": "billing_address"}
+    Draft3Validator.check_schema(result)
+    instance = {"credit_card": "4111", "billing_address": "street"}
+    original_validator = Draft3Validator(parameters)
+    downloaded_validator = Draft3Validator(result)
+    assert original_validator.is_valid(instance)
+    assert downloaded_validator.is_valid(instance)
+    assert not downloaded_validator.is_valid({"credit_card": "4111"})
+    assert definitions[1]["parameters"]["dependencies"]["credit_card"] == (
+        "[redacted:credential]"
+    )
+
+
+async def test_download_keeps_over_span_step_metrics_and_call_details(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Over-span step metadata streams with nested credentials masked."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.benchmark_agents.artifacts import messages_to_atif
+
+    saved_login = {
+        "refresh_token": "saved-composite-token",
+        "account": "acct-1",
+        "email": "someone@example.com",
+    }
+    credential = json.dumps(saved_login)
+    span = len(json.dumps(saved_login, separators=(",", ":")))
+    task = await _task(
+        session, name="oversized-step-metadata", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    document = messages_to_atif(
+        [
+            {
+                "role": "assistant",
+                "content": "read file",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            }
+        ],
+        name="codex",
+        model="test-model",
+        revision="1.0",
+        session="session-2449",
+        status="completed",
+        usage={},
+        tool_definitions=[],
+    )
+    long_value = "x" * (span + 500)
+    document["steps"][0]["metrics"] = {
+        "prompt_tokens": 123,
+        "completion_tokens": 45,
+        "extra": {"source": long_value},
+    }
+    document["steps"][0]["tool_calls"][0]["extra"] = {
+        "raw_payload": long_value,
+        "saved_login": saved_login,
+    }
+    document["steps"][0].setdefault("extra", {})["tool_call_details"] = {
+        "call-1": {
+            "raw_arguments": long_value,
+            "item_type": "custom_tool_call",
+            "status": "completed",
+            "saved_login": saved_login,
+        }
+    }
+    trajectory.write_text(json.dumps(document))
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    result_step = response.json()["steps"][0]
+    assert result_step["metrics"] == document["steps"][0]["metrics"]
+    assert result_step["tool_calls"][0]["extra"]["raw_payload"] == long_value
+    assert result_step["tool_calls"][0]["extra"]["saved_login"] == (
+        "[redacted:credential]"
+    )
+    assert result_step["extra"]["tool_call_details"]["call-1"]["raw_arguments"] == (
+        long_value
+    )
+    assert result_step["extra"]["tool_call_details"]["call-1"]["saved_login"] == (
+        "[redacted:credential]"
+    )
+
+
 async def test_download_keeps_over_span_draft_7_dependency_arrays(
     client, api_app, session, users, tmp_path
 ) -> None:

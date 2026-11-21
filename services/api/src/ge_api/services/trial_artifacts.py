@@ -2955,9 +2955,18 @@ def _scrubbed_json_file_chunks(
     try:
         pending: list[str] = []
         size = 0
+        lengths_of = getattr(scrubber, "composite_lengths", None)
+        schema_drafts = (
+            _draft3_schema_flags(opened)
+            if preserve_atif_structure and callable(lengths_of) and lengths_of()
+            else None
+        )
         tokens = _JsonTokens(_decoded_chunks(opened))
         for piece in _scrubbed_json_tokens(
-            tokens, scrubber, preserve_atif_structure=preserve_atif_structure
+            tokens,
+            scrubber,
+            preserve_atif_structure=preserve_atif_structure,
+            schema_drafts=schema_drafts,
         ):
             pending.append(piece)
             size += len(piece)
@@ -3133,6 +3142,7 @@ class _CompositeFrame:
     seen_keys: dict[str, int] | None = None
     seen_key_length: int = 0
     schema_over_span: bool = False
+    schema_draft3: bool = False
 
 
 _ATIF_SCHEMA_ROOT_PATHS = frozenset(
@@ -3245,6 +3255,59 @@ _ATIF_ARRAY_PATHS = frozenset(
 # 2026-11-21: full paths used about 257 MB for an 8,000-level,
 # 16,001-byte stream; only the known ATIF path depth is retained.
 _MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
+_ATIF_DRAFT_3_SCHEMA_URIS = frozenset({"http://json-schema.org/draft-03/schema#"})
+
+
+def _draft3_schema_flags(opened: _Opened) -> list[bool]:
+    """Read declared Draft 3 versions at direct ATIF tool-parameter schema roots."""
+    paths: list[tuple[str, ...] | None] = []
+    objects: list[bool] = []
+    keys: list[str | None] = []
+    schema_roots: list[bool] = []
+    draft3: list[bool] = []
+    schema_seen: list[bool] = []
+    schema_ambiguous: list[bool] = []
+    flags: list[bool] = []
+    events = _json_events(_JsonTokens(_decoded_chunks(opened)))
+    for role, token, value in events:
+        if role == "open":
+            path: tuple[str, ...] | None
+            if not paths:
+                path = ()
+            else:
+                parent = paths[-1]
+                if parent is None or len(parent) >= _MAX_ATIF_PATH_DEPTH:
+                    path = None
+                elif objects[-1]:
+                    path = (*parent, keys[-1] if keys[-1] is not None else "")
+                else:
+                    path = (*parent, "[]")
+            paths.append(path)
+            objects.append(token == "{")
+            keys.append(None)
+            schema_roots.append(token == "{" and path in _ATIF_SCHEMA_ROOT_PATHS)
+            draft3.append(False)
+            schema_seen.append(False)
+            schema_ambiguous.append(False)
+        elif role == "key" and keys:
+            keys[-1] = value
+            if schema_roots[-1] and value == "$schema":
+                if schema_seen[-1]:
+                    schema_ambiguous[-1] = True
+                schema_seen[-1] = True
+                draft3[-1] = False
+        elif role == "value" and keys and schema_roots[-1] and keys[-1] == "$schema":
+            draft3[-1] = not schema_ambiguous[-1] and value in _ATIF_DRAFT_3_SCHEMA_URIS
+        elif role == "close" and keys:
+            if schema_roots.pop():
+                flags.append(draft3[-1])
+            paths.pop()
+            objects.pop()
+            keys.pop()
+            draft3.pop()
+            schema_seen.pop()
+            schema_ambiguous.pop()
+    return flags
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
@@ -3254,6 +3317,7 @@ def _composite_events(
     scrubber: Callable[[str], str],
     *,
     preserve_atif_structure: bool = False,
+    schema_drafts: list[bool] | None = None,
 ) -> Iterator[tuple[str, str, Any]]:
     """Match credentials and fail closed on ambiguity or over-bound candidates.
     Preserve structural ATIF containers while matching nested credentials.
@@ -3274,6 +3338,7 @@ def _composite_events(
     skip_depth = 0
     pending_duplicate_value = False
     frames: list[_CompositeFrame] = []
+    schema_draft_index = 0
 
     def path_for_open() -> tuple[str, ...] | None:
         """The field path of the next container."""
@@ -3287,6 +3352,21 @@ def _composite_events(
         if parent.is_object:
             return (*parent.path, parent.key if parent.key is not None else "")
         return (*parent.path, "[]")
+
+    def schema_draft_for_open(path: tuple[str, ...] | None, token: str) -> bool:
+        """Inherit the declared dialect, or read it for a parameter schema root."""
+        nonlocal schema_draft_index
+        if token == "{" and path in _ATIF_SCHEMA_ROOT_PATHS:
+            if schema_drafts is None:
+                return False
+            draft3 = (
+                schema_drafts[schema_draft_index]
+                if schema_draft_index < len(schema_drafts)
+                else False
+            )
+            schema_draft_index += 1
+            return draft3
+        return frames[-1].schema_draft3 if frames else False
 
     def schema_kind_for_open(path: tuple[str, ...] | None, token: str) -> str | None:
         """Classify schema containers without assigning schema roles to data values."""
@@ -3416,7 +3496,14 @@ def _composite_events(
             elif role == "open":
                 open_path = path_for_open()
                 schema_kind = schema_kind_for_open(open_path, token)
-                frames.append(_CompositeFrame(open_path, token == "{", schema_kind))
+                frames.append(
+                    _CompositeFrame(
+                        open_path,
+                        token == "{",
+                        schema_kind,
+                        schema_draft3=schema_draft_for_open(open_path, token),
+                    )
+                )
             elif role == "close" and frames:
                 frames.pop()
             if skip_depth == 0:
@@ -3424,13 +3511,23 @@ def _composite_events(
             continue
         open_path = path_for_open() if role == "open" else None
         schema_kind = schema_kind_for_open(open_path, token) if role == "open" else None
+        schema_draft3 = (
+            schema_draft_for_open(open_path, token) if role == "open" else False
+        )
         duplicate_scalar = pending_duplicate_value and role == "value"
         if pending_duplicate_value and role in ("open", "value"):
             pending_duplicate_value = False
             if role == "open":
                 yield "masked", "", fail_closed_marker
                 skip_depth = 1
-                frames.append(_CompositeFrame(open_path, token == "{", schema_kind))
+                frames.append(
+                    _CompositeFrame(
+                        open_path,
+                        token == "{",
+                        schema_kind,
+                        schema_draft3=schema_draft3,
+                    )
+                )
                 continue
         top = candidates[-1] if candidates else None
         frame = frames[-1] if frames and frames[-1].is_object else None
@@ -3447,6 +3544,11 @@ def _composite_events(
             and frames[-1].schema_kind
             in {"map", "schema_or_value_array_map", "value_map"}
             and not isinstance(value, bool)
+            and not (
+                frames[-1].schema_kind == "schema_or_value_array_map"
+                and frames[-1].schema_draft3
+                and isinstance(value, str)
+            )
         )
         duplicate_key = role == "key" and (
             (top is not None and top.members is not None and value in top.members)
@@ -3548,7 +3650,14 @@ def _composite_events(
                 break
             if failed_closed:
                 if role == "open":
-                    frames.append(_CompositeFrame(open_path, token == "{", schema_kind))
+                    frames.append(
+                        _CompositeFrame(
+                            open_path,
+                            token == "{",
+                            schema_kind,
+                            schema_draft3=schema_draft3,
+                        )
+                    )
                 elif role == "close" and frames:
                     frames.pop()
                 continue
@@ -3588,6 +3697,7 @@ def _composite_events(
                     open_path,
                     token == "{",
                     schema_kind,
+                    schema_draft3=schema_draft3,
                 )
             )
         elif role == "close" and frames:
@@ -3622,6 +3732,7 @@ def _scrubbed_json_tokens(
     scrubber: Callable[[str], str],
     *,
     preserve_atif_structure: bool = False,
+    schema_drafts: list[bool] | None = None,
 ) -> Iterator[str]:
     """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
 
@@ -3640,7 +3751,10 @@ def _scrubbed_json_tokens(
         return frame.key
 
     for role, token, value in _composite_events(
-        _json_events(tokens), scrubber, preserve_atif_structure=preserve_atif_structure
+        _json_events(tokens),
+        scrubber,
+        preserve_atif_structure=preserve_atif_structure,
+        schema_drafts=schema_drafts,
     ):
         if role == "masked":
             # A registered JSON credential matches whole first, as in the parsed path.
