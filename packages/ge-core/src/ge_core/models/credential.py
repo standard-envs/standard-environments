@@ -657,7 +657,7 @@ def reject_wrong_antigravity_token(secret: str) -> None:
     """
     try:
         document = json.loads(secret)
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
         return
     if not isinstance(document, dict):
         return
@@ -693,7 +693,7 @@ def reject_wrong_cursor_login(secret: str) -> None:
     # until that token dies and the owner uploads again.
     try:
         document = json.loads(secret)
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
         raise CredentialShapeRejected(
             "this is not a Cursor login file; upload ~/.cursor/auth.json, "
             "or register a Cursor API key"
@@ -724,7 +724,7 @@ def reject_wrong_grok_session(secret: str) -> None:
 
 def _muse_meta_entry(secret: str) -> dict[str, object] | None:
     """`providers.meta` of a `muse login` auth.json, or None when the JSON lacks it;
-    raises ValueError or TypeError when *secret* is not JSON."""
+    raises ValueError, TypeError or RecursionError when *secret* is unreadable JSON."""
     document = json.loads(secret)
     providers = document.get("providers") if isinstance(document, dict) else None
     entry = providers.get("meta") if isinstance(providers, dict) else None
@@ -736,7 +736,7 @@ def reject_wrong_muse_login(secret: str) -> None:
     `mechanism` and an `access_token`, the fields Muse's launcher reads."""
     try:
         entry = _muse_meta_entry(secret) or {}
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise CredentialShapeRejected(
             "this is not a Muse Code sign-in; upload the auth.json `muse login` "
             "writes, or register a Meta API key"
@@ -757,9 +757,12 @@ def reject_wrong_muse_login(secret: str) -> None:
 def muse_login_expiry(secret: str) -> datetime | None:
     """When a `muse login` sign-in's token expires, from its Unix-seconds `expires_at`;
     None when the file or the field is unreadable."""
+    # Review (key the expiry off a refresh token) does not hold: Meta documents no
+    # refresh for this file and its launcher reads only `access_token` and `expires_at`,
+    # so a sign-in lasts one token lifetime, as the Settings guide says (#2453).
     try:
         entry = _muse_meta_entry(secret) or {}
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     raw = entry.get("expires_at")
     if isinstance(raw, bool) or not isinstance(raw, int | float):

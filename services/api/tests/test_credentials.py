@@ -4398,6 +4398,39 @@ async def test_a_muse_code_launch_admits_a_meta_sign_in(
     assert launch.status_code == 202, launch.text
 
 
+async def test_a_meta_key_and_sign_in_with_no_default_refuse_muse_code_by_name(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """With a Meta key and a sign-in saved and neither the default, a muse-code launch
+    that names no credential is refused with both labels."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    for kind, label, secret in (
+        ("api_key", "muse_key", "meta_" + "Ab3" * 12),
+        ("oauth_subscription", "muse_sign_in", _MUSE_LOGIN),
+    ):
+        saved = await client.post(
+            "/settings/credentials",
+            json={"provider": "meta", "kind": kind, "label": label, "secret": secret},
+            headers=headers,
+        )
+        assert saved.status_code == 201, saved.text
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 409, launch.text
+    detail = launch.json()["detail"]
+    assert "more than one stored credential" in detail
+    assert "'muse_key'" in detail and "'muse_sign_in'" in detail
+
+
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:

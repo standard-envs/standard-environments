@@ -260,7 +260,7 @@ def codex_auth_expiry(blob: str) -> datetime | None:
     """The access token's expiry inside a Codex auth.json, or None."""
     try:
         tokens = json.loads(blob).get("tokens")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return None
     access = tokens.get("access_token") if isinstance(tokens, dict) else None
     return jwt_expiry(access) if isinstance(access, str) else None

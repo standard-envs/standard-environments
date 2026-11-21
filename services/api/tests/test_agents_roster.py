@@ -3059,6 +3059,19 @@ async def test_a_saved_meta_sign_in_makes_muse_code_available(
     assert muse["model_catalog"]["state"] == "runtime_default"
 
 
+def test_every_harness_the_runner_hands_a_sign_in_file_offers_a_sign_in() -> None:
+    """A harness in AGENT_CREDENTIAL_FILES lists a sign-in in the roster; without it
+    the roster offers only a key and the file's credential is never picked."""
+    from ge_api.adapters import harbor_roster
+    from ge_core.models.credential import AGENT_CREDENTIAL_FILES
+
+    by_name = {d.name: d for d in harbor_roster.load_native_agent_definitions()}
+    assert AGENT_CREDENTIAL_FILES
+    for row in AGENT_CREDENTIAL_FILES:
+        kinds = by_name[row.harness].credential_kinds
+        assert CredentialKind.OAUTH_SUBSCRIPTION in kinds, row.harness
+
+
 async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:

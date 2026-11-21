@@ -520,3 +520,47 @@ def test_a_meta_sign_in_expires_when_its_file_says() -> None:
     assert muse_login_expiry(_MUSE_LOGIN.replace("4102444800", '"soon"')) is None
     assert muse_login_expiry(_MUSE_LOGIN.replace("4102444800", "true")) is None
     assert muse_login_expiry("not json") is None
+
+
+#: JSON nested past the parser's limit: `json.loads` raises RecursionError, which is
+#: not a ValueError, so a check that catches only ValueError lets it out as a 500.
+_TOO_DEEP = "[" * 100_000
+
+
+def _refusing_sign_in_checks() -> list[object]:
+    """The save-time checks that refuse a sign-in file they cannot read."""
+    from ge_core.models.credential import (
+        reject_wrong_cursor_login,
+        reject_wrong_grok_session,
+        reject_wrong_muse_login,
+    )
+
+    return [
+        reject_wrong_grok_session,
+        reject_wrong_cursor_login,
+        reject_wrong_muse_login,
+    ]
+
+
+@pytest.mark.parametrize(
+    "check", _refusing_sign_in_checks(), ids=lambda check: check.__name__
+)
+def test_a_sign_in_nested_too_deep_is_refused_as_a_bad_file(check: object) -> None:
+    """Save answers JSON nested past the parser's limit with the check's 422 refusal."""
+    assert callable(check)
+    with pytest.raises(CredentialShapeRejected):
+        check(_TOO_DEEP)
+
+
+def test_json_nested_too_deep_reads_as_no_token_scope_and_no_expiry() -> None:
+    """The antigravity check passes what it cannot read, as it does any non-JSON
+    token, and every sign-in expiry reader returns None rather than raising."""
+    from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
+    from ge_core.models.credential import SIGN_IN_EXPIRY
+
+    reject_wrong_antigravity_token(_TOO_DEEP)
+    readers = [row.expiry for row in SUBSCRIPTION_REFRESH.values()]
+    readers += list(SIGN_IN_EXPIRY.values())
+    assert len(readers) >= 3
+    for reader in readers:
+        assert reader(_TOO_DEEP) is None, reader.__name__
