@@ -507,7 +507,9 @@ async def test_control_start_drains_persisted_retries_and_cancels_on_shutdown(
     worker = SimpleNamespace(
         _sessionmaker=factory,
         _settings=WorkerSettings(_env_file=None),
-        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        _services=SimpleNamespace(
+            gateway_route_lifecycle=None, storage=api_app.state.services.storage
+        ),
         deployment=deployment,
         prepare_human_reviews=AsyncMock(),
     )
