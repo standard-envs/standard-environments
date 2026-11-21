@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
@@ -187,9 +188,7 @@ def gateway_providers() -> tuple[str, ...]:
 async def _database_now(sessions: async_sessionmaker[AsyncSession]) -> datetime:
     """The database clock, the one every writer stamps by whatever its own says."""
     async with sessions() as session:
-        return (
-            await session.execute(sa.select(sa.func.clock_timestamp()))
-        ).scalar_one()
+        return await database_now(session)
 
 
 def _stamped(catalog: ModelCatalog, at: datetime) -> ModelCatalog:
@@ -259,11 +258,11 @@ async def refresh_platform_catalogs(
             continue
         # The database clock stamps when the fetch is sent, so every writer orders by
         # one clock whatever its own process clock says.
+        sent_at = await _database_now(sessions)
         # Review (stamp after the gateway's DNS and slot wait) does not hold: that
         # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s
         # older and the next write replaces it; a stamp inside the gateway would
         # put a database read in ge_core.
-        sent_at = await _database_now(sessions)
         live = await catalogs.catalog(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
