@@ -451,6 +451,14 @@ def test_meta_api_key_sets_the_key_and_unsets_the_base_url() -> None:
 
 
 def test_meta_has_no_oauth_path() -> None:
-    """muse_code.py reads only META_API_KEY, so an OAuth kind is refused."""
-    with pytest.raises(CredentialNotMaterialisable):
+    """muse_code.py reads only META_API_KEY, so OAuth is refused at save and at run."""
+    from ge_core.models.credential import reject_kind_without_a_path
+
+    with pytest.raises(CredentialNotMaterialisable) as refused:
         env_for(CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, "token")
+    assert refused.value.measured_absent
+    with pytest.raises(CredentialShapeRejected, match="api_key"):
+        reject_kind_without_a_path(
+            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION
+        )
+    reject_kind_without_a_path(CredentialProvider.META, CredentialKind.API_KEY)

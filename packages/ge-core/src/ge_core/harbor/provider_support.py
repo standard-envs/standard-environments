@@ -778,6 +778,7 @@ def _row(
     earlier_gateway_channels: tuple[GatewayChannel, ...] = (),
     compaction: CompactionSetting | None = None,
 ) -> HarnessProviderSupport:
+    """One harness's support row; `launch_blocker` refuses every launch naming it."""
     return HarnessProviderSupport(
         harness=harness,
         module=module,

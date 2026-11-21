@@ -490,6 +490,10 @@ class CredentialNotMaterialisable(Exception):
             "all -- only an OAuth token file (harbor's antigravity_cli.py: "
             "216-231) -- so there is no key for this pair to carry"
         ),
+        ("meta", "oauth_subscription"): (
+            "the Muse Code CLI reads only META_API_KEY (muse_code.py) and no "
+            "login file, so there is no OAuth path to carry"
+        ),
         **{
             ("self_hosted", kind): (
                 "a self-hosted server is registered as an endpoint and reached "

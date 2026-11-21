@@ -4008,6 +4008,52 @@ async def test_a_muse_code_launch_is_refused_with_its_reason(
     assert keyed.json()["detail"] == keyless.json()["detail"]
 
 
+async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Muse models have no catalog: `meta/<slug>` is admitted by its reviewed shape,
+    and a bare slug or another prefix is refused (2390)."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.jobs import (
+        JobSubmissionRefused,
+        validate_models_for_selected_credential,
+    )
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.credential import CredentialRole
+
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_key",
+            "secret": "meta_" + "Ab3" * 12,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert registered.status_code == 201, registered.text
+    credential = await session.get(
+        UserCredential, UUID(registered.json()["credential_id"])
+    )
+    assert credential is not None
+
+    async def check(model: str) -> None:
+        """Run the submit-time model check for one Muse Code model name."""
+        await validate_models_for_selected_credential(
+            session,
+            models=[model],
+            selected={CredentialRole.AGENT: credential},
+            catalogs=[],
+            service=build_model_catalog_service(object()),
+            agents=("muse-code",),
+        )
+
+    await check("meta/muse-3")
+    for refused in ("muse-3", "openai/muse-3", "meta/not a slug", "meta/sk-leaked"):
+        with pytest.raises(JobSubmissionRefused, match="models not allowed"):
+            await check(refused)
+
+
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:

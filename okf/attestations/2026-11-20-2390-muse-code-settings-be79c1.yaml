@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched the whole note for select_credentials_for_job, launch refusals and CredentialUnusable, and read its Refresh on use, Retries re-resolve and preflight-cover sections (lines 76-135) against the credentials.py change; front matter and the remaining sections were not read."
   details: "credentials.py gains one early refusal in select_credentials_for_job for a harness with a launch_blocker (muse-code); it raises before any refresh or re-resolve, and nothing the note records about refresh, retries or preflight changes."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude-sonnet-5-5/2390-muse-code-settings"
+  at: "2026-11-21T01:10:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code refusal paragraph against plugin_runs.py (launch_plugin_run, _check_route, plugin_clis), pinned_clis.py (plugin_harnesses_for) and credentials.py (select_credentials_for_job) to correct which paths the launch_blocker reaches; the rest of the note was not re-read."
+  details: "A plugin run is refused by _check_route (no pinned CLI row lists muse-code), not by select_credentials_for_job."
