@@ -368,6 +368,7 @@ async def test_partial_stream_is_retained_in_failure_artifacts(tmp_path, monkeyp
     stream = InterruptedStream([chunk])
 
     async def completion(**kwargs):
+        # Code rule 2 also requires docstrings for nested functions.
         """Return the interrupted stream for this call."""
         return stream
 
@@ -380,6 +381,7 @@ async def test_partial_stream_is_retained_in_failure_artifacts(tmp_path, monkeyp
     assert transcript["status"] == "failed"
     assert transcript["messages"][-1]["content"] == "partial answer"
     assert context.metadata["served_by_calls"] == {"Wafer": 1}
+    assert transcript["usage"]["served_by_calls"] == {"Wafer": 1}
 
 
 async def test_partial_stream_timeout_is_retained_as_infrastructure_error(
