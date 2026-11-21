@@ -27,6 +27,7 @@ from run_groups_api_support import (
     schedule_automatic_run_group_retries,
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_jobs_api import _store_openrouter_list
 
 from ge_api.db.tables import (
     EnvironmentImage,
@@ -3205,6 +3206,7 @@ async def test_a_refusal_during_a_later_versions_fan_out_rolls_back_the_earlier_
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
+    await _store_openrouter_list(session)
     real_submit = run_groups_router.submit_task_job
     calls = 0
 

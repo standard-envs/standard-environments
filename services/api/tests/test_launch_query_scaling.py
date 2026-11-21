@@ -16,6 +16,7 @@ from run_groups_api_support import (
     _oauth_credential,
     _stub_lane_reasons,
 )
+from test_jobs_api import _store_openrouter_list
 
 from ge_api.db.tables import (
     JobCredential,
@@ -199,6 +200,7 @@ async def test_an_exact_target_launch_lists_credentials_once(
     """An exact-target launch reads the user's OpenRouter key once, not once per task:
     picked from the stored list when unnamed, and held across the fan-out when named."""
     del fake_catalogs
+    await _store_openrouter_list(session)
     dataset_id, tasks = await _benchmark(session, count=8)
     key = await client.post(
         "/settings/credentials",
