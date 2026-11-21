@@ -104,6 +104,7 @@ from ge_core.gcp_batch.placement import (
     try_list,
 )
 from ge_core.gcp_batch.registry import (
+    ImageMetadata,
     ImageMissingError,
     ImageNotFound,
     ImageResolveError,
@@ -675,22 +676,25 @@ class GcpBatchRunner:
             if refresh:
                 raise ImageResolveError("runner image metadata resolver unavailable")
             return None
-        labels_for = getattr(clients.images, "labels_for", None)
-        if labels_for is None:
+        metadata_for = getattr(clients.images, "metadata_for", None)
+        if metadata_for is None:
             if refresh:
-                raise ImageResolveError("runner image labels capability unavailable")
+                raise ImageResolveError("runner image metadata capability unavailable")
             return None  # an older ImageResolver implementation: nothing to read
+        metadata: ImageMetadata | None
         try:
-            labels = await labels_for(digest)
+            # Spec 43: one config read per check gives the labels and the entrypoint.
+            metadata = await metadata_for(digest)
         except ImageMissingError:
             if refresh:
                 raise
-            labels = {}
+            metadata = None
         except (ImageResolveError, ValueError) as exc:
             if refresh:
                 raise
             logger.warning("runner image provenance not read: %s", exc)
             return None
+        labels = metadata.labels if metadata is not None else {}
         raw_commit = labels.get(SOURCE_COMMIT_LABEL)
         image_commit = build_info.validate_commit(raw_commit)
         # 233a review round 3 #2: a malformed label is unreadable provenance,
@@ -707,7 +711,7 @@ class GcpBatchRunner:
                 raw_commit,
             )
         mismatch = await self._contract_mismatch(
-            digest, labels, image_commit, refresh=refresh
+            digest, metadata, image_commit, refresh=refresh
         )
         if generation == self._contract_reason_generation and (
             self._prepared_runner_image is None or self._prepared_runner_image == digest
@@ -740,38 +744,22 @@ class GcpBatchRunner:
             logger.warning("%s: %s", digest, warning)
         return mismatch
 
-    async def _wrong_provider(
-        self, digest: str, *, refresh: bool = False
-    ) -> str | None:
-        """Use the shared exact bootstrap policy with ordinary metadata tolerance."""
-        images = (await self._c()).images
-        if images is None or getattr(images, "entrypoint_for", None) is None:
-            if refresh:
-                raise ImageResolveError(
-                    "runner image entrypoint capability unavailable"
-                )
-            return None
-        try:
-            return await provider_reason(images, digest, "gcpbatch", refresh=refresh)
-        except (ImageResolveError, ValueError) as exc:
-            if refresh:
-                raise
-            logger.warning("runner image entrypoint not read: %s", exc)
-            return None
-
     async def _contract_mismatch(
         self,
         digest: str,
-        labels: dict[str, str],
+        metadata: ImageMetadata | None,
         source_commit: str | None,
         *,
         refresh: bool = False,
     ) -> str | None:
         """233c: `runner_image_behind_contract`, or `None`; logs an unknown
         worker side once per digest. Reading the lock stays off the event loop."""
-        wrong_provider = await self._wrong_provider(digest, refresh=refresh)
-        if wrong_provider is not None:
-            return wrong_provider
+        # An ordinary read of a missing image has no metadata, so no entrypoint check.
+        if metadata is not None:
+            wrong_provider = provider_reason(digest, metadata.entrypoint, "gcpbatch")
+            if wrong_provider is not None:
+                return wrong_provider
+        labels = metadata.labels if metadata is not None else {}
         image_contract = image_contract_digest(labels)
         worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
         if worker_contract is None and refresh:

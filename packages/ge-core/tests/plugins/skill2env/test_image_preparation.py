@@ -12,7 +12,11 @@ import pytest
 from test_runtime import harness as harness
 
 from ge_core.adapters.factory import Services
-from ge_core.gcp_batch.registry import ImageMissingError, RegistryImageResolver
+from ge_core.gcp_batch.registry import (
+    ImageMetadata,
+    ImageMissingError,
+    RegistryImageResolver,
+)
 from ge_core.gcp_batch.testing import current_labels
 from ge_core.plugins.skill2env.gcp_runner import ConversionHandle, object_name
 from ge_core.runner_contract import image_contract_digest
@@ -47,19 +51,17 @@ class Images:
             return self.replacement
         return reference
 
-    async def labels_for(self, reference):
-        """The configured image is old when a replacement is available."""
-        if self.replacement and reference == self.configured:
-            return {}
-        return self.labels
-
-    async def entrypoint_for(self, reference):
-        """Use the conversion bootstrap, independently of the image labels."""
-        return [
-            "python",
-            "/opt/ge/runner_bootstrap.py",
-            "ge_core.plugins.skill2env.runtime",
-        ]
+    async def metadata_for(self, reference):
+        """The conversion entrypoint; a replaced configured pin has no labels."""
+        old = self.replacement and reference == self.configured
+        return ImageMetadata(
+            {} if old else self.labels,
+            [
+                "python",
+                "/opt/ge/runner_bootstrap.py",
+                "ge_core.plugins.skill2env.runtime",
+            ],
+        )
 
 
 async def install_images(runner, images):
@@ -269,4 +271,36 @@ async def test_readiness_reads_entrypoint_and_labels_from_one_tag_digest(harness
     )
     with pytest.raises(ValueError, match="toolchain differs"):
         await runner.ensure_ready()
-    assert manifests == [old, old]
+    assert manifests == [old]
+
+
+async def test_one_inspection_reads_the_conversion_config_once(harness):
+    """Spec 43: inspection takes the entrypoint and labels from one config read."""
+    runner, *_ = harness
+    host = runner.settings.gcpbatch.registry_host
+    digest = "sha256:" + "a" * 64
+    configured = f"{host}/proj/ge/conversion@{digest}"
+    runner.settings.skill2env.generator_image = configured
+    blobs: list[str] = []
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Serve the configured pin as a current conversion image."""
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": digest})
+        if "/manifests/" in request.url.path:
+            config = {"digest": "sha256:" + "c" * 64}
+            return httpx.Response(200, json={"config": config, "layers": []})
+        blobs.append(request.url.path)
+        entrypoint = expected_entrypoint(runner.runner_image_provider)
+        config = {"Entrypoint": entrypoint, "Labels": current_labels()}
+        return httpx.Response(200, json={"config": config})
+
+    await install_images(
+        runner,
+        RegistryImageResolver(
+            token=AsyncMock(return_value="token"),
+            http=httpx.AsyncClient(transport=httpx.MockTransport(registry)),
+        ),
+    )
+    assert await runner.inspect_runner_image(configured) == ([], configured)
+    assert len(blobs) == 1

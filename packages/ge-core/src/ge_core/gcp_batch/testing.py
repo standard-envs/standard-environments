@@ -45,6 +45,7 @@ from ge_core.gcp_batch.placement import (
     QUOTA_METRIC_BY_FAMILY,
     CapacityClient,
 )
+from ge_core.gcp_batch.registry import ImageMetadata
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import JobSpec, PlacementObserver, RunHandle, RunStatus
@@ -460,6 +461,12 @@ class FakeImages:
     async def entrypoint_for(self, reference: str) -> list[str] | None:
         """The fake image's entrypoint."""
         return self.entrypoint
+
+    async def metadata_for(self, reference: str) -> ImageMetadata:
+        """Join `labels_for` and `entrypoint_for`, so either override still applies."""
+        return ImageMetadata(
+            await self.labels_for(reference), await self.entrypoint_for(reference)
+        )
 
 
 class MemoryHandleStore:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -62,17 +63,23 @@ class ImageMissingError(ImageNotFound):
     """An authenticated registry lookup returned a missing manifest."""
 
 
+@dataclass(frozen=True)
+class ImageMetadata:
+    """One config read of an image: its OCI labels and its `Entrypoint`."""
+
+    labels: dict[str, str]
+    entrypoint: list[str] | None
+
+
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
-    async def labels_for(self, reference: str) -> dict[str, str]: ...
+    async def metadata_for(self, reference: str) -> ImageMetadata:
+        """The image's labels and entrypoint from one config read."""
+        ...
 
     async def confirm(self, reference: str) -> None:
         """Raise ImageNotFound unless the digest reference's manifest exists now."""
-        ...
-
-    async def entrypoint_for(self, reference: str) -> list[str] | None:
-        """The image's OCI Entrypoint, or None when it has none."""
         ...
 
 
@@ -190,12 +197,6 @@ class RegistryImageResolver:
         host, path, digest = _split_digest_reference(reference)
         await self._head(host, path, digest)
 
-    async def labels_for(self, reference: str) -> dict[str, str]:
-        """233a: every OCI config label of the resolved image, read from the
-        registry on each call."""
-        labels = (await self._image_config(reference)).get("Labels")
-        return labels if isinstance(labels, dict) else {}
-
     async def compressed_bytes_for(self, reference: str) -> int | None:
         """The linux/amd64 image's compressed layer and config bytes, or None when the
         registry cannot say; it sizes the boot disk (f7b5d84f: 72 GiB on 50 GB)."""
@@ -213,17 +214,9 @@ class RegistryImageResolver:
         ]
         return sum(size for size in sizes if isinstance(size, int)) or None
 
-    async def entrypoint_for(self, reference: str) -> list[str] | None:
-        """The image's OCI `Entrypoint`, which names the runner module it starts."""
-        entrypoint = (await self._image_config(reference)).get("Entrypoint")
-        if not isinstance(entrypoint, list):
-            return None
-        return [str(part) for part in entrypoint]
-
-    async def _image_config(self, reference: str) -> dict[str, Any]:
-        """The resolved image's OCI config, read from the registry each time."""
-        # Review (spec 43): a tag resolves again on every call, so a caller pairing
-        # labels with the entrypoint resolves it once and passes the digest.
+    async def metadata_for(self, reference: str) -> ImageMetadata:
+        """233a: the image's OCI labels and the `Entrypoint` naming its runner module,
+        from one registry config read per call, so both describe one build."""
         resolved = (
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )
@@ -231,7 +224,16 @@ class RegistryImageResolver:
         config = await self._config(host, path, digest)
         if config is None:
             raise ImageResolveError(f"{resolved}: image labels unreadable")
-        return config
+        labels = config.get("Labels")
+        entrypoint = config.get("Entrypoint")
+        return ImageMetadata(
+            labels=labels if isinstance(labels, dict) else {},
+            entrypoint=(
+                [str(part) for part in entrypoint]
+                if isinstance(entrypoint, list)
+                else None
+            ),
+        )
 
     async def _config(self, host: str, path: str, digest: str) -> dict[str, Any] | None:
         """OCI image `config` for one manifest digest: `{}` when it has none,

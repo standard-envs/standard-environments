@@ -125,22 +125,22 @@ def _label_handler(labels: dict[str, str], *, calls: list[httpx.Request] | None 
     return handler
 
 
-async def test_labels_for_reads_the_baked_label() -> None:
+async def test_metadata_for_reads_the_baked_label() -> None:
     handler = _label_handler({LABEL: "abc123", "other": "x"})
-    resolved = (await _resolver(handler).labels_for(REF)).get(LABEL)
+    resolved = (await _resolver(handler).metadata_for(REF)).labels.get(LABEL)
     assert resolved == "abc123"
 
 
-async def test_labels_for_a_digest_reference_needs_no_head() -> None:
+async def test_metadata_for_a_digest_reference_needs_no_head() -> None:
     calls: list[httpx.Request] = []
     handler = _label_handler({LABEL: "abc123"}, calls=calls)
     digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
-    resolved = (await _resolver(handler).labels_for(digest_ref)).get(LABEL)
+    resolved = (await _resolver(handler).metadata_for(digest_ref)).labels.get(LABEL)
     assert resolved == "abc123"
     assert all(c.method != "HEAD" for c in calls)
 
 
-async def test_labels_for_follows_the_blob_redirect() -> None:
+async def test_metadata_for_follows_the_blob_redirect() -> None:
     """Artifact Registry answers a config-blob GET with a 302 to a same-host
     download path (observed 2026-09-07); the label must survive the hop."""
 
@@ -158,15 +158,15 @@ async def test_labels_for_follows_the_blob_redirect() -> None:
             return httpx.Response(200, json={"config": {"Labels": {LABEL: "abc123"}}})
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
-    assert (await _resolver(handler).labels_for(REF)).get(LABEL) == "abc123"
+    assert (await _resolver(handler).metadata_for(REF)).labels.get(LABEL) == "abc123"
 
 
-async def test_labels_for_lacks_a_label_the_image_never_baked() -> None:
+async def test_metadata_for_lacks_a_label_the_image_never_baked() -> None:
     handler = _label_handler({"other": "x"})
-    assert (await _resolver(handler).labels_for(REF)).get(LABEL) is None
+    assert (await _resolver(handler).metadata_for(REF)).labels.get(LABEL) is None
 
 
-async def test_labels_for_selects_the_linux_amd64_platform() -> None:
+async def test_metadata_for_selects_the_linux_amd64_platform() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "HEAD":
@@ -195,17 +195,19 @@ async def test_labels_for_selects_the_linux_amd64_platform() -> None:
             )
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
-    assert (await _resolver(handler).labels_for(REF)).get(LABEL) == "amd64-hash"
+    assert (await _resolver(handler).metadata_for(REF)).labels.get(
+        LABEL
+    ) == "amd64-hash"
 
 
-async def test_labels_for_raises_on_an_unreadable_registry() -> None:
+async def test_metadata_for_raises_on_an_unreadable_registry() -> None:
     def broken(request: httpx.Request) -> httpx.Response:
         if request.method == "HEAD":
             return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
         return httpx.Response(500)
 
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        (await _resolver(broken).labels_for(REF)).get(LABEL)
+        (await _resolver(broken).metadata_for(REF)).labels.get(LABEL)
 
 
 async def test_an_unreadable_config_raises_and_the_next_read_recovers() -> None:
@@ -221,12 +223,12 @@ async def test_an_unreadable_config_raises_and_the_next_read_recovers() -> None:
 
     resolver = _resolver(flaky)
     with pytest.raises(ImageResolveError):
-        (await resolver.labels_for(REF)).get(LABEL)
-    assert (await resolver.labels_for(REF)).get(LABEL) == "abc123"
+        (await resolver.metadata_for(REF)).labels.get(LABEL)
+    assert (await resolver.metadata_for(REF)).labels.get(LABEL) == "abc123"
 
 
-async def test_labels_for_reads_the_registry_on_every_call() -> None:
-    """`labels_for` reads the config on every call, so an unreadable one raises."""
+async def test_metadata_for_reads_the_registry_on_every_call() -> None:
+    """`metadata_for` reads the config on every call, so an unreadable one raises."""
     healthy = _label_handler({LABEL: "abc123"})
     readable = [True]
 
@@ -238,14 +240,14 @@ async def test_labels_for_reads_the_registry_on_every_call() -> None:
 
     resolver = _resolver(handler)
     digest_ref = f"{REF.rsplit(':', 1)[0]}@{DIGEST}"
-    assert (await resolver.labels_for(digest_ref)).get(LABEL) == "abc123"
+    assert (await resolver.metadata_for(digest_ref)).labels.get(LABEL) == "abc123"
     readable[0] = False
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        await resolver.labels_for(digest_ref)
+        await resolver.metadata_for(digest_ref)
 
 
-async def test_labels_for_returns_every_config_label() -> None:
-    """233a: `labels_for` reads the full dict, not one label."""
+async def test_metadata_for_returns_every_config_label() -> None:
+    """233a: `metadata_for` reads the full label dict, not one label."""
     from ge_core.gcp_batch.manifest import BUILT_AT_LABEL, SOURCE_COMMIT_LABEL
 
     handler = _label_handler(
@@ -255,7 +257,7 @@ async def test_labels_for_returns_every_config_label() -> None:
             BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
         }
     )
-    labels = await _resolver(handler).labels_for(REF)
+    labels = (await _resolver(handler).metadata_for(REF)).labels
     assert labels == {
         LABEL: "abc123",
         SOURCE_COMMIT_LABEL: "deadbeef",
@@ -283,7 +285,7 @@ async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        (await _resolver(handler).labels_for(REF)).get(LABEL)
+        (await _resolver(handler).metadata_for(REF)).labels.get(LABEL)
 
 
 async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None:
@@ -296,7 +298,7 @@ async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None
     digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
     resolver = RegistryImageResolver(token=broken_token)
     with pytest.raises(ImageResolveError, match="labels unreadable"):
-        (await resolver.labels_for(digest_ref)).get(LABEL)
+        (await resolver.metadata_for(digest_ref)).labels.get(LABEL)
 
 
 async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error() -> (
@@ -312,11 +314,13 @@ async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error()
         await RegistryImageResolver(token=broken_token).digest_for(REF)
 
 
-async def test_entrypoint_for_reads_the_image_config() -> None:
+async def test_metadata_for_reads_entrypoint_and_labels_from_one_config() -> None:
     """The image states which runner it starts; a GCP launch reads it before running."""
     entrypoint = ["python", "/opt/ge/runner_bootstrap.py", "ge_core.aws_batch.runner"]
+    blobs: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve one config holding both the labels and the entrypoint."""
         path = request.url.path
         if request.method == "HEAD":
             return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
@@ -325,13 +329,15 @@ async def test_entrypoint_for_reads_the_image_config() -> None:
                 200, json={"config": {"digest": CONFIG_DIGEST}, "layers": []}
             )
         if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            blobs.append(path)
             config = {"Labels": {LABEL: "abc123"}, "Entrypoint": entrypoint}
             return httpx.Response(200, json={"config": config})
         raise AssertionError(f"unexpected request: {request.method} {path}")
 
-    resolver = _resolver(handler)
-    assert await resolver.entrypoint_for(REF) == entrypoint
-    assert (await resolver.labels_for(REF)).get(LABEL) == "abc123"
+    metadata = await _resolver(handler).metadata_for(REF)
+    assert metadata.entrypoint == entrypoint
+    assert metadata.labels.get(LABEL) == "abc123"
+    assert len(blobs) == 1
 
 
 async def test_confirm_heads_a_digest_every_time_and_names_a_404_not_found() -> None:
@@ -422,13 +428,13 @@ async def test_fresh_resolution_checks_missing_manifests_after_a_config_read(
 
     resolver = _resolver(handler)
     digest_ref = await resolver.digest_for(REF)
-    assert await resolver.labels_for(digest_ref) == {LABEL: "abc123"}
+    assert (await resolver.metadata_for(digest_ref)).labels == {LABEL: "abc123"}
     available[0] = False
     with pytest.raises(ImageMissingError):
         await resolver.fresh_digest_for(digest_ref if pinned else REF)
     assert calls[-1].method == "HEAD"
     assert calls[-1].url.path.endswith(DIGEST if pinned else "main")
-    assert await resolver.labels_for(digest_ref) == {LABEL: "abc123"}
+    assert (await resolver.metadata_for(digest_ref)).labels == {LABEL: "abc123"}
 
 
 async def test_every_tag_and_pinned_lookup_heads_the_registry():

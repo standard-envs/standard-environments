@@ -389,12 +389,7 @@ async def compatible_publication(
     if refresh and fresh is None:
         raise ImageResolveError("runner image fresh resolution unavailable")
     contract = contract or await asyncio.to_thread(worker_runner_contract_digest)
-    if (
-        not contract
-        or images is None
-        or not hasattr(images, "labels_for")
-        or not hasattr(images, "entrypoint_for")
-    ):
+    if not contract or images is None or not hasattr(images, "metadata_for"):
         return None
     tag = f"{repository_of(reference)}:toolchain-{contract}-{provider}"
     try:
@@ -406,17 +401,16 @@ async def compatible_publication(
         digest = await resolve(tag)
         if refresh:
             digest = await resolve(digest)
-        labels = await images.labels_for(digest)
-        entrypoint = await images.entrypoint_for(digest)
+        metadata = await images.metadata_for(digest)
     except ImageMissingError:
         return None
     except (ImageResolveError, ValueError):
         if refresh:
             raise
         return None
-    if image_contract_digest(labels) != contract:
+    if image_contract_digest(metadata.labels) != contract:
         return None
-    if entrypoint != expected_entrypoint(provider):
+    if metadata.entrypoint != expected_entrypoint(provider):
         return None
     if publication_verifier is None or not await publication_verifier(
         provider, repository_of(reference), contract, digest
@@ -425,22 +419,10 @@ async def compatible_publication(
     return digest
 
 
-async def provider_reason(
-    images: ImageResolver, reference: str, provider: str, *, refresh: bool = False
+def provider_reason(
+    reference: str, entrypoint: list[str] | None, provider: str
 ) -> str | None:
-    """Require the exact bootstrap command whenever entrypoint metadata is readable."""
-    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
-
-    try:
-        entrypoint = await images.entrypoint_for(reference)
-    except ImageMissingError:
-        if refresh:
-            return f"runner_image_missing: {reference}"
-        return None
-    except ImageResolveError:
-        if refresh:
-            raise
-        return None
+    """Require the exact bootstrap command in the entrypoint the caller read."""
     expected = expected_entrypoint(provider)
     if entrypoint != expected:
         return (

@@ -726,10 +726,12 @@ is read by its repository path alone. Every launch HEADs a configured digest pin
 404 is refused by name, naming the setting to repoint (the runner or the egress sidecar image),
 and any other fault fails open like a tag lookup.
 Since 2026-11-21 the resolver holds nothing between lookups (Code rule 13): every tag lookup
-HEADs the registry and every label or entrypoint read fetches the manifest and config again. A
-prepared launch takes its runner digest from its stored `preparation_builds` row, and its three
-steps (inspect, submit, phase check) each read that digest's labels and entrypoint, so a launch
-makes six config reads. During a registry outage the runner now refuses a launch whose egress
+HEADs the registry and every `metadata_for` call fetches the manifest and config again, returning
+the labels and the Entrypoint from that one config. A prepared launch takes its runner digest from
+its stored `preparation_builds` row, and its three steps (inspect, submit, phase check) each make
+one such read, so a launch makes three config reads. Inspect and submit run in one worker
+activity and still read the same digest twice: sharing that read needs a change to the
+`RunnerImagePreparation` port. During a registry outage the runner now refuses a launch whose egress
 sidecar is a tag (`egress sidecar image … did not resolve to a digest`), where the old
 five-minute tag map answered from memory. A sidecar pinned by digest still fails open on a
 transport fault, and an unreadable label or entrypoint leaves the image unchecked on an ordinary
