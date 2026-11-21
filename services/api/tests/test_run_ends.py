@@ -32,13 +32,14 @@ from ge_api.db.tables import (
     RunGroupSampleOrdinal,
     RunGroupTarget,
     ScoreRefreshQueue,
+    Task,
     User,
 )
-from ge_api.services import run_ends
+from ge_api.services import run_ends, score_projection
 from ge_api.services.analyze_rebuild import REBUILD_KEY, RUN_FINISHED_KEY
 from ge_api.services.run_ends import runs_ended
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
-from ge_api.services.score_projection import QUEUE_COLUMNS, project_pending
+from ge_api.services.score_projection import QUEUE_COLUMNS, drain, project_pending
 from ge_api.testing import drain_queued, drain_score_queue
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
@@ -441,3 +442,69 @@ async def test_a_status_update_closes_the_run_the_plan_left_going(
     assert late_run.group_id in recorded[0]
     assert planned_run.group_id in recorded[1]
     assert late_run.group_id not in recorded[1]
+
+
+async def test_a_drain_leaves_a_run_that_finishes_after_its_plan_going(
+    isolated_engine, monkeypatch
+) -> None:
+    """The drain closes the run it planned; the run that finishes after that plan
+    stays out of this drain's closed set."""
+    (
+        sessions,
+        planned,
+        late,
+        planned_run,
+        late_run,
+    ) = await _finished_run_and_a_running_one(isolated_engine)
+    recorded = _closed_sets(monkeypatch)
+    real_lock = score_projection.lock_runs
+    started = False
+
+    async def lock(session, runs):  # noqa: ANN001, ANN202
+        """Commit the late job's end after the plan is taken, before the re-read."""
+        nonlocal started
+        await real_lock(session, runs)
+        if started:
+            return
+        started = True
+        # A raw commit: a Session would drain this job with the plan already including
+        # it, so dropping `planned` in `_decide` would still close the run.
+        async with isolated_engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "UPDATE job_submissions SET status = "
+                    "'succeeded'::run_status "
+                    "WHERE job_id = CAST(:job AS uuid)"
+                ),
+                {"job": late.job_id},
+            )
+
+    monkeypatch.setattr(score_projection, "lock_runs", lock)
+    async with sessions() as session, session.begin():
+        found = (
+            await session.execute(
+                sa.select(Task.task_id, Task.org, Task.name).where(
+                    Task.task_id.in_((planned.task_id, late.task_id))
+                )
+            )
+        ).all()
+        tasks = {task_id: (org, name) for task_id, org, name in found}
+        for job in (planned, late):
+            org, name = tasks[job.task_id]
+            session.add(
+                ScoreRefreshQueue(
+                    task_org=org, task_name=name, job_id=job.job_id, xact_id=0
+                )
+            )
+        await session.flush()
+        queued = (
+            await session.execute(
+                sa.select(*QUEUE_COLUMNS).where(
+                    ScoreRefreshQueue.job_id.in_((planned.job_id, late.job_id))
+                )
+            )
+        ).all()
+        await drain(session, queued)
+    closed = set().union(*recorded)
+    assert planned_run.group_id in closed
+    assert late_run.group_id not in closed
