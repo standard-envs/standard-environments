@@ -33,3 +33,10 @@
   status: pass
   method: "Read the merge-check temp paragraph against gate_root() and the lane-backed worktree wait in scripts/gate_temp.py, and bounded_suite's scratch root; the rest of the note was not re-read."
   details: "Attested: the suite takes the recorded gate root, and a stale registration waits while a lane it started still records its pid."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2504-gate-temp"
+  at: "2026-11-21T15:55:58Z"
+  kind: reread
+  status: pass
+  method: "Read the generation-host policy passage against source_network._approved_hosts and host_companions.with_companions; the rest of the note was not re-read."
+  details: "Attested: the test now asserts the generation hosts are contained in the policy, which adds each host's companions."
