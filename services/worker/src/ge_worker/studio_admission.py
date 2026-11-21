@@ -590,6 +590,7 @@ async def studio_admission_for_tick(
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
     refresh_cache: dict[UUID, float] | None = None,
+    # Loop time ending the live refresh, so a tick's passes share one window.
     refresh_deadline: float | None = None,
     proxy: LiteLlmProxyClient | None = None,
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
@@ -616,9 +617,6 @@ async def studio_admission_for_tick(
 
     `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
     caller that blocks it for another reason frees its capacity (433).
-
-    `refresh_deadline` (loop time) ends the live refresh, so every pass in one tick
-    shares one window instead of each opening its own.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(

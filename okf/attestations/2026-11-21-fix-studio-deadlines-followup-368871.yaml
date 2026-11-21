@@ -1,0 +1,6 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T21:57:43Z"
+  kind: reread
+  status: pass
+  method: "Reread the load/unload refresh paragraph against endpoints.refresh_endpoint (prior_probe guard now on probed_at, set on every committed probe; _lock re-reads probed_at) and studio_control's load (probe before lock, refresh outside the deadline); stated that a newer failed refresh also supersedes an older prior probe."

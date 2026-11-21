@@ -840,6 +840,7 @@ async def _lock(
             "public_url",
             "upstream_key_secret_ref",
             "last_probe_at",
+            "probed_at",
             "probe_reason",
         ],
     )
@@ -1168,7 +1169,7 @@ async def refresh_endpoint(
     if prior_probe is not None:
         # The catalog is dated from what the server answered, not from the merge.
         now, target, result = prior_probe
-        if endpoint.last_probe_at is not None and endpoint.last_probe_at > now:
+        if endpoint.probed_at is not None and endpoint.probed_at > now:
             raise ProbeSuperseded("a newer probe committed while this one waited")
     else:
         now = datetime.now(UTC)
@@ -1195,6 +1196,7 @@ async def refresh_endpoint(
     # `last_probe_at` dates the catalog: a failed probe observed nothing, so
     # the previous catalog leaves the run surface until a probe succeeds.
     endpoint.last_probe_at = now if result.ok else None
+    endpoint.probed_at = now
     endpoint.probe_reason = result.reason.value if result.reason else None
     if not result.ok:
         if not settled and (

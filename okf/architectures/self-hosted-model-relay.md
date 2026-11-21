@@ -331,9 +331,10 @@ rows are never rewritten.
    unloaded the model. The gateway writes after either probe (`refresh_endpoint` with
    `prior_probe`) run outside the deadline, so a slow gateway can hold the task past its
    lease, as cut they would leave a deployment the
-   catalog rolled back; a load probes before it takes the endpoint lock, so a load probe older than a
-   catalog another refresh committed meanwhile is dropped (`ProbeSuperseded`) and the newer catalog
-   stands (an unload holds the lock from before its probe, so no other refresh commits a catalog in
+   catalog rolled back; a load probes before it takes the endpoint lock, so a load probe (like a background re-probe's) older than
+   another refresh committed meanwhile, successful or failed, is dropped (`ProbeSuperseded`) and the
+   newer outcome stands; `probed_at` dates every committed probe, failed ones included, because a
+   failure clears `last_probe_at` (an unload holds the lock from before its probe, so no other refresh commits a catalog in
    between; a relay reconnect may still clear `last_probe_at`, which asks for a fresh probe
    and is no newer catalog). The progress route's reads are each bounded by the probe's
    `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s: an untracked read answers
