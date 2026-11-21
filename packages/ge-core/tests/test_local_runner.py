@@ -1933,6 +1933,7 @@ class _PidReadinessClients(set[asyncio.StreamWriter]):
         """Start with an open server and no clients."""
         super().__init__()
         self.closing = False
+        self.handlers: list[asyncio.Task[None]] = []
 
     def register(self, writer: asyncio.StreamWriter) -> bool:
         """Track a writer before starting its reader."""
@@ -1952,6 +1953,46 @@ async def _close_pid_readiness(
     for client in tuple(clients):
         client.close()
     await server.wait_closed()
+    results = await asyncio.gather(*clients.handlers, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+
+
+async def test_pid_readiness_shutdown_reports_handler_failures() -> None:
+    """Shutdown waits for a handler and reports a failure from its cleanup."""
+    clients = _PidReadinessClients()
+    connected = asyncio.Event()
+
+    async def fail_after_close(reader, writer) -> None:
+        """Fail after the shutdown closes this client's connection."""
+        try:
+            connected.set()
+            await reader.read()
+            raise RuntimeError("readiness handler failed")
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    def accept(reader, writer) -> None:
+        """Record the real socket's handler for shutdown."""
+        clients.register(writer)
+        clients.handlers.append(asyncio.create_task(fail_after_close(reader, writer)))
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    _, client = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        await connected.wait()
+        with pytest.raises(RuntimeError, match="readiness handler failed"):
+            await _close_pid_readiness(server, clients)
+    finally:
+        client.close()
+        await client.wait_closed()
+        await asyncio.gather(*clients.handlers, return_exceptions=True)
+        server.close()
+        await server.wait_closed()
 
 
 async def test_a_pid_readiness_timeout_leaves_the_pid_available_for_cleanup(
@@ -2027,7 +2068,7 @@ async def test_pid_readiness_shutdown_closes_a_late_registered_client() -> None:
     def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Register the writer before scheduling its reader."""
         if clients.register(writer):
-            asyncio.create_task(hold(reader, writer))
+            clients.handlers.append(asyncio.create_task(hold(reader, writer)))
 
     class DeferredProtocol(asyncio.StreamReaderProtocol):
         """Run connection_made one turn after the transport is attached."""
@@ -2091,7 +2132,7 @@ async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
     def accept_pid(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Track an accepted client before its reader task can be scheduled."""
         if clients.register(writer):
-            asyncio.create_task(record_pid(reader, writer))
+            clients.handlers.append(asyncio.create_task(record_pid(reader, writer)))
 
     readiness_server = await asyncio.start_server(accept_pid, "127.0.0.1", 0)
     readiness_port = readiness_server.sockets[0].getsockname()[1]
@@ -2186,17 +2227,21 @@ while True:
                 harbor_pid = await _await_pid_written(
                     pid_written, child_pids, timeout=5
                 )
-        await _close_pid_readiness(readiness_server, clients)
-        if supervisor_pid is not None and _pid_alive_for_test(supervisor_pid):
-            with contextlib.suppress(ProcessLookupError, ChildProcessError):
-                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
-                os.waitpid(supervisor_pid, 0)
-        if harbor_pid is not None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(harbor_pid, signal.SIGKILL)
-        for pid in child_pids.read_text().splitlines() if child_pids.exists() else []:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(int(pid), signal.SIGKILL)
+        try:
+            await _close_pid_readiness(readiness_server, clients)
+        finally:
+            if supervisor_pid is not None and _pid_alive_for_test(supervisor_pid):
+                with contextlib.suppress(ProcessLookupError, ChildProcessError):
+                    os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+                    os.waitpid(supervisor_pid, 0)
+            if harbor_pid is not None:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(harbor_pid, signal.SIGKILL)
+            for pid in (
+                child_pids.read_text().splitlines() if child_pids.exists() else []
+            ):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(int(pid), signal.SIGKILL)
 
 
 async def test_malformed_runtime_identity_blocks_cleanup_and_retry(
