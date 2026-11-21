@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: Searched these notes for source-agent, regrade and Batch-attestation references and checked their relevant claims; did not re-read or verify the full notes."
   details: "Source outcome storage and the retry guide changed; these dependent notes did not."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "codex/2436-source-agent-provenance"
+  at: "2026-11-21T04:02:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the runbook body and the test_durability.py diff: the scheduler test now accepts and asserts storage; neither rollback nor capacity-lock test described here changed. Did not re-read the worker implementation for this note."
+  details: "The automatic retry scheduler test double accepts and asserts the existing worker storage argument."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/2436-source-agent-provenance"
+  at: "2026-11-21T04:04:18Z"
+  kind: reread
+  status: pass
+  method: "Read the note and compared its worker lifecycle and Harbor-run claims with the test_durability.py change and JobService._schedule_automatic_retries: the changed test double only accepts and asserts the storage argument. Hosted conversion was not exercised or revalidated."
+  details: "The automatic retry scheduler test now asserts the existing worker storage argument; Skill2Env behavior is unchanged."
