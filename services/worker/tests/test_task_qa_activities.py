@@ -298,23 +298,51 @@ async def test_a_tombstone_whose_marks_fail_is_not_written(
 PAYER = "plugin-payer"
 #: A shipped plugin with roles after the first, whose launch writes a pick and a route.
 MULTI_ROLE_PLUGIN, LATER_ROLE = "alert-triage", "executor"
-#: The payer's key per case: the executor runs claude-code, the chat runs codex.
+#: The payer's key per case: `seed_conversation` seeds a codex chat, so OpenAI's.
 PAYER_KEYS = {
     "run-role": (CredentialProvider.ANTHROPIC, "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3),
     "chat": (CredentialProvider.OPENAI, "sk-proj-" + "Mn9Wv3K" * 7),
 }
+#: The model each provider's key serves a role, as the name and as the CLI is given it.
+ROLE_MODELS = {
+    CredentialProvider.OPENAI: ("openai/gpt-6-luna", "gpt-6-luna"),
+    CredentialProvider.ANTHROPIC: ("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5"),
+}
+
+
+def _role_rows(run_id, role, agent, key):  # noqa: ANN001, ANN202
+    """A role's pick and gateway route on *key*, as admission writes them: the harness's
+    Anthropic protocol over the key's own provider."""
+    model, cli_model = ROLE_MODELS[key.provider]
+    pick = AnalysisRolePick(
+        analysis_id=run_id,
+        role=role,
+        agent=agent,
+        model=model,
+        picked_model=cli_model,
+        credential_id=key.credential_id,
+    )
+    route = _route_row(run_id, key, FakeGateway(), role)
+    route.provider, route.protocol = key.provider, "anthropic_compatible"
+    route.model = route.upstream_model = model
+    route.cli_model = cli_model
+    route.deployment_alias = f"ge-own-test-{cli_model}"
+    return pick, route
 
 
 async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: ANN001
-    """Turn the seeded run into the alert-triage event run admission writes: triage on
-    langgraph over the Anthropic protocol, the executor's pick and route on its key."""
+    """Turn the seeded run into the alert-triage event run admission writes: a route per
+    role, a pick per later role, and the executor on *executor_key*."""
+    # Review finding shown invalid: the marks read only a pick's credential, but Tests
+    # rule 3 has a fixture match admission's rows, and an unlaunchable run was raised.
     root = plugins_root()
     assert root is not None
+    found = run_plugin(MULTI_ROLE_PLUGIN, root)
+    roles = found.manifest.roles
     analysis = await db.get(Analysis, analysis_id)
-    version = run_plugin(MULTI_ROLE_PLUGIN, root).version
-    analysis.producer = f"{MULTI_ROLE_PLUGIN}@{version}"
+    analysis.producer = f"{MULTI_ROLE_PLUGIN}@{found.version}"
     analysis.target_kind, analysis.public_inputs = AnalysisTarget.EVENT, False
-    analysis.agent = "langgraph"
+    analysis.agent = roles[0].harnesses[0]
     db.add(
         AnalysisEvent(
             analysis_id=analysis_id,
@@ -323,25 +351,18 @@ async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: 
             verdict={},
         )
     )
-    first = await db.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
-    first.protocol = "anthropic_compatible"
-    db.add(
-        AnalysisRolePick(
-            analysis_id=analysis_id,
-            role=LATER_ROLE,
-            agent="claude-code",
-            model="anthropic/claude-sonnet-5-5",
-            picked_model="claude-sonnet-5-5",
-            credential_id=executor_key.credential_id,
+    first_key = await db.get(UserCredential, analysis.credential_id)
+    await db.execute(
+        sa.delete(PluginRunGatewayRoute).where(
+            PluginRunGatewayRoute.run_id == analysis_id
         )
     )
-    later = _route_row(analysis_id, executor_key, FakeGateway(), LATER_ROLE)
-    later.provider = CredentialProvider.ANTHROPIC
-    later.protocol = "anthropic_compatible"
-    later.model = later.upstream_model = "anthropic/claude-sonnet-5-5"
-    later.cli_model = "claude-sonnet-5-5"
-    later.deployment_alias = "ge-own-test-claude-sonnet-5-5"
-    db.add(later)
+    for index, spec in enumerate(roles):
+        key = executor_key if spec.name == LATER_ROLE else first_key
+        pick, route = _role_rows(analysis_id, spec.name, spec.harnesses[0], key)
+        db.add(route)
+        if index:
+            db.add(pick)
 
 
 @pytest.mark.parametrize("paid", ["run-role", "chat"])
