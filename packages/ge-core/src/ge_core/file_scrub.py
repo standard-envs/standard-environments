@@ -146,8 +146,11 @@ def scrubbed_text_chunks(
             if cut is not None:
                 cut = _before_registered_secret(buffer, cut, scrubber)
             if cut is None:
-                if len(buffer) < max_buffer_chars:
-                    continue
+                # Review (PR 2568, Devin) shown invalid: a newline still runs
+                # `_safe_cut`, whose `str.count` passes took 6 ms on a 32 MiB hold;
+                # the costly forced-cut search is what waits here.
+                if len(buffer) < max(max_buffer_chars, wait):
+                    continue  # a newline that cut nothing does not end a held wait
                 # No safe newline in a full buffer: cut at its end, holding back the
                 # start of a registered secret, shape match or keyed value it splits.
                 cut = _before_split_match(buffer, len(buffer), scrubber)

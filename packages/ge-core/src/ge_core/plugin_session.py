@@ -546,9 +546,16 @@ async def _stream_turn(
             material = refresh_material()
             if event["kind"] == "text":
                 buffer += event["payload"]["text"]
-                if len(buffer) < wait:
-                    continue
-                prefix, buffer = masked_prefix(buffer, material)
+                if len(buffer) < max(wait, _window(material) + 1):
+                    continue  # nothing past the window to cut yet
+                # A held buffer has no size bound, so its scan runs off the loop, which
+                # keeps the watcher, timeout and events live; awaiting it keeps order.
+                # Review (PR 2568, Devin) shown invalid: the turn deadline bounds a
+                # harness that stops sending; a scan works on text already received,
+                # and the deadline resumes at the next event, as when it ran inline.
+                prefix, buffer = await asyncio.to_thread(
+                    masked_prefix, buffer, material
+                )
                 held = not prefix and len(buffer) > _window(material)
                 # Rescan once the buffer doubles, as rescanning sooner made a long hold
                 # quadratic; text after a closed match may wait that long (task-qa.md).
@@ -562,11 +569,16 @@ async def _stream_turn(
     except Exception:
         # A turn that fails or times out mid-hold still sends its text, so chat history
         # keeps the answer (2026-11-21, PR 2519).
+        # Review (PR 2519, pre-push) shown invalid: an interrupt ends the turn with an
+        # `interrupted` event, and CancelledError comes only from shutdown; a send that
+        # fails here keeps the original error as its `__context__`.
         if buffer:
-            await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
+            text = await asyncio.to_thread(_masked, buffer, material)
+            await broker.event("text", {"text": text}, turn_id)
         raise
     if buffer:
-        await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
+        text = await asyncio.to_thread(_masked, buffer, material)
+        await broker.event("text", {"text": text}, turn_id)
     return terminal
 
 

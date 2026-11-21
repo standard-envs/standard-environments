@@ -680,7 +680,8 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
         # was already cut within it (Codex, PR 883, shown invalid): a carry passes
         # TRACE_HOLD + TRACE_CHUNK only by a shape match or keyed value still open.
         if cut < 0:
-            if len(text) < TRACE_HOLD:
+            # A newline that cut nothing does not end a held wait.
+            if len(text) < max(TRACE_HOLD, wait):
                 carry = text  # a shape can span spaces and quotes: mask the line whole
                 continue
             # Hold back a value's length, so one running into the next read stays, and
