@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 from alembic import command
 from test_migrations import _alembic_config
@@ -165,9 +166,9 @@ def _seed(connection: sa.Connection) -> None:
     )
 
 
-def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
-    """2026-11-17 (orchestrator ruling 5): one real-shaped row up and down; the upgrade
-    keeps a queued request (2026-11-18), and the downgrade drops it."""
+def _up_and_down(database_url, during=None) -> tuple[Any, Any]:
+    """The seeded row's `versions` and `requested` after the upgrade and after the
+    downgrade, with `during` run on the upgraded row first, as a deploy's writes."""
     migration = _migration()
     with temporary_migrated_database(database_url, purpose="cli-groups") as url:
         config = _alembic_config(url)
@@ -193,10 +194,46 @@ def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
                 _seed(connection)
             command.upgrade(config, migration.revision)
             upgraded = stored()
+            if during is not None:
+                with engine.begin() as connection:
+                    during(connection)
             command.downgrade(config, migration.down_revision)
             downgraded = stored()
         finally:
             engine.dispose()
+    return upgraded, downgraded
+
+
+def test_the_group_migration_keys_lists_by_kind_and_back(database_url):
+    """One real-shaped row up and down: the upgrade keeps a queued request, and the
+    downgrade drops it."""
+    upgraded, downgraded = _up_and_down(database_url)
 
     assert upgraded == (AFTER, [WAITING])
     assert downgraded == (DOWNGRADED, [])
+
+
+@pytest.mark.parametrize("hour", [1, 9], ids=["group-list-later", "old-shape-later"])
+def test_the_downgrade_puts_back_the_later_of_two_lists_for_one_sign_in(
+    database_url, hour
+):
+    """An outgoing worker that lists LISTER during the deploy leaves both shapes at
+    0.159.3, whose group list LISTER took at hour 2."""
+    outgoing = _listed("0.159.3", hour, ["gpt-6.1-sol"])
+
+    def outgoing_lists(connection: sa.Connection) -> None:
+        """Store LISTER's list in the per-sign-in shape, as main's sweep writes it."""
+        connection.execute(
+            sa.text(
+                "UPDATE user_cli_models SET versions = jsonb_set(versions,"
+                " CAST(:path AS text[]), CAST(:entry AS jsonb))"
+                " WHERE user_id = 'grouped' AND harness = 'codex'"
+            ),
+            {"path": f"{{0.159.3,{LISTER}}}", "entry": json.dumps(outgoing)},
+        )
+
+    _, (downgraded, requested) = _up_and_down(database_url, outgoing_lists)
+
+    later = outgoing if hour > 2 else DOWNGRADED["0.159.3"][LISTER]
+    assert downgraded == {**DOWNGRADED, "0.159.3": {LISTER: later}}
+    assert requested == []

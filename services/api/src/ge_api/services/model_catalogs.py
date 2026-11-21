@@ -12,9 +12,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import UserCliModels, UserCredential
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
@@ -24,6 +25,7 @@ from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingVersionRefused,
     group_entries,
+    legacy_request_sign_ins,
     listing_key,
     read_listing,
     unusable_sign_ins,
@@ -88,6 +90,37 @@ class CredentialScope:
 _LISTING_FOLLOWS = 3
 
 
+async def _group_queued(
+    session: AsyncSession,
+    row: UserCliModels | None,
+    credential: UserCredential,
+    provider: ModelProvider,
+) -> bool:
+    """True when `credential`'s group has a pending request, group-shaped or legacy."""
+    if row is None or not row.requested:
+        return False
+    group = credential.kind.value
+    if any(pending.get("kind") == group for pending in row.requested):
+        return True
+    legacy = legacy_request_sign_ins(row.requested)
+    if not legacy:
+        return False
+    if credential.credential_id in legacy:
+        return True
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    UserCredential.user_id == credential.user_id,
+                    UserCredential.provider == provider.credential_provider,
+                    UserCredential.kind == credential.kind,
+                    UserCredential.credential_id.in_(legacy),
+                )
+            )
+        )
+    )
+
+
 async def user_listed_catalog(
     session: AsyncSession,
     provider: ModelProvider,
@@ -121,9 +154,7 @@ async def user_listed_catalog(
     group = credential.kind.value
     versions = row.versions if row is not None else {}
     entries = group_entries(versions, group)
-    queued = row is not None and any(
-        pending.get("kind") == group for pending in row.requested
-    )
+    queued = await _group_queued(session, row, credential, provider)
     if str(credential.credential_id) in unusable_sign_ins(versions, group):
         # This sign-in was refused. Other sign-ins can use the group's good list.
         # With only a refusal recorded, an untried sign-in reads `listing`.

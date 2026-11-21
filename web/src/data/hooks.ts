@@ -2449,12 +2449,16 @@ export function useVault(
         await queryClient.invalidateQueries({ queryKey: credentialKey });
         return reported;
       },
-      // The agents invalidation refetches picked cards; a still-listing stalled card for this
-      // sign-in restarts its wait when the queue is non-empty. The click does not wait.
+      // The agents invalidation refetches picked cards; a stalled card restarts its wait when queued.
+      // An empty queue also re-reads credentials in case the key was revoked.
       "credentials.refreshModels": async (credentialId: string) => {
         const queued = await api.refreshCredentialModels(credentialId);
         if (queued && queued.length > 0) {
           restartQueuedListingWaits(queryClient, devUserId, credentialId, queued);
+        }
+        if (queued?.length === 0) {
+          // An empty queue may mean the credential was revoked elsewhere, so re-read credentials.
+          await queryClient.invalidateQueries({ queryKey: credentialKey });
         }
         await queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) });
         return queued;

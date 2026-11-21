@@ -2897,7 +2897,7 @@ async def test_the_roster_serves_grok_context_windows_from_the_stored_list(
 ) -> None:
     """The roster carries each grok model's `context_windows` from its stored list."""
     from ge_api.db.tables import UserCredential
-    from ge_api.services.user_cli_models import record_listing
+    from ge_api.services.user_cli_models import ListingGroup, record_listing
     from ge_core.cli_listing import model_to_json
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
@@ -2921,9 +2921,9 @@ async def test_the_roster_serves_grok_context_windows_from_the_stored_list(
     provider = MODEL_PROVIDERS["grok"]
     await record_listing(
         session,
-        user_id=credential.user_id,
-        harness="grok-build",
-        kind=credential.kind,
+        group=ListingGroup(
+            user_id=credential.user_id, harness="grok-build", kind=credential.kind
+        ),
         version="*",
         models=[
             model_to_json(

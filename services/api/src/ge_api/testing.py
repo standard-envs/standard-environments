@@ -1275,7 +1275,11 @@ async def seed_cli_listing(
     from uuid import UUID
 
     from ge_api.db.tables import HarnessReleaseRow, UserCredential
-    from ge_api.services.user_cli_models import read_listing, record_listing
+    from ge_api.services.user_cli_models import (
+        ListingGroup,
+        read_listing,
+        record_listing,
+    )
     from ge_core.cli_listing import listing_row, model_to_json
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
@@ -1330,9 +1334,9 @@ async def seed_cli_listing(
         await session.flush()
     await record_listing(
         session,
-        user_id=credential.user_id,
-        harness=harness,
-        kind=credential.kind,
+        group=ListingGroup(
+            user_id=credential.user_id, harness=harness, kind=credential.kind
+        ),
         version=version,
         models=[model_to_json(model) for model in models],
         reason=reason,

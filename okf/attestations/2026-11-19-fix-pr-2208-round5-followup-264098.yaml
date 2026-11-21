@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "gemini/agent9"
+  at: "2026-11-19T15:20:49Z"
+  kind: reread
+  status: pass
+  method: "Read Decisions 1 and 3 against 20261117_user_cli_model_groups.py downgrade, user_cli_models (_grouped, ListingGroup, record_listing), model_catalogs (_group_queued, user_listed_catalog), and cli_model_listing (_stored_version); other decisions were not re-read."
+  details: "PR 2208 follow-up: downgrade collision keeps later listed_at; _grouped joins expired legacy requests; _stored_version falls back to another try's reported_version; catalog reads count pending legacy requests as listing for their group."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "gemini/agent9"
+  at: "2026-11-19T15:20:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh models and editing paragraphs (lines 155-200) against web/src/modules/credential-vault/module.tsx, web/src/data/hooks.ts, and web/src/components/ui/button.tsx; the rest of the note was not re-read."
+  details: "PR 2208 follow-up (rebased onto PR 2297): Refresh models shows 'Queued <harness> <version>.', alert uses text-err while empty queue status uses text-warn, empty refresh re-reads GET /settings/credentials, and vault buttons (including Refresh catalog and Make default) use visible border/fill styling instead of ghost."
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/agent9"
+  at: "2026-11-19T15:20:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/settings-credentials.json changed (reconciling Model lists paragraph with Refresh a stored model list). Searched docs-authoring.md for settings-credentials, docs_seed, credentials, refreshModels, listing and Refresh models: lines 17-22 list seed paths and lines 51-115 cover guide structure and Credentials lead/gateway checks, none naming the Refresh models row status; the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "gemini/agent9"
+  at: "2026-11-19T15:20:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/hooks.ts changed (credentials.refreshModels invalidates credentialKey on empty response). Searched body past frontmatter for hooks.ts, credentials, refreshModels, useVault, Refresh models and model list: line 174 lists hooks.ts as a resource, line 1859 names withRecordedVersion, and lines 526, 851, 1085, 1587, 2013, 2263 discuss run credentials/masking; none describe vault Refresh models; the rest was not read."
+  details: "No text change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "gemini/agent9"
+  at: "2026-11-19T15:20:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/hooks.ts changed. Searched body past frontmatter for hooks.ts, credentials, refreshModels, useVault, Refresh models and model list: line 415 lists hooks.ts and lines 350, 717, 749, 769 cover Skill2Env task credentials and test_cli_credentials.py; none reference useVault or credentials.refreshModels; the rest was not read."
+  details: "No text change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "gemini/agent9"
+  at: "2026-11-19T15:20:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/hooks.ts changed. Searched body past frontmatter for hooks.ts, credentials, refreshModels, useVault, Refresh models and model list: line 135 lists hooks.ts and lines 500, 621, 652-662, 805 describe launcher/custom-group model lists and admission; none reference Settings' useVault or credentials.refreshModels; the rest was not read."
+  details: "No text change."

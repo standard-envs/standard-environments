@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import User, UserCliModels, UserCredential
 from ge_api.services.user_cli_models import (
     ListingClaim,
+    ListingGroup,
     claim_listings,
     drop_listing_group,
     next_listing_delay,
@@ -77,16 +78,13 @@ async def _record(
     names its lister, and a refusal marks the sign-in unusable."""
     await record_listing(
         session,
-        user_id=user_id,
-        harness="codex",
-        kind=kind,
+        group=claim or ListingGroup(user_id=user_id, harness="codex", kind=kind),
         version=version,
         models=MODELS if models is None else models,
         reason=reason,
         reported_version=version,
         listed_with=sign_in if reason is None else None,
         refused=[sign_in] if reason == "credential_unusable" else [],
-        claim=claim,
     )
 
 
@@ -790,9 +788,7 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
     ]
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -813,9 +809,7 @@ async def test_a_grok_list_predating_context_windows_relists_once(session) -> No
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[{**legacy[0], "context_windows": []}],
         reason=None,
@@ -850,9 +844,7 @@ async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[
             {
@@ -918,9 +910,7 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
     ]
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -934,9 +924,7 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
     # The sweep's relist fails: the good list is kept and stamped checked_version.
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason="listing_timed_out",
@@ -975,9 +963,7 @@ async def test_a_legacy_grok_list_failed_before_the_backfill_still_relists_once(
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[
             {
@@ -1040,9 +1026,7 @@ async def test_a_successful_relist_without_the_bound_field_is_not_queued_again(
     ]
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -1055,9 +1039,7 @@ async def test_a_successful_relist_without_the_bound_field_is_not_queued_again(
     # The sweep's relist succeeds but the CLI still lists no selectable sizes.
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=legacy,
         reason=None,
@@ -1098,9 +1080,7 @@ async def test_an_exhausted_grok_backfill_does_not_run_again_after_a_restart(
     await session.flush()
     await record_listing(
         session,
-        user_id=user_id,
-        harness="grok-build",
-        kind=SUB,
+        group=ListingGroup(user_id=user_id, harness="grok-build", kind=SUB),
         version="*",
         models=[
             {
@@ -1410,3 +1390,94 @@ async def test_a_claim_past_its_lease_stores_nothing_over_the_next_claims_list(
 
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert row.versions == stored
+
+
+# Review finding declined (PR 2342): this module's length is no defect. No repo rule
+# limits a test module's lines, and this case uses the module's own helpers beside the
+# cases it extends; a split is its own refactor, not part of a behaviour fix.
+async def test_an_older_releases_spent_request_joins_the_groups_waiting_one(
+    session,
+) -> None:
+    """A per-sign-in request whose two leases ran out stays a request of its own,
+    then times out over the group's real failure."""
+    user_id = await _user(session)
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=CredentialProvider.OPENAI,
+            kind=KEY,
+            label=str(A),
+            secret_ref=f"file:{A}",
+            fingerprint=str(A),
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    session.add(
+        UserCliModels(
+            user_id=user_id,
+            harness="codex",
+            requested=[
+                {
+                    "credential_id": str(A),
+                    "version": "0.159.2",
+                    "requested_at": "2026-11-17T22:00:00+00:00",
+                    "claimed_until": "2026-11-17T22:20:00+00:00",
+                    "attempts": 2,
+                },
+                {
+                    "kind": "api_key",
+                    "asked": [],
+                    "version": "0.159.3",
+                    "requested_at": "2026-11-17T23:01:00+00:00",
+                    "claimed_until": None,
+                    "attempts": 0,
+                },
+            ],
+        )
+    )
+    await session.flush()
+
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await _record(
+        session, user_id=user_id, kind=KEY, reason="provider_unavailable", claim=claim
+    )
+    later = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert (claim.asked, later, row.requested) == ((A,), [], [])
+    reasons = {
+        version: groups["api_key"]["reason"] for version, groups in row.versions.items()
+    }
+    assert reasons == {"0.159.3": "provider_unavailable"}
+
+
+async def test_a_transient_failure_that_keeps_a_good_list_retains_prior_refusals(
+    session,
+) -> None:
+    """A later transient failure for another key keeps both the good list and earlier
+    refusals in `unusable` via `_checked`."""
+    user_id = await _user(session)
+    await _record(session, user_id=user_id, sign_in=B)
+    await _record(
+        session, user_id=user_id, sign_in=A, models=[], reason="credential_unusable"
+    )
+    await record_listing(
+        session,
+        group=ListingGroup(user_id=user_id, harness="codex", kind=SUB),
+        version="0.159.3",
+        models=[],
+        reason="provider_unavailable",
+        reported_version=None,
+        listed_with=None,
+        refused=[],
+    )
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    entry = row.versions["0.159.3"]["oauth_subscription"]
+    assert entry["models"] == MODELS
+    assert entry["listed_with"] == str(B)
+    assert unusable_sign_ins(row.versions, SUB.value) == frozenset({str(A)})

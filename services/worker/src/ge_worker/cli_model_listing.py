@@ -558,12 +558,16 @@ async def _publish(
     raise AssertionError("unreachable")
 
 
-def _stored_version(claim: ListingClaim, result: ListingResult) -> str:
-    """The versions key for `result`: `*` for an unversioned list, else the binary's."""
+def _stored_version(
+    claim: ListingClaim, result: ListingResult, attempts: Sequence[_Attempt]
+) -> str:
+    """The versions key for `result`: `*` if unversioned, else its reported release,
+    else another try's reported version, else `claim.version`."""
     listed = listing_row(claim.harness)
     if listed is not None and not listed.per_version:
         return claim.version
-    return result.reported_version or claim.version
+    reported = (a.result.reported_version for a in attempts)
+    return result.reported_version or next(filter(None, reported), claim.version)
 
 
 def _failed(
@@ -588,7 +592,7 @@ async def _write(
 ) -> None:
     """Record the group's `result` while the sign-in that listed it is live with the
     secret it listed with, locking its row as revoke and replace do; log failures."""
-    version = _stored_version(claim, result)
+    version = _stored_version(claim, result, attempts)
     lister = next((a for a in attempts if a.result.reason is None), None)
     unusable = CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     async with sessions() as session, session.begin():
@@ -637,9 +641,7 @@ async def _write(
             )
         await record_listing(
             session,
-            user_id=claim.user_id,
-            harness=claim.harness,
-            kind=claim.kind,
+            group=claim,
             # A per-release list is named by the binary's version. An
             # unversioned list stays at the requested key, which is `*`.
             version=version,
@@ -649,7 +651,6 @@ async def _write(
             cause=result.cause,
             listed_with=None if lister is None else lister.credential_id,
             refused=refused,
-            claim=claim,
         )
     failures: list[tuple[UUID | None, ListingResult, str | None]] = [
         (a.credential_id, a.result, a.detail) for a in attempts
@@ -664,7 +665,7 @@ async def _write(
             "listing failed harness=%s version=%s credential=%s reason=%s cause=%s "
             "exit=%s detail=%s",
             claim.harness,
-            _stored_version(claim, failed),
+            _stored_version(claim, failed, attempts),
             credential_id,
             failed.reason.value,
             None if failed.cause is None else failed.cause.value,

@@ -186,6 +186,117 @@ function renderVault(
   return { ...result, add, revoke, setDefault, update, checkUsage, refreshModels, refreshCatalog, openGuide };
 }
 
+/** Verify refresh-models status notices, error suppression on revoke, and button styles. */
+function describeRefreshModels(): void {
+  const listed = credential({ id: "lists", label: "codex key", provider: "openai", listsModels: true });
+  const revoked = {
+    ...listed,
+    revokedAt: "2026-11-19T12:00:00Z",
+    usable: false,
+    health: "revoked" as const,
+  };
+
+  /** Build mock vault actions with an optional override for credentials.refreshModels. */
+  function makeStubActions(refreshModels: () => Promise<never[]> = vi.fn().mockResolvedValue([])) {
+    return {
+      "credentials.add": vi.fn().mockResolvedValue(undefined),
+      "credentials.revoke": vi.fn().mockResolvedValue(undefined),
+      "credentials.setDefault": vi.fn().mockResolvedValue(undefined),
+      "credentials.update": vi.fn().mockResolvedValue(undefined),
+      "credentials.checkUsage": vi.fn().mockResolvedValue([]),
+      "credentials.refreshModels": refreshModels,
+      "credentials.refreshCatalog": vi.fn().mockResolvedValue([]),
+      "ui.openGuide": vi.fn(),
+    };
+  }
+
+  /** Render listed, then rerender as revoked during refreshModels with caller outcome. */
+  async function runRefreshAfterRevoke(shouldReject: boolean): Promise<void> {
+    const user = userEvent.setup();
+    const baseActions = makeStubActions();
+
+    /** Rerender the row as revoked before either resolving empty or rejecting. */
+    async function refreshAndRevoke(): Promise<never[]> {
+      view.rerender(
+        <VaultHarness
+          credentials={[revoked]}
+          credentialOptions={OPTIONS}
+          usage={[]}
+          vaultConfig={config({ allowModelsRefresh: true })}
+          capabilities={CAPS}
+          actions={baseActions}
+        />,
+      );
+      if (shouldReject) {
+        throw new Error("provider refused");
+      }
+      return [];
+    }
+
+    const view = render(
+      <VaultHarness
+        credentials={[listed]}
+        credentialOptions={OPTIONS}
+        usage={[]}
+        vaultConfig={config({ allowModelsRefresh: true })}
+        capabilities={CAPS}
+        actions={makeStubActions(vi.fn(refreshAndRevoke))}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Refresh models for codex key" }));
+    await user.click(screen.getByRole("button", { name: "Show revoked (1)" }));
+    expect(screen.getByText("codex key")).toBeInTheDocument();
+  }
+
+  /** Verify empty-queue refresh notice disappears when the credential was revoked. */
+  async function testHidesNoticeAfterRevoke(): Promise<void> {
+    await runRefreshAfterRevoke(false);
+    expect(screen.queryByText("No stored list to refresh.")).toBeNull();
+  }
+
+  /** Verify refresh error alert stays hidden when the credential was revoked. */
+  async function testHidesAlertAfterRevoke(): Promise<void> {
+    await runRefreshAfterRevoke(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("provider refused")).toBeNull();
+  }
+
+  /** Verify every rendered vault action button avoids ghost styling. */
+  async function testVaultButtonsVisible(): Promise<void> {
+    const user = userEvent.setup();
+    const gone = credential({
+      id: "gone",
+      label: "old codex key",
+      provider: "openai",
+      listsModels: true,
+      revokedAt: "2026-11-01T00:00:00Z",
+      usable: false,
+      health: "revoked",
+    });
+    renderVault([listed, gone], {
+      allowUsageCheck: true,
+      allowEdit: true,
+      allowModelsRefresh: true,
+      allowCatalogRefresh: true,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: /\+ Add credential/ }));
+
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.className).not.toContain("bg-transparent");
+      expect(button.className).not.toContain("border-transparent");
+    }
+  }
+
+  it("hides the empty-list notice once refreshing a stale row reveals it was revoked", testHidesNoticeAfterRevoke);
+  it("suppresses refresh error alerts once refreshing a stale row reveals it was revoked", testHidesAlertAfterRevoke);
+  it("styles every vault action as a visible button instead of ghost text", testVaultButtonsVisible);
+}
+
+describe("refresh models", describeRefreshModels);
+
 describe("what the vault shows", () => {
   it("hides check usage until the layout asks, and then checks once", async () => {
     const interval = vi.spyOn(global, "setInterval");
@@ -2003,7 +2114,8 @@ describe("refresh models and catalog", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     const empty = screen.getByText("No stored list to refresh.");
-    expect(empty.className).toContain("text-ok");
+    expect(empty.className).toContain("text-warn");
+    expect(empty.className).not.toContain("text-ok");
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
     expect(refreshCatalog).toHaveBeenCalledWith();
@@ -2037,7 +2149,8 @@ describe("refresh models and catalog", () => {
     await user.click(screen.getByRole("button", { name: "Refresh models for a key" }));
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("the main VM refused");
-    expect(alert.className).toContain("text-warn");
+    expect(alert.className).toContain("text-err");
+    expect(alert.className).not.toContain("text-warn");
     expect(screen.queryByRole("status")).toBeNull();
   });
 
