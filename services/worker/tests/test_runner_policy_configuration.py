@@ -17,6 +17,7 @@ from ge_core.runner_images import (
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_worker.service import HOLD_RETRY
+from ge_worker.testing import batch_handle_json
 
 
 def test_mise_worker_loads_local_admission_path(tmp_path):
@@ -100,7 +101,7 @@ async def test_local_key_fault_preserves_selected_job(
     monkeypatch.setattr(broken, "_runner_cancel", cancel)
     if operation == "phase":
         row.status = RunStatus.RUNNING
-        row.external_ref = "fake-live-agent"
+        row.external_ref = batch_handle_json(row.job_id)
 
         async def boundary(*_, session=None):
             """Invoke the production phase callback through a fake status response."""

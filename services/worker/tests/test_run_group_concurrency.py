@@ -38,6 +38,7 @@ from ge_worker.settings import WorkerSettings
 from ge_worker.store import claim_readiness_conditions
 from ge_worker.studio_admission import StudioTickAdmission
 from ge_worker.testing import (
+    batch_handle_json,
     drive,
     select_runner_policy,
     synthetic_preparation_identity,
@@ -657,19 +658,14 @@ async def test_a_quota_waiting_trial_still_counts_against_the_cap(
 ) -> None:
     """429 controller review: red before -- a job waiting on GCP quota was
     charged zero, so more jobs were admitted and all ran once quota freed."""
-    import json
-
     _group_id, jobs = await _seed_capped_group(
         session, submitted_by=users["contributor"], max_concurrency=1, count=2
     )
     waiting, pending = jobs
     waiting.status = RunStatus.RUNNING
     waiting.harbor_job_config = {**waiting.harbor_job_config, "n_concurrent_trials": 1}
-    waiting.external_ref = json.dumps(
-        {
-            "phase": "agent",
-            "agent": {"job_name": None, "quota_held_at": "2026-09-17T12:00:00Z"},
-        }
+    waiting.external_ref = batch_handle_json(
+        waiting.job_id, quota_held_at=datetime(2026, 9, 17, 12, tzinfo=UTC)
     )
     await session.flush()
 

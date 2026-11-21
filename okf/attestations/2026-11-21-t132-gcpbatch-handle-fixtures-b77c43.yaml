@@ -1,0 +1,14 @@
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T14:44:04Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body (lines 26-66). Read the new paragraph (lines 49-60) against batch_handle_json and move_to_lane in ge_worker/testing.py, both FakeRunner.submit bodies (test_durability.py, test_job_submission.py), ConversionRunner.submit in test_skill2env_worker.py, the guard and marker in tests/conftest.py, and test_gcpbatch_ref_guard.py; searched services for the marker (conftest.py and one use in test_batch_sweep.py). Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132: gcpbatch rows in worker tests hold a typed GcpBatchHandle JSON ref; added the paragraph on batch_handle_json, FakeRunner.submit, move_to_lane, ConversionRunner, the conftest guard and the corrupt_gcpbatch_ref marker. The rollback poll-order paragraphs are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T14:44:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the 1144-line body for FakeRunner, ConversionRunner, ConversionHandle, ge_worker.testing, external_ref, batch_handle_json, 4242, conftest, move_to_lane and the three test file names; found only the sources-list entries and one unrelated ConversionHandle mention at line 1144 (a ge-user sentence). Did not read the note against the runner code."
+  details: "T132 changed three of this note's listed source tests (test_runner_policy_configuration.py, test_runner_selected_policy.py, test_skill2env_worker.py): gcpbatch fixture refs now come from batch_handle_json, and ConversionRunner.submit returns the ConversionHandle journal. No sentence here describes these fixtures."

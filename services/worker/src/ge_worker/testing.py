@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, RunnerPreparationPolicy
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
@@ -27,6 +28,26 @@ _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 def run_id_for(job_id: UUID) -> str:
     """The chain id a test workflow for an unowned `job_id` binds with."""
     return f"test-run-{job_id}"
+
+
+def batch_handle_json(job_id: UUID, **agent: Any) -> str:
+    """The `external_ref` production writes for a gcpbatch row: a typed handle as JSON.
+    `agent` sets the agent phase's fields; `job_name` stays unset unless passed."""
+    typed = GcpBatchHandle(
+        job_id=job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(**agent),
+    )
+    return typed.model_dump_json()
+
+
+def move_to_lane(job: JobSubmission, lane: str) -> None:
+    """Move a launched test job to `lane`; gcpbatch also gets a typed handle ref."""
+    job.environment = lane
+    if lane == "gcpbatch":
+        job.external_ref = batch_handle_json(job.job_id)
 
 
 async def bind_all(

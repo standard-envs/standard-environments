@@ -272,6 +272,7 @@ async def test_both_looks_read_only_the_jobs_this_stacks_running_rows_name(
         assert sorted(due) == sorted(marked)
 
 
+@pytest.mark.corrupt_gcpbatch_ref
 async def test_a_handle_that_will_not_parse_leaves_the_other_rows_looked_at(
     session: AsyncSession, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -46,6 +46,19 @@ does not change the poll order this fixture pins.
 
 Synthetic VM fixtures now record a selected runner policy for the job’s deployment/environment and a matching composite preparation marker before driving admission. `FakeRunner` supplies the preparation capability and exact digest. Missing-policy and legacy-proof regressions create their own incomplete rows, so the ready-fixture helpers do not replace those cases. The rollback regression still supplies distinct timestamps and retains its poll-order assertion. Real phase-boundary tests separately cover preparation holds and permanent errors.
 
+A gcpbatch row's `external_ref` in a worker test is the JSON of a typed
+`GcpBatchHandle`, as production writes it. `ge_worker.testing.batch_handle_json`
+builds one, and `FakeRunner.submit` (in `test_durability.py` and
+`test_job_submission.py`) returns it when the job's environment is `gcpbatch`; a
+docker or local job keeps the plain `"4242"`. A test that moves a launched job onto
+the gcpbatch lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the
+typed ref. The skill2env `ConversionRunner` returns its `ConversionHandle` journal as
+the ref, as its production runner does. `services/worker/tests/conftest.py` refuses, on flush, a gcpbatch `JobSubmission` whose ref the production reader for
+its kind cannot decode (`_parse_handle` for ordinary kinds, `ConversionHandle` for
+`skill2env_generate`), and `test_gcpbatch_ref_guard.py` pins that. A test that
+writes an undecodable ref on purpose carries `@pytest.mark.corrupt_gcpbatch_ref`;
+only `test_batch_sweep.py`'s unparseable-handle test does.
+
 `test_capacity_lock_is_released_before_runner_submit` in the same file waits on
 the blocking runner's `started` event, never on elapsed time. Admission commits
 both slot claims before any launch starts, so once `started` fires a second

@@ -5,10 +5,13 @@ fixtures. A second, subtly different setup here would prove nothing about the
 rows the worker actually produces.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
 
+from ge_api.db.tables import JobSubmission
 from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     _reset_settings_cache,
     anyio_backend,
@@ -25,6 +28,61 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     session,
     users,
 )
+from ge_core.config import RunnerEnvironment
+
+_ref_guard = SimpleNamespace(armed=True)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register the marker a test uses to write an undecodable gcpbatch ref."""
+    config.addinivalue_line(
+        "markers", "corrupt_gcpbatch_ref: writes an undecodable gcpbatch ref on purpose"
+    )
+
+
+def _decode_gcpbatch_ref(kind: str, ref: str) -> None:
+    """Read a gcpbatch row's ref with the decoder production uses for its kind."""
+    from ge_core.adapters.gcp_batch_runner import _parse_handle
+    from ge_core.plugins.registry import plugin_for
+    from ge_core.plugins.skill2env.contracts import GENERATION_KIND
+    from ge_core.plugins.skill2env.gcp_runner import ConversionHandle
+
+    # A creation kind's own runner reads its rows; a new kind needs its reader here.
+    readers = {GENERATION_KIND: ConversionHandle.model_validate_json}
+    if plugin_for(kind) is None:
+        _parse_handle(ref, "external_ref")
+    else:
+        readers[kind](ref)
+
+
+@event.listens_for(JobSubmission, "before_insert")
+@event.listens_for(JobSubmission, "before_update")
+def _refuse_undecodable_gcpbatch_ref(
+    _mapper: object, _connection: object, job: JobSubmission
+) -> None:
+    """Refuse a gcpbatch row whose ref its production reader cannot decode, so
+    fixtures match what production writes (Tests rule 3)."""
+    if not _ref_guard.armed or job.external_ref is None:
+        return
+    if job.environment != RunnerEnvironment.GCPBATCH:
+        return
+    try:
+        _decode_gcpbatch_ref(job.kind, job.external_ref)
+    except Exception as exc:
+        raise AssertionError(
+            f"job {job.job_id}: external_ref {job.external_ref[:60]!r} on a gcpbatch "
+            f"row is not a handle production can decode ({exc}); build it with "
+            "ge_worker.testing.batch_handle_json"
+        ) from exc
+
+
+@pytest.fixture(autouse=True)
+def gcpbatch_ref_guard(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Arm the ref guard for each test unless it carries `corrupt_gcpbatch_ref`."""
+    marker = request.node.get_closest_marker("corrupt_gcpbatch_ref")
+    _ref_guard.armed = marker is None
+    yield
+    _ref_guard.armed = True
 
 
 class _Wakes(list[str]):
