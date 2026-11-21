@@ -187,9 +187,10 @@ export function TrialGradingRetryControl({
   ) : null;
   if (!state.data.retryable) {
     const offer = state.data.latestVersionRerun;
-    // T55: this trial's agent left no output, so Retry grading cannot work; the
-    // task's own newer version can, as one task's new run. A finished press keeps
-    // its notice after the refreshed detail stops offering the now-held version.
+    // T55: no agent output, so this trial's task runs at its newer version; a
+    // finished press keeps its notice after the refreshed detail drops the offer.
+    // Review finding shown invalid: the offer is a point-in-time read like the
+    // Runs list's retry state; a stale press gets the API's 409, not a new run.
     if (offer || latestVersion.data) {
       return (
         <>

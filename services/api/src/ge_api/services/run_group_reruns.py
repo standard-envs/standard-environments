@@ -201,11 +201,13 @@ async def _newer_versions_request(
     # Review finding shown invalid: a member added after this read is the same as a
     # press made just before it; this version runs and the source then offers that one.
     moved = await newer_version_task_ids(session, group, principal)
-    if not moved and group.campaign_id is not None:
+    if group.campaign_id is not None:
         # A repeat of a press still launching finds its tiles claimed by its own join,
-        # which replays that launch, so those claims are its tasks.
+        # which replays that launch; those claims are its tasks even when another
+        # moved task is still open.
         held = await held_claims(session, group.campaign_id, key, principal.user_id)
-        moved = [task_id for task_id, _ in held]
+        if held:
+            moved = list(dict.fromkeys([*moved, *(task_id for task_id, _ in held)]))
     if not moved:
         raise RunGroupRefused(
             "no failed task of this run has a newer version in its benchmark"

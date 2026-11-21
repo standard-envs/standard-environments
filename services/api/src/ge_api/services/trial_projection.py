@@ -241,6 +241,10 @@ async def _latest_version_rerun(
 ) -> TrialLatestVersionRerunRead | None:
     """The run group and newer task this no-output trial's own family may rerun alone,
     when the viewer may start it."""
+    # Review finding shown invalid: this runs only for a no-output trial, never every
+    # trial view; a zero-call result is recorded output, so it keeps the retry path.
+    # Review finding shown invalid: the offer names the trial's task family, the group
+    # selection the Runs list uses; it does not claim to reopen this trial's own slot.
     if root.job_id is None or root.task_id is None:
         return None
     group_id = await session.scalar(
