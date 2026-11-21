@@ -222,6 +222,15 @@ async def test_a_failed_gateway_read_at_start_is_asked_again_after_a_backoff(
 
     rows = await _stored_providers(session)
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
+    public = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    assert set(public) == {"openrouter"}
+    gateway = await session.execute(
+        sa.select(GatewayPlatformCatalog.gateway_id, GatewayPlatformCatalog.provider_id)
+    )
+    assert set(gateway.all()) == {
+        ("http://127.0.0.1:4000", "cheaperinference"),
+        ("http://127.0.0.1:4000", "deepseek"),
+    }
     assert waits == [5]
 
 
