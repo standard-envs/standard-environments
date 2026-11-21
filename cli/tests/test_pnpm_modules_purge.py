@@ -45,11 +45,10 @@ def _workspaces(root: Path = ROOT) -> list[Path] | None:
         env={k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV},
         check=False,
         capture_output=True,
-        text=True,
     )
     if listed.returncode:
         return None
-    paths = (Path(p) for p in listed.stdout.split("\0"))
+    paths = (Path(os.fsdecode(p)) for p in listed.stdout.split(b"\0"))
     return sorted(p for p in paths if p.name == "pnpm-workspace.yaml")
 
 
@@ -145,8 +144,7 @@ def test_root_discovery_ignores_inherited_repository_variables(
         env=clean,
         check=True,
         capture_output=True,
-        text=True,
-    ).stdout.split("\0")
+    ).stdout.split(b"\0")
     index = tmp_path / "index"
     subprocess.run(
         ["git", "read-tree", "--empty"],
@@ -156,22 +154,24 @@ def test_root_discovery_ignores_inherited_repository_variables(
     )
     monkeypatch.setenv("GIT_INDEX_FILE", str(index))
 
-    tracked = sorted(Path(p) for p in listed if Path(p).name == "pnpm-workspace.yaml")
+    paths = (Path(os.fsdecode(p)) for p in listed)
+    tracked = sorted(p for p in paths if p.name == "pnpm-workspace.yaml")
     assert tracked
     assert _workspaces() == tracked
 
 
-def test_root_discovery_reads_paths_with_spaces(tmp_path: Path) -> None:
-    """A tracked root whose directory name holds a space is listed whole, not cut at
-    the space into a path that names no root."""
+def test_root_discovery_keeps_each_path_whole(tmp_path: Path) -> None:
+    """A tracked root whose directory name holds a space or a carriage return is listed
+    byte for byte, not cut or rewritten into a path that names no root."""
     clean = {k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV}
     subprocess.run(["git", "init", "-q", str(tmp_path)], env=clean, check=True)
-    for root in ("a b", "web"):
+    for root in ("a b", "a\rb", "web"):
         (tmp_path / root).mkdir()
         (tmp_path / root / "pnpm-workspace.yaml").write_text("packages: []\n")
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, env=clean, check=True)
 
     assert _workspaces(tmp_path) == [
+        Path("a\rb/pnpm-workspace.yaml"),
         Path("a b/pnpm-workspace.yaml"),
         Path("web/pnpm-workspace.yaml"),
     ]
