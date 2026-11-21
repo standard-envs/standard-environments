@@ -2,6 +2,7 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -18,6 +19,8 @@ from langchain_core.messages import ToolMessage
 ROOT = GRAPH
 PROBES = DATA
 GE_RECORD_START = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ ")
+# Spans every recorded answer these tests read, 2026-11-02 to 2026-11-05.
+WINDOW = (datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 6, tzinfo=UTC))
 
 
 def _serve(routes: dict[str, str]) -> httpx.MockTransport:
@@ -44,6 +47,7 @@ def _tools(routes: dict[str, str], run_dir: Path = Path("unused"), repo_dir: Pat
         repo_dir=repo_dir,
         run_dir=run_dir,
         record_start=GE_RECORD_START,
+        window=WINDOW,
     )
     return {t.name: t for t in tools}
 
@@ -132,6 +136,7 @@ def test_a_credential_in_a_log_line_never_reaches_the_agent():
             repo_dir=ROOT,
             run_dir=Path("unused"),
             record_start=GE_RECORD_START,
+            window=WINDOW,
         )
     }
     args = {"filter": "x", "start": "2026-11-05T19:01:17Z", "end": "2026-11-05T19:01:21Z"}
@@ -259,6 +264,7 @@ def test_url_status_keeps_each_answer_as_evidence(run_dir):
             repo_dir=ROOT,
             run_dir=run_dir,
             record_start=GE_RECORD_START,
+            window=WINDOW,
             web=web,
         )
     }

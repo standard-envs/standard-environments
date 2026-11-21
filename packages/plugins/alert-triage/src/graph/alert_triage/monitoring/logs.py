@@ -96,10 +96,11 @@ class LoggingClient:
         self.close()
 
     def entries(self, filter: str, *, start: datetime, end: datetime) -> list[LogEntry]:
-        """Return entries matching a Logging filter within [start, end], oldest first."""
+        """Return entries matching a Logging filter within [start, end], oldest first.
+        The filter is untrusted text, so the window leads the query and is checked again on every entry."""
         body: dict[str, Any] = {
             "resourceNames": [f"projects/{self._project}"],
-            "filter": (f'({filter}) AND timestamp>="{rfc3339(start)}" AND timestamp<="{rfc3339(end)}"'),
+            "filter": f'timestamp>="{rfc3339(start)}" AND timestamp<="{rfc3339(end)}" AND ({filter})',
             "orderBy": "timestamp asc",
             "pageSize": 1000,
         }
@@ -113,7 +114,8 @@ class LoggingClient:
             page = response.json()
             if response.is_error:
                 raise LoggingError(page.get("error", {}).get("message", response.text))
-            entries.extend(_entry(raw) for raw in page.get("entries", []))
+            found = (_entry(raw) for raw in page.get("entries", []))
+            entries.extend(entry for entry in found if start <= entry.timestamp <= end)
             if not page.get("nextPageToken"):
                 return entries
             body["pageToken"] = page["nextPageToken"]

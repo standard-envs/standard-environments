@@ -7,6 +7,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,7 @@ from .triage.gate import read_decision, read_plan
 from .triage.graph import build_triage_agent, triage_input
 from .triage.policy import load_policy, route
 from .triage.proof import settle
-from .triage.tools import read_tools
+from .triage.tools import incident_window, read_tools
 from .web import WebClient
 
 #: The folder the runner loads this graph from: policy, skills and target rows sit beside the library.
@@ -71,6 +72,13 @@ def take_run_file(home: Path) -> dict[str, str]:
     return values
 
 
+def _received_at(event: dict[str, Any]) -> datetime:
+    """When Gmail received the alert, which bounds every read; a staged alert without it is refused."""
+    if not (received := event.get("received_at")):
+        raise ValueError("the staged alert has no received_at, so its reads have no window")
+    return datetime.fromisoformat(received)
+
+
 class TriageRun:
     """The graph the runner invokes: triage, then the fixer for L1 and L2, then the executor's prompt."""
 
@@ -97,6 +105,7 @@ class TriageRun:
             repo_dir=repo,
             run_dir=out,
             record_start=re.compile(target.log_record_start),
+            window=incident_window(_received_at(event)),
             web=WebClient(sites=event.get("sites", [])),
         )
         grades: list[Any] = []

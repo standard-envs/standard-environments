@@ -63,7 +63,7 @@ def test_entries_send_the_window_and_follow_the_page_token():
     assert str(seen[0].url) == f"{BASE}/v2/entries:list"
     assert sent["resourceNames"] == [f"projects/{PROJECT}"]
     assert sent["filter"] == (
-        '(logName="x") AND timestamp>="2026-11-05T18:54:00Z" AND timestamp<="2026-11-05T19:04:00Z"'
+        'timestamp>="2026-11-05T18:54:00Z" AND timestamp<="2026-11-05T19:04:00Z" AND (logName="x")'
     )
     assert sent["orderBy"] == "timestamp asc"
     assert seen[0].headers["authorization"] == "Bearer tok"

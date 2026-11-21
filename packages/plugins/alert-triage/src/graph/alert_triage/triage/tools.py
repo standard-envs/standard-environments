@@ -6,18 +6,19 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
 
 from langchain_core.tools import BaseTool, ToolException, tool
 
+from .._time import utc
 from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from ..web import WebClient, WebError
-from .gate import GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import AFTER_WINDOW, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 from .locked import locked_copies as find_locked_copies
 
 _REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
@@ -40,6 +41,28 @@ def _reported(body: Callable[..., str]) -> Callable[..., str]:
 def _when(value: str) -> datetime:
     """Parse an RFC 3339 time the model supplied; the clients refuse one without a timezone."""
     return datetime.fromisoformat(value)
+
+
+# Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.
+# Review (PR 2512, drop the date) shown invalid: Code rule 12 keeps a cap's dated incident beside it.
+INCIDENT_MARGIN = timedelta(days=1)
+
+
+def incident_window(received_at: datetime) -> tuple[datetime, datetime]:
+    """The span Monitoring, Logging and alert reads may cover: the margin either side of the email's receipt.
+    A receipt time with no timezone is refused, since a naive window cannot be compared."""
+    received = utc(received_at)
+    return received - INCIDENT_MARGIN, received + INCIDENT_MARGIN
+
+
+def _inside(window: tuple[datetime, datetime], start: str, end: str | None = None) -> tuple[datetime, datetime]:
+    """Parse the model's times, refusing any outside the alert's window, which the alert text cannot move."""
+    first, last = utc(_when(start)), utc(_when(end)) if end is not None else window[1]
+    if first < window[0] or last > window[1]:
+        raise ValueError(f"reads cover only {window[0].isoformat()} to {window[1].isoformat()}, around this alert")
+    if last < first:
+        raise ValueError(f"the read ends at {last.isoformat()}, before it starts at {first.isoformat()}")
+    return first, last
 
 
 def _summary(series: Series) -> dict[str, object]:
@@ -69,9 +92,10 @@ def read_tools(
     repo_dir: Path,
     run_dir: Path,
     record_start: re.Pattern[str],
+    window: tuple[datetime, datetime],
     web: WebClient | None = None,
 ) -> list[BaseTool]:
-    """Build the agent's tools; none can write outside the run's own evidence."""
+    """Build the agent's tools; none can write outside the run's own evidence or read outside `window`."""
     site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
@@ -79,9 +103,12 @@ def read_tools(
     @tool
     @_reported
     def gcp_alerts(opened_after: str) -> str:
-        """List Google Cloud alerts, open and closed, opened at or after `opened_after`, each with its policy name then.
+        """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        alerts = monitoring.alerts(opened_after=_when(opened_after))
+        first = _inside(window, opened_after)[0]
+        opened = monitoring.alerts(opened_after=first)
+        # Monitoring filters only from the start, rounded down to the second, so both edges are clipped here.
+        alerts = [a for a in opened if first <= a.open_time <= window[1]]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
@@ -89,6 +116,15 @@ def read_tools(
                 closed = a.close_time.isoformat() if a.close_time else None
                 times = {"opened": a.open_time.isoformat(), "closed": closed}
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
+            # The agent can read this file, so a later alert leaves only what the proof needs: that a policy
+            # seen in the window fired again after it, dated at the window's end, and nothing of other policies.
+            seen = {row["policy"] for row in kept.values()}
+            for policy in {a.policy_name for a in opened if a.open_time > window[1]} & seen:
+                kept[f"after-window:{policy}"] = {
+                    "state": AFTER_WINDOW,
+                    "policy": policy,
+                    "opened": window[1].isoformat(),
+                }
             evidence.parent.mkdir(parents=True, exist_ok=True)
             evidence.write_text(json.dumps(kept, indent=1))
         return json.dumps(
@@ -111,14 +147,16 @@ def read_tools(
     def metric_summary(filter: str, start: str, end: str) -> str:
         """Summarize the Cloud Monitoring series matching a filter over (start, end], times RFC 3339 with a timezone.
         Per series: labels, point count, first, last, min, max, and how many samples were false (uptime checks)."""
-        return json.dumps([_summary(s) for s in monitoring.time_series(filter, start=_when(start), end=_when(end))])
+        first, last = _inside(window, start, end)
+        return json.dumps([_summary(s) for s in monitoring.time_series(filter, start=first, end=last)])
 
     @tool
     @_reported
     def log_records(filter: str, start: str, end: str) -> str:
         """Return Cloud Logging records matching a filter within [start, end], oldest first, times RFC 3339 with a zone.
         A traceback is joined onto the record it belongs to."""
-        entries = logs.entries(filter, start=_when(start), end=_when(end))
+        first, last = _inside(window, start, end)
+        entries = logs.entries(filter, start=first, end=last)
         return json.dumps(
             [
                 {

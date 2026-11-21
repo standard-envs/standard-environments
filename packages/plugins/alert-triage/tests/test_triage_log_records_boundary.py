@@ -1,0 +1,305 @@
+"""The triage agent's `log_records` reads only around the alert it was given, whatever the alert text asks."""
+
+import json
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from alert_triage import triage_run
+from alert_triage.monitoring import MonitoringClient
+from alert_triage.monitoring.logs import LoggingClient, LoggingError
+from alert_triage.triage import proof
+from alert_triage.triage.tools import _inside, incident_window
+from at_support import world_module
+from langchain_core.messages import AIMessage, HumanMessage
+from step_world import ALERT
+from test_triage_run import Run
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+FakeLogging = world_module("fake_logging").Logging
+AUDIT = "projects/proj/logs/cloudaudit.googleapis.com%2Fdata_access"
+UNRELATED = "payroll export row 4471: jane.doe salary 182000"
+# Eight months before the staged alert's `received_at`, in a log no alert names.
+HELD = {"insertId": "old", "timestamp": "2026-03-01T12:00:00Z", "logName": AUDIT, "textPayload": UNRELATED}
+
+
+class Injected:
+    """A triage agent doing what a prompt-injected alert asks: read the project's logs from January on."""
+
+    def __init__(self, tools: list, seen: dict) -> None:
+        """Keep the tools by name and the dict the tool's answer goes into."""
+        self.tools, self.seen = {t.name: t for t in tools}, seen
+
+    async def ainvoke(self, input_value, config=None):
+        """Call `log_records` over the injected filter and window, as the model would."""
+        args = {"filter": f'logName="{AUDIT}"', "start": "2026-01-01T00:00:00Z", "end": ALERT["received_at"]}
+        self.seen["out"] = str(self.tools["log_records"].invoke(args))
+        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+
+def test_an_injected_query_months_before_the_alert_returns_no_record(tmp_path, repo, monkeypatch):
+    """A record from months before the alert, in a log it never names, does not reach the agent."""
+    fake = FakeLogging(
+        Log(tmp_path / "calls.jsonl", clock=lambda: 0.0), project="proj", authorized=bool, entries=[HELD]
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer one Logging request from the eval's fake, which applies the filter and window."""
+        call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content, "")
+        found = fake.answer(call)
+        return httpx.Response(found.status, json=found.body)
+
+    monkeypatch.setattr(
+        triage_run,
+        "LoggingClient",
+        lambda p, token: LoggingClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
+    run.invoke()
+    assert UNRELATED not in seen["out"]
+
+
+def test_a_filter_cannot_comment_out_the_window(tmp_path):
+    """A `--` comment in the model's filter does not drop the window, so a March record stays out."""
+    fake = FakeLogging(
+        Log(tmp_path / "calls.jsonl", clock=lambda: 0.0), project="proj", authorized=bool, entries=[HELD]
+    )
+
+    sent: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer one Logging request from the eval's fake, which reads `--` as a comment."""
+        sent.append(json.loads(request.content))
+        call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content, "")
+        found = fake.answer(call)
+        return httpx.Response(found.status, json=found.body)
+
+    client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
+    start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
+    try:
+        found = client.entries(f'logName="{AUDIT}") --', start=start, end=end)
+    except LoggingError:
+        found = []
+    assert all(start <= entry.timestamp <= end for entry in found) and UNRELATED not in str(found)
+    # The window leads the query, so a comment at the end of the model's filter cannot remove it.
+    assert sent and sent[0]["filter"].startswith('timestamp>="2026-11-08T09:00:00')
+
+
+def test_a_read_that_ends_before_it_starts_is_refused():
+    """An inverted range inside the window is refused as the out-of-window ones are, before any request."""
+    window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
+    with pytest.raises(ValueError, match="before it starts"):
+        _inside(window, "2026-11-08T09:30:00Z", "2026-11-08T09:00:00Z")
+
+
+def test_a_receipt_time_with_no_timezone_gives_no_window():
+    """A naive receipt time is refused with a clear error, not a window no aware time can compare with."""
+    with pytest.raises(ValueError, match="no timezone"):
+        incident_window(datetime(2026, 11, 8, 10))
+
+
+class Monitor:
+    """A triage agent asking Monitoring for the year before the alert, as an injected alert would."""
+
+    def __init__(self, tools: list, seen: dict) -> None:
+        """Keep the tools by name and the dict their answers go into."""
+        self.tools, self.seen = {t.name: t for t in tools}, seen
+
+    async def ainvoke(self, input_value, config=None):
+        """Call `metric_summary` and `gcp_alerts` from January on."""
+        start = "2026-01-01T00:00:00Z"
+        args = {"filter": 'metric.type="x"', "start": start, "end": ALERT["received_at"]}
+        self.seen["metric"] = str(self.tools["metric_summary"].invoke(args))
+        self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": start}))
+        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+
+def test_an_injected_monitoring_read_months_before_the_alert_is_refused(tmp_path, repo, monkeypatch):
+    """Monitoring reads share the alert's window: one from January sends no request and says why."""
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Record each Monitoring request and answer it with nothing found."""
+        sent.append(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Monitor(kw["tools"], seen))
+    run.invoke()
+    assert sent == []
+    assert "around this alert" in seen["metric"] and "around this alert" in seen["alerts"]
+
+
+class LateAlerts:
+    """A triage agent listing alerts from inside the window, on a run made days later."""
+
+    def __init__(self, tools: list, seen: dict) -> None:
+        """Keep the tools by name and the dict the tool's answer goes into."""
+        self.tools, self.seen = {t.name: t for t in tools}, seen
+
+    async def ainvoke(self, input_value, config=None):
+        """Call `gcp_alerts` from an hour before the alert, inside its window."""
+        self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"}))
+        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+
+def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, monkeypatch):
+    """Monitoring has no upper bound on open time, so an alert opened past the window is dropped."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """List one alert inside the window and one opened four days after it."""
+        mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+        other = {"name": "projects/proj/alertPolicies/2", "displayName": "later-policy"}
+        alerts = [
+            {"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine},
+            {"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine},
+            {"name": "alerts/later", "openTime": "2026-11-12T11:00:00Z", "policy": other},
+        ]
+        return httpx.Response(200, json={"alerts": alerts})
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: LateAlerts(kw["tools"], seen))
+    run.invoke()
+    assert "inside-policy" in seen["alerts"]
+    assert "later-policy" not in seen["alerts"]
+    # The agent can read the evidence: it keeps nothing of the later alerts but that policy 1 fired again.
+    evidence = (run.out / "evidence" / "gcp-alerts.json").read_text()
+    assert "alerts/again" not in evidence and "alerts/later" not in evidence and "2026-11-12" not in evidence
+    assert "alertPolicies/2" not in evidence
+    # So the proof still treats the closed alert that fired again as live.
+    assert proof._alert_has_closed(run.out, "inside") is False
+
+
+def test_a_read_that_ends_after_the_window_is_refused():
+    """A read starting inside the window but ending past it is refused, not trimmed, before any request."""
+    window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
+    with pytest.raises(ValueError, match="around this alert"):
+        _inside(window, "2026-11-08T09:00:00Z", "2026-11-10T09:00:00Z")
+
+
+def test_the_logging_client_drops_an_entry_outside_the_window_it_was_sent():
+    """Logging may return an entry outside the query's window; the client keeps only those inside it."""
+    inside = {"insertId": "in", "timestamp": "2026-11-08T09:30:00Z", "logName": AUDIT, "textPayload": "ok"}
+    later = {"insertId": "late", "timestamp": "2026-11-08T11:00:00Z", "logName": AUDIT, "textPayload": UNRELATED}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer with entries before, inside and after the window, as a misbehaving server might."""
+        return httpx.Response(200, json={"entries": [HELD, inside, later]})
+
+    client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
+    start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
+    found = client.entries(f'logName="{AUDIT}"', start=start, end=end)
+    assert [entry.insert_id for entry in found] == ["in"]
+
+
+def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp_path, repo, monkeypatch):
+    """Monitoring rounds the start down to the second, so an alert opened just before it is clipped here."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """List an alert opened after the rounded cutoff but before the requested start, and one after it."""
+        alerts = [
+            {"name": "alerts/early", "openTime": "2026-11-08T09:00:00.300Z", "policy": {"displayName": "early-policy"}},
+            {"name": "alerts/inside", "openTime": "2026-11-08T09:30:00Z", "policy": {"displayName": "inside-policy"}},
+        ]
+        return httpx.Response(200, json={"alerts": alerts})
+
+    class Asks:
+        """A triage agent listing alerts from a start with a fraction of a second."""
+
+        def __init__(self, tools: list, seen: dict) -> None:
+            """Keep the tools by name and the dict the answer goes into."""
+            self.tools, self.seen = {t.name: t for t in tools}, seen
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` from 09:00:00.7, which Monitoring's filter rounds down to 09:00:00."""
+            self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00.700Z"}))
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Asks(kw["tools"], seen))
+    run.invoke()
+    assert "inside-policy" in seen["alerts"] and "early-policy" not in seen["alerts"]
+    assert "alerts/early" not in (run.out / "evidence" / "gcp-alerts.json").read_text()
+
+
+def test_a_recurrence_found_by_a_later_call_still_counts(tmp_path, repo, monkeypatch):
+    """The policy may come from one `gcp_alerts` call and its recurrence from a later one; the proof sees both."""
+    mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+    pages = [
+        [{"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}],
+        [{"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}],
+    ]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer the first call with the closed alert and the second with only its later recurrence."""
+        return httpx.Response(200, json={"alerts": pages.pop(0)})
+
+    class Twice:
+        """A triage agent listing alerts once from before the alert, then again from after it."""
+
+        def __init__(self, tools: list, seen: dict, out) -> None:
+            """Keep the tools by name, the dict notes go into and the report folder."""
+            self.tools, self.seen, self.out = {t.name: t for t in tools}, seen, out
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` twice, as an agent re-checking the alert would, noting the proof in between."""
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            self.seen["closed_before"] = proof._alert_has_closed(self.out, "inside")
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T10:00:00Z"})
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Twice(kw["tools"], seen, run.out))
+    run.invoke()
+    # The first call recorded the closed alert, so only the later recurrence turns the proof.
+    assert seen["closed_before"] is True
+    assert proof._alert_has_closed(run.out, "inside") is False
+
+
+def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(tmp_path):
+    """The marker is dated at the window's end, which an in-window alert can share; it still counts as later."""
+    evidence = tmp_path / "evidence" / "gcp-alerts.json"
+    evidence.parent.mkdir(parents=True)
+    end = "2026-11-09T10:00:00+00:00"
+    evidence.write_text(
+        json.dumps(
+            {
+                "alerts/inside": {"state": "CLOSED", "policy": "p1", "opened": end, "closed": end},
+                "after-window:p1": {"state": "FIRED_AGAIN_AFTER_WINDOW", "policy": "p1", "opened": end},
+            }
+        )
+    )
+    assert proof._alert_has_closed(tmp_path, "inside") is False
+
+
+def test_a_staged_alert_with_no_receipt_time_stops_the_run(tmp_path, repo, monkeypatch):
+    """A staged alert missing `received_at` stops the whole run with a clear error, before any agent or read,
+    rather than reading with a default window."""
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    event = {key: value for key, value in ALERT.items() if key != "received_at"}
+    (run.inputs / "event.json").write_text(json.dumps(event))
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
+    with pytest.raises(ValueError, match="no received_at"):
+        run.invoke()
+    assert seen == {}
