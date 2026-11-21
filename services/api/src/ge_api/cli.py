@@ -4676,6 +4676,8 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         print(f"  repaired_job: {identifier}")
     for trial_id in report.reclassified_trial_ids:
         print(f"  {trial_id}")
+    for trial_id in report.replacement_trial_ids:
+        print(f"  replacement: {trial_id}")
     for trial_id in report.no_answer_trial_ids:
         print(f"  no_answer: {trial_id}")
     for trial_id in report.refusal_trial_ids:

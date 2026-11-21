@@ -893,8 +893,8 @@ def _read_lock_digest(lock_path: TaskPath) -> str | None:
         lock = json.loads(lock_path.read_text())
     except (FileNotFoundError, ValueError, RecursionError):
         return None
-    digest = (lock.get("task") or {}).get("digest")
-    return _digest(digest)
+    task = lock.get("task") if isinstance(lock, dict) else None
+    return _digest(task.get("digest")) if isinstance(task, dict) else None
 
 
 def _quality_run_query(job_id: UUID) -> Any:

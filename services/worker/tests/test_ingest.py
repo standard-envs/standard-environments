@@ -1381,9 +1381,12 @@ def _shipped_batch_job(
     *,
     grader_commit: str | None = None,
     task_digest: str | None = None,
+    regrade_source: UUID | None = None,
+    agent_result: dict | None = None,
+    agent_lock: str | None = None,
 ) -> tuple[Path, str]:
-    """The real recovery trial as a GCP Batch job lays it out (agent phase, the
-    grader's regrade, shim state); returns the grader output and the handle."""
+    """The recovery trial as a Batch job lays it out, as (grader output, handle); a
+    *regrade_source* keeps the agent tree under its id, and *agent_lock* "" drops it."""
     import shutil
 
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -1394,11 +1397,14 @@ def _shipped_batch_job(
     agent_trial_id = uuid4()
     job_dir = root / str(job_id)
     for phase, trial_id in (("agent", agent_trial_id), ("grader", uuid4())):
-        output = job_dir / phase / "jobs" / str(job_id)
+        owner = regrade_source if phase == "agent" and regrade_source else job_id
+        output = job_dir / phase / "jobs" / str(owner)
         trial = output / source.name
         shutil.copytree(source, trial)
         payload = json.loads((trial / "result.json").read_text())
         payload["id"] = str(trial_id)
+        if phase == "agent":
+            payload.update(agent_result or {})
         (trial / "result.json").write_text(json.dumps(payload))
         lock = json.loads((trial / "lock.json").read_text())
         if task_digest is not None:
@@ -1411,6 +1417,11 @@ def _shipped_batch_job(
                 "task": lock["task"],
             }
         (trial / "lock.json").write_text(json.dumps(lock))
+        if phase == "agent" and agent_lock is not None:
+            if agent_lock:
+                (trial / "lock.json").write_text(agent_lock)
+            else:
+                (trial / "lock.json").unlink()
         (trial / "artifacts").mkdir(exist_ok=True)
         (trial / "artifacts" / "manifest.json").write_text('{"entries":[]}')
         shutil.copy(RECOVERY / "result.json", output / "result.json")
@@ -1438,7 +1449,11 @@ def _shipped_batch_job(
         region="r",
         bucket="b",
         phase=BatchPhase.GRADER,
-        agent=records["agent"],
+        # As the runner's regrade does: a synthetic agent record of the source digest.
+        agent=PhaseRecord(output_digest=records["agent"].output_digest)
+        if regrade_source
+        else records["agent"],
+        regrade_source_job_id=regrade_source,
         grader=records["grader"],
         secret_deleted=True,
     ).model_dump_json()

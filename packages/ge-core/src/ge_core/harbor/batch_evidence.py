@@ -286,7 +286,15 @@ def agent_phase_trial_dir[P: TaskPath](grader_trial: P) -> P | None:
         source_id = UUID(str(source.get("trial_id")))
     except ValueError:
         return None
-    agent_out = job_dir / BatchPhase.AGENT.value / LOCAL_JOBS_SUBDIR / job_dir.name
+    # A regrade-only job mounts its source's agent digest, laid out under that job's id.
+    handle = read_batch_handle(job_dir)
+    owner = handle.regrade_source_job_id if handle is not None else None
+    agent_out = (
+        job_dir
+        / BatchPhase.AGENT.value
+        / LOCAL_JOBS_SUBDIR
+        / str(owner or job_dir.name)
+    )
     agent_trial = _trial_dirs(agent_out).get(source_id)
     if agent_trial is None:
         return None

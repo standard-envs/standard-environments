@@ -665,13 +665,19 @@ async def test_unknown_source_follows_legacy_ingestion(
 @pytest.mark.parametrize("source_trial", [False, True], ids=["no-trial", "trial"])
 @pytest.mark.parametrize(
     ("lock_task", "expected"),
-    [("source", "scored"), ("other", "errored"), ("sourceless", "errored")],
+    [
+        ("source", "scored"),
+        ("other", "errored"),
+        ("sourceless", "errored"),
+        ("missing", "errored"),
+        ("malformed", "errored"),
+    ],
 )
 async def test_unknown_source_only_regrade_checks_the_retained_task(
     session, users, ingested_task, tmp_path, lock_task, expected, source_trial
 ) -> None:
-    """A retained Batch answer whose lock names another task than its source's is
-    never scored, whether or not the source recorded a trial."""
+    """A retained Batch answer whose lock is missing, malformed or names another task
+    than its source's is never scored, whether or not the source recorded a trial."""
     import json
 
     from test_ingest import RECOVERY, _shipped_batch_job
@@ -717,7 +723,13 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     session.add(job)
     await session.flush()
     digest = ingested_task.digest if lock_task != "other" else "sha256:" + "f" * 64
-    graded, _ = _shipped_batch_job(tmp_path / "vm", job.job_id, task_digest=digest)
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm",
+        job.job_id,
+        task_digest=digest,
+        regrade_source=source.job_id,
+        agent_lock={"missing": "", "malformed": "[]"}.get(lock_task),
+    )
     document = json.loads((RECOVERY / "result.json").read_text())
     await ingest_job_result(session, job.job_id, document, output_dir=graded)
 
@@ -729,3 +741,62 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
         )
     )
     assert statuses == {expected}
+
+
+async def test_a_source_only_regrade_reports_its_source_agents_window_and_usage(
+    session, users, ingested_task, tmp_path
+) -> None:
+    """A Batch regrade-only job reads the agent trial its source archived, so the stored
+    trial carries that run's window and token usage instead of the grading's."""
+    import json
+    from datetime import UTC, datetime
+
+    from test_ingest import RECOVERY, _shipped_batch_job
+
+    from ge_api.db.tables import JobSubmission
+    from ge_worker.ingest import ingest_job_result
+
+    source = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(source)
+    await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+        source_agent_job_id=source.job_id,
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+    )
+    session.add(job)
+    await session.flush()
+    agent_run = {
+        "started_at": "2026-01-02T03:04:05Z",
+        "finished_at": "2026-01-02T03:14:05Z",
+        "agent_result": {
+            "n_input_tokens": 987654,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 321,
+            "cost_usd": None,
+        },
+    }
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm",
+        job.job_id,
+        task_digest=ingested_task.digest,
+        regrade_source=source.job_id,
+        agent_result=agent_run,
+    )
+    document = json.loads((RECOVERY / "result.json").read_text())
+    await ingest_job_result(session, job.job_id, document, output_dir=graded)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    assert trial.started_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert trial.n_input_tokens == 987654

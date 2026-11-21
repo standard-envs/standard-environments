@@ -74,3 +74,30 @@
   kind: reread
   status: pass
   method: "After the headless review: read the GCP Batch source-only sentence against results._regrade_source_failure (no lock digest, or one unequal to the source job's task digest, including a source with no task, is unknown_source_agent_failure) and results._read_lock_digest (only FileNotFoundError, ValueError and RecursionError read as absent; other errors propagate to the worker's _retry_after_terminal_error), and the backfill sentence against _fail_graded_replacements; the sourceless, lock-outage and one-trial-source tests fail before the fixes and pass after. The rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T13:37:57Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the lock.json and backfill sentences against batch_evidence.agent_phase_trial_dir (read_batch_handle, regrade_source_job_id), results._read_lock_digest, and attempt_outcome_backfill._graded_replacements/_replacements_failed_with/fail_stored_attempt and the CLI's replacement lines; test_unknown_source_only_regrade_checks_the_retained_task (production layout, missing and malformed locks), test_a_failed_trial_with_no_job_leaves_other_jobs_scores and test_a_job_scoped_pass_reports_the_replacements_failed_with_its_source fail on 300e37eca and pass here. The rest of the note was not re-read."
+  details: "Ingest finds the source agent trial under regrade_source_job_id; a missing or non-object lock stores the errored grade; a no-job trial sources nothing; the report and --dry-run list replacement trials."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T13:38:00Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the regrade-only paragraph against agent_phase_trial_dir, agent_phase_window and results' agent_record/usage_record paths, and the Backfill paragraph against _graded_replacements and the dry-run walk; test_a_source_only_regrade_reports_its_source_agents_window_and_usage and the two backfill tests fail on 300e37eca and pass here. The rest of the note was not re-read."
+  details: "A regrade-only job's stored trial takes the source agent's window, usage, metrics and lock digest from the source job's layout; the backfill skips a no-job trial's source branch and lists replacements, dry run included."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T13:38:02Z"
+  kind: reread
+  status: pass
+  method: "Round 1: read the regrade-handle step 3 against gcp_batch_runner's synthetic agent PhaseRecord with regrade_source_job_id and batch_evidence.agent_phase_trial_dir; the window/usage test fails on 300e37eca and passes here. The rest of the note was not re-read."
+  details: "Step 3 now says ingest reads the source agent trial under regrade_source_job_id."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T13:49:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/retry-and-rerun.json's retry-and-rerun-group-regrade paragraph gained the GCP Batch lock-file and source-task withholding sentence. Searched docs-authoring.md for retry-and-rerun, regrade, source check, lock, Batch and withheld; the hits (line 33 the editor's Retry button, 63 the lanes row, 79-81 the Runs and trial guides' Retry agent and Regrade wording, 89 compute lanes, 105 batched judge mode) quote none of that paragraph. The rest of the note was not re-read."
