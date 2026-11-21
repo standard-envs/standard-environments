@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from ge_core.gcp_batch.registry import ImageResolver
+from ge_core.gcp_batch.registry import ImageMetadata, ImageResolver
 from ge_core.lanes import LANES, RUNNER_IMAGE_LANES
 from ge_core.plugins.registry import task_creation_plugins
 from ge_core.runner_contract import (
@@ -381,8 +381,9 @@ async def compatible_publication(
     contract: str | None = None,
     publication_verifier: PublicationVerifier | None = None,
     refresh: bool = False,
-) -> str | None:
-    """Look up a contract publication without starting any workflow."""
+) -> tuple[str, ImageMetadata] | None:
+    """Look up a contract publication and return its digest with the metadata that
+    matched it, without starting any workflow."""
     from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
 
     fresh = getattr(images, "fresh_digest_for", None)
@@ -416,7 +417,7 @@ async def compatible_publication(
         provider, repository_of(reference), contract, digest
     ):
         return None
-    return digest
+    return digest, metadata
 
 
 def provider_reason(

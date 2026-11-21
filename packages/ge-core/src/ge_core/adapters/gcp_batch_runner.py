@@ -597,14 +597,14 @@ class GcpBatchRunner:
                         "has no trusted signed publication"
                     )
         except ImageMissingError as exc:
-            candidate = await compatible_publication(
+            publication = await compatible_publication(
                 (await self._c()).images,
                 reference,
                 "gcpbatch",
                 publication_verifier=self.publication_verifier,
                 refresh=refresh,
             )
-            if candidate is None:
+            if publication is None:
                 if generation == self._contract_reason_generation:
                     self._prepared_runner_image = None
                     self.runner_image_info = None
@@ -612,15 +612,20 @@ class GcpBatchRunner:
                     f"runner_image_missing: {reference}; "
                     "repoint GE_GCPBATCH__RUNNER_IMAGE to a tag or a live digest"
                 ) from exc
+            candidate, published = publication
             if generation == self._contract_reason_generation:
                 self.adopt_runner_image(candidate)
                 generation = self._contract_reason_generation
             digest = candidate
             mismatch = await self._check_source_commit(
-                candidate, candidate, refresh=refresh, generation=generation
+                candidate,
+                candidate,
+                refresh=refresh,
+                generation=generation,
+                published=published,
             )
         if mismatch is not None:
-            candidate = await compatible_publication(
+            publication = await compatible_publication(
                 (await self._c()).images,
                 reference,
                 "gcpbatch",
@@ -628,13 +633,18 @@ class GcpBatchRunner:
                 publication_verifier=self.publication_verifier,
                 refresh=refresh,
             )
-            if candidate is None:
+            if publication is None:
                 raise GcpBatchRefused(mismatch)
+            candidate, published = publication
             if generation == self._contract_reason_generation:
                 self.adopt_runner_image(candidate)
                 generation = self._contract_reason_generation
             await self._check_source_commit(
-                candidate, candidate, refresh=refresh, generation=generation
+                candidate,
+                candidate,
+                refresh=refresh,
+                generation=generation,
+                published=published,
             )
             return candidate
         return digest
@@ -667,36 +677,43 @@ class GcpBatchRunner:
         *,
         refresh: bool = False,
         generation: int | None = None,
+        published: ImageMetadata | None = None,
     ) -> str | None:
-        """Return the image mismatch and publish only owned provenance."""
+        """Return the image mismatch and publish only owned provenance; *published* is
+        the config `compatible_publication` already read for an adopted digest."""
         if generation is None:
             generation = self._contract_reason_generation
-        clients = await self._c()
-        if clients.images is None:
-            if refresh:
-                raise ImageResolveError("runner image metadata resolver unavailable")
-            return None
-        metadata_for = getattr(clients.images, "metadata_for", None)
-        if metadata_for is None:
-            if refresh:
-                raise ImageResolveError("runner image metadata capability unavailable")
-            return None  # an older ImageResolver implementation: nothing to read
-        metadata: ImageMetadata | None
-        try:
-            # Spec 43: one config read per check gives the labels and the entrypoint.
-            # Review (spec 43): a launch's three reads are the intended cost of Code
-            # rule 13; sharing inspect's read with submit needs a RunnerImagePreparation
-            # port change, and the fault handling below is unchanged from before.
-            metadata = await metadata_for(digest)
-        except ImageMissingError:
-            if refresh:
-                raise
-            metadata = None
-        except (ImageResolveError, ValueError) as exc:
-            if refresh:
-                raise
-            logger.warning("runner image provenance not read: %s", exc)
-            return None
+        metadata: ImageMetadata | None = published
+        if metadata is None:
+            clients = await self._c()
+            if clients.images is None:
+                if refresh:
+                    raise ImageResolveError(
+                        "runner image metadata resolver unavailable"
+                    )
+                return None
+            metadata_for = getattr(clients.images, "metadata_for", None)
+            if metadata_for is None:
+                if refresh:
+                    raise ImageResolveError(
+                        "runner image metadata capability unavailable"
+                    )
+                return None  # an older ImageResolver implementation: nothing to read
+            try:
+                # Spec 43: one config read per check gives the labels and entrypoint.
+                # Review (spec 43): a launch's three reads are the intended cost of
+                # Code rule 13; sharing inspect's read with submit needs a
+                # RunnerImagePreparation port change; fault handling is unchanged.
+                metadata = await metadata_for(digest)
+            except ImageMissingError:
+                if refresh:
+                    raise
+                metadata = None
+            except (ImageResolveError, ValueError) as exc:
+                if refresh:
+                    raise
+                logger.warning("runner image provenance not read: %s", exc)
+                return None
         labels = metadata.labels if metadata is not None else {}
         raw_commit = labels.get(SOURCE_COMMIT_LABEL)
         image_commit = build_info.validate_commit(raw_commit)

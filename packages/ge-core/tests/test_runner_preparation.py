@@ -225,7 +225,11 @@ async def test_publication_lookup_adopts_only_the_expected_bootstrap(case):
         if case == "untrusted"
         else AsyncMock(return_value=True),
     )
-    assert result == (digest if case == "match" else None)
+    assert result == (
+        (digest, ImageMetadata(labels, expected_entrypoint("gcpbatch")))
+        if case == "match"
+        else None
+    )
     if case != "no_labels":
         resolver.digest_for.assert_awaited_once_with(
             f"registry.test/ge/runner:toolchain-{contract}-gcpbatch"
@@ -345,16 +349,13 @@ async def test_publication_lookup_requires_fresh_resolution_capability(
         images.digest_for.assert_not_awaited()
         verifier.assert_not_awaited()
     else:
-        assert (
-            await compatible_publication(
-                images,
-                reference,
-                provider,
-                contract=contract,
-                publication_verifier=verifier,
-            )
-            == digest
-        )
+        assert await compatible_publication(
+            images,
+            reference,
+            provider,
+            contract=contract,
+            publication_verifier=verifier,
+        ) == (digest, ImageMetadata(labels, expected_entrypoint(provider)))
         verifier.assert_awaited_once_with(
             provider, "registry.test/ge/runner", contract, digest
         )

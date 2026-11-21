@@ -292,7 +292,7 @@ class Skill2EnvGcpRunner:
             except (ImageResolveError, ValueError) as exc:
                 return [f"skill2env_probe_failed: {exc}"], None
             if replacement is not None:
-                return [], replacement
+                return [], replacement[0]
         return [reason], None
 
     def use_launch_meter(self, meter: LaunchMeter) -> None:

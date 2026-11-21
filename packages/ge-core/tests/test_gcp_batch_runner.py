@@ -7366,6 +7366,26 @@ async def test_fresh_probe_checks_the_publication_replacement_digest(
         assert h.runner._prepared_runner_image is None
 
 
+async def test_adopting_a_replacement_reads_its_config_once(tmp_path, monkeypatch):
+    """Adopting a replacement reuses `compatible_publication`'s config read."""
+    h, _, calls, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+    h.runner.adopt_runner_image(repository + "@" + old)
+    statuses[old] = 404
+    statuses[new] = 200
+    before = len(calls)
+    assert await h.runner.contract_reason(refresh=True) is None
+    assert h.runner._prepared_runner_image == repository + "@" + new
+    config_reads = [
+        r.url.path.rsplit("/", 1)[-1]
+        for r in calls[before:]
+        if r.method == "GET" and "/blobs/" in r.url.path
+    ]
+    assert config_reads == [new]
+
+
 @pytest.mark.parametrize("status", [401, 500])
 @pytest.mark.parametrize("replacement", [False, True])
 async def test_fresh_probe_registry_faults_are_not_image_absence(
