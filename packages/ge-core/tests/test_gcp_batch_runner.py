@@ -5644,11 +5644,11 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
-async def test_a_deleted_digest_pin_is_refused_even_with_cached_labels(
+async def test_a_deleted_digest_pin_is_refused(
     tmp_path: Path,
 ) -> None:
-    """Codex PR 616: labels are cached forever, so only a fresh manifest HEAD proves a
-    pinned digest still exists after the cleanup policy may have deleted it."""
+    """Codex PR 616: only a fresh manifest HEAD proves a pinned digest survived the
+    cleanup policy, so a 404 on that HEAD refuses the launch."""
     from ge_core.gcp_batch.registry import ImageNotFound
 
     class GoneImages(FakeImages):
@@ -7293,10 +7293,10 @@ def _fresh_probe_harness(tmp_path, monkeypatch):
     return h, resolver, calls, statuses, repository, old, new, contract
 
 
-async def test_fresh_probe_rejects_deleted_adopted_digest_with_cached_metadata(
+async def test_fresh_probe_rejects_deleted_adopted_digest_after_a_config_read(
     tmp_path, monkeypatch
 ):
-    """A deleted adopted digest must reenter preparation despite cached config."""
+    """An adopted digest deleted after its config was read must reenter preparation."""
     h, resolver, calls, statuses, repository, old, _, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
@@ -7318,10 +7318,10 @@ async def test_fresh_probe_rejects_deleted_adopted_digest_with_cached_metadata(
 @pytest.mark.parametrize(
     "replacement_status", ["missing_tag", "missing_digest", "available"]
 )
-async def test_fresh_probe_checks_cached_publication_replacement_digest(
+async def test_fresh_probe_checks_the_publication_replacement_digest(
     tmp_path, monkeypatch, replacement_status
 ):
-    """A cached contract tag can adopt only an independently available digest."""
+    """A contract tag can adopt only an independently available digest."""
     h, resolver, _, statuses, repository, old, new, contract = _fresh_probe_harness(
         tmp_path, monkeypatch
     )

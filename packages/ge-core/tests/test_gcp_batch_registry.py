@@ -208,7 +208,7 @@ async def test_labels_for_raises_on_an_unreadable_registry() -> None:
         (await _resolver(broken).labels_for(REF)).get(LABEL)
 
 
-async def test_an_unreadable_registry_is_not_cached_as_an_unlabeled_image() -> None:
+async def test_an_unreadable_config_raises_and_the_next_read_recovers() -> None:
     """A transient blob failure must not disable the preflight for that digest."""
     healthy = _label_handler({LABEL: "abc123"})
     failures = {"left": 1}
@@ -403,7 +403,7 @@ async def test_no_worker_token_goes_to_a_registry_outside_artifact_registry() ->
 
 
 @pytest.mark.parametrize("pinned", [False, True])
-async def test_fresh_resolution_checks_missing_manifests_despite_cached_metadata(
+async def test_fresh_resolution_checks_missing_manifests_after_a_config_read(
     pinned,
 ):
     """A fresh availability probe sees a deleted manifest after a config read."""

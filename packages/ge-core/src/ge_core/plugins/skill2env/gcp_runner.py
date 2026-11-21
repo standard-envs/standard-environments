@@ -316,6 +316,9 @@ class Skill2EnvGcpRunner:
         if "@sha256:" in sidecar:
             await c.images.confirm(sidecar)
         else:
+            # Review (spec 43): a registry outage refuses a tag here, as `confirm`
+            # already does for a digest pin; Code rule 13 removed the five-minute
+            # tag map that used to answer from memory during an outage.
             sidecar = await c.images.digest_for(sidecar)
         if re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", sidecar) is None:
             raise ValueError("Skill2Env egress sidecar requires an immutable digest")
@@ -336,7 +339,8 @@ class Skill2EnvGcpRunner:
         if self._admit_image is not None:
             return
         for profile in self.runner_image_profiles().values():
-            image = profile.runner_image_reference
+            # One digest per profile, so the entrypoint and labels describe one build.
+            image = await c.images.digest_for(profile.runner_image_reference)
             entrypoint = await c.images.entrypoint_for(image)
             if entrypoint != expected_entrypoint(profile.runner_image_provider):
                 raise ValueError("Skill2Env image has the wrong runner entrypoint")

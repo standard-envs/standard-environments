@@ -7,15 +7,20 @@ from typing import cast
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 from test_runtime import harness as harness
 
 from ge_core.adapters.factory import Services
-from ge_core.gcp_batch.registry import ImageMissingError
+from ge_core.gcp_batch.registry import ImageMissingError, RegistryImageResolver
 from ge_core.gcp_batch.testing import current_labels
 from ge_core.plugins.skill2env.gcp_runner import ConversionHandle, object_name
 from ge_core.runner_contract import image_contract_digest
-from ge_core.runner_images import RunnerImagePreparation, RunnerImageRequest
+from ge_core.runner_images import (
+    RunnerImagePreparation,
+    RunnerImageRequest,
+    expected_entrypoint,
+)
 from ge_core.runner_publications import (
     publication_authority,
     sign_publication,
@@ -220,3 +225,48 @@ async def test_foreign_job_capture_cannot_override_a_prepared_validation_pin(
     assert len(batch.requests) == 1
     assert batch.requests[0].image == expected
     assert batch.requests[0].secret_env == {}
+
+
+async def test_readiness_reads_entrypoint_and_labels_from_one_tag_digest(harness):
+    """A moved tag cannot pair one build's entrypoint with another build's labels."""
+    runner, *_ = harness
+    host = runner.settings.gcpbatch.registry_host
+    runner.settings.skill2env.generator_image = None
+    runner.settings.skill2env.validation_image = None
+    runner.settings.gcpbatch.runner_image = f"{host}/proj/ge/batch-runner:main"
+    runner.settings.gcpbatch.egress_sidecar_image = (
+        f"{host}/proj/ge/harbor-egress-sidecar@sha256:" + "3" * 64
+    )
+    old, new = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    configs = {old: "sha256:" + "a" * 64, new: "sha256:" + "b" * 64}
+    blobs = {
+        configs[old]: {"Entrypoint": expected_entrypoint("gcpbatch")},
+        configs[new]: {"Entrypoint": ["wrong"], "Labels": current_labels()},
+    }
+    tag_heads: list[str] = []
+    manifests: list[str] = []
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Move `main` from the old build to the new one after its first HEAD."""
+        reference = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "HEAD":
+            if reference == "main":
+                tag_heads.append(reference)
+                reference = old if len(tag_heads) == 1 else new
+            return httpx.Response(200, headers={"Docker-Content-Digest": reference})
+        if "/manifests/" in request.url.path:
+            manifests.append(reference)
+            config = {"digest": configs[reference]}
+            return httpx.Response(200, json={"config": config, "layers": []})
+        return httpx.Response(200, json={"config": blobs[reference]})
+
+    await install_images(
+        runner,
+        RegistryImageResolver(
+            token=AsyncMock(return_value="token"),
+            http=httpx.AsyncClient(transport=httpx.MockTransport(registry)),
+        ),
+    )
+    with pytest.raises(ValueError, match="toolchain differs"):
+        await runner.ensure_ready()
+    assert manifests == [old, old]

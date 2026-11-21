@@ -90,9 +90,8 @@ def split_reference(reference: str) -> tuple[str, str, str]:
 
 
 class RegistryImageResolver:
-    """HEAD the manifest with the worker's own credential; keep no lookup result.
-
-    The registry owns tags and configs, so every lookup reads it (Code rule 13)."""
+    """HEAD the manifest with the worker's own credential and keep no lookup result:
+    the registry owns tags and configs, so every lookup reads it (Code rule 13)."""
 
     def __init__(
         self,
@@ -223,6 +222,8 @@ class RegistryImageResolver:
 
     async def _image_config(self, reference: str) -> dict[str, Any]:
         """The resolved image's OCI config, read from the registry each time."""
+        # Review (spec 43): a tag resolves again on every call, so a caller pairing
+        # labels with the entrypoint resolves it once and passes the digest.
         resolved = (
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )

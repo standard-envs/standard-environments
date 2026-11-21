@@ -90,10 +90,14 @@ async def test_sidecar_tag_is_resolved_to_the_inspected_pin(admitted):
     runner.settings.gcpbatch.egress_sidecar_image = tag
     images = (await runner._clients()).images
     resolved = "registry.example.com/ge/egress@sha256:" + "d" * 64
-    images.digest_for = AsyncMock(return_value=resolved)
+    # Like the registry resolver, pass a digest through and resolve only the tag.
+    images.digest_for = AsyncMock(
+        side_effect=lambda ref: resolved if ref == tag else ref
+    )
     await runner.submit(spec)
-    assert images.digest_for.await_args_list
-    assert all(call.args == (tag,) for call in images.digest_for.await_args_list)
+    asked = [call.args[0] for call in images.digest_for.await_args_list]
+    assert tag in asked
+    assert all(ref == tag or "@sha256:" in ref for ref in asked)
     policy = json.loads(batch.requests[0].plain_env["GE_SKILL2ENV_POLICY"])
     assert policy["egress_sidecar_image"] == resolved
     assert policy["registry_host"] == runner.settings.gcpbatch.registry_host

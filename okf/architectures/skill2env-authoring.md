@@ -1042,6 +1042,13 @@ policy version 1 is the default. Readiness still needs the configured private
 Batch network/subnetwork, immutable sidecar, registry login, shared CAS, signed
 image preparation and worker-bound admission. Direct unbound runner factories
 cannot launch hosted conversions.
+When no worker image admission is bound, readiness resolves each phase's image
+reference to one digest and reads that digest's entrypoint and toolchain labels,
+so a tag moved between the two reads cannot pair one build's entrypoint with
+another build's labels (2026-11-21). The resolver keeps no cache, so during a
+registry outage readiness now fails on a sidecar configured as a tag (a
+digest-pinned sidecar already failed) and on each phase image's entrypoint or
+label read.
 
 `GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` may select
 existing pinned phase images; those images must start
