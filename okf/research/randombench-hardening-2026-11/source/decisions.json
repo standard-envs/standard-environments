@@ -1,7 +1,34 @@
 [
- ["2026-11-21", "Scope is the 37 benchmarks added in November with no task in RandomBench; bundles not published yet are out."],
- ["2026-11-21", "Hardest means lowest score on a public leaderboard or published run files. Difficulty labels and papers do not count."],
- ["2026-11-21", "When tasks tie, the pick is one a model or the reference has solved; lower tasks nobody solved are named in the row."],
- ["2026-11-21", "AgentDojo stays in: different domain, even though its only scores come from deprecated models."],
- ["2026-11-21", "SWE swap below is a proposal, not yet approved. Removed tasks go back to their original benchmark so their runs keep counting."]
+ [
+  "2026-11-21",
+  "Scope is the 37 benchmarks added in November with no task in RandomBench; bundles not published yet are out."
+ ],
+ [
+  "2026-11-21",
+  "Hardest means lowest score on a public leaderboard or published run files. Difficulty labels and papers do not count."
+ ],
+ [
+  "2026-11-21",
+  "When tasks tie, the pick is one a model or the reference has solved; lower tasks nobody solved are named in the row."
+ ],
+ [
+  "2026-11-21",
+  "AgentDojo stays in: different domain, even though its only scores come from deprecated models."
+ ],
+ [
+  "2026-11-21",
+  "A SWE swap was proposed: take easy SWE tasks out, put harder ones in, and send removed tasks back to their original benchmark so their runs keep counting."
+ ],
+ [
+  "2026-11-21",
+  "Swap dropped. Counting every run, with runs that ended without a score as fails, no SWE task in RandomBench scores 1.0 for every model (Dave's check, confirmed by query). Only after dropping those runs (153 from GPT-6.1 Terra, 27 from Grok 4.7) do 12 reach 1.0."
+ ],
+ [
+  "2026-11-21",
+  "Add them all: every task in the first table with a task-level score goes into RandomBench, and nothing is removed."
+ ],
+ [
+  "2026-11-21",
+  "This page is saved in the repo at okf/research/randombench-hardening-2026-11/ and is updated there as the work goes on."
+ ]
 ]
