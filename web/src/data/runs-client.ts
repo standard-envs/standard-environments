@@ -1,5 +1,6 @@
 import { humanPreferenceFromWire, humanPreferenceWireSchema, type HumanPreference } from "@/lib/human-preference";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
+import { detailMessage } from "./request-detail";
 /**
  * The runs seam — list, active, and bounded per-task batch reads.
  *
@@ -503,12 +504,9 @@ export class RunRequestError extends Error {
  */
 const ROUTE_ABSENT: ReadonlySet<number> = new Set([404, 405, 501]);
 
+/** A runs refusal as readable text, validation messages included, else its HTTP status. */
 function errorDetail(payload: unknown, status: number): string {
-  if (payload && typeof payload === "object" && "detail" in payload) {
-    const { detail } = payload;
-    if (typeof detail === "string") return detail;
-  }
-  return `Runs request failed with HTTP ${status}`;
+  return detailMessage(payload) ?? `Runs request failed with HTTP ${status}`;
 }
 
 async function runsJson(

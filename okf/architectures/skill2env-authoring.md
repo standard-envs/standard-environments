@@ -984,6 +984,8 @@ Tasks Skill2Env already generated still list in My Tasks and open as ordinary pr
 tasks; their runs are deleted from a run table's row menu (`run-delete.tsx`), which
 calls `/runs/delete/preview` and `/runs/delete` through `runs-client.ts`. The API
 routes, worker kind and tables in the sections above stay until a later removal PR takes them out.
+Until then an owner cancels a running conversion with `POST /skill2env/generations/{id}/cancel`
+and withdraws a sharing request with `POST /skill2env/sharing-requests/{id}/withdraw`.
 
 ## Hosted runner operations
 

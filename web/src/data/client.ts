@@ -1,6 +1,7 @@
 import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
+import { detailMessage } from "./request-detail";
 /**
  * The API seam.
  *
@@ -721,19 +722,7 @@ export function requestErrorDetail(
     | "Activity"
     | "Documentation",
 ): string {
-  if (!payload || typeof payload !== "object" || !("detail" in payload)) {
-    return `${subject} request failed with HTTP ${status}`;
-  }
-  const { detail } = payload;
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) {
-    const messages = detail.flatMap((entry) => {
-      if (!entry || typeof entry !== "object" || !("msg" in entry)) return [];
-      return typeof entry.msg === "string" ? [entry.msg] : [];
-    });
-    if (messages.length > 0) return messages.join("; ");
-  }
-  return `${subject} request failed with HTTP ${status}`;
+  return detailMessage(payload) ?? `${subject} request failed with HTTP ${status}`;
 }
 
 /** Launch one legacy pair or one exact ordered live-catalog target matrix. */

@@ -49,6 +49,8 @@ describe("proxy matcher", () => {
     ["/api/ge/rounds/r1/analyses", false],
     ["/api/ge/analyses", false],
     ["/api/ge/analyses/a1", true],
+    // No longer an upload route: its only caller was the removed Skill2Env tile, and no CLI or
+    // key client posts there (cli/ never named it), so the API route can stay until its removal PR.
     ["/api/ge/skill2env/sources/upload", true],
     ["/api/ge/uploads/s1/files/3", false],
     ["/api/ge/uploads/s1/files/x", true],

@@ -10,6 +10,7 @@ import {
   fetchRuns,
   fetchRunTrialSummaries,
   FINISHED_RUN_STATUSES,
+  previewOwnerRunDeletion,
   runActiveRefusal,
   runActiveZeroArgs,
   runFromZeroRow,
@@ -420,6 +421,18 @@ describe("fetchRuns", () => {
     await expect(fetchRuns()).rejects.toBeInstanceOf(
       RunRequestError,
     );
+  });
+
+  it("shows a validation refusal's messages, as the Delete run menu did before the move", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      detail: [{ msg: "job_ids must not be empty" }, { msg: "job_ids[0] is not a UUID" }],
+    }, 422)));
+
+    await expect(previewOwnerRunDeletion(["not-a-uuid"])).rejects.toMatchObject({
+      name: "RunRequestError",
+      status: 422,
+      message: "job_ids must not be empty; job_ids[0] is not a UUID",
+    });
   });
 
   it("throws rather than silently dropping a row it cannot parse", async () => {
