@@ -24,6 +24,7 @@ def test_gateway_settings_load_without_importing_the_gateway_port() -> None:
 import builtins
 real_import = builtins.__import__
 def without_gateway_port(name, globals=None, locals=None, fromlist=(), level=0):
+    '''Reject imports from config into the ports package.'''
     if (name.startswith('ge_core.ports') and globals
             and globals.get('__name__') == 'ge_core.config'):
         raise ImportError('configuration imported a gateway port')
