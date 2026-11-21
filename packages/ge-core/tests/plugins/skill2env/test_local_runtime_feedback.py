@@ -269,7 +269,7 @@ async def test_pending_cleanup_waits_for_both_runtime_identities_to_stop(
 
 
 async def test_runtime_probes_run_off_the_event_loop(conversion, monkeypatch):
-    """Each liveness probe, a `/proc` walk on Linux, runs on a worker thread."""
+    """Each liveness probe runs on a worker thread, off the event loop."""
     probe = conversion
     loop_thread = threading.get_ident()
     probe_threads: list[int] = []

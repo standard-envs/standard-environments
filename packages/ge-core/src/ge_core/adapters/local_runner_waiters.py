@@ -490,6 +490,10 @@ class LocalSupervisorWaiters:
                 timeout_seconds=runner._launch_intent_timeout_seconds,
             )
             if remaining is not None:
+                # Review note: a zombie owner keeps its start identity until it is
+                # reaped, so this re-probe reads UNKNOWN as on main; only kernel exit
+                # proof (`supervisor_exited`) abandons the intent, and after the reap
+                # the `exited` sweep wakes the row (ticket `zombie-fence`).
                 if remaining <= 0:
                     return (
                         runner._runtime_state_sync(

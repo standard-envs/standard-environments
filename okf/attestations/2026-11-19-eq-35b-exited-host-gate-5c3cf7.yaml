@@ -271,3 +271,10 @@
   status: pass
   method: "Read item 9 against JobService._local_runners, mark_exited_supervisors and watch_surviving_runtime, and item 10 against harbor_runtime.runtime_state and process_start_identity (killpg signal 0, /proc/<pid>/stat and boot_id on Linux, ps on macOS; no /proc enumeration)."
   details: "Review round 6 (Devin): item 10 no longer calls each Skill2Env runtime probe a /proc walk and names what it reads; item 9 says the exited step runs only in a worker serving host and control and re-wakes a row whose runtime is live under an armed waiter."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T02:31:42Z"
+  kind: reread
+  status: pass
+  method: "Read the shortened local-exit paragraph against watch_supervisors and wake_exited_beside (local_supervisors.py), JobService._local_runners' host gate and mark_exited_supervisors, and checked that live-events.md item 9 still carries the waiter, startup adoption, staged-publication and sweep details the paragraph dropped."
+  details: "Review round 7 (github-actions): the paragraph repeated live-events.md item 9's lifecycle; it now keeps the wake path, host gate and post-reap sweep, and points to item 9 for the rest."

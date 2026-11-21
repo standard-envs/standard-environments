@@ -684,40 +684,14 @@ A plugin run or Task QA generation only waits while its row is live: `queued`, o
 past them, or gone, cancels the execution and ends the wait, and `finish` raises until Cloud Run
 reports the stop, retried by Temporal.
 
-Local supervisor and surviving-runtime exits wake immediately via kernel events: `_local_runners`
-is empty when `host` is not in `WorkerSettings.serves` (even when `build_services` constructed a
-default `LocalHarborRunner`), and `start_local_supervisors` in `ge_worker.local_supervisors`
-wires `watch_supervisors` (which reads the default lane's runner as well as `Services.runners`,
-retrying a failed `mark_looks` commit with `retry_beside`) and, on a `host` worker, runs
-`wake_exited_beside` (`adopt_supervisors_at_start`, retried on a failed read or row adoption
-while reusing live supervisor waiters already armed) once across every running local row
-(`workflow_run_id IS NOT NULL`), closing the read session before adopting each row off the event
-loop (`asyncio.to_thread`) and setting `look_at` in a short follow-up session only on exited rows
-that carry neither `look_at` nor `due_at` (committing and waking healthy exited siblings even if
-another row's adoption fails). Separate supervisor and runtime registrations in
-`local_runner_waiters.py`, each fenced by the job's launch epoch (an object that `clear_job` drops,
-so a retired job leaves no per-job entry), keep kernel-confirmed supervisor exit proof across
-`_status_sync` even when a runtime waiter arms concurrently or an adopted non-child supervisor
-remains a zombie. When
-a supervisor disappears without an exit code while its separately-sessioned Harbor runtime lives,
-`LocalSupervisorWaiters.watch_surviving_runtime` (shared by `_status_sync` and `adopt_or_exited`)
-waits once off-thread on `_launch_lock` if a staged `runtime.json` publication is in flight
-(adopting a committed record, and removing only the `.tmp` stage whose launch nonce the caller
-observed: the matching launch intent is first renamed over that stage, so a crash between the two
-steps leaves the revoked nonce on disk for the next look to finish; a later launch's stage and
-ambiguous metadata stay blocked), sets a one-shot
-`due_at` for an expiring dead-owner launch intent, or arms a kernel exit waiter on a non-zombie
-runtime group member (keeping in-group unreadable start identities as wake-hint-only
-subscriptions without `waitpid` or retirement authority, closing proven mismatches or lost
-membership without permanently consuming bare PIDs, and propagating `OSError` / `PermissionError`
-on failed arming or restricted `/proc`). Because `ESRCH` on `os.killpg` is the sole `INACTIVE`
-proof for a runtime process group and the last member's exit event arrives while it is still an
-unreaped zombie, `mark_exited_supervisors` in `sweep_batch_status` remains for post-reap
-recovery until ticket `zombie-fence` provides the event and removes that wake in its PR. It
-marks every unscheduled `RUNNING` row whose supervisor is dead, including one whose runtime is
-still live under an armed exit waiter. That row's status pass sets no `due_at`, so each sweep
-wakes it again until the runtime exits. It runs only in a worker serving both `host` and
-`control`, as dev's default worker does.
+Local supervisor and surviving-runtime exits set their row's `look_at` from kernel exit events
+(`watch_supervisors`), and a `host` worker adopts every running local row once at start
+(`wake_exited_beside`), adopting each row off the event loop after its read session closes.
+`_local_runners` is empty when `host` is not in `WorkerSettings.serves`. Until ticket
+`zombie-fence` provides a post-reap event, `mark_exited_supervisors` in `sweep_batch_status`
+wakes rows whose supervisor is dead, re-waking on every pass a row whose runtime is still live
+under an armed waiter. `live-events.md` item 9 describes the waiters, startup adoption, staged
+publication recovery and this sweep in full.
 
 ## Errors and history
 
