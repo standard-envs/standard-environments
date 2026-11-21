@@ -71,6 +71,8 @@ def provenance_failure(provenance: Mapping[str, Any] | None) -> AttemptFailure |
 
 def has_provenance_decision(provenance: Mapping[str, Any] | None) -> bool:
     """Use existing source evidence for a well-formed unknown or absent record."""
+    # Review: unknown follows the no-record path, including unattested Docker trials;
+    # requiring attestation would withhold those existing regrades (#2472).
     if provenance is None:
         return False
     if (
@@ -161,15 +163,16 @@ async def source_agent_provenance(
             or handle.agent.output_digest != digest
         ):
             return {"outcome": "unknown", "trial_id": None}
-        tree = await load_phase_tree(
-            source.job_id, [(BatchPhase.AGENT, storage, digest)], handle_row.handle
-        )
-        result = await asyncio.to_thread(
-            attested_agent_trial,
-            tree.root / str(source.job_id),
-            source.job_id,
-            task.digest,
-        )
+        with task_storage_reachable(storage):
+            tree = await load_phase_tree(
+                source.job_id, [(BatchPhase.AGENT, storage, digest)], handle_row.handle
+            )
+            result = await asyncio.to_thread(
+                attested_agent_trial,
+                tree.root / str(source.job_id),
+                source.job_id,
+                task.digest,
+            )
         if result is None:
             return {"outcome": "unknown", "trial_id": None}
         trial_id, raw = result

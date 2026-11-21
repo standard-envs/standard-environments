@@ -1055,7 +1055,9 @@ since in production they were mostly quotas that reset hours later.
   trial and group actions and rerun by round completion. A source-only CAS replacement
   without a verified source-agent outcome or an unambiguous retained source trial is
   withheld from operator and automatic regrades, except the pre-start automatic retry
-  above; an ingested grade without source evidence is errored with its reason.
+  above; ingest stores an errored grade with its reason when the source check refuses.
+  An unknown provenance record and a legacy row with no record both use the existing
+  source-evidence path. Unattested source trials on that path are tracked in #2472.
   Payload and resolved-source refusals use the same mapping in `regrade_policy.py`.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
@@ -1063,9 +1065,10 @@ since in production they were mostly quotas that reset hours later.
   its direct retry, so a refused trial is not offered in the count.
   A completed agent timeout or refusal whose reward Harbor counts stays regradable.
   A new grading replacement stores the source-agent outcome and source trial id once,
-  and later replacements copy that record. Docker and GKE use an attested source trial;
-  GCP Batch can also use a uniquely bound, attested agent-phase CAS result when no
-  source trial was ingested. Legacy, missing or unverified evidence stays withheld;
+  and later replacements copy that record. Docker and GKE require an attested source
+  trial to record a verified outcome; current platform Docker trials lack that
+  attestation. GCP Batch can also use a uniquely bound, attested agent-phase CAS result
+  when no source trial was ingested. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.

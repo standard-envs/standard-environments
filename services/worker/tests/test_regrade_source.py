@@ -19,7 +19,7 @@ from ge_core.ports.runner import RunHandle, RunStatus
         ("unknown", "errored"),
         ("forged", "errored"),
         ("contradictory", "errored"),
-        ("awaiting-grade", "scored"),
+        ("awaiting-grade", "errored"),
     ],
 )
 async def test_cas_regrade_ingest_uses_recorded_source_outcome(
@@ -33,9 +33,13 @@ async def test_cas_regrade_ingest_uses_recorded_source_outcome(
         session, FakeRunner(), data_dir=tmp_path / "provenance", storage=bundle_storage
     )
     source = await _harbor_job_with_trials(session, ingested_task, service, [])
+    if outcome == "awaiting-grade":
+        source.environment = "gcpbatch"
     source.status = RunStatus.FAILED
     await session.flush()
     job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    if outcome == "awaiting-grade":
+        job.environment = "gcpbatch"
     job.source_agent_job_id = source.job_id
     job.source_agent_provenance = {
         "outcome": (
@@ -63,17 +67,13 @@ async def test_cas_regrade_ingest_uses_recorded_source_outcome(
         job_id=job.job_id,
         submitted_by="dev-contributor",
         _evidence=_TrialEvidence(
-            authority="batch_attested"
+            authority="invalid" if outcome == "awaiting-grade" else "legacy_unverified",
+            reason="batch_regrade_agent_elsewhere"
             if outcome == "awaiting-grade"
-            else "legacy_unverified",
+            else None,
             agent_record=(
                 {"exception_info": {"exception_type": "AgentAuthenticationError"}}
                 if outcome == "contradictory"
-                else {
-                    "agent_result": {"n_input_tokens": 10},
-                    "exception_info": {"exception_type": "AgentSafetyRefusalError"},
-                }
-                if outcome == "awaiting-grade"
                 else None
             ),
         ),
@@ -559,3 +559,100 @@ async def test_grading_replacement_runner_failure_stays_grader(
         "runner_transport",
         False,
     )
+
+
+@pytest.mark.parametrize(
+    ("source_case", "expected"),
+    [
+        ("unattested", "scored"),
+        ("missing", "errored"),
+        ("failed", "errored"),
+        ("batch-no-source", "errored"),
+    ],
+)
+async def test_unknown_source_follows_legacy_ingestion(
+    session, users, ingested_task, bundle_storage, tmp_path, source_case, expected
+) -> None:
+    """Absent and unknown provenance classify the same original source alike."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "parity", storage=bundle_storage
+    )
+    source = await _harbor_job_with_trials(
+        session,
+        ingested_task,
+        service,
+        [] if source_case in {"missing", "batch-no-source"} else [{}],
+    )
+    if source_case == "batch-no-source":
+        source.environment = "gcpbatch"
+    source_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    if source_trial is not None:
+        payload = {
+            "id": str(source_trial.trial_id),
+            "trial_name": source_trial.trial_name,
+            "task_name": source_trial.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+        }
+        if source_case == "failed":
+            payload["exception_info"] = {"exception_type": "AgentAuthenticationError"}
+        await ingest_trial_result(
+            session,
+            payload,
+            job_id=source.job_id,
+            submitted_by="dev-contributor",
+            _evidence=_TrialEvidence(
+                authority="invalid", reason="verifier_isolation_unproven"
+            ),
+        )
+    source.status = RunStatus.FAILED
+    await session.flush()
+    observed = []
+    for provenance in (
+        None,
+        {"outcome": "unknown", "trial_id": None},
+        {"outcome": "unknown", "trial_id": str(uuid4())},
+    ):
+        job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+        if source_case == "batch-no-source":
+            job.environment = "gcpbatch"
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+        job.source_agent_job_id = source.job_id
+        job.source_agent_provenance = provenance
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            {
+                "id": str(trial.trial_id),
+                "trial_name": trial.trial_name,
+                "task_name": trial.task_name,
+                "started_at": "2026-11-20T06:00:00Z",
+                "finished_at": "2026-11-20T06:01:00Z",
+                "agent_result": {"n_input_tokens": 10},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            },
+            job_id=job.job_id,
+            submitted_by="dev-contributor",
+            _evidence=_TrialEvidence(
+                authority="invalid",
+                reason=(
+                    "batch_regrade_agent_elsewhere"
+                    if source_case == "batch-no-source"
+                    else "verifier_isolation_unproven"
+                ),
+            ),
+        )
+        reward = await session.scalar(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+        observed.append((reward.status, reward.kind))
+        job.status = RunStatus.FAILED
+        await session.flush()
+    assert observed[0] == observed[1] == observed[2]
+    assert observed[0][0] == expected

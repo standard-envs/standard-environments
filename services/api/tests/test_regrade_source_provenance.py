@@ -260,10 +260,10 @@ async def test_batch_source_requires_bound_attested_agent_evidence(
 
 
 @pytest.mark.parametrize("lane", ["docker", "gke"])
-async def test_attested_trial_source_is_inherited_on_local_lanes(
+async def test_unattested_trial_source_remains_unknown_on_local_lanes(
     client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle, lane
 ) -> None:
-    """An attested local-lane source is recorded on its grading replacement."""
+    """Unattested local sources retain the existing direct-regrade behavior."""
     dataset_id, tasks = await _benchmark(session, count=1)
     tasks[0].archive_digest = source_bundle
     request = _request(dataset_id, tasks, key=f"source-trial-{lane}")
@@ -296,14 +296,9 @@ async def test_attested_trial_source_is_inherited_on_local_lanes(
     assert (await source_agent_provenance(session, source, bundle_storage))[
         "outcome"
     ] == "unknown"
-    trial.harbor_payload = {
-        **trial.harbor_payload,
-        "_ge_evidence_authority": "host_attested",
-    }
-    await session.flush()
     if lane == "gke":
         assert await source_agent_provenance(session, source, bundle_storage) == {
-            "outcome": "succeeded",
+            "outcome": "unknown",
             "trial_id": str(trial.trial_id),
         }
         return
@@ -313,9 +308,82 @@ async def test_attested_trial_source_is_inherited_on_local_lanes(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert replacement.source_agent_provenance == {
-        "outcome": "succeeded",
+        "outcome": "unknown",
         "trial_id": str(trial.trial_id),
     }
     _fail(replacement, stage="grader", reason="grader_transport")
     await session.flush()
     assert (await _state(client, group_id))["regradable_count"] == 1
+
+
+async def test_transient_source_phase_outage_returns_retryable_error(
+    client, monkeypatch, batch_source_case, bundle_storage
+) -> None:
+    """A temporary source-store outage reports the existing retryable 503."""
+    from google.api_core.exceptions import ServiceUnavailable
+
+    group_id, _, _, _, _, _ = batch_source_case
+
+    async def unavailable(*_args, **_kwargs):
+        """Simulate a storage adapter exhausting its retries."""
+        raise ServiceUnavailable("source store unavailable")
+
+    def is_transient(_self, exc):
+        """Classify the simulated provider error as transient."""
+        return isinstance(exc, ServiceUnavailable)
+
+    monkeypatch.setattr("ge_api.services.regrade.load_phase_tree", unavailable)
+    monkeypatch.setattr(type(bundle_storage), "is_transient", is_transient)
+    response = await _regrade(client, group_id, "source-store-outage")
+    assert response.status_code == 503, response.text
+
+
+@pytest.mark.parametrize("provenance", ["absent", "unknown"])
+@pytest.mark.parametrize(
+    ("source_case", "count", "status"),
+    [
+        ("unattested", 1, 202),
+        ("missing", 0, 409),
+        ("failed", 0, 409),
+    ],
+)
+async def test_unknown_source_follows_legacy_regrade_eligibility(
+    client,
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,
+    provenance,
+    source_case,
+    count,
+    status,
+) -> None:
+    """Unknown and absent records give the same group and direct decisions."""
+    group_id, source, task, _, _, _ = batch_source_case
+    await session.delete(await session.get(RunnerHandle, source.job_id))
+    await session.flush()
+    response = await _regrade(client, group_id, "unattested-original")
+    assert response.status_code == 202 and response.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    if source_case != "missing":
+        original = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+        if source_case == "failed":
+            original.harbor_payload = {
+                "agent_result": {"n_input_tokens": 10},
+                "_ge_attempt_failure": {
+                    "phase": "agent",
+                    "code": "agent_environment_error",
+                },
+            }
+    if provenance == "absent":
+        replacement.source_agent_provenance = None
+    _fail(replacement, stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
+    await session.flush()
+    assert (await _state(client, group_id))["regradable_count"] == count
+    direct = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert direct.status_code == status, direct.text

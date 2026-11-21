@@ -284,13 +284,14 @@ uncounted. Source grader-step failures do not override the new grader's result.
 Harbor's named grader exceptions keep their reasons; an unrecognized exception is
 `grader_exception`, with its original step and message. This applies to docker, gke and
 gcpbatch. Ordinary attempts retain their agent classification.
-New grading replacements carry the original verified source-agent outcome and trial id;
-later replacements copy it. Docker and gke use an attested source trial, while gcpbatch
-can also verify its retained agent phase without an ingested source trial. Ingest
-withholds grades when the source failed or its outcome cannot be verified; legacy
-records receive no backfill.
-An agent-phase exception whose reward Harbor may count remains unknown until a grader
-provides the evidence needed to count it.
+New grading replacements carry the source-agent outcome and trial id; later replacements
+copy them. Docker and gke need an attested source trial to record a verified outcome,
+while gcpbatch can also verify its retained agent phase without an ingested source trial. Ingest
+stores an errored grade with its reason when the source check refuses. Unknown records
+and legacy rows without provenance use the same source-evidence path; no rows are
+backfilled. That path can accept an unattested source trial, tracked in #2472.
+An agent-phase exception whose reward Harbor may count is recorded as unknown; the
+existing source check and grading evidence determine whether a replacement grade counts.
 On those lanes, a verifier-failed source whose completed agent steps record zero
 tokens and no cost is withheld; a source-only replacement with the same record is
 not counted unless trusted agent-call evidence establishes calls. #2436 tracks
