@@ -139,7 +139,7 @@ async def test_one_principal_cannot_take_all_archive_work(source_app, monkeypatc
     """A caller's blocked tree lookup leaves one work slot for another user."""
     started = asyncio.Event()
 
-    async def tree(client, name, *args):
+    async def tree(session, client, name, *args):
         """Hold the first lookup while allowing the other user's lookup to finish."""
         if name == "slow":
             started.set()

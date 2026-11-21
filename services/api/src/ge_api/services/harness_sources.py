@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import harness_upstream
 from ge_api.services.agent_catalog import list_agent_catalog
@@ -148,6 +149,7 @@ def package_source_files(paths: list[str]) -> dict[str, bytes]:
 
 
 async def source_tree(
+    session: AsyncSession,
     client: httpx.AsyncClient,
     name: str,
     view: Literal["original", "adapter"],
@@ -194,12 +196,10 @@ async def source_tree(
             view=view,
         )
     repo = repository_name(location.repository)
-    if requested_revision and not is_exact_commit(requested_revision):
-        raise ValueError("Source revision must be an exact commit")
     revision = requested_revision or (None if refresh else revision)
     if not revision:
         revision = await harness_upstream.head_commit(client, repo)
-    sizes = await harness_upstream.tree_sizes(client, repo, revision)
+    sizes = await harness_upstream.tree_sizes(session, client, repo, revision)
     paths = sorted(sizes)
     entrypoints = [
         path

@@ -1,0 +1,106 @@
+"""An upstream tree is stored once per exact commit and read back after a restart."""
+
+import asyncio
+import importlib
+
+import httpx
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import HarnessUpstreamTree
+from ge_api.services import harness_sources
+from ge_api.services import harness_upstream as upstream
+from ge_api.testing import as_user
+
+REVISION = "c" * 40
+
+
+def stub_upstream(monkeypatch, reads: list[str], sizes: dict[str, int]) -> None:
+    """Answer HEAD and archive downloads without network access, recording each one."""
+
+    async def head(client, repo):
+        """Resolve every repository to the same exact commit."""
+        return REVISION
+
+    async def read(client, url, limit):
+        """Record one upstream download."""
+        reads.append(url)
+        return b"archive"
+
+    monkeypatch.setattr(upstream, "head_commit", head)
+    monkeypatch.setattr(upstream, "read_bounded", read)
+    monkeypatch.setattr(upstream, "archive_tree", lambda data: dict(sizes))
+
+
+async def test_a_tree_seen_before_is_read_from_its_row_after_a_restart(
+    client, monkeypatch
+):
+    """A restarted process answers a commit it has listed before with no download."""
+    reads: list[str] = []
+    stub_upstream(monkeypatch, reads, {"main.py": 9})
+    headers = as_user("dev-contributor")
+    first = await client.get(
+        "/harnesses/codex/tree", params={"refresh": "true"}, headers=headers
+    )
+    assert first.status_code == 200, first.text
+    # A restart begins with fresh module state; only stored rows survive it.
+    importlib.reload(upstream)
+    stub_upstream(monkeypatch, reads, {"main.py": 9})
+    second = await client.get(
+        "/harnesses/codex/tree", params={"revision": REVISION}, headers=headers
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["sizes"] == {"main.py": 9}
+    assert len(reads) == 1
+
+
+async def test_a_catalog_revision_that_is_not_a_commit_is_refused(client, monkeypatch):
+    """A catalog pin that is not a commit sha is never listed or stored.
+    A tag or branch can move, so its tree can change under the same name."""
+    reads: list[str] = []
+    stub_upstream(monkeypatch, reads, {"main.py": 9})
+    tagged = harness_sources.SourceLocation(
+        kind="github",
+        repository="https://github.com/example/tagged",
+        revision="v1.0",
+        paths=[],
+    )
+    monkeypatch.setattr(harness_sources, "source_location", lambda name, view: tagged)
+    response = await client.get(
+        "/harnesses/codex/tree", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 422, response.text
+    assert "exact commit" in response.json()["detail"]
+    assert reads == []
+
+
+async def test_two_first_listings_of_one_commit_store_one_row(
+    isolated_engine, monkeypatch
+):
+    """Two processes listing a new commit at once both answer it from one stored row."""
+    both_missed = asyncio.Barrier(2)
+
+    async def read(client, url, limit):
+        """Hold each download until both listings have missed the stored row."""
+        await both_missed.wait()
+        return b"archive"
+
+    monkeypatch.setattr(upstream, "read_bounded", read)
+    monkeypatch.setattr(upstream, "archive_tree", lambda data: {"main.py": 9})
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+    async def list_once() -> dict[str, int]:
+        """List the commit in its own committed transaction, as a request does."""
+        async with (
+            httpx.AsyncClient() as http,
+            sessions() as session,
+            session.begin(),
+        ):
+            return await upstream.tree_sizes(session, http, "example/race", REVISION)
+
+    assert await asyncio.gather(list_once(), list_once()) == [{"main.py": 9}] * 2
+    async with sessions() as session:
+        rows = await session.scalar(
+            sa.select(sa.func.count()).select_from(HarnessUpstreamTree)
+        )
+    assert rows == 1

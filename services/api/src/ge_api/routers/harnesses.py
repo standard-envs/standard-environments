@@ -213,6 +213,7 @@ async def download_head(
 )
 async def tree(
     principal: CurrentUser,
+    session: DbSession,
     name: str,
     view: Literal["original", "adapter"] = "original",
     refresh: bool = False,
@@ -221,7 +222,7 @@ async def tree(
     """Expose source files independently of runtime availability."""
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            return await source_tree(client, name, view, refresh, revision)
+            return await source_tree(session, client, name, view, refresh, revision)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except SourceUnavailable as exc:

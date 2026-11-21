@@ -34,7 +34,7 @@ async def test_public_tree_binds_queries_and_serializes_source(client, monkeypat
     )
     assert response.status_code == 200, response.text
     assert response.json() == expected.model_dump()
-    source.assert_awaited_once_with(ANY, "codex", "adapter", True, REVISION)
+    source.assert_awaited_once_with(ANY, ANY, "codex", "adapter", True, REVISION)
 
 
 @pytest.mark.parametrize("raw", [False, True])

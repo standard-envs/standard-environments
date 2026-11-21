@@ -1,45 +1,30 @@
-"""Public source reads with cached trees and no per-file REST requests."""
+"""Public source reads with stored trees and no per-file REST requests."""
 
 from __future__ import annotations
 
 import json
 import re
-from collections import OrderedDict
-from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import HarnessUpstreamTree
 from ge_api.services.harness_workers import source_thread
 from ge_core.harness_package import (
     MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,
     SourceBudgetExceeded,
+    is_exact_commit,
     safe_path,
     source_archive,
 )
 
 # Browsing retains metadata, so its entry budget exceeds private upload limits.
 MAX_TREE_ENTRIES = 100_000
-
-_CACHE_BYTES = 8 * 1024 * 1024
-
-
-@dataclass(frozen=True)
-class CachedTree:
-    """Validated tree metadata with its once-computed cache byte estimate."""
-
-    sizes: dict[str, int]
-    estimated_bytes: int
-
-
-def cached_tree(sizes: dict[str, int]) -> CachedTree:
-    """Compute accounting in the worker that accepts newly fetched metadata."""
-    return CachedTree(sizes, sum(len(path.encode()) + 32 for path in sizes))
-
-
-_TREES: OrderedDict[tuple[str, str], CachedTree] = OrderedDict()
 
 
 async def read_bounded(client: httpx.AsyncClient, url: str, limit: int) -> bytes:
@@ -104,14 +89,19 @@ def metadata_tree(data: bytes) -> dict[str, int]:
 
 
 async def tree_sizes(
-    client: httpx.AsyncClient, repo: str, revision: str
+    session: AsyncSession, client: httpx.AsyncClient, repo: str, revision: str
 ) -> dict[str, int]:
-    """Cache immutable metadata only, bounded to 64 repository revisions."""
-
-    key = (repo, revision)
-    if key in _TREES:
-        _TREES.move_to_end(key)
-        return _TREES[key].sizes
+    """Read a commit's stored file sizes; its first listing downloads and stores them.
+    Only an exact commit is stored, because a tag or branch can move."""
+    if not is_exact_commit(revision):
+        raise ValueError("Source revision must be an exact commit")
+    stored = await session.scalar(
+        sa.select(HarnessUpstreamTree.sizes).where(
+            HarnessUpstreamTree.repo == repo, HarnessUpstreamTree.revision == revision
+        )
+    )
+    if stored is not None:
+        return stored
     try:
         data = await read_bounded(
             client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
@@ -125,13 +115,12 @@ async def tree_sizes(
             16 * 1024 * 1024,
         )
         sizes = await source_thread(metadata_tree, data)
-    _TREES[key] = await source_thread(cached_tree, sizes)
-    _TREES.move_to_end(key)
-    while _TREES and (
-        len(_TREES) > 64
-        or sum(tree.estimated_bytes for tree in _TREES.values()) > _CACHE_BYTES
-    ):
-        _TREES.popitem(last=False)
+    # A commit's files never change, so a racing listing's skipped insert loses nothing.
+    await session.execute(
+        insert(HarnessUpstreamTree)
+        .values(repo=repo, revision=revision, sizes=sizes)
+        .on_conflict_do_nothing(index_elements=["repo", "revision"])
+    )
     return sizes
 
 
