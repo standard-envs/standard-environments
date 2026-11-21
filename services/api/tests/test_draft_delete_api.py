@@ -17,6 +17,7 @@ import test_draft_review_submission as submissions
 import test_run_groups_drafts as drafts
 
 from ge_api.db.tables import (
+    AnalyzeJudgeStats,
     Contributor,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -37,6 +38,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services import draft_deletion, owned_run_deletion, review
+from ge_api.services.analyze_parts import marks_of
 from ge_api.services.task_deletion import Removed, mark_removed, remove_version
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -625,7 +627,7 @@ async def _later_revision(session, revision: DraftRevision) -> DraftRevision:
 
 
 async def _holding(session, task: Task) -> CustomBenchmark:
-    """An owner's benchmark whose one member is *task*."""
+    """An owner's benchmark whose one member is *task*, with its judge board."""
     benchmark = CustomBenchmark(
         owner_id=OWNER,
         name=f"holds-{uuid4().hex}",
@@ -641,6 +643,11 @@ async def _holding(session, task: Task) -> CustomBenchmark:
             ordinal=0,
             task_id=task.task_id,
             task_digest=task.digest,
+        )
+    )
+    session.add(
+        AnalyzeJudgeStats(
+            benchmark_id=benchmark.benchmark_id, trial_ids=[], run_group_ids=[]
         )
     )
     await session.flush()
@@ -672,6 +679,15 @@ async def test_a_delete_marks_the_benchmarks_of_every_published_version_once(
             CustomBenchmark,
             CustomBenchmark.benchmark_id == benchmark.benchmark_id,
         )
+    boards = list(
+        await session.scalars(
+            sa.select(AnalyzeJudgeStats.board_id).where(
+                AnalyzeJudgeStats.benchmark_id.in_(b.benchmark_id for b in benchmarks)
+            )
+        )
+    )
+    assert len(boards) == len(benchmarks)
+    assert set(await marks_of(session, boards)) == set(boards)
 
 
 def _before_the_locks(monkeypatch, land) -> None:
