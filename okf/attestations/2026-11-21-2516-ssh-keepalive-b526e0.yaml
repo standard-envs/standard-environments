@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the percent-decode sentence against scripts/ssh_keepalive.sh and a git ls-remote probe of %00 and %0a; the rest of the runbook was not re-read"
   details: "The sentence now says %00 stays because git leaves it, and a decoded newline is kept, which is the host ssh -G is asked about."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T20:46:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deadline sentences against scripts/ssh_keepalive.sh; the rest of the runbook was not re-read"
+  details: "The grace KILL stays armed after the probe leader exits, so a grandchild that ignored TERM and still holds the probe output is killed too."

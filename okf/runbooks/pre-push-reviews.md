@@ -121,7 +121,8 @@ selects decides. git never asks `plink`, `putty` or `tortoiseplink`, and neither
 check. The probe's process group is sent TERM at 5 s and KILL one second later if it is still
 running (locking-wrapper stall, #2516, 2026-11-21: `ssh -G` took 0.008-0.010 s, and a
 wrapper holding its lock never returned), so a program that ignores TERM cannot hold the
-push. The deadline is a perl process; when perl is not on PATH the script says so and
+push. The grace KILL stays armed after the leader exits, so a grandchild that ignored
+TERM and still holds the probe's output is killed too. The deadline is a perl process; when perl is not on PATH the script says so and
 exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
 missing keepalive. A probed `ssh` keeps that answer, including an empty one when the
 deadline kills it. Any other empty

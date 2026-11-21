@@ -936,6 +936,36 @@ def _linked_test(source: str) -> str:
     )
 
 
+def _stage_ge_core(repo: Path) -> None:
+    """Copy ge-core's source beside a copied hook so gate_temp can import it."""
+    source = Path(__file__).parents[2] / "packages" / "ge-core" / "src"
+    shutil.copytree(source, repo / "packages" / "ge-core" / "src")
+
+
+def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> None:
+    """A fixture path under packages/ge-core is written in the temporary repo."""
+    real = Path(__file__).parents[2] / "packages/ge-core/src/ge_core/models/task.py"
+    original = real.read_bytes()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    target = repo / "packages/ge-core/src/ge_core/models/task.py"
+    try:
+        _stage_ge_core(repo)
+        target.write_text("VALUE = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "packages"], cwd=repo, check=True)
+        staged = subprocess.check_output(
+            ["git", "show", ":packages/ge-core/src/ge_core/models/task.py"],
+            cwd=repo,
+        )
+        assert real.read_bytes() == original
+        assert staged == b"VALUE = 1\n"
+        assert not (repo / "packages" / "ge-core").is_symlink()
+    finally:
+        if real.read_bytes() != original:
+            real.write_bytes(original)
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],

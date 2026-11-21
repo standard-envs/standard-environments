@@ -143,6 +143,7 @@ local $SIG{ALRM} = sub {
         kill "TERM", -$pid;
         alarm 1;
     } else {
+        $phase = 2;
         kill "KILL", -$pid;
     }
 };
@@ -150,7 +151,16 @@ alarm $deadline;
 while (waitpid($pid, 0) < 0) {
     last unless $! == EINTR;
 }
-alarm 0;
+if ($phase == 0) {
+    alarm 0;
+} else {
+    # The leader can exit on TERM while a grandchild ignores it and holds
+    # the pipe. The grace KILL stays armed until it fires.
+    while ($phase < 2) {
+        sleep 2;
+    }
+    alarm 0;
+}
 ' "$probe_deadline" "$@"
 }
 
