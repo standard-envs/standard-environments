@@ -471,7 +471,9 @@ row whether or not it uses OpenRouter, so while a row is expired every submit of
 kind fetches once, until one stores a usable list. Concurrent misses each fetch and
 store, and the advisory lock below keeps the newest list. Plugin runs, Harbor checks and
 agent retries read the row when first needed and, on a miss, fetch live without storing,
-once per check, so a plugin run fetches once per role. A model OpenRouter retires
+once per check, so a plugin run fetches once per role. Own-key pricing does not read
+the row: `own_key_catalog` asks OpenRouter live once per job, primed or not, as before
+this change, so an own-key run group of 4 tasks asks 4 times. A model OpenRouter retires
 stays admissible until the row is next written, at most a day later. A stored model
 that no longer validates makes both `StoredPlatformCatalog` and `stored_gateway_models`
 return no list and log an error. A credential's own list still fetches live, and the gateway holds nothing

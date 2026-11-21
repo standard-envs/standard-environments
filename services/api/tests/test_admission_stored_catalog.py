@@ -21,6 +21,7 @@ from run_groups_api_support import (
 from test_gateway_catalog_reasoning import _intent
 from test_jobs_api import (  # noqa: F401  (task is a fixture)
     _RecordingGatewayRouteLifecycle,
+    _with_anthropic_byok,
     _with_gateway_registry,
     _with_meter,
     task,
@@ -51,6 +52,7 @@ from ge_api.services.platform_catalogs import (
 from ge_api.testing import as_user, worker_sessions
 from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
 from ge_core.adapters.model_catalogs import (
+    GatewayCatalogSource,
     build_model_catalog_service,
     unavailable_catalog,
 )
@@ -470,3 +472,47 @@ async def test_a_refused_comparison_arm_commits_the_refreshed_row_and_no_run(
     jobs = await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
     assert (await _group_count(session), jobs) == (0, jobs_before)
     assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+
+
+async def test_an_own_key_launch_takes_no_price_from_a_day_old_row(
+    client,
+    api_app,
+    session,
+    task,  # noqa: F811
+    tmp_path,
+) -> None:
+    """A day-old stored row pricing the model, with OpenRouter down, prices no own-key
+    model: an Anthropic key's launch is refused, as the guide says (PR 2570 r3)."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    now = await database_now(session)
+    await store_platform_catalog(
+        session,
+        "openrouter",
+        _catalog(now - PRICE_MAX_AGE, "anthropic/claude-haiku-5.5"),
+    )
+    gateway = _Gateway(_DOWN)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "Anthropic model requires a fresh credential-scoped price"
+    )
+    # The prime asks once and the own-key price asks again, live (named in the PR).
+    assert len(gateway.asked) == 2
