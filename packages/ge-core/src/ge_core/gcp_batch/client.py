@@ -108,7 +108,10 @@ TERMINAL_STATES = frozenset({SUCCEEDED, FAILED, CANCELLED})
 LIVE_STATES = frozenset({QUEUED, SCHEDULED, RUNNING, CANCELLATION_IN_PROGRESS})
 #: Names the user a job runs for (#1796), so Google billing can group VM spend by it.
 USER_LABEL = "ge-user"
-#: Google's rule for a label value; sign-in ids (UUIDs) meet it, a CLI-made id may not.
+#: The ASCII part of Google's label-value rule; sign-in ids (UUIDs) meet it.
+# Review finding shown invalid: Google also allows international lowercase letters,
+# but Batch refuses a whole job over a label it rejects and no test reaches Google,
+# so only a CLI-made id outside ASCII goes unlabelled.
 _LABEL_VALUE = re.compile(r"[a-z0-9_-]{1,63}")
 logger = logging.getLogger(__name__)
 

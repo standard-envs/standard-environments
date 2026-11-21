@@ -47,3 +47,31 @@
   status: pass
   method: "Re-read the rollout and verification paragraphs against skill2env/gcp_runner.py _launch (owner_id from control/request.json written at submit) and gcp_batch_runner.py (typed.submitted_by from the handle). The gcloud describe steps were not run (no labelled job exists before deploy; this lane makes no GCP calls). The rest of the note was not re-read."
   details: "Review round (Devin): the rollout cutoff differs by lane (in-flight skill2env conversions label later phases; trials submitted before deploy do not), and the note says how to confirm the first labelled job's VM, disk and export rows after deploy."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:40:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentences in each note against gcp_batch/client.py (_LABEL_VALUE, _build's warning branch), services/identity.py (sign-in mints str(uuid4())) and ge_api/cli.py _ensure_user (a CLI-supplied id). Google's international-letter label rule is from its documentation, not a live read (no GCP calls). The rest of each note was not re-read."
+  details: "Review round 4 (github-actions): each note now says ge-user is set only when the id is a label value, and the metering note calls [a-z0-9_-]{1,63} the ASCII part of Google's rule rather than the whole rule."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:40:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentences in each note against gcp_batch/client.py (_LABEL_VALUE, _build's warning branch), services/identity.py (sign-in mints str(uuid4())) and ge_api/cli.py _ensure_user (a CLI-supplied id). Google's international-letter label rule is from its documentation, not a live read (no GCP calls). The rest of each note was not re-read."
+  details: "Review round 4 (github-actions): each note now says ge-user is set only when the id is a label value, and the metering note calls [a-z0-9_-]{1,63} the ASCII part of Google's rule rather than the whole rule."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:40:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentences in each note against gcp_batch/client.py (_LABEL_VALUE, _build's warning branch), services/identity.py (sign-in mints str(uuid4())) and ge_api/cli.py _ensure_user (a CLI-supplied id). Google's international-letter label rule is from its documentation, not a live read (no GCP calls). The rest of each note was not re-read."
+  details: "Review round 4 (github-actions): each note now says ge-user is set only when the id is a label value, and the metering note calls [a-z0-9_-]{1,63} the ASCII part of Google's rule rather than the whole rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:40:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentences in each note against gcp_batch/client.py (_LABEL_VALUE, _build's warning branch), services/identity.py (sign-in mints str(uuid4())) and ge_api/cli.py _ensure_user (a CLI-supplied id). Google's international-letter label rule is from its documentation, not a live read (no GCP calls). The rest of each note was not re-read."
+  details: "Review round 4 (github-actions): each note now says ge-user is set only when the id is a label value, and the metering note calls [a-z0-9_-]{1,63} the ASCII part of Google's rule rather than the whole rule."

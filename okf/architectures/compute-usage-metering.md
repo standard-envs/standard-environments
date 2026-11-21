@@ -324,8 +324,9 @@ the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), skill2env 
 request's `owner_id`, and `gcpbatch`-lane plugin runs their launcher, whom their usage attempt
 also names (the credential owner pays only the model gateway's tokens). The value is the UUID,
 never an email: label values cannot hold `@` or `.`, and the export would carry personal data.
-An id that breaks Google's label rule (`[a-z0-9_-]{1,63}`; only a CLI-made id can) is left
-off with a warning, because Batch refuses a job with an invalid label. The label names who the
+An id outside `[a-z0-9_-]{1,63}` (only a CLI-made id can be) is left off with a warning. That
+is the ASCII part of Google's label rule, which also allows international lowercase letters;
+they are not attempted, because Batch refuses the whole job over a label it rejects. The label names who the
 VM ran for and does not apply "Who pays": a preempted attempt these books give the platform
 still carries its user. The rollout cutoff differs by lane. A trial carries it only when it was
 submitted after this shipped, because a trial handle saved before has no `submitted_by` and its
