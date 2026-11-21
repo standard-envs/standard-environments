@@ -1,0 +1,28 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-42-harness-trees-stored"
+  at: "2026-11-21T14:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py gained one export, HarnessUpstreamTree. Searched each note for tables/__init__, __init__ and db/tables: each lists the file only in covers and none describes its exports or names a harness table. The notes were not re-read in full."
+  details: "db/tables/__init__.py exports the new harness_upstream_trees table; no table, route or file location these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-42-harness-trees-stored"
+  at: "2026-11-21T14:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py gained one export, HarnessUpstreamTree. Searched each note for tables/__init__, __init__ and db/tables: each lists the file only in covers and none describes its exports or names a harness table. The notes were not re-read in full."
+  details: "db/tables/__init__.py exports the new harness_upstream_trees table; no table, route or file location these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-42-harness-trees-stored"
+  at: "2026-11-21T14:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py gained one export, HarnessUpstreamTree. Searched each note for tables/__init__, __init__ and db/tables: each lists the file only in covers and none describes its exports or names a harness table. The notes were not re-read in full."
+  details: "db/tables/__init__.py exports the new harness_upstream_trees table; no table, route or file location these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-42-harness-trees-stored"
+  at: "2026-11-21T14:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/db/tables/__init__.py gained one export, HarnessUpstreamTree. Searched each note for tables/__init__, __init__ and db/tables: each lists the file only in covers and none describes its exports or names a harness table. The notes were not re-read in full."
+  details: "db/tables/__init__.py exports the new harness_upstream_trees table; no table, route or file location these notes describe changed."

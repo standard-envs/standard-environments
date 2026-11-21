@@ -179,6 +179,7 @@ from ge_api.db.tables.harbor import (
 )
 from ge_api.db.tables.harness_library import HarnessVersion
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_api.db.tables.harness_upstream_trees import HarnessUpstreamTree
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
@@ -438,6 +439,7 @@ __all__ = [
     "GcpZoneStockout",
     "GtGrade",
     "HarnessReleaseRow",
+    "HarnessUpstreamTree",
     "HumanReviewCandidate",
     "HumanReviewCollection",
     "HumanReviewDecision",
