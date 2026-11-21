@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import replace
-from datetime import datetime
-from uuid import uuid4
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -35,15 +36,19 @@ from test_platform_catalogs import (  # noqa: F401  (wakes is a fixture)
     _service,
     wakes,
 )
+from test_run_group_reruns import _finish, _launch
+from test_run_groups_custom_source import OWNER, _custom_benchmark
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables import (
+    Campaign,
     GatewayPlatformCatalog,
     JobSubmission,
     PlatformCatalog,
     RunGroup,
     UserCredential,
 )
+from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
@@ -66,6 +71,7 @@ from ge_core.adapters.model_catalogs import (
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import CatalogUnavailableReason, ModelCatalog
+from ge_core.ports.runner import RunStatus
 
 TIERED = "deepseek/deepseek-v4-flash"
 _DOWN = unavailable_catalog(
@@ -210,11 +216,12 @@ async def test_a_failed_fetch_on_an_expired_row_refuses_as_today_and_asks_once(
     assert stored is not None and stored.observed_at == now - PRICE_MAX_AGE
 
 
+@pytest.mark.parametrize("empty", [False, True], ids=["down", "empty"])
 async def test_a_failed_fetch_keeps_the_expired_rows_reasoning_default(
-    session,
+    session, empty: bool
 ) -> None:
-    """With the row a day old and OpenRouter down, a platform route still freezes the
-    provider's default effort from the row at any age, as before, and asks once."""
+    """With the row a day old and OpenRouter down or listing nothing, a platform route
+    still freezes the provider's default effort from the row at any age, asking once."""
     sessions = worker_sessions(session)
     now = await database_now(session)
     expired = _tiered(now - PRICE_MAX_AGE)
@@ -228,7 +235,7 @@ async def test_a_failed_fetch_keeps_the_expired_rows_reasoning_default(
         ),
     )
     await store_platform_catalog(session, "openrouter", expired)
-    gateway = _Gateway(_DOWN)
+    gateway = _Gateway(_catalog(now) if empty else _DOWN)
     service = _service(sessions, gateway)
 
     admission = await ModelAdmission().prime(session, service)
@@ -530,3 +537,214 @@ async def test_an_own_key_launch_takes_no_price_from_a_day_old_row(
     )
     # The prime asks once and the own-key price asks again, live (named in the PR).
     assert len(gateway.asked) == 2
+
+
+def _stored_service(api_app, session, gateway: _Gateway) -> None:
+    """Wire the catalogs as production does over *gateway*, OpenRouter stored."""
+    api_app.state.model_catalogs = build_model_catalog_service(
+        gateway,
+        secret_store=api_app.state.services.secrets,
+        stored=stored_platform_catalogs(worker_sessions(session)),
+    )
+
+
+async def test_a_rerun_refreshes_a_missing_row_before_it_locks_its_source(
+    client, api_app, session, users
+) -> None:
+    """Run again stores a missing list before `rerun_request` takes its lock, so the
+    refresh's commit before its fetch never releases that lock."""
+    benchmark_id, forks = await _custom_benchmark(session, count=1)
+    selection = {"mode": "subset", "task_ids": [str(forks[0].task_id)]}
+    first = await _launch(client, benchmark_id, selection, "eq-37-rerun-first")
+    await _finish(session, first)
+    gateway = _Gateway(_catalog(await database_now(session), "acme/alpha"))
+    _stored_service(api_app, session, gateway)
+    scope = json.dumps(["run-group-rerun", first["group_id"]])
+    commits: list[tuple[int, bool]] = []
+
+    def note(sync_session) -> None:
+        """Record the fetches so far and whether this commit holds the rerun lock."""
+        held = sync_session.connection().scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+                " AND pid = pg_backend_pid()"
+                " AND ((classid::bigint << 32) | objid::bigint)"
+                " = hashtextextended(:scope, 0)"
+            ),
+            {"scope": scope},
+        )
+        commits.append((len(gateway.asked), bool(held)))
+
+    sa.event.listen(session.sync_session, "before_commit", note)
+    try:
+        again = await client.post(
+            f"/run-groups/{first['group_id']}/rerun",
+            json={"idempotency_key": "eq-37-rerun-again"},
+            headers=as_user(OWNER),
+        )
+    finally:
+        sa.event.remove(session.sync_session, "before_commit", note)
+
+    assert again.status_code == 202, again.text
+    assert len(gateway.asked) == 1
+    # The suite's xact locks outlive its savepoint commits, so pg_locks shows them.
+    before_fetch = [held for asked, held in commits if asked == 0]
+    assert before_fetch and not any(before_fetch), commits
+    assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+
+
+async def test_a_campaign_start_stores_a_missing_row_before_its_reservation(
+    client, api_app, session, users
+) -> None:
+    """A campaign start stores a missing list before `_reserve` writes the campaign, so
+    the refresh's commit before its fetch carries no campaign row."""
+    request = await _versioned_codex_launch(client, session, None, enabled=True)
+    base = request("unused")
+    credential = await session.scalar(
+        sa.select(UserCredential.credential_id).where(UserCredential.user_id == USER)
+    )
+    run = {
+        **base["run"],
+        "credential_id": str(credential),
+        "models": ["openai/gpt-unlisted"],
+    }
+    gateway = _Gateway(_catalog(await database_now(session), "acme/alpha"))
+    _stored_service(api_app, session, gateway)
+    await session.commit()
+    commits: list[tuple[int, bool]] = []
+
+    def note(sync_session) -> None:
+        """Record the fetches so far and whether this commit would write a campaign."""
+        held = [*sync_session.new, *sync_session.identity_map.values()]
+        commits.append((len(gateway.asked), any(isinstance(o, Campaign) for o in held)))
+
+    sa.event.listen(session.sync_session, "before_commit", note)
+    try:
+        response = await client.post(
+            "/campaigns",
+            json={
+                "from_ordinal": 0,
+                "to_ordinal": 1,
+                "idempotency_key": "eq-37-campaign",
+                "run": run,
+                "dataset_id": base["dataset_id"],
+            },
+            headers=as_user(USER),
+        )
+    finally:
+        sa.event.remove(session.sync_session, "before_commit", note)
+
+    assert response.status_code == 409, response.text
+    assert len(gateway.asked) == 1
+    before_fetch = [campaign for asked, campaign in commits if asked == 0]
+    assert before_fetch and not any(before_fetch), commits
+    assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+
+
+@pytest.mark.parametrize("down", [False, True], ids=["answers", "down"])
+async def test_an_agent_retry_checks_its_model_against_the_list_it_primed(
+    client,
+    api_app,
+    session,
+    users,
+    task,  # noqa: F811
+    down: bool,
+) -> None:
+    """A retry fetches a missing list before it locks its source, then checks the model
+    against that answer; with OpenRouter down it refuses, having asked once."""
+    key = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=USER,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="openrouter",
+        secret="sk-or-v1-retry-prime-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="eq-37-retry-prime",
+    )
+    listed = _catalog(await database_now(session), "acme/alpha")
+    gateway = _Gateway(listed)
+    _stored_service(api_app, session, gateway)
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["archipelago-loop"],
+            "models": ["openrouter/acme/alpha"],
+            "credential_id": str(key.credential_id),
+            "estimated_usd": 0.0,
+        },
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.execute(sa.delete(PlatformCatalog))
+    gateway.catalog = _DOWN if down else listed
+    gateway.asked.clear()
+    await session.commit()
+    events: list[tuple[str, int]] = []
+
+    def commit(_sync_session) -> None:
+        """Record a commit and the fetches made before it."""
+        events.append(("commit", len(gateway.asked)))
+
+    def lock(_connection, _cursor, statement, *_rest) -> None:
+        """Record the read that locks the source job and the fetches made before it."""
+        if "FROM job_submissions" in statement and "FOR NO KEY UPDATE" in statement:
+            events.append(("lock", len(gateway.asked)))
+
+    connection = (await session.connection()).sync_connection
+    sa.event.listen(session.sync_session, "before_commit", commit)
+    sa.event.listen(connection, "before_cursor_execute", lock)
+    try:
+        retried = await client.post(
+            f"/jobs/{source.job_id}/retry-agent", headers=as_user(USER)
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", lock)
+        sa.event.remove(session.sync_session, "before_commit", commit)
+
+    if down:
+        assert retried.status_code == 409, retried.text
+        assert "openrouter catalog provider_unavailable" in retried.text
+    else:
+        assert retried.status_code == 202, retried.text
+    # The model check reads the answer the prime fetched instead of asking again.
+    assert len(gateway.asked) == 1
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert (stored is None) is down
+    locked = next(at for at, (what, _) in enumerate(events) if what == "lock")
+    # The fetch, and every commit before it, comes before the source job's lock.
+    assert events[locked] == ("lock", 1), events
+    before_fetch = [
+        at for at, (what, asked) in enumerate(events) if what == "commit" and asked == 0
+    ]
+    assert before_fetch and max(before_fetch) < locked, events
+
+
+async def test_a_gateway_harbor_check_admits_its_option_from_a_fresh_row(
+    session,
+) -> None:
+    """A Harbor check's gateway pick admits its effort against a row under a day old,
+    with no live request, while OpenRouter is down."""
+    from ge_api.services.harbor_checks import _checker_kwargs
+    from ge_api.services.plugin_runs import PluginPick
+
+    sessions = worker_sessions(session)
+    now = await database_now(session)
+    await store_platform_catalog(session, "openrouter", _tiered(now))
+    gateway = _Gateway(_DOWN)
+    model = f"openrouter/{TIERED}"
+    pick = PluginPick("goose", model, None, {"reasoning_effort": "high"}, None)
+
+    kwargs = await _checker_kwargs(
+        session, _service(sessions, gateway), "goose", pick, model
+    )
+
+    assert kwargs == {"reasoning_effort": "high"}
+    assert gateway.asked == []

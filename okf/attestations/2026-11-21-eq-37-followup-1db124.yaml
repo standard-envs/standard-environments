@@ -1,0 +1,72 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:40Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up (2026-11-21): read the stored-list paragraph's changed sentences against ModelAdmission.catalog's display fallback (an unavailable or empty snapshot reads the row), the retry_agent route's prime in routers/jobs.py, the unprimed callers (harbor_checks._checker_kwargs via gateway_option_models, the four launch_plugin_run callers) and admission_snapshot's day limit; the rest of the note was not re-read."
+  details: "An agent retry now primes; a fetch listing no models leaves the frozen reasoning default on the row; a retired model stays admissible until the row is replaced or turns a day old; plugin runs and Harbor checks stay unprimed, with the reason."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:41Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up (2026-11-21): read the stored-row sentence after the identical-submission admission paragraph against the retry_agent route's prime and retry_agent_job's model_admission; the rest of the note was not re-read."
+  details: "Names that an agent retry also checks the public OpenRouter list against its stored row."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:39:41Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up, PR 2586 review (2026-11-21): read the agent-retry sentence in each note against retry_agent_job's three branches (a gateway route skips the model check, a native one passes model_admission to validate_models_for_selected_credential, a priced model_route re-admits through DirectOpenRouterGateway.prepare_run, which reads the key's own list from its fresh cache or list_models); the rest of each note was not re-read."
+  details: "Says a native retry's model check reads the stored row and a priced own-key retry checks its key's own list through prepare_run, as before."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:39:41Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up, PR 2586 review (2026-11-21): read the agent-retry sentence in each note against retry_agent_job's three branches (a gateway route skips the model check, a native one passes model_admission to validate_models_for_selected_credential, a priced model_route re-admits through DirectOpenRouterGateway.prepare_run, which reads the key's own list from its fresh cache or list_models); the rest of each note was not re-read."
+  details: "Says a native retry's model check reads the stored row and a priced own-key retry checks its key's own list through prepare_run, as before."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T22:03:36Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up, PR 2586 review round 2 (2026-11-21): read the agent-retry sentence in each note against retry_agent_job, which returns a replacement found by retry_of_job_id before the native model check and before prepare_run; the rest of each note was not re-read."
+  details: "Says a retry whose replacement already exists returns it with neither check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T22:03:36Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up, PR 2586 review round 2 (2026-11-21): read the agent-retry sentence in each note against retry_agent_job, which returns a replacement found by retry_of_job_id before the native model check and before prepare_run; the rest of each note was not re-read."
+  details: "Says a retry whose replacement already exists returns it with neither check."

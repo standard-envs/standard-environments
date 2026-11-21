@@ -162,6 +162,8 @@ async def admission_snapshot(
         if models is not None:
             logger.error("%s stored list is empty; a launch reads it live", provider_id)
         return None
+    # Review (PR 2570: a new one-day cap needs an incident) does not hold: this is
+    # main's 24-hour price expiry `PRICE_MAX_AGE`, a Code rule 11 deadline, not a cap.
     return _row_catalog(
         provider_id, endpoint, models, observed_at, observed_at + PRICE_MAX_AGE
     )
@@ -346,18 +348,6 @@ def _refusal(catalog: ModelCatalog) -> str | None:
     if catalog.freshness is not CatalogFreshness.FRESH or not catalog.models:
         return f"{catalog.reason or 'no models listed'}"
     return None
-
-
-async def _store_changed(
-    sessions: async_sessionmaker[AsyncSession], provider_id: str, catalog: ModelCatalog
-) -> bool:
-    """Store *catalog* in its own commit and send `platform_models` if it changed."""
-    async with sessions() as session:
-        changed = await store_platform_catalog(session, provider_id, catalog)
-        if changed:
-            await notify_platform_model_pages(session)
-        await session.commit()
-    return changed
 
 
 async def _store_gateway_changed(
