@@ -125,8 +125,10 @@ async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
     client, session, monkeypatch, head_listing
 ):
     """HEAD moves, so each stored HEAD row replaces its repository's last one and a
-    publisher cannot grow the table; a pin any catalog location names stays."""
+    publisher cannot grow the table; a catalog pin and other repositories' rows stay."""
     stub_upstream(monkeypatch, [], {"main.py": 9})
+    session.add(HarnessUpstreamTree(repo="example/other", revision=HEAD, sizes={}))
+    await session.commit()
     heads = iter(digit * 40 for digit in "123")
 
     async def head(client, repo):
@@ -154,10 +156,34 @@ async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
             f"/harnesses/{name}/tree", params=params, headers=headers
         )
         assert response.status_code == 200, response.text
-    rows = await session.scalars(
-        sa.select(HarnessUpstreamTree.revision).order_by(HarnessUpstreamTree.revision)
+    rows = await session.execute(
+        sa.select(HarnessUpstreamTree.repo, HarnessUpstreamTree.revision).order_by(
+            HarnessUpstreamTree.repo, HarnessUpstreamTree.revision
+        )
     )
-    assert rows.all() == ["3" * 40, REVISION]
+    assert [tuple(row) for row in rows] == [
+        ("example/moving", "3" * 40),
+        ("example/moving", REVISION),
+        ("example/other", HEAD),
+    ]
+
+
+def test_catalog_pins_skip_a_harbor_agent_that_cannot_import(monkeypatch):
+    """A Harbor agent whose optional import fails stays in the catalog and pins no
+    GitHub commit, so every other entry's pins are still read."""
+    real = harness_sources.source_location
+    failed: list[str] = []
+
+    def location(name, view):
+        """Fail one Harbor implementation's import, as a missing optional extra does."""
+        if name == "computer-1":
+            failed.append(name)
+            raise ModuleNotFoundError("No module named 'harbor.agents.computer_1'")
+        return real(name, view)
+
+    monkeypatch.setattr(harness_sources, "source_location", location)
+    assert harness_sources.catalog_pins("scaleapi/mcp-atlas")
+    assert failed == ["computer-1"]
 
 
 def table_rows() -> sa.Select:

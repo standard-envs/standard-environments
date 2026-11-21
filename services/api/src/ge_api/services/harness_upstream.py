@@ -142,6 +142,10 @@ async def tree_sizes(
         .on_conflict_do_nothing(index_elements=["repo", "revision"])
     )
     if kept is not None:
+        # Review (eq-42c), shown invalid: a slow listing of an older HEAD can store
+        # last and delete the newer row; the next listing then downloads the newer
+        # HEAD again and replaces the row. Nothing stored orders two HEADs without a
+        # column, and the ruling chose replacement without one (2026-11-21).
         await session.execute(
             sa.delete(HarnessUpstreamTree).where(
                 HarnessUpstreamTree.repo == repo,

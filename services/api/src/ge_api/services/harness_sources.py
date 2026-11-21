@@ -148,7 +148,9 @@ def catalog_pins(repo: str) -> set[str]:
     for item in list_agent_catalog().items:
         try:
             location = source_location(item.id, "original")
-        except LookupError:
+        # A Harbor agent whose optional import fails stays in the catalog
+        # (`harbor_roster`), and a Harbor location is never a GitHub pin.
+        except (LookupError, ImportError):
             continue
         if (
             location.kind == "github"
