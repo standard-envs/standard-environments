@@ -37,6 +37,8 @@ from ge_api.db.tables import (
     UserCredential,
     UserPluginPick,
 )
+from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.access_looks import mark_access_looks
 from ge_api.services.analyses import (
     AnalysisRefused,
     AnalysisTargetMissing,
@@ -753,6 +755,9 @@ async def save_settings(
     row.launch = launch
     row.updated_by = principal.user_id
     row.updated_at = datetime.now(UTC)
+    # A chat on this plugin stops at its next look if the new switch or picks refuse it;
+    # a save that changes nothing costs each live chat one recheck.
+    await mark_access_looks(session, chats=TaskQaSession.plugin == name)
     await session.flush()
     if own:
         await _write_own_picks(session, principal.user_id, found, given)

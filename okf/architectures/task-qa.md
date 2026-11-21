@@ -879,9 +879,10 @@ A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker checks revocation and execution status each time the generation's workflow is
 woken (`task_qa_poll`, evaluating `credential_health` at `max(datetime.now(UTC), workflow_now)`
 under `task-qa-credential-expiry-v1/<waits>`): the execution's Cloud Run audit entry (`ge-run-events`), the
-reconcile's execution listing, a status or generation change on the session row, or the batch
-status sweep finding access gone (every `poll_interval_seconds`) sets `look_at`
-(`temporal-orchestration.md`), while a credential that is never refreshed (an API key given an
+reconcile's execution listing, a status or generation change on the session row, a write that
+ends access (a tombstone of the owner or payer, a credential revoke or rejected probe, a save of
+the plugin's settings, a role change of the owner) or the batch status sweep finding access gone
+(every `poll_interval_seconds`) sets `look_at` (`temporal-orchestration.md`), while a credential that is never refreshed (an API key given an
 expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
 waking live pre-deploy sessions once at control-worker startup, and a re-import that fills in a held

@@ -1,0 +1,70 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:35Z"
+  kind: reread
+  status: pass
+  method: "Read the waking and timers section and the batch-status-sweep, plugin-run and Task QA wake paragraphs against access_looks.py, credentials.py (revoke_credential, preflight probe), identity_lifecycle.py, plugin_runs.py save_settings, user_roles.py set_role and plugin_runs.py plugin_run_poll (parties_active only, credential_health read once at launch); other sections were not re-read"
+  details: "Adds the paragraph on the four writes that set look_at on live runs and chats and two clauses naming them as wake sources; the sweep's access lap is unchanged in this commit."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:36Z"
+  kind: reread
+  status: pass
+  method: "Read the generation-wake paragraph (credential_health, look_at wake sources, expiry deadline) against task_qa_poll and the four write sites; the rest of the note was not re-read"
+  details: "Names the four writes (tombstone, credential revoke or rejected probe, plugin settings save, owner role change) as wake sources beside the sweep."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:37Z"
+  kind: reread
+  status: pass
+  method: "Read the IdentityLifecycle.reconcile and drain paragraphs against identity_lifecycle.py's tombstone page and its new mark_access_looks call; the webhook and sync-schedule sections were not re-read"
+  details: "A page that stores tombstones also sets look_at on the live plugin runs and Task QA chats those accounts submitted, own or pay for."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:40Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run launch paragraph (wake sources for the run's workflow) against plugin_runs.py's poll and the new tombstone mark; the Where run files live section and the rest of the note were not re-read"
+  details: "Adds a tombstone of the launcher or payer to the sources that set look_at on a queued plugin run."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:42Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-32 row (deleted users, tombstone page, plugin run cancel) against identity_lifecycle.py and access_looks.py; TM-30 and the other rows were not re-read"
+  details: "TM-32 now says a tombstone page sets look_at on the deleted user's live plugin runs and Task QA chats in its own commit; what the row says is not implemented is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md, temporal-orchestration.md or user_roles.py changed; searched each for look_at, sweep, mark_revoked, session_revoked, tombstone, revoked, set_role and poll_interval and found no match (benchmark-builder's who-may-chat lines 26-31 read, unchanged); the rest was not read"
+  details: "No claim in these notes names the sweep, a look mark or a role-change effect on chats."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md, temporal-orchestration.md or user_roles.py changed; searched each for look_at, sweep, mark_revoked, session_revoked, tombstone, revoked, set_role and poll_interval and found no match (benchmark-builder's who-may-chat lines 26-31 read, unchanged); the rest was not read"
+  details: "No claim in these notes names the sweep, a look mark or a role-change effect on chats."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md, temporal-orchestration.md or user_roles.py changed; searched each for look_at, sweep, mark_revoked, session_revoked, tombstone, revoked, set_role and poll_interval and found no match (benchmark-builder's who-may-chat lines 26-31 read, unchanged); the rest was not read"
+  details: "No claim in these notes names the sweep, a look mark or a role-change effect on chats."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md, temporal-orchestration.md or user_roles.py changed; searched each for look_at, sweep, mark_revoked, session_revoked, tombstone, revoked, set_role and poll_interval and found no match (benchmark-builder's who-may-chat lines 26-31 read, unchanged); the rest was not read"
+  details: "No claim in these notes names the sweep, a look mark or a role-change effect on chats."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:36:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because security-threat-model.md changed; searched for look_at, sweep, mark_revoked, tombstone, TM-32, revoked, poll_interval and identity_lifecycle and read the one sweep sentence (line 1060, about GcpBatchRunner handles); the rest was not read"
+  details: "That sentence concerns the Batch status listing, which this change leaves alone."
