@@ -31,6 +31,7 @@ sources:
   - "cli/tests/test_bounded_suite_skip_report.py"
   - "cli/tests/test_surface_map.py"
   - "cli/tests/test_prepush_scope.py"
+  - "cli/tests/test_compile_graph.py"
   - "cli/tests/test_script_package_selector.py"
   - ".githooks/pre-push"
   - "scripts/suite_lock.py"

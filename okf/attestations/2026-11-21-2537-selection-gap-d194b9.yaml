@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Reread the map-selection steps in both notes against select, _aimed_at, _importers, SurfaceMap.links and SurfaceMap.imports in scripts/surface_map.py after the review fixes, and the three #2537 tests in cli/tests/test_surface_map.py (83 passed)"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2537-selection-gap"
+  at: "2026-11-21T15:40:56Z"
+  kind: reread
+  status: pass
+  method: "Reread the Motion compile-graph paragraph (install fallback, fail-closed line, no-motion tree, deleted path, graph contents) against scripts/compile_graph.py and the seven tests moved unchanged into cli/tests/test_compile_graph.py for #2532; added that file to sources"
