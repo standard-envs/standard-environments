@@ -1918,6 +1918,21 @@ time.sleep(30)
             os.kill(child_pid, signal.SIGKILL)
 
 
+async def _await_pid_written(pid_written: asyncio.Future[int], timeout: float) -> int:
+    """Wait for the child PID without losing it when readiness times out."""
+    return await asyncio.wait_for(asyncio.shield(pid_written), timeout=timeout)
+
+
+async def test_a_pid_readiness_timeout_leaves_the_pid_available_for_cleanup() -> None:
+    """Cleanup can still receive and stop a child that starts after the deadline."""
+    pid_written: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    with pytest.raises(TimeoutError):
+        await _await_pid_written(pid_written, timeout=0)
+    assert not pid_written.cancelled()
+    pid_written.set_result(123)
+    assert await pid_written == 123
+
+
 async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
     tmp_path: Path,
 ) -> None:
@@ -1992,7 +2007,7 @@ while True:
         supervisor_pid = int(handle.external_ref)
         await asyncio.wait_for(pid_file_opened, timeout=5)
         allow_write.set()
-        harbor_pid = await asyncio.wait_for(pid_written, timeout=5)
+        harbor_pid = await _await_pid_written(pid_written, timeout=5)
         secret_file = runner.job_dir(spec.job_id) / "secrets" / "codex-auth.json"
         runtime_record = runner.job_dir(spec.job_id) / "runtime.json"
         assert secret_file.exists()
