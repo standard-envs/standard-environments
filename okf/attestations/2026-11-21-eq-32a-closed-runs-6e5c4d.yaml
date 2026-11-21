@@ -10,3 +10,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched campaigns.md for the watched-run close (planned set, unlocked re-read, UPDATE job_submissions.status). The only analyze-board hit is its sources line. The event-chain and campaign-lock sentences were read and do not state that close. The rest of the note was not read against campaigns.py."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/eq/32a-closed-runs"
+  at: "2026-11-21T21:39:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Run ends close sentence against run_ends._closed_runs, runs_ended, plan_settled and score_projection._drain. Both late-finish tests passed on the ported tree. The rest of the note was not re-read. verified: was not stamped."
