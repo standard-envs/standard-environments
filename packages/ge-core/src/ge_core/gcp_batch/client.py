@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -106,6 +108,9 @@ TERMINAL_STATES = frozenset({SUCCEEDED, FAILED, CANCELLED})
 LIVE_STATES = frozenset({QUEUED, SCHEDULED, RUNNING, CANCELLATION_IN_PROGRESS})
 #: Names the user a job runs for (#1796), so Google billing can group VM spend by it.
 USER_LABEL = "ge-user"
+#: Google's rule for a label value; sign-in ids (UUIDs) meet it, a CLI-made id may not.
+_LABEL_VALUE = re.compile(r"[a-z0-9_-]{1,63}")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,8 +335,15 @@ class GoogleBatchClient:
         """The Batch job for `request`: one container on one VM, using the request's
         own Docker options and volumes when it gives them."""
         labels = dict(request.labels)
-        if request.user_id is not None:
+        if request.user_id is not None and _LABEL_VALUE.fullmatch(request.user_id):
             labels[USER_LABEL] = request.user_id
+        elif request.user_id is not None:
+            # Batch refuses the whole job over an invalid label, so the id is left off.
+            logger.warning(
+                "%s carries no %s: its user id is no label value",
+                request.job_id,
+                USER_LABEL,
+            )
         container = batch_v1.Runnable.Container(
             image_uri=request.image,
             commands=list(request.args),

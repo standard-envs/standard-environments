@@ -572,6 +572,8 @@ class PluginRunActivities:
             ),
             lane=found.manifest.lane,
             resources=found.manifest.resources,
+            # Review finding shown invalid: the usage record above charges this compute
+            # to the launcher too; the payer pays only the model gateway's tokens.
             user_id=launcher,
         )
         try:

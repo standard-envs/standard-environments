@@ -1541,6 +1541,17 @@ def test_google_batch_job_labels_the_job_and_its_vms_with_the_user() -> None:
     assert dict(unowned.allocation_policy.labels) == {"ge-job-id": "j"}
 
 
+@pytest.mark.parametrize("user_id", ["Alice@corp.com", "auth0|42", "a" * 64, ""])
+def test_a_user_id_google_refuses_as_a_label_value_is_left_off(user_id: str) -> None:
+    """#1796: the CLI stores any id, and Batch refuses a job whose label is invalid."""
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    job = client._build(_bound_request(labels={"ge-job-id": "j"}, user_id=user_id))
+    assert dict(job.labels) == {"ge-job-id": "j"}
+    assert dict(job.allocation_policy.labels) == {"ge-job-id": "j"}
+
+
 async def test_every_phase_of_a_trial_is_launched_for_its_submitter(
     tmp_path: Path,
 ) -> None:

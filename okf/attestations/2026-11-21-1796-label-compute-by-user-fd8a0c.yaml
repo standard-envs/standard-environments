@@ -26,3 +26,17 @@
   status: pass
   method: "Read only the added passages against gcp_batch/client.py (USER_LABEL, _build), handle.py (submitted_by), gcp_batch_runner.py (_job_request, both GcpBatchHandle constructions), skill2env/gcp_runner.py (_launch), batch_plugin_jobs.py (BatchPluginJobs.run, LaneJobs.run), plugin_runs.py (launch), review_runners.py, cloud_run_jobs.py (:run overrides) and compute_v1.Reservation's fields; the six new tests failed before the change and pass after. The rest of each note was not re-read; the Cloud Billing Reports steps and Batch's copying of allocation labels onto VMs are from Google's documented behaviour, not a live read (no GCP calls)."
   details: "ge-user label (#1796): BatchJobRequest.user_id becomes the ge-user label on each Batch job and its VMs; trial handles keep submitted_by, skill2env reads owner_id from control/request.json, gcpbatch plugin runs pass the launcher; the metering note says how to read spend by ge-user in Cloud Billing and names the unlabelled Cloud Run executions, reservation holds and review runners."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T02:38:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Spend by user in Google billing' section after the headless review against gcp_batch/client.py (_LABEL_VALUE, _build), plugin_runs.py (cloud_run_recorder user_id=launcher, activate_gateway payer), metering/payer.py ('Who pays'), handle.py (submitted_by default) and billing_export.py (INVOICE_QUERY credits and partition filter). The query was not run against BigQuery (no GCP calls); the rest of the note was not re-read."
+  details: "Review round: an id that breaks Google's label rule is left off with a warning; the label names who the VM ran for, not the payer rule's payer; only jobs submitted after #1796 carry it; the per-user query nets credits and prunes partitions like INVOICE_QUERY."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T02:39:51Z"
+  kind: reread
+  status: pass
+  method: "Read 'The VM and its account' against review_runners.py RunnerShape.request (labels, no user_id) and ReviewJob's fields (job id, repository, installation, labels, ran_on). The rest of the note was not re-read."
+  details: "Review runner jobs and VMs carry ge-purpose=review-runner and no ge-user (#1796), since a review job names no platform user."

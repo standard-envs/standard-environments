@@ -624,6 +624,9 @@ class Skill2EnvGcpRunner:
         bootstrap = expected_entrypoint(PLUGIN.plugin_id)
         reuse_lane_image = phase.runner_image_provider == PLUGIN.environment
         # The handle forbids unknown fields, so the owner comes from the frozen request.
+        # Review finding shown invalid: the phase VM validates this same file first
+        # (`runtime.py`), and a failed read leaves no Batch job, which the next status
+        # launches again, as it does after this method's other reads fail.
         frozen = GenerationInput.model_validate_json(
             await c.named.read(object_name(state.job_id, "control", "request.json"))
         )

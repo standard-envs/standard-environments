@@ -321,20 +321,33 @@ Google's own billing tools can show spend by user without these books. `BatchJob
 is the one place it is set. `GoogleBatchClient` writes it as `USER_LABEL` on the job and its
 allocation policy, and Batch copies allocation labels onto each VM and disk. Trial phases take
 the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), skill2env phases the
-request's `owner_id`, and `gcpbatch`-lane plugin runs their launcher. The value is the UUID,
+request's `owner_id`, and `gcpbatch`-lane plugin runs their launcher, whom their usage attempt
+also names (the credential owner pays only the model gateway's tokens). The value is the UUID,
 never an email: label values cannot hold `@` or `.`, and the export would carry personal data.
-Only VMs started after this shipped carry it.
+An id that breaks Google's label rule (`[a-z0-9_-]{1,63}`; only a CLI-made id can) is left
+off with a warning, because Batch refuses a job with an invalid label. The label names who the
+VM ran for and does not apply "Who pays": a preempted attempt these books give the platform
+still carries its user. Only jobs submitted after this shipped carry it: a trial handle saved
+before has no `submitted_by`, so its later phases start unlabelled.
 
 To read it, open Cloud Billing → Reports, filter Labels to the key `ge-user` and group by that
-label. For totals per user, query the resource-level export the `ge-billing` job imports
-(`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users` table:
+label. For a month's totals per user, query the resource-level export the `ge-billing` job
+imports (`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users`
+table. The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does
+(`billing_export.py`), so its totals match Reports' net cost:
 
 ```sql
-SELECT l.value AS user_id, SUM(cost) AS cost
+SELECT
+  l.value AS user_id,
+  SUM(CAST(cost AS NUMERIC))
+    + SUM(IFNULL((SELECT SUM(CAST(c.amount AS NUMERIC)) FROM UNNEST(credits) c), 0))
+    AS net_cost
 FROM `<billing export table>`, UNNEST(labels) AS l
-WHERE l.key = 'ge-user'
+WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP(PARSE_DATE('%Y%m', '202611')), INTERVAL 1 DAY)
+  AND invoice.month = '202611'
+  AND l.key = 'ge-user'
 GROUP BY user_id
-ORDER BY cost DESC
+ORDER BY net_cost DESC
 ```
 
 Three kinds of compute carry no `ge-user`:
