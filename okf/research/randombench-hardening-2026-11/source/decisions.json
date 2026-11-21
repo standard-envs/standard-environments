@@ -29,6 +29,10 @@
  ],
  [
   "2026-11-21",
+  "CAD Silent Failure Bench joins the add list: it has no leaderboard, but its published run file scores every task, and t2-lbracket is lowest (7 of 36 attempts pass). A benchmark that publishes per-task results gets them used, or its row says why not."
+ ],
+ [
+  "2026-11-21",
   "This page is saved in the repo at okf/research/randombench-hardening-2026-11/ and is updated there as the work goes on."
  ]
 ]

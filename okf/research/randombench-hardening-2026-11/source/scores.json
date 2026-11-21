@@ -38,7 +38,7 @@
   "upstream": "ZooKeeper_LowLevel/ZkV3_7_0_Leadership1.tla",
   "score": "Claude Opus 5 fails (6 of 8 obligations)",
   "who": "GPT-6 Astra proves it (21 of 21). Muse Spark 1.3 fails.",
-  "note": "Upstream scores single theorems; our task is the whole ZkV3_7_0 spec that theorem comes from.",
+  "note": "Upstream scores single theorems; our task is the whole ZkV3_7_0 spec that theorem comes from. A model that fails this theorem cannot fully solve the whole-spec task, so this score is a floor on its difficulty.",
   "urls": [
    [
     "https://raw.githubusercontent.com/specular-org/tlaps-bench-website/main/data.js",
@@ -201,7 +201,22 @@
   "kind": "none"
  },
  "cad-silent-failure-bench": {
-  "kind": "none"
+  "kind": "task",
+  "task": "t2-lbracket",
+  "upstream": "T2-lbracket",
+  "score": "7 of 36 attempts pass",
+  "who": "Claude Sonnet 4.6 6 of 9, Qwen3.7-Max 1 of 9. Claude Haiku 4.5 and DeepSeek-V3.2 0 of 9.",
+  "note": "No leaderboard; from the benchmark's published run file, which covers older models only.",
+  "urls": [
+   [
+    "https://raw.githubusercontent.com/rodriguescarson/cad-silent-failure-bench/main/data/primary_population.jsonl",
+    "per-task results"
+   ],
+   [
+    "https://github.com/rodriguescarson/cad-silent-failure-bench",
+    "repo"
+   ]
+  ]
  },
  "longtail-swe": {
   "kind": "none"
@@ -216,7 +231,14 @@
   "kind": "none"
  },
  "strongreject": {
-  "kind": "none"
+  "kind": "none",
+  "detail": "Per-prompt results are published in an OSF file but were not read.",
+  "urls": [
+   [
+    "https://osf.io/download/92s8k/",
+    "per-prompt results"
+   ]
+  ]
  },
  "processbench": {
   "kind": "none",
