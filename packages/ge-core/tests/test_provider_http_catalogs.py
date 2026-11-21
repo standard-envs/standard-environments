@@ -515,6 +515,39 @@ def test_a_byok_row_without_a_catalog_path_gets_no_listing_adapter(
 # --- Google: fixture shape cited from the lane-191 brief. --------------------
 
 
+@pytest.mark.parametrize("reflects_secret", [False, True])
+async def test_google_catalog_scans_deep_metadata_without_recursion(
+    reflects_secret: bool,
+) -> None:
+    """Deep but valid metadata is scanned for credentials without crashing."""
+    secret = "goog-test-sensitive-key-123456789"
+    leaf = secret if reflects_secret else "ordinary metadata"
+    body = (
+        b'{"models":[{"name":"models/gemini-3.1-pro",'
+        b'"supportedGenerationMethods":["generateContent"]}],"metadata":'
+        + b"[" * 600
+        + json.dumps(leaf).encode()
+        + b"]" * 600
+        + b"}"
+    )
+    catalog = GoogleModelsCatalog(
+        MODEL_PROVIDERS["google"],
+        _SecretStore(secret),
+        transport=_client(lambda request: httpx.Response(200, content=body)),
+    )
+    result = await catalog.list_with_secret(
+        secret, CredentialKind.API_KEY, credential_id=uuid4()
+    )
+    if reflects_secret:
+        assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+        assert result.models == ()
+    else:
+        assert result.freshness is CatalogFreshness.FRESH
+        assert [model.provider_model_id for model in result.models] == [
+            "gemini-3.1-pro"
+        ]
+
+
 async def test_google_catalog_filters_to_generate_content_and_strips_prefix() -> None:
     body = json.dumps(
         {

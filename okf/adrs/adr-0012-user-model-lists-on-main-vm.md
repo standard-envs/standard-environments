@@ -99,6 +99,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.
+   The shared catalog enumerator also rejects any model containing the supplied
+   sign-in before serialization, including when an adapter did not reject its response.
    cursor-cli lists the same way (2026-11-16): `agent models` for that sign-in,
    stored once under `*` because the account decides the list, not the binary.
    A login is passed as `CURSOR_AUTH_TOKEN` from the file's `accessToken`

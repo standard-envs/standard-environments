@@ -7,7 +7,7 @@ import asyncio
 import json
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
@@ -284,6 +284,10 @@ class _CachedHttpCatalog:
     ) -> ModelCatalog:
         try:
             models = await self._fetch(secret, kind)
+            if secret and any(
+                contains_secret(asdict(model), secret) for model in models
+            ):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
         except _Failure as exc:
             reason = exc.reason
             if (
@@ -720,7 +724,7 @@ class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
         body = await self._get(
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
-        document = _parse_catalog(body, secret)
+        document = _parse_json(body)
         try:
             return normalize_cheaperinference_catalog(document, secret=secret).models
         except ValueError:
