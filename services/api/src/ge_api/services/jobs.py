@@ -40,6 +40,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -72,7 +73,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.gateway_routes import DEFAULT_EFFORT_MAX
-from ge_api.schemas import JudgeSelectorsRead
+from ge_api.schemas import JobSubmitRequest, JudgeSelectorsRead, RunGroupLaunchRequest
 from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
     ContinuationPlan,
@@ -135,7 +136,8 @@ from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
-from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.adapters.factory import Services
+from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID, ModelCatalogService
 from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     materialise_bundle,
@@ -896,6 +898,7 @@ async def _litellm_byok_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts],
     judge_selector: str | None,
     judge_credential_id: UUID | None,
+    admission: ModelAdmission | None,
     replay_route: JobGatewayRoute | None = None,
 ) -> PlatformGatewayIntent | None:
     """Freeze a user-funded route on the credential's own-key row (460): priced by
@@ -1009,7 +1012,7 @@ async def _litellm_byok_intent(
             model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
         )
     price = await admit_own_key_price(
-        session, catalogs, row, credential, model_id=model_id
+        session, catalogs, row, credential, model_id=model_id, admission=admission
     )
     channel = proof.delivery()
     plan = GatewayRoutePlan(
@@ -1064,15 +1067,21 @@ async def admit_own_key_price(
     credential: UserCredential,
     *,
     model_id: str,
+    admission: ModelAdmission | None = None,
 ) -> OwnKeyPrice:
     """The credential-scoped fresh price for *model_id* on *credential*'s own-key
     row; refused when the key cannot list it or no fresh price exists."""
     name = provider_display_name(credential.provider)
     admitted_ref = credential.secret_ref
+    ref = credential_ref(credential)
     catalog = await catalogs.own_key_catalog(
         row.id,
-        credential=credential_ref(credential),
+        credential=ref,
         freshness=FreshnessRequirement.ADMISSION_FRESH,
+        listed=admission.take_own_key_listing(row.id, ref) if admission else None,
+        read_public=partial(admission.own_key_public_catalog, session, catalogs)
+        if admission is not None
+        else None,
     )
     await session.refresh(credential)
     if (
@@ -1153,6 +1162,23 @@ def _own_key_row_for(
     if native_key_provider(definitions.get(target.harness)) is row.credential_provider:
         return None
     return row
+
+
+def _byok_launch_row(
+    targets: Sequence[ModelTarget],
+    provider: CredentialProvider | None,
+    *,
+    via_gateway: bool,
+) -> ModelProvider | None:
+    """Select the own-key row whose credential and route a launch would use."""
+    for target in targets:
+        row = _own_key_row_for(target, provider, via_gateway=via_gateway)
+        if row is not None:
+            return row
+    if provider is not None and provider in gateway_only_credential_providers():
+        # A gateway-only key has no other use, so its own row judges the target.
+        return litellm_byok_provider(provider)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3032,9 +3058,17 @@ class ModelAdmission:
         self._stored: dict[str, list[UserCredential]] = {}
         self._digests: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
         self._public: dict[str, ModelCatalog] = {}
+        self._own_key_public: ModelCatalog | None = None
+        self._own_key_listings: dict[tuple[str, ModelCredentialRef], ModelCatalog] = {}
 
     async def prime(
-        self, session: AsyncSession, catalogs: ModelCatalogService | None
+        self,
+        session: AsyncSession,
+        catalogs: ModelCatalogService | None,
+        *,
+        services: Services | None = None,
+        user_id: str | None = None,
+        runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest] = (),
     ) -> ModelAdmission:
         """Read each stored public list before the request's first write; a missing or
         day-old row is fetched once, with no transaction open, and stored."""
@@ -3059,8 +3093,91 @@ class ModelAdmission:
                 snapshot, _ = await refresh_stored_catalog(
                     session, catalogs, provider_id
                 )
+            elif (
+                provider_id == OPENROUTER_PROVIDER_ID
+                and services is not None
+                and services.settings.cheaperinference_byok_enabled
+                and services.gateway_route_lifecycle is not None
+                and user_id is not None
+                and await self._own_key_price_miss(
+                    session, catalogs, snapshot, user_id, runs
+                )
+            ):
+                self._own_key_public, _ = await refresh_stored_catalog(
+                    session, catalogs, provider_id
+                )
             self._public[provider_id] = snapshot
         return self
+
+    async def _own_key_price_miss(
+        self,
+        session: AsyncSession,
+        catalogs: ModelCatalogService,
+        snapshot: ModelCatalog,
+        user_id: str,
+        runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest],
+    ) -> bool:
+        """Whether a selected own-key model needs a public refresh before writes."""
+        for run in runs:
+            if run.credential_id is None or run.gateway != "litellm":
+                continue
+            credential = await session.get(UserCredential, run.credential_id)
+            if (
+                credential is None
+                or credential.user_id != user_id
+                or credential.kind is not CredentialKind.API_KEY
+                or credential_health(credential) not in RUNNABLE_HEALTH
+            ):
+                continue
+            targets = [
+                ModelTarget(target.harness, target.provider_model_id)
+                for target in run.targets or ()
+            ]
+            row = _byok_launch_row(targets, credential.provider, via_gateway=True)
+            named = {target.provider_model_id for target in targets} or set(
+                run.models or ()
+            )
+            if (
+                row is None
+                or row.upstream is None
+                or row.upstream.openrouter_namespace is None
+                or len(named) != 1
+            ):
+                continue
+            model = own_key_model(row, next(iter(named)))
+            if model is None:
+                continue
+            model_id = model.removeprefix(f"{row.harbor_model_prefix}/")
+            price = catalogs.openrouter_price_for(row.id, model_id, snapshot)
+            if price is not None and cheaperinference_price_is_fresh(price.observed_at):
+                continue
+            ref = credential_ref(credential)
+            key = (row.id, ref)
+            if key not in self._own_key_listings:
+                self._own_key_listings[key] = await catalogs.own_key_listing(
+                    row.id,
+                    credential=ref,
+                    freshness=FreshnessRequirement.ADMISSION_FRESH,
+                )
+            if catalogs.own_key_price_needs_openrouter(
+                row.id, self._own_key_listings[key], model_id
+            ):
+                return True
+        return False
+
+    def take_own_key_listing(
+        self, provider_id: str, ref: ModelCredentialRef
+    ) -> ModelCatalog | None:
+        """Supply one account listing to the same credential used in preflight."""
+        return self._own_key_listings.pop((provider_id, ref), None)
+
+    async def own_key_public_catalog(
+        self, session: AsyncSession, catalogs: ModelCatalogService
+    ) -> ModelCatalog:
+        """Read the public evidence selected for own-key pricing by this admission."""
+        if self._own_key_public is not None:
+            return self._own_key_public
+        return await self.catalog(session, catalogs, OPENROUTER_PROVIDER_ID)
 
     async def catalog(
         self,
@@ -4067,22 +4184,9 @@ async def submit_task_job(
         else None
     )
     key_provider = selected_key.provider if selected_key is not None else None
-    byok_row = next(
-        (
-            row
-            for target in normalized_targets
-            if (
-                row := _own_key_row_for(
-                    target, key_provider, via_gateway=platform_gateway is not None
-                )
-            )
-            is not None
-        ),
-        None,
+    byok_row = _byok_launch_row(
+        normalized_targets, key_provider, via_gateway=platform_gateway is not None
     )
-    if byok_row is None and key_provider in gateway_only_credential_providers():
-        # A gateway-only key has no other use, so its own row judges the target.
-        byok_row = litellm_byok_provider(key_provider)
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
         assert byok_row is not None
@@ -4091,6 +4195,7 @@ async def submit_task_job(
             "user-funded routing is not enabled"
         )
     replay_active: JobSubmission | None = None
+    admission = model_admission or ModelAdmission()
     if (
         byok_selected
         and cheaperinference_byok_enabled
@@ -4132,6 +4237,7 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
+            admission=model_admission,
             replay_route=(
                 replay_active.gateway_route if replay_active is not None else None
             ),
@@ -4161,8 +4267,6 @@ async def submit_task_job(
         )
     ):
         raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
-    # One request reads each stored public list once, primed by its route or here.
-    admission = model_admission or ModelAdmission()
     if gateway_intent is not None:
         # After the spend check: only a launch that may use the route reads its catalog.
         gateway_intent = await _with_catalog_reasoning(
@@ -4541,6 +4645,7 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
+            admission=model_admission,
             replay_route=active.gateway_route if active is not None else None,
         )
         assert gateway_intent is not None

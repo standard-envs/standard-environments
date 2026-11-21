@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -40,6 +40,7 @@ from ge_api.services.run_group_retries import (
 )
 from ge_api.services.run_group_settlement import _unsettled, unsettled
 from ge_api.services.run_groups import (
+    RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
@@ -81,6 +82,8 @@ async def rerun_request(
     idempotency_key: str,
     scope: RunGroupRerunScope = "all",
     newer_task_id: UUID | None = None,
+    *,
+    prime: Callable[[list[RunGroupLaunchRequest]], Awaitable[None]],
 ) -> RunGroupSubmitRequest | ComparisonRerun | CampaignRejoin | RerunReplay:
     """*group_id*'s launch again over its source's tasks now, or only its failed tasks
     that moved to newer versions; *newer_task_id* runs that one eligible task alone."""
@@ -99,15 +102,6 @@ async def rerun_request(
             "a compared run moves to newer versions with its siblings; use Run again"
         )
     source = group.comparison_id or group.group_id
-    # Every rerun of a source waits here for an earlier one's commit, so Use latest sees
-    # any newer task that rerun took as held; two Run again presses both launch.
-    # Review finding shown invalid: Run again reruns the whole source whatever a Use
-    # latest press took before it, so one that arrives once a campaign press's claim
-    # has committed launches just as it would after that press had finished.
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": json.dumps(["run-group-rerun", str(source)])},
-    )
     siblings = [group]
     if group.comparison_id is not None:
         siblings = list(
@@ -119,6 +113,23 @@ async def rerun_request(
             )
         )
     position = siblings.index(group)
+    launch_error: RunGroupRefused | RunGroupForbidden | None = None
+    try:
+        runs = stored_launch_runs(group, siblings, principal)
+    except (RunGroupRefused, RunGroupForbidden) as exc:
+        launch_error, runs = exc, []
+    # A public refresh may commit. Prime the immutable launches before taking the
+    # rerun lock, then check idempotency and reject an invalid launch as before.
+    await prime(runs)
+    # Every rerun of a source waits here for an earlier one's commit, so Use latest sees
+    # any newer task that rerun took as held; two Run again presses both launch.
+    # Review finding shown invalid: Run again reruns the whole source whatever a Use
+    # latest press took before it, so one that arrives once a campaign press's claim
+    # has committed launches just as it would after that press had finished.
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": json.dumps(["run-group-rerun", str(source)])},
+    )
     key = _rerun_key(source, idempotency_key, scope, newer_task_id)
     # A retried request replays before anything mutable, such as members, is read. Only
     # this source's own rerun replays: a first launch may sit under any key it chose.
@@ -134,7 +145,8 @@ async def rerun_request(
     )
     if replayed is not None:
         return RerunReplay(replayed)
-    runs = stored_launch_runs(group, siblings, principal)
+    if launch_error is not None:
+        raise launch_error
     if newer:
         # Only settled failures qualify, so the rest of the run may still be going.
         # Review finding shown invalid: Retry failed pressed as well is a second run

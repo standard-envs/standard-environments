@@ -261,7 +261,9 @@ async def create_job(
     # Review (pre-push, c1eed801bb: a request refused with 404 or 403 still primes)
     # stands: a signed-in caller's refused submit costs one fetch only while the row
     # is expired, as any submit does, and a stored answer ends that for every caller.
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = await ModelAdmission().prime(
+        session, catalogs, services=services, user_id=principal.user_id, runs=[body]
+    )
     if body.task_id is not None:
         subject: Task | DraftRunSubject | None = await session.scalar(
             sa.select(Task).where(Task.task_id == body.task_id, runnable_to(principal))

@@ -134,7 +134,9 @@ async def start_campaign_route(
     # Review (pre-push, 0297b35e67): priming before `start_campaign` stands. Priming
     # later would let a day-old row's refresh commit the campaign row that `_reserve`
     # flushes before the duplicate check answers or the launch runs.
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = await ModelAdmission().prime(
+        session, catalogs, services=services, user_id=principal.user_id, runs=[body.run]
+    )
     converting: RoundGap | None = None
     # Review finding shown not to hold here: a completion slipping between this read and
     # the claim needs the caller to launch both at once, a completion's own plan and
@@ -245,7 +247,9 @@ async def join_campaign_route(
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = await ModelAdmission().prime(
+        session, catalogs, services=services, user_id=principal.user_id, runs=[body.run]
+    )
     launch = campaign_launcher(
         principal,
         session,

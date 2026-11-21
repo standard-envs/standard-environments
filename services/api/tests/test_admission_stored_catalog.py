@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -43,6 +43,7 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     GatewayPlatformCatalog,
+    JobGatewayRoute,
     JobSubmission,
     PlatformCatalog,
     RunGroup,
@@ -535,8 +536,7 @@ async def test_an_own_key_launch_takes_no_price_from_a_day_old_row(
     assert response.json()["detail"] == (
         "Anthropic model requires a fresh credential-scoped price"
     )
-    # The prime asks once and the own-key price asks again, live (named in the PR).
-    assert len(gateway.asked) == 2
+    assert len(gateway.asked) == 1
 
 
 def _stored_service(api_app, session, gateway: _Gateway) -> None:
@@ -748,3 +748,140 @@ async def test_a_gateway_harbor_check_admits_its_option_from_a_fresh_row(
 
     assert kwargs == {"reasoning_effort": "high"}
     assert gateway.asked == []
+
+
+async def test_a_four_task_own_key_group_borrows_the_stored_original_price(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Four Anthropic jobs keep the stored price's observation time and rates while
+    OpenRouter is down, without making a public request."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    observed_at = await database_now(session) - timedelta(hours=1)
+    await store_platform_catalog(
+        session, "openrouter", _catalog(observed_at, "anthropic/claude-haiku-5.5")
+    )
+    gateway = _Gateway(_DOWN)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    dataset_id, tasks = await _benchmark(session, count=4)
+    body = _request(dataset_id, tasks, key="eq-37-own-key-four")
+    body["run"] = {
+        "targets": [
+            {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+        "sandbox": {"provider": "docker"},
+    }
+
+    response = await client.post(
+        "/run-groups", json=body, headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    routes = list(await session.scalars(sa.select(JobGatewayRoute)))
+    assert len(routes) == 4
+    assert {
+        (
+            route.model,
+            route.catalog_observed_at,
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+            route.cache_read_input_token_cost,
+        )
+        for route in routes
+    } == {("anthropic/claude-haiku-5-5", observed_at, 0.000002, 0.000002, 0.0000002)}
+    assert gateway.asked == []
+
+
+@pytest.mark.parametrize("row", ["missing_model", "old_price", "still_absent"])
+async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
+    client,
+    api_app,
+    session,
+    task,  # noqa: F811
+    tmp_path,
+    row,
+) -> None:
+    """A fresh row missing a usable own-key price refreshes before submit writes;
+    the refreshed model admits, and a still-absent model keeps its refusal."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    now = await database_now(session)
+    snapshot = _catalog(
+        now,
+        "anthropic/claude-haiku-5.5" if row == "old_price" else "acme/alpha",
+    )
+    if row == "old_price":
+        model = snapshot.models[0]
+        assert model.price is not None
+        snapshot = replace(
+            snapshot,
+            models=(
+                replace(
+                    model,
+                    price=replace(model.price, observed_at=now - PRICE_MAX_AGE),
+                ),
+            ),
+        )
+    await store_platform_catalog(session, "openrouter", snapshot)
+    await session.commit()
+    held: list[bool] = []
+
+    class _Watching(_Gateway):
+        """The public list recording whether its request holds a transaction."""
+
+        async def list_models(self, credential, freshness):
+            """Record the real submit session's state before answering."""
+            held.append(session.in_transaction())
+            return await super().list_models(credential, freshness)
+
+    gateway = _Watching(
+        _catalog(
+            now,
+            "acme/alpha" if row == "still_absent" else "anthropic/claude-haiku-5.5",
+            price="0.000007",
+        )
+    )
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == (409 if row == "still_absent" else 202), (
+        response.text
+    )
+    assert len(gateway.asked) == 1
+    assert held == [False]
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert stored is not None and stored.observed_at > now
+    if row == "still_absent":
+        assert response.json()["detail"] == (
+            "Anthropic model requires a fresh credential-scoped price"
+        )
+        assert (
+            await session.scalar(sa.select(sa.func.count(JobGatewayRoute.job_id))) == 0
+        )
+    else:
+        route = await session.get(JobGatewayRoute, response.json()["job_id"])
+        assert route is not None
+        assert route.catalog_observed_at == stored.observed_at
+        assert route.input_cost_per_token == 0.000007
+        assert route.output_cost_per_token == 0.000007
+        assert route.cache_read_input_token_cost == 0.0000002

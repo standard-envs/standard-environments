@@ -501,7 +501,9 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = await ModelAdmission().prime(
+        session, catalogs, services=services, user_id=principal.user_id, runs=[body.run]
+    )
     with http_refusals():
         return await submit_group(
             principal,
@@ -657,7 +659,9 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = await ModelAdmission().prime(
+        session, catalogs, services=services, user_id=principal.user_id, runs=body.runs
+    )
     proposal = None
     if body.qa_proposal_id:
         from ge_api.services.task_qa_proposals import (
