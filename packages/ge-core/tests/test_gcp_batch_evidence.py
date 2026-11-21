@@ -864,8 +864,28 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
         (
             {
                 "agent_result": None,
+                "exception_info": {"exception_type": "   "},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
                 "exception_info": None,
                 "step_results": [{"step_name": "solve", "exception_info": {}}],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "exception_info": {"exception_type": "	 "},
+                    }
+                ],
             },
             None,
         ),
@@ -892,7 +912,9 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
         "empty-exception-mapping",
         "exception-mapping-without-type",
         "null-exception-type",
+        "blank-exception-type",
         "step-empty-exception-mapping",
+        "step-blank-exception-type",
     ],
 )
 def test_settled_at_agent_rejects_rewards_files_or_recorded_output(

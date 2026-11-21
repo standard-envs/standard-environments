@@ -521,7 +521,7 @@ def inspect_batch_runs(
     agent_trials = _trial_dirs(
         job_dir / BatchPhase.AGENT.value / LOCAL_JOBS_SUBDIR / str(handle.job_id)
     )
-    grader_trials = _trial_dirs(output)
+    output_trials = _trial_dirs(output)
     grader_state = _shim_state_dir(job_dir / grading.value)
     grading_record = handle.agent if handle.agent_only else handle.grader
     assert grader_state is not None and grading_record is not None
@@ -543,7 +543,7 @@ def inspect_batch_runs(
                 continue
         except OSError:
             pass
-        trial_dir = grader_trials.get(trial_id)
+        trial_dir = output_trials.get(trial_id)
         if trial_dir is None:
             classified[trial_id] = FilesystemEvidence(
                 "invalid", "batch_source_trial_mismatch", False

@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/t107-2474"
+  at: "2026-11-21T04:04:15Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-phase-settles-the-job section (the settled_at_agent paragraph, grading_phase and agent_only) against handle.py and batch_evidence.py (_has_exception, output_trials); other sections were not re-read."
+  details: "Attested: a blank exception_type now refuses attestation too, and the evidence reader's grading-phase trial map is named output_trials."

@@ -417,7 +417,7 @@ local lanes have no grader hand-off and are unchanged. A job where only some tri
 lack agent output still goes to the grader, and its other trials are graded there.
 On gcpbatch, a job ended at its agent phase attests only failure records; any record
 there that carries rewards or agent output is marked `batch_grader_incomplete` and is
-not scored.
+not scored, and so is one whose `exception_type` is absent or blank once trimmed.
 
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 
