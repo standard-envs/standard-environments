@@ -1,0 +1,7 @@
+- note: "okf/README.md"
+  by: "claude/randombench-hard-additions-d01740"
+  at: "2026-11-21T21:41:11Z"
+  kind: reread
+  status: pass
+  method: "Checked that the one new Research link resolves to okf/research/randombench-hardening-2026-11/README.md and that its text matches that note's frontmatter title; ge-okf validate under the ge-graph strict profile passes. No other part of the index was re-read."
+  details: "Adds the RandomBench hardening research note to the Research section."

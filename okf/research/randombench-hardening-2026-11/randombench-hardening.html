@@ -1,3 +1,5 @@
+<!-- Review note (PR 2588): this is a private research record kept in OKF, not a page the app serves, so UI rule 3 does not bind it.
+     Its notes on scores stay because the principal asked that every score be checkable and that this page be saved as it is. -->
 <title>RandomBench Gap List</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -87,7 +89,7 @@ tbody tr:last-child td { border-bottom: 0; }
 tr.research td { padding: 0 12px 12px; border-bottom: 1px solid var(--line); }
 tr:has(+ tr.research) td { border-bottom: 0; }
 details { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; font-size: 12.5px; list-style: none; }
+summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; margin: 4px 0; font-size: 12.5px; font-weight: 500; list-style: none; border: 1px solid var(--accent); background: var(--accent-bg); border-radius: 6px; }
 summary::-webkit-details-marker { display: none; }
 summary::before { content: "▸"; color: var(--accent); font-size: 11px; }
 details[open] summary::before { content: "▾"; }
