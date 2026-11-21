@@ -500,7 +500,7 @@ class CredentialNotMaterialisable(Exception):
                 "through the platform gateway, never as a vault credential "
                 "(ticket 144)"
             )
-            for kind in ("api_key", "oauth_subscription")
+            for kind in (candidate.value for candidate in CredentialKind)
         },
     }
 
@@ -516,6 +516,7 @@ class CredentialNotMaterialisable(Exception):
         #: the licence, with no re-registration. "No such path exists" is a
         #: fact about the provider and no amount of research changes it, so
         #: storing one only defers an inevitable failure to launch time.
+        compute_kinds = _compute_kinds(provider)
         compute_kinds = _compute_kinds(provider)
         # A compute provider's kinds are its registry row's: any other kind has no path.
         self.measured_absent = (provider.value, kind.value) in self._REASONS or (

@@ -40,3 +40,17 @@
   status: pass
   method: "Read the generation-host policy passage against source_network._approved_hosts and host_companions.with_companions; the rest of the note was not re-read."
   details: "Attested: the test now asserts the generation hosts are contained in the policy, which adds each host's companions."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2504-gate-temp"
+  at: "2026-11-21T16:25:42Z"
+  kind: reread
+  status: pass
+  method: "Reads the refusal-reason passages against CredentialNotMaterialisable._REASONS and measured_absent; the rest of each note was not re-read."
+  details: "Attested: a self-hosted row lists every CredentialKind as measured absent, since its runs reach the server through the platform gateway, never as a vault credential."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2504-gate-temp"
+  at: "2026-11-21T16:25:42Z"
+  kind: reread
+  status: pass
+  method: "Reads the refusal-reason passages against CredentialNotMaterialisable._REASONS and measured_absent; the rest of each note was not re-read."
+  details: "Attested: a self-hosted row lists every CredentialKind as measured absent, since its runs reach the server through the platform gateway, never as a vault credential."
