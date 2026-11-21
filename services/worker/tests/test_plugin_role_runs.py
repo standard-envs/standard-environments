@@ -656,29 +656,42 @@ async def test_two_launches_on_one_due_sign_in_both_start_on_its_one_rotation(
         )
         second_id = second.analysis_id
     await _due(sessions, store, reader_id, "acct-reader")
-    staged: list[UUID] = []
-    second_stages = asyncio.Event()
-    stage = credentials._stage_credential_refresh
+    rotating: list[object] = []
+    askers: list[object] = []
+    second_asks = asyncio.Event()
+    stage, lock = credentials._stage_credential_refresh, credentials._lock_refresh
+
+    def mark() -> None:
+        """Set once a launch other than the rotating one has asked for the lock."""
+        if rotating and any(asker is not rotating[0] for asker in askers):
+            second_asks.set()
 
     async def staging(session, store_, **kwargs):  # noqa: ANN001, ANN003, ANN202
-        """The real staging, marking when the second launch asks for the lock."""
-        staged.append(kwargs["credential_id"])
-        if len(staged) == 2:
-            second_stages.set()
+        """The real staging, noting which launch rotates the sign-in."""
+        rotating.append(session)
+        mark()
         return await stage(session, store_, **kwargs)
+
+    async def locking(session, credential_id):  # noqa: ANN001, ANN202
+        """The real lock, noting each launch that asks; owners lock in id order, so
+        the other launch may first wait on the writer's."""
+        askers.append(session)
+        mark()
+        await lock(session, credential_id)
 
     asked: list[str] = []
     returned: list[str] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        """Hold the first refresh until the other launch stages the same sign-in."""
+        """Hold the first refresh until the other launch asks for the same lock."""
         asked.append(json.loads(request.content)["refresh_token"])
-        await second_stages.wait()
+        await second_asks.wait()
         response = _tokens("rt-reader-new")
         returned.append(response.json()["access_token"])
         return response
 
     monkeypatch.setattr(credentials, "_stage_credential_refresh", staging)
+    monkeypatch.setattr(credentials, "_lock_refresh", locking)
     _answer_refreshes(monkeypatch, handler)
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))

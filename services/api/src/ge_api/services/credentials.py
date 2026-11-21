@@ -575,6 +575,9 @@ async def native_holds(
             JobSubmission.job_id.is_distinct_from(except_job),
         )
     )
+    # Review (2026-11-21) of two holders on one sign-in, shown invalid: a sign-in has
+    # one owner, and Skill2Env admits one active conversion per owner under the
+    # owner's row lock (`_assert_no_active_generation`), so the named job is unique.
     return {
         credential_id: f"{titles[kind]} job {job_id}"
         for credential_id, kind, job_id in rows
@@ -627,10 +630,7 @@ async def _stage_credential_refresh(
     within: timedelta | None = None,
 ) -> _StagedCredentialRefresh | None:
     """Stage a due refresh while holding its transaction-scoped credential lock."""
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": refresh_lock_key(credential_id)},
-    )
+    await _lock_refresh(session, credential_id)
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -702,6 +702,14 @@ def refresh_lock_key(credential_id: UUID) -> str:
     return f"ge:credential-refresh:{credential_id}"
 
 
+async def _lock_refresh(session: AsyncSession, credential_id: UUID) -> None:
+    """Take this credential's refresh lock until the transaction ends."""
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": refresh_lock_key(credential_id)},
+    )
+
+
 async def refresh_subscription_credential_if_due(
     session: AsyncSession,
     store: SecretStore,
@@ -712,7 +720,10 @@ async def refresh_subscription_credential_if_due(
     http: httpx.AsyncClient | None = None,
 ) -> UserCredential | None:
     """Rotate the token when it expires inside `within`; None when not due or a running
-    native-auth job holds it. A rotation keeps the refresh lock for the transaction."""
+    native-auth job holds it. Takes the refresh lock for the transaction."""
+    # Under the lock every launch's refresh takes, so no holder can start between this
+    # read and the rotation.
+    await _lock_refresh(session, credential_id)
     if await native_holds(session, [credential_id]):
         return None
     staged = await _stage_credential_refresh(
@@ -821,9 +832,9 @@ async def preflight_refresh(
         return []
     moment = now or datetime.now(UTC)
     with session.no_autoflush:
-        due_ids = list(
+        due = list(
             await session.scalars(
-                sa.select(UserCredential.credential_id).where(
+                sa.select(UserCredential).where(
                     UserCredential.credential_id.in_(named_ids),
                     UserCredential.user_id == user_id,
                     UserCredential.revoked_at.is_(None),
@@ -832,7 +843,17 @@ async def preflight_refresh(
                 )
             )
         )
+    # A held sign-in skips the slot too: only its holder rotates it, and the batch
+    # reads holds again under the refresh lock.
+    holds = await native_holds(session, [row.credential_id for row in due])
+    held: CredentialUnusable | None = None
+    for row in due:
+        if row.credential_id in holds:
+            held = held or _held_and_expired(row, holds[row.credential_id], moment)
+    due_ids = [row.credential_id for row in due if row.credential_id not in holds]
     if not due_ids:
+        if held is not None:
+            raise held
         return []
     bind = session.bind
     engine = bind if isinstance(bind, AsyncEngine) else bind.engine if bind else None
@@ -864,7 +885,7 @@ async def preflight_refresh(
             )
             if cached is not None:
                 await session.refresh(cached)
-    if refusal is not None:
+    if (refusal := refusal or held) is not None:
         raise refusal
     return list(refreshed)
 
@@ -939,6 +960,10 @@ async def _preflight_refresh_batch(
     """Refresh each due credential; return each rotated id's new ref and any refusal. A
     token is due when it ends before *run_seconds* plus its row's lead (`run_lead`)."""
     moment = now or datetime.now(UTC)
+    # Every sign-in, due or not: a launch then reads the vault only after a rotation in
+    # flight commits, and the holds read below sees every running holder.
+    for credential_id in sorted(owners):
+        await _lock_refresh(session, credential_id)
     holds = await native_holds(session, list(owners), except_job=except_job)
     refreshed: dict[UUID, str] = {}
     staged_refreshes: list[_StagedCredentialRefresh] = []
@@ -955,8 +980,9 @@ async def _preflight_refresh_batch(
         if not refresh_due(credential, within=lead, now=moment):
             continue
         if credential_id in holds:
-            # Review (2026-11-19), shown invalid: main also refused expired
-            # sign-ins held by a creator; waiting needs a new finish event.
+            # Only the holder rotates it; past expiry the launch is refused. A review
+            # (2026-11-19) asked the launch to wait for the holder instead, shown
+            # invalid: no event wakes a launch when that job ends.
             held = _held_and_expired(credential, holds[credential_id], moment)
             refusal = refusal or held
             continue

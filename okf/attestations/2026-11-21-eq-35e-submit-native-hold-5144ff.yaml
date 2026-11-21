@@ -65,3 +65,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because run-submission.md changed. Searched each body for native-auth, native_holds, refresh_due, preflight_refresh, refresh_subscription and sign-in refresh: campaigns and human-review-artifacts have no hit; temporal-orchestration's hits (pending native-auth jobs refresh at launch, no idle sweep, a refreshable sign-in arms no expiry wait) still hold. Not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:24:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for sign-in, refresh, native, held, holds, expired and rotat; it states nothing about a Task QA launch's sign-in refresh, which is the only passage task-qa.md changed. The rest of the note was not read."
+  details: "Named only because task-qa.md now says a Task QA launch leaves a sign-in a running native-auth job holds unrotated and refuses it once expired (refuse_held_expired_sign_in)."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:24:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for sign-in, refresh, native, held, holds, expired and rotat; it states nothing about a Task QA launch's sign-in refresh, which is the only passage task-qa.md changed. The rest of the note was not read."
+  details: "Named only because task-qa.md now says a Task QA launch leaves a sign-in a running native-auth job holds unrotated and refuses it once expired (refuse_held_expired_sign_in)."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:25:00Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hold passage against credentials.py _lock_refresh, refresh_subscription_credential_if_due, _preflight_refresh_batch (every owner locked in id order before native_holds) and preflight_refresh (held sign-ins left out before _PREFLIGHT_REFRESH_ADMITTED), and plugin_runs.py _unrotated; test_holds_are_read_under_the_sign_in_refresh_lock and test_a_held_due_sign_in_skips_before_the_refresh_slot red before and green after. The rest of the note was not re-read."
+  details: "Holds are read under the credential refresh lock, every launch's refresh batch takes that lock for each bound sign-in due or not, submit leaves a held sign-in out before the engine's refresh slot, and a plugin run keeps its own still-due refusal for a held sign-in, naming the job."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:25:02Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hold passage against credentials.py _lock_refresh, refresh_subscription_credential_if_due, _preflight_refresh_batch (every owner locked in id order before native_holds) and preflight_refresh (held sign-ins left out before _PREFLIGHT_REFRESH_ADMITTED), and plugin_runs.py _unrotated; test_holds_are_read_under_the_sign_in_refresh_lock and test_a_held_due_sign_in_skips_before_the_refresh_slot red before and green after. The rest of the note was not re-read."
+  details: "Holds are read under the credential refresh lock, every launch's refresh batch takes that lock for each bound sign-in due or not, submit leaves a held sign-in out before the engine's refresh slot, and a plugin run keeps its own still-due refusal for a held sign-in, naming the job."

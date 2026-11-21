@@ -628,7 +628,11 @@ Since 2026-11-21 neither submit nor any launch rotates a sign-in that a running
 native-auth job holds (`native_holds`, ADR-0008 Decision 2); on every lane they use its
 stored token. Once that token has ended, submit refuses with 409 and a job launch nacks
 `credential_unusable`, both naming the holder (`Skill2Env job <id>`); a plugin run
-refuses such a sign-in while it is still due, naming the same job.
+refuses such a sign-in while it is still due, naming the same job. Holds are read under
+the credential's refresh lock, and every launch's refresh batch takes that lock for each
+sign-in it binds, due or not, so a holder's launch reads the vault only after a rotation
+already in flight commits. Submit leaves a held sign-in out before it takes the engine's
+refresh slot (`_PREFLIGHT_REFRESH_ADMITTED`), so it is never refused as busy.
 
 ## Task secrets and the verifier handoff (2026-10-29)
 

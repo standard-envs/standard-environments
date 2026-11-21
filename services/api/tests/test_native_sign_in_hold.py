@@ -248,3 +248,95 @@ async def test_a_usage_read_shows_a_held_sign_in_without_rotating_it(
     assert response.status_code == 200, response.text
     assert calls == []
     assert seen == [secret]
+
+
+@pytest.mark.parametrize("refresher", ["refresh_on_use", "job_launch"])
+async def test_holds_are_read_under_the_sign_in_refresh_lock(
+    session: AsyncSession,
+    engine,
+    secret_store: LocalFileSecretStore,  # noqa: F811
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    refresher: str,
+) -> None:
+    """Each refresher reads holds while it has the sign-in's refresh lock, which every
+    launch takes too, so no holder starts unseen between that read and a rotation."""
+    import sqlalchemy as sa
+
+    from ge_api.services import credentials as service
+
+    now = int(datetime.now(UTC).timestamp())
+    # A launch takes the lock even for a sign-in it does not rotate.
+    exp = now + 900 if refresher == "refresh_on_use" else now + 10 * 86_400
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=exp
+    )
+    real = service.native_holds
+    locked: list[bool] = []
+
+    async def observed(session, credential_ids, **kwargs):
+        """Ask a second connection whether each sign-in's refresh lock is taken."""
+        async with engine.connect() as other:
+            for credential_id in credential_ids:
+                free = await other.scalar(
+                    sa.text(
+                        "SELECT pg_try_advisory_xact_lock(hashtextextended(:k, 0))"
+                    ),
+                    {"k": service.refresh_lock_key(credential_id)},
+                )
+                locked.append(not free)
+        return await real(session, credential_ids, **kwargs)
+
+    monkeypatch.setattr(service, "native_holds", observed)
+    calls: list[str] = []
+    async with _provider(calls, exp=now + 10 * 86_400) as http:
+        if refresher == "refresh_on_use":
+            await service.refresh_subscription_credential_if_due(
+                session,
+                secret_store,
+                credential_id=credential.credential_id,
+                user_id=users["contributor"],
+                within=service.preflight_lead(credential),
+                http=http,
+            )
+        else:
+            await service.refresh_due_sign_ins(
+                session,
+                secret_store,
+                {credential.credential_id: users["contributor"]},
+                http=http,
+            )
+
+    assert locked == [True]
+
+
+async def test_a_held_due_sign_in_skips_before_the_refresh_slot(
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,  # noqa: F811
+    users: dict[str, str],
+) -> None:
+    """Submit leaves a held sign-in before it takes the engine's one refresh slot, so a
+    refresh in flight for another submission does not refuse it as busy."""
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from ge_api.services import credentials as service
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 900
+    )
+    await _conversion(session, credential)
+    bind = session.bind
+    assert isinstance(bind, AsyncConnection)
+    service._PREFLIGHT_REFRESH_ADMITTED.add(bind.engine)
+    try:
+        refreshed = await service.preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[credential.credential_id],
+        )
+    finally:
+        service._PREFLIGHT_REFRESH_ADMITTED.discard(bind.engine)
+
+    assert refreshed == []
