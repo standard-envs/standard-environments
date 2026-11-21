@@ -88,3 +88,27 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/custom-benchmarks.json changed and this note covers docs_seed JSON. Searched this note for scores_updating, stored rounds and Run scores. No matches. docs_seed hits are the covers list and the Initial guides paragraph on tabs and fork updates, not the Run scores updating sentence. Not read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T05:02:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Run scores paragraph against rounds_for_store and _stored_coverage. Graded trial ids are array_agg on the for_store score statement; an empty list skips the graded re-read. named_run_group_ids is the distinct group ids of those score rows; the column stays and run_group_ids still lists every visible run. The task-filter parenthetical matches _comparison_covers: a set run list is membership only, a task filter with no run list covers only on task overlap, and both unset still covers all. Aimed tests on ge_test_24b_rounds: 10 passed, 58 collected across the two rounds files. Not read: the rest of the note past Run scores."
+- note: "okf/architectures/analyze-board.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T05:02:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md and services/api/tests/test_rebuild_timing.py changed and this note covers them. Read lines 128-134: a covered reader is still served stored rows and a dataset pass still logs rounds_ms=0. Line 428 named_run_group_ids is the Analyze page's named runs, not the rounds header. Not read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T05:02:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed and this note lists it as a source. Searched for Run scores, task filter, named_run_group and rounds_ms: no matches. The opening is the builder chat, not the rounds page. Not read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T05:02:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/custom-benchmarks.json changed and this note covers docs_seed JSON. Searched for Run scores and scores_updating: no matches. The seed change is the task-filter parenthetical in custom-benchmarks-run-scores; the phrase when that coverage excludes the reader is unchanged. Not read otherwise."

@@ -495,6 +495,21 @@ async def test_a_setup_whose_build_fails_still_counts_with_the_time_it_took(
     assert (fields["setups"], fields["setups_ms"]) == (1, 3000)
 
 
+async def test_the_rounds_store_counts_its_own_time(
+    session, users, caplog, monkeypatch
+) -> None:
+    """The rounds store's lap is rounds_ms, apart from the other phases."""
+    benchmark, tasks = await _benchmark(session, 1)
+    await _settings(session, benchmark, tasks)
+    now = _fake_clock(monkeypatch)
+    stores = _slow(monkeypatch, analyze_stats, "_store_benchmark_rounds", now, 5)
+    caplog.clear()
+    await rebuild_all_marked(worker_sessions(session))
+    fields = _the_pass(caplog)
+    assert len(stores) == 1
+    assert fields["rounds_ms"] == 5000
+
+
 async def test_the_cli_logs_the_worker_line_for_the_board_then_the_listing(
     session, users, caplog, monkeypatch
 ) -> None:
