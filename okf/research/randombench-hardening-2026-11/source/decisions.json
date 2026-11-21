@@ -1,0 +1,7 @@
+[
+ ["2026-11-21", "Scope is the 37 benchmarks added in November with no task in RandomBench; bundles not published yet are out."],
+ ["2026-11-21", "Hardest means lowest score on a public leaderboard or published run files. Difficulty labels and papers do not count."],
+ ["2026-11-21", "When tasks tie, the pick is one a model or the reference has solved; lower tasks nobody solved are named in the row."],
+ ["2026-11-21", "AgentDojo stays in: different domain, even though its only scores come from deprecated models."],
+ ["2026-11-21", "SWE swap below is a proposal, not yet approved. Removed tasks go back to their original benchmark so their runs keep counting."]
+]
