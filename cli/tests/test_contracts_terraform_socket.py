@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,12 @@ def caller_env(**extra: str) -> dict[str, str]:
     return env | extra
 
 
+def make_command(target: str, plugin: Path, *settings: str) -> list[str]:
+    """The `make` command that runs *target* with the stand-in as Terraform."""
+    terraform = shlex.join([sys.executable, str(plugin)])
+    return ["make", "-s", target, f"TERRAFORM={terraform}", *settings]
+
+
 @pytest.fixture
 def home() -> Iterator[Path]:
     """A short HOME with a space and no `.cache`: the Makefile makes its folder."""
@@ -53,7 +60,8 @@ def home() -> Iterator[Path]:
 @pytest.fixture
 def plugin(tmp_path: Path) -> Path:
     """A script that opens a unix socket where Terraform's plugin would."""
-    script = tmp_path / "plugin.py"
+    script = tmp_path / "stand in" / "plugin.py"
+    script.parent.mkdir()
     script.write_text(PLUGIN)
     return script
 
@@ -83,15 +91,26 @@ def test_a_plugin_socket_in_a_long_tmpdir_is_refused(
 
 
 @pytest.mark.parametrize(
-    "caller", [{}, {"PLUGIN_UNIX_SOCKET_DIR": ""}], ids=["unset", "empty"]
+    ("caller", "settings"),
+    [
+        ({}, ()),
+        ({"PLUGIN_UNIX_SOCKET_DIR": ""}, ()),
+        ({}, ("PLUGIN_UNIX_SOCKET_DIR=",)),
+    ],
+    ids=["unset", "empty", "empty-on-command-line"],
 )
 @pytest.mark.parametrize("target", TERRAFORM_TARGETS)
 def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
-    target: str, caller: dict[str, str], plugin: Path, long_tmpdir: Path, home: Path
+    target: str,
+    caller: dict[str, str],
+    settings: tuple[str, ...],
+    plugin: Path,
+    long_tmpdir: Path,
+    home: Path,
 ) -> None:
-    """Each Terraform the Makefile runs gets a folder short enough for the socket."""
+    """Each Terraform the Makefile runs binds its socket in the default folder."""
     result = subprocess.run(
-        ["make", "-s", target, f"TERRAFORM={sys.executable} {plugin}"],
+        make_command(target, plugin, *settings),
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -99,6 +118,8 @@ def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
     )
 
     assert result.returncode == 0, result.stderr
+    default = home / ".cache" / "ge-gate-tmp" / "contracts"
+    assert set(result.stdout.splitlines()) == {str(default)}
 
 
 @pytest.mark.parametrize("target", TERRAFORM_TARGETS)
@@ -109,7 +130,7 @@ def test_a_socket_folder_the_caller_names_is_kept(
     own = home / "own sockets"
 
     result = subprocess.run(
-        ["make", "-s", target, f"TERRAFORM={sys.executable} {plugin}"],
+        make_command(target, plugin),
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -122,3 +143,19 @@ def test_a_socket_folder_the_caller_names_is_kept(
     assert set(result.stdout.splitlines()) == {str(own)}
     assert own.is_dir()
     assert not (home / ".cache").exists()
+
+
+def test_a_relative_socket_folder_is_left_to_the_caller(tmp_path: Path) -> None:
+    """Terraform resolves a relative folder after `-chdir`; the Makefile makes none."""
+    own = tmp_path / "relative sockets"
+
+    result = subprocess.run(
+        ["make", "-s", "tf-sockets"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=caller_env(PLUGIN_UNIX_SOCKET_DIR=os.path.relpath(own, ROOT)),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not own.exists()

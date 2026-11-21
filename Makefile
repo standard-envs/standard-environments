@@ -20,12 +20,14 @@ TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
 # Terraform's plugins open a unix socket under TMPDIR, which macOS refuses past 104 bytes and a
 # gate's TMPDIR can pass (#2526); each target below uses a short folder or the caller's.
 TF_SOCKETS := $(or $(PLUGIN_UNIX_SOCKET_DIR),$(HOME)/.cache/ge-gate-tmp/contracts)
-contracts-terraform tf-plan tf-apply: export PLUGIN_UNIX_SOCKET_DIR = $(TF_SOCKETS)
+# The inline assignment outranks a PLUGIN_UNIX_SOCKET_DIR= given on the make command line.
+TF_RUN := PLUGIN_UNIX_SOCKET_DIR="$(TF_SOCKETS)" $(TERRAFORM)
 contracts-terraform tf-plan tf-apply: | tf-sockets
 
+# Terraform resolves a relative folder after -chdir, so only an absolute one is made here.
 .PHONY: tf-sockets
 tf-sockets:
-	mkdir -p "$(TF_SOCKETS)"
+	case "$(TF_SOCKETS)" in /*) mkdir -p "$(TF_SOCKETS)";; esac
 
 # The impact base is origin/main because origin is the one remote this repo pushes to.
 # The Terraform test moved here from the paused lint job; the pushing machine has
@@ -41,8 +43,8 @@ contracts-okf:
 	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
 
 contracts-terraform:
-	test ! -d infra/litellm/gcp || $(TERRAFORM) -chdir=infra/litellm/gcp init -backend=false -input=false
-	test ! -d infra/litellm/gcp || $(TERRAFORM) -chdir=infra/litellm/gcp test -no-color
+	test ! -d infra/litellm/gcp || $(TF_RUN) -chdir=infra/litellm/gcp init -backend=false -input=false
+	test ! -d infra/litellm/gcp || $(TF_RUN) -chdir=infra/litellm/gcp test -no-color
 
 contracts-locks:
 	uv lock --check
@@ -169,10 +171,10 @@ test-apex:
 # database. Never runs in CI: it writes objects that are never deleted.
 # -- GCP Batch lane (ticket 121) ------------------------------------------
 tf-plan:
-	$(TERRAFORM) -chdir=infra/gcpbatch plan -input=false
+	$(TF_RUN) -chdir=infra/gcpbatch plan -input=false
 
 tf-apply:
-	$(TERRAFORM) -chdir=infra/gcpbatch apply -input=false
+	$(TF_RUN) -chdir=infra/gcpbatch apply -input=false
 
 # 187: defaults from .env's own `GE_GCPBATCH__RUNNER_IMAGE` (host/project/ge),
 # stripping the `/batch-runner:<tag>` suffix, so the one-liner below is copy-pasteable.
