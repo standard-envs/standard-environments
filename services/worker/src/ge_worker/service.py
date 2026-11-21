@@ -252,6 +252,7 @@ from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialKind,
     CredentialMaterial,
+    CredentialNotMaterialisable,
     CredentialRole,
     env_for,
     provider_display_name,
@@ -323,10 +324,12 @@ from ge_core.runner_images import (
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.storage_stream import TooLarge
 from ge_core.task_judge import (
     GRADER_GLOBS,
     RUBRIC_GLOBS,
     UnroutableTaskJudge,
+    bundle_forwards_judge,
     grader_script_key_read,
     rubric_judge_names,
     task_default_judge_selector,
@@ -1102,24 +1105,48 @@ class JobService:
         credential = await session.get(UserCredential, bindings[CredentialRole.JUDGE])
         if credential is None or credential.kind is not CredentialKind.API_KEY:
             return None
-        key_names = env_for(credential.provider, credential.kind, "-").env
+        try:
+            key_names = env_for(credential.provider, credential.kind, "-").env
+        except CredentialNotMaterialisable:  # a gateway-only key lands in no env name
+            key_names = {}
+        cannot = "a saved key cannot judge this task: "
         names: list[str | None] = []
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
-            digest = task_reference_digest(raw) if raw else None
-            if digest is not None:
-                files = await read_bundle_files(
-                    self._services.storage, digest, RUBRIC_GLOBS + GRADER_GLOBS
+            if not raw:
+                continue
+            digest = task_reference_digest(raw)
+            if digest is None:
+                raise UnroutableTaskJudge(
+                    f"{cannot}it is not a stored bundle, so its graders cannot be read"
                 )
-                if read := grader_script_key_read(files, key_names):
-                    raise UnroutableTaskJudge(
-                        f"the grader script {read[0]} reads {read[1]} itself, and a "
-                        "saved key never reaches task code, so this task cannot be "
-                        "graded on a saved judge key"
-                    )
-                names.extend(rubric_judge_names(files))
+            try:
+                files = await read_bundle_files(
+                    self._services.storage,
+                    digest,
+                    ("task.toml", *RUBRIC_GLOBS, *GRADER_GLOBS),
+                )
+            except TooLarge as exc:
+                raise UnroutableTaskJudge(
+                    f"{cannot}{exc}, so its graders cannot be checked for key reads"
+                ) from exc
+            if read := grader_script_key_read(files, key_names):
+                raise UnroutableTaskJudge(
+                    f"the grader script {read[0]} reads {read[1]} itself, and a "
+                    "saved key never reaches task code, so this task cannot be "
+                    "graded on a saved judge key"
+                )
+            task_names = rubric_judge_names(files)
+            if any(task_names) and not bundle_forwards_judge(files):
+                raise UnroutableTaskJudge(
+                    f"{cannot}its verifier env does not forward REWARDKIT_JUDGE, so "
+                    "the job's gateway route cannot reach its rubric judge"
+                )
+            names.extend(task_names)
         selector = task_default_judge_selector(names, credential.provider.value)
         if selector is None:
+            # Review (#2527): no rubric names a judge, so Reward Kit's NoJudgeError
+            # leaves the task unjudged on main too; the key is simply not handed over.
             del bindings[CredentialRole.JUDGE]
         return selector
 
@@ -2163,6 +2190,7 @@ class JobService:
                 )
                 return job
             except Exception as exc:  # noqa: BLE001 -- an unreadable bundle is a nack
+                await self._discard_grading_retry_wrapper(job)
                 await self._nack_unavailable_bundle(session, job, exc)
                 return job
             judge_selector = task_default_selector

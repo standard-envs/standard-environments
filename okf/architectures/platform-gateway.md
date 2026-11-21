@@ -894,10 +894,14 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   names a variable the saved key would have landed under (`OPENAI_API_KEY` for an OpenAI key)
   fails the launch first, since task code never gets a saved key on any route; a name built at
   run time is not seen and falls back to the grader's own error, and a `task.toml` that only
-  declares the variable in `[verifier.env]` does not count. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
+  declares the variable in `[verifier.env]` does not count. Only common script extensions
+  are read (`py`, `sh`, `bash`, `js`, `ts`, `mjs`, `rb`, `r`); a task reference that is not a
+  stored bundle, or a file over the 2 MiB read cap, fails the launch the same way, since
+  its graders cannot be checked. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
   OpenAI key) freezes that model as an own-key judge route and sends the verifier
   `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` with a per-job gateway key, as a named
-  selector does; a task naming no judge drops the key, which changes nothing since Reward Kit
+  selector does, provided the task's verifier env forwards `REWARDKIT_JUDGE` (4 of 160
+  one-model tasks in the 962-task sample do not, and fail the launch); a task naming no judge drops the key, which changes nothing since Reward Kit
   refuses to guess one (`NoJudgeError`). Any other rubric set (several models, a CLI judge, an
   env reference, another provider's model, a gateway reseller's key, or a Google key, which has
   no upstream row) fails the launch as `credential_unusable` with the reason in the run's

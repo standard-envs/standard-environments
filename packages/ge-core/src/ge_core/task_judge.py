@@ -55,6 +55,8 @@ def task_forwards_judge(task: Mapping[str, Any]) -> bool:
 #: Where Reward Kit reads rubric TOMLs: the task's own tests and each step's.
 RUBRIC_GLOBS = ("tests/**/*.toml", "steps/*/tests/**/*.toml")
 #: The grader scripts a task's verifier may run, in the task's tests and each step's.
+#: Review (#2527): the extension list is the stated limit; reading every file under
+#: `tests/` would pull vendored trees, so other extensions fall to the grader's error.
 GRADER_GLOBS = tuple(
     f"{base}/**/*.{ext}"
     for base in ("tests", "steps/*/tests")
@@ -70,13 +72,25 @@ class UnroutableTaskJudge(ValueError):
 def grader_script_key_read(
     files: Mapping[str, bytes], key_names: Iterable[str]
 ) -> tuple[str, str] | None:
-    """The first (script, name) of a grader script naming a variable of *key_names*."""
+    """The first (script, name) of a non-TOML file naming a variable of *key_names*."""
     names = "|".join(map(re.escape, sorted(key_names)))
     pattern = re.compile(rf"\b({names})\b")
     for path in sorted(files):
+        if path.endswith(
+            ".toml"
+        ):  # a `[verifier.env]` declares the name, never reads it
+            continue
         if found := pattern.search(files[path].decode("utf-8", "replace")):
             return path, found.group(1)
     return None
+
+
+def bundle_forwards_judge(files: Mapping[str, bytes]) -> bool:
+    """Whether the bundle's `task.toml` forwards the launch's judge to a verifier."""
+    try:
+        return task_forwards_judge(tomllib.loads(files["task.toml"].decode("utf-8")))
+    except (KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return False
 
 
 def rubric_judge_names(files: Mapping[str, bytes]) -> list[str | None]:
@@ -111,6 +125,8 @@ def task_default_judge_selector(
         )
     (judge,) = named
     litellm, _, model_id = judge.partition("/")
+    # Review (#2527): every own-key row's id is its credential provider's value, and
+    # a row with no upstream (Google, Cursor) has no prefix, so the lookup agrees.
     row = MODEL_PROVIDERS.get(credential_provider)
     prefix = row.own_key_judge_prefix if row is not None else None
     selector = f"{prefix}/{model_id}"

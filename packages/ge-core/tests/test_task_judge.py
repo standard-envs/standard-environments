@@ -289,3 +289,9 @@ def test_a_grader_script_naming_the_bound_keys_variable_is_found_by_path() -> No
         grader_script_key_read({"tests/c.py": files["tests/c.py"]}, {"OPENAI_API_KEY"})
         is None
     )
+
+
+def test_a_toml_declaring_the_variable_is_not_a_read() -> None:
+    """The standard template's `[verifier.env]` lists the name without reading it."""
+    files = {"task.toml": b'[verifier.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY:-}"\n'}
+    assert grader_script_key_read(files, {"OPENAI_API_KEY"}) is None
