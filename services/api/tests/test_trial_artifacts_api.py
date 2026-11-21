@@ -4161,6 +4161,49 @@ async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
     assert served == {**step, "message": "X-Api-Key: [redacted:credential] sent"}
 
 
+async def test_a_long_clean_trajectory_download_keeps_its_envelope(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A credential bound does not replace a larger, nonmatching ATIF document."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    credential = json.dumps(
+        {"refresh_token": "saved-composite-token", "account": "acct-1"}
+    )
+    task = await _task(
+        session, name="long-clean-atif", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    document = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "codex", "version": "1.0"},
+        "metadata": {"task": "clean long run"},
+        "steps": [
+            {
+                "step_id": 1,
+                "source": "agent",
+                "message": "ordinary content " + "x" * (len(credential) + 500),
+            }
+        ],
+    }
+    trajectory.write_text(json.dumps(document))
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == document
+
+
 def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() -> None:
     """TM-03: a preview window cut between the bytes of a key's character still
     drops the end of that key."""

@@ -3095,20 +3095,21 @@ class _CompositeCandidate:
     key: str | None = None  # an object's current member key
 
 
-# Review note: `_composite_events` has one private caller, `_scrubbed_json_tokens`.
-# `_JsonTokens` and `_json_events` already serve artifact readers.
-# Extracting it would add a single-use module boundary without a change burden.
+# This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
+# Keeping it here avoids a new module boundary for one caller.
 def _composite_events(
     events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
 ) -> Iterator[tuple[str, str, Any]]:
-    """Match each outermost registered JSON credential; fail closed on
-    ambiguity or size.
+    """Match credentials, failing closed on ambiguity or non-ATIF overflow.
+    Preserve ATIF structure while matching nested credentials.
     """
     lengths_of = getattr(scrubber, "composite_lengths", None)
     match = getattr(scrubber, "scrub_composite", None)
     if not callable(lengths_of) or not callable(match) or not (lengths := lengths_of()):
         yield from events
         return
+    # This data-derived span is the longest registered composite credential.
+    # Non-ATIF candidates beyond it fail closed before their content is emitted.
     span = max(lengths)
     held: list[tuple[str, str, Any]] = []  # buffered events, indexed from held_start
     held_start = first = weight = length = 0  # absolute index of `held[0]`
@@ -3117,6 +3118,7 @@ def _composite_events(
     masked_starts: deque[int] = deque()  # match starts in document order
     fail_closed_marker = "[redacted:credential]"
     skip_depth = 0
+    atif_document = False
 
     def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
         """Emit buffered events before the container being failed closed."""
@@ -3159,6 +3161,15 @@ def _composite_events(
             continue
         top = candidates[-1] if candidates else None
         if (
+            role == "value"
+            and len(candidates) == 1
+            and candidates[0].start == 0
+            and candidates[0].key == "schema_version"
+            and isinstance(value, str)
+            and value.startswith("ATIF-")
+        ):
+            atif_document = True
+        if (
             role == "key"
             and top is not None
             and top.members is not None
@@ -3185,9 +3196,9 @@ def _composite_events(
             candidates.append(
                 _CompositeCandidate(index, weight, length, {} if token == "{" else None)
             )
-        # Dropped duplicate members still count toward the hold bound, or
-        # `{"a": x, "a": x, ...}` could keep an arbitrarily large container held.
-        weight += len(value) + 2 if isinstance(value, str) else 1
+        # Count dropped duplicates and both token sizes so the hold bound
+        # cannot be bypassed.
+        weight += max(len(token), size)
         length += size
         # Kept without its raw text, which can be any length for the same value.
         held.append((role, token if role in ("open", "close") else "", value))
@@ -3196,12 +3207,17 @@ def _composite_events(
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
         if candidates and weight - candidates[0].weight > span:
-            start = candidates[0].start
-            skip_depth = len(candidates) - int(role == "close")
-            yield from flush_before(start)
-            yield "masked", "", fail_closed_marker
-            clear_skipped(index + 1)
-            continue
+            if atif_document:
+                # Stream over-bound ATIF structure and keep matching nested composites.
+                while candidates and weight - candidates[0].weight > span:
+                    candidates.popleft()
+            else:
+                start = candidates[0].start
+                skip_depth = len(candidates) - int(role == "close")
+                yield from flush_before(start)
+                yield "masked", "", fail_closed_marker
+                clear_skipped(index + 1)
+                continue
         if role == "close" and candidates:
             closed = candidates.pop()
             # A nest's containers differ in length: one per length is canonicalised.

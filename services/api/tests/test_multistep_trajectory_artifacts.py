@@ -1077,6 +1077,33 @@ def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
             assert "41fa0659" not in streamed and "[redacted:" in streamed
 
 
+def test_a_long_atif_stream_still_masks_a_nested_saved_login():
+    """Large ATIF structure leaves nested credential matching active."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    document = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "codex"},
+        "steps": [
+            {
+                "step_id": 1,
+                "source": "agent",
+                "message": "ordinary content " * 200,
+                "observation": SAVED_LOGIN,
+            }
+        ],
+    }
+    tokens = trial_artifacts._JsonTokens([json.dumps(document)])
+
+    streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
+
+    assert json.loads(streamed) == json.loads(parsed)
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
 def test_a_streamed_trajectory_nested_past_the_stack_fails_closed():
     """A deep trajectory streams within the hold span and fails closed beyond it."""
     from ge_api.services import trial_artifacts
@@ -1181,6 +1208,25 @@ def test_streamed_composite_outgrowing_hold_span_masks_the_whole_object():
 
     assert "someone@example.com" in parsed
     assert json.loads(streamed) == "[redacted:credential]"
+
+
+def test_a_long_numeric_value_cannot_escape_the_composite_hold_span():
+    """A long number in a changed login still makes its candidate fail closed."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    changed = {scope: {**entry, "first_name": int("9" * 2_000)}}
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([json.dumps(changed)]), run
+        )
+    )
+
+    assert json.loads(streamed) == "[redacted:credential]"
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
 
 
 def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypatch):

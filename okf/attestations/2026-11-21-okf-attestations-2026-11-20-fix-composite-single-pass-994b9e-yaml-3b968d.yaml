@@ -12,3 +12,17 @@
   status: pass
   method: "Read docs-authoring.md and its Read a trial guide description against read-a-trial.json, _composite_events and the focused regressions; no other OKF notes were re-read."
   details: "Added the Read a trial Traces row's repeated-key and over-bound download masking behavior to the guide inventory."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T01:29:56Z"
+  kind: reread
+  status: pass
+  method: "Directly reread the composite matching and Read a trial sections against _composite_events, _scrubbed_json_tokens, the ATIF exception, and the focused overflow and download regressions; no other notes were re-read."
+  details: "Narrowed the guide contract to direct ATIF trajectory downloads and retained whole-object masking for repeated keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T01:29:56Z"
+  kind: reread
+  status: pass
+  method: "Directly reread the composite matching and Read a trial sections against _composite_events, _scrubbed_json_tokens, the ATIF exception, and the focused overflow and download regressions; no other notes were re-read."
+  details: "Narrowed the guide contract to direct ATIF trajectory downloads and retained whole-object masking for repeated keys."
