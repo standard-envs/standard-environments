@@ -432,6 +432,7 @@ artifact hashes exported from `uv.lock`. Build fetches Git history on Beast so i
 can check the recorded runner source is an ancestor and the contract matches.
 Plugin-run uses the control-plane digest from the same Build job. Its pnpm
 installer verifies the tarball against the SHA-512 pin in `web/package.json`.
+The plugin-run content key hashes that locator from the web manifest.
 
 The Debian images resolve packages on their pinned amd64 bases and check the
 same plan before installing. An unresolved fingerprint builds under the release

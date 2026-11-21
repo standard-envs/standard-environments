@@ -45,7 +45,7 @@ ARG MISE_SHA256=941d8f0ddb25755b471b8245e847efcaf3d985d78ec24f2858a4316691a0b2bf
 COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
-RUN --mount=type=bind,source=web/package.json,target=/opt/pnpm-package.json \
+RUN --mount=type=bind,source=pnpm-package.json,target=/opt/pnpm-package.json \
     set -eux; \
     mkdir /opt/fetch; \
     curl -fsSL --retry 8 -o /opt/fetch/docker.tgz \

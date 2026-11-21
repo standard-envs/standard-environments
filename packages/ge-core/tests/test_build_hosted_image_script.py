@@ -66,6 +66,43 @@ def test_the_plugin_run_image_builds_on_the_same_versions_control_plane(
     assert "FROM ${BASE}" in dockerfile and "USER 0:0" in dockerfile
 
 
+def test_plugin_run_only_hashes_the_shared_pnpm_locator(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Web dependency edits leave the plugin key alone, and locator edits change it."""
+    mod = _load()
+    original = mod.REPO_ROOT
+    image = mod.IMAGES["plugin-run"]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in (*image.inputs, str(image.dockerfile.relative_to(original))):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((original / name).read_bytes())
+    image = replace(image, dockerfile=repo / image.dockerfile.relative_to(original))
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+
+    pin = "pnpm@10.32.1+sha512." + "a" * 128
+    manifest = {"packageManager": pin, "dependencies": {"react": "19.2.0"}}
+    _commit(repo, "web/package.json", json.dumps(manifest))
+    first = mod.content_version(image, {})
+    manifest["dependencies"]["react"] = "19.3.0"
+    _commit(repo, "web/package.json", json.dumps(manifest))
+    assert mod.content_version(image, {}) == first
+
+    manifest["packageManager"] = "pnpm@10.32.1+sha512." + "b" * 128
+    _commit(repo, "web/package.json", json.dumps(manifest))
+    assert mod.content_version(image, {}) != first
+    context = tmp_path / "context"
+    context.mkdir()
+    image.stage(context)
+    assert json.loads((context / "pnpm-package.json").read_text()) == {
+        "packageManager": manifest["packageManager"]
+    }
+    assert not (context / "web/package.json").exists()
+
+
 def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:
     mod = _load()
 

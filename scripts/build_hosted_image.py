@@ -240,16 +240,30 @@ def _stage_zero(context: Path) -> None:
     _archive(context, *_ZERO_INPUTS)
 
 
+def _plugin_pnpm_manifest() -> bytes:
+    """Return the plugin stage's pnpm locator from the committed web manifest."""
+    result = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", "HEAD:web/package.json"],
+        check=True,
+        capture_output=True,
+    )
+    manifest = json.loads(result.stdout)
+    locator = manifest.get("packageManager") if isinstance(manifest, dict) else None
+    if not isinstance(locator, str):
+        raise ValueError("web/package.json has no packageManager locator")
+    return json.dumps({"packageManager": locator}).encode()
+
+
 def _stage_plugin_run(context: Path) -> None:
     """Stage the shared Node and pnpm pins and the gate's Postgres starter."""
     _archive(context, *_PLUGIN_INPUTS)
+    (context / "pnpm-package.json").write_bytes(_plugin_pnpm_manifest())
 
 
 _PLUGIN_INPUTS = (
     ".nvmrc",
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
-    "web/package.json",
     "images/plugin-run/start-test-postgres.sh",
 )
 
@@ -267,6 +281,7 @@ class HostedImage:
     #: Direct Git archive inputs. Control-plane fingerprints its generated context.
     inputs: tuple[str, ...] = ()
     apt_packages: tuple[str, ...] = ()
+    package_manager_manifest: Callable[[], bytes] | None = None
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -297,6 +312,7 @@ IMAGES: dict[str, HostedImage] = {
         base="control-plane",
         inputs=_PLUGIN_INPUTS,
         apt_packages=("git", "make", "postgresql", "postgresql-contrib"),
+        package_manager_manifest=_plugin_pnpm_manifest,
     ),
 }
 
@@ -385,6 +401,8 @@ def content_version(
     )
     fetched = "".join(f"{p} {sha}\n" for p, sha in offered.items())
     digest = hashlib.sha256(listed + (checked_out + fetched).encode())
+    if image.package_manager_manifest:
+        digest.update(image.package_manager_manifest())
     if extra:
         digest.update(json.dumps(dict(extra), sort_keys=True).encode())
     return "content-" + digest.hexdigest()

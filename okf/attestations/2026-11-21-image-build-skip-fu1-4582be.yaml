@@ -41,3 +41,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent4"
+  at: "2026-11-21T21:20:30Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run paragraph against the Dockerfile and the canonical staging and fingerprint helper in scripts/build_hosted_image.py. The focused test varies an unrelated manifest dependency and separately varies the locator, then reads the actual staged JSON. The rest of the runbook was not re-read."
+  details: "Only the staged pnpm locator contributes to this part of the plugin-run tag."
