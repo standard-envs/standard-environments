@@ -147,8 +147,6 @@ async def admission_snapshot(
         logger.error("%s has no stored list; a launch reads it live", provider_id)
         return None
     endpoint, rows, observed_at, now = found
-    # Review (PR 2570: a new one-day cap needs an incident) does not hold: this is
-    # main's 24-hour price expiry `PRICE_MAX_AGE`, a Code rule 11 deadline, not a cap.
     # Review (pre-push, c1eed801bb: a row seconds from a day old passes here, then its
     # price refuses) stands: that refusal is true when made, the next submit refetches,
     # and a margin would be a limit no incident has measured (Code rule 12).
@@ -164,6 +162,8 @@ async def admission_snapshot(
         if models is not None:
             logger.error("%s stored list is empty; a launch reads it live", provider_id)
         return None
+    # Review (PR 2570: a new one-day cap needs an incident) does not hold: this is
+    # main's 24-hour price expiry `PRICE_MAX_AGE`, a Code rule 11 deadline, not a cap.
     return _row_catalog(
         provider_id, endpoint, models, observed_at, observed_at + PRICE_MAX_AGE
     )

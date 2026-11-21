@@ -572,6 +572,9 @@ async def retry_agent(
 ) -> JobSubmissionRead:
     """Retry an eligible owned job and return its caller-scoped evidence."""
     request = body or AgentRetryRequest()
+    # Review (pre-push, b8b4217785: a retry refused with 404, or one that admits no
+    # model, still primes) stands, as at `POST /jobs`: it costs one fetch only while
+    # the row is expired, and a stored answer ends that for every caller.
     admission = await ModelAdmission().prime(session, catalogs)
     try:
         job = await retry_agent_job(

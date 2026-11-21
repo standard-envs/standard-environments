@@ -3089,17 +3089,17 @@ class ModelAdmission:
             ) or await catalogs.catalog(
                 provider_id, freshness=FreshnessRequirement.ADMISSION_FRESH
             )
-        # Review (PR 2570: re-check the day limit partway through) does not hold: one
-        # request's jobs admit against the one list it read, as they share their models.
+        # Review (PR 2570: re-check the day limit partway through; a row read per child
+        # job) does not hold: one request's jobs admit against the one list it read, as
+        # they share their models, and main also read the display row once per job.
         snapshot = self._public[provider_id]
         if freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE and (
             snapshot.freshness is CatalogFreshness.UNAVAILABLE or not snapshot.models
         ):
             # This reads the stored row and makes no live request, so the frozen
             # reasoning default keeps its row at any age, as before ticket 37. Review
-            # (pre-push, c1eed801bb: an unprimed display read goes live) does not hold:
-            # API callers pass a primed admission, and the CLI's service stores no list.
-            # Review (PR 2570: a row read per child job) does not hold: main did too.
+            # (c1eed801bb, b8b4217785: this read goes live) does not hold: each API
+            # service reads its row; the CLI's has none and asks again, as on a failure.
             return await catalogs.catalog(provider_id, freshness=freshness)
         return snapshot
 
