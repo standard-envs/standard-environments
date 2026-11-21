@@ -1,11 +1,17 @@
-import { readFileSync } from "node:fs";
-
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // Relative to web/, where vitest.config.mts runs every suite.
 const SOURCE = "src/lib/credential-patterns.mjs";
-const DECLARATIONS = "src/lib/credential-patterns.d.mts";
+
+// The lines this test writes above tsc's output in credential-patterns.d.mts.
+const HEADER = [
+  "// Written by credential-patterns-types.test.ts from tsc's declarations for the .mjs; do not edit.",
+  "// Regenerate from web/ with `pnpm exec vitest run src/lib/credential-patterns-types.test.ts -u`.",
+  "// Review (pre-push), shown invalid: `key?: null`, `onPrepare?: null` and the `any`s are what web",
+  "// already infers from the .mjs on main (same TS2345 and TS2322); typing the .mjs is another change.",
+  "",
+].join("\n");
 
 /** The declarations tsc emits for the module, which are the types web's allowJs infers. */
 function emitted(): string {
@@ -27,11 +33,10 @@ function emitted(): string {
 }
 
 describe("credential-patterns.d.mts", () => {
-  it("is what tsc emits from credential-patterns.mjs, below its header", () => {
+  it("is what tsc emits from credential-patterns.mjs, below its header", async () => {
     const fresh = emitted();
-    const committed = readFileSync(DECLARATIONS, "utf8").replace(/^(?:\/\/.*\n)+/, "");
 
     expect(fresh).toContain("export function redactSecrets");
-    expect(committed).toBe(fresh);
+    await expect(HEADER + fresh).toMatchFileSnapshot("./credential-patterns.d.mts");
   });
 });

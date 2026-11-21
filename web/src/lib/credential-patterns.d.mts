@@ -1,5 +1,7 @@
-// Types for credential-patterns.mjs, so callers that do not compile JS (motion) see what web infers.
-// The body is what emitted() in credential-patterns-types.test.ts returns, and that test fails when they differ.
+// Written by credential-patterns-types.test.ts from tsc's declarations for the .mjs; do not edit.
+// Regenerate from web/ with `pnpm exec vitest run src/lib/credential-patterns-types.test.ts -u`.
+// Review (pre-push), shown invalid: `key?: null`, `onPrepare?: null` and the `any`s are what web
+// already infers from the .mjs on main (same TS2345 and TS2322); typing the .mjs is another change.
 export function isSensitiveKey(key: any): boolean;
 /** Whether global exact-value replacement cannot corrupt ordinary output. */
 export function isSafeExactSecret(secret: any): boolean;
