@@ -244,9 +244,9 @@ const RERUN_GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
 const NEWER_TASK = "ffe034ed-b1d7-4cd4-a7bf-f974df7e4be5";
 
 /** Wire shape of the RunGroupRead a rerun answers with. */
-function rerunGroupWire() {
+function rerunGroupWire(groupId = RERUN_GROUP) {
   return {
-    group_id: RERUN_GROUP,
+    group_id: groupId,
     dataset_id: null,
     custom_benchmark_id: "3ca16ac3-0000-4000-8000-000000000001",
     dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
@@ -441,6 +441,71 @@ it("keeps another trial's offer usable while a press is pending", async () => {
   expect(
     await screen.findByRole("button", { name: "Use latest version" }),
   ).toBeEnabled();
+});
+
+it("keeps each trial's finished rerun when another is pressed", async () => {
+  /** Two started reruns keep their own run; returning to the first shows its link. */
+  const OTHER = "36af7554-ad7d-4141-b9bb-d31b12933aa2";
+  const OTHER_TASK = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c5";
+  const OTHER_GROUP = "73e9790c-66c5-489b-90de-09fe18ed07fa";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return Response.json(
+          rerunGroupWire(
+            body.newer_task_id === NEWER_TASK ? RERUN_GROUP : OTHER_GROUP,
+          ),
+          { status: 202 },
+        );
+      }
+      const other = String(url).includes(OTHER);
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: other ? OTHER_GROUP : RERUN_GROUP,
+          task_id: other ? OTHER_TASK : NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await screen.findByRole("status", { name: "Use latest version result" });
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await screen.findByRole("status", { name: "Use latest version result" });
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("link", { name: "Open the new run" })).toHaveAttribute(
+    "href",
+    expect.stringContaining(`group=${RERUN_GROUP}`),
+  );
 });
 
 it("does not carry a finished rerun to another trial", async () => {

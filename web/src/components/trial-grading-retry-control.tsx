@@ -25,6 +25,7 @@ import {
   runGroupSource,
   sourceHref,
   type LatestVersionKey,
+  type RunGroup,
 } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
@@ -135,37 +136,52 @@ export function TrialGradingRetryControl({
     },
   });
   // A no-output trial's one-task rerun; the kept key replays a lost response.
-  const latestIntent = useRef<LatestVersionKey | undefined>(undefined);
-  const [latestTrial, setLatestTrial] = useState<string | null>(null);
+  const latestIntents = useRef<Record<string, LatestVersionKey>>({});
+  const [latestPendingTrial, setLatestPendingTrial] = useState<string | null>(null);
+  const [latestOutcomes, setLatestOutcomes] = useState<
+    Record<string, { done?: RunGroup; error?: Error }>
+  >({});
   const latestVersion = useMutation({
-    mutationFn: (offer: LatestVersionRerun) => {
-      setLatestTrial(trialId);
-      latestIntent.current = latestVersionKey(latestIntent.current, [offer.taskId]);
-      return rerunRunGroup(
-        offer.groupId,
-        latestIntent.current.key,
-        "newer_versions",
-        offer.taskId,
-      );
+    mutationFn: ({
+      offer,
+      trialId: target,
+    }: {
+      offer: LatestVersionRerun;
+      trialId: string;
+    }) => {
+      setLatestPendingTrial(target);
+      const key = latestVersionKey(latestIntents.current[target], [offer.taskId]);
+      latestIntents.current[target] = key;
+      return rerunRunGroup(offer.groupId, key.key, "newer_versions", offer.taskId);
     },
-    onSuccess: async () => {
-      latestIntent.current = undefined;
+    onSuccess: async (group, { trialId: target }) => {
+      delete latestIntents.current[target];
+      setLatestPendingTrial(null);
+      setLatestOutcomes((outcomes) => ({
+        ...outcomes,
+        [target]: { done: group },
+      }));
       await Promise.all([
-        invalidateTrialDetail(queryClient, trialId, devUserId),
+        invalidateTrialDetail(queryClient, target, devUserId),
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);
     },
-    onError: async (error) => {
+    onError: async (error, { trialId: target }) => {
+      setLatestPendingTrial(null);
+      setLatestOutcomes((outcomes) => ({
+        ...outcomes,
+        [target]: { error },
+      }));
       // A refused launch leaves the version open; an ambiguous failure may have
       // started it, so keep the same-key button for a replay.
       if (error instanceof RerunRefused && error.status < 500) {
-        await invalidateTrialDetail(queryClient, trialId, devUserId);
+        await invalidateTrialDetail(queryClient, target, devUserId);
       }
     },
   });
-  const latestDone = latestTrial === trialId ? latestVersion.data : null;
-  const latestError = latestTrial === trialId ? latestVersion.error : null;
-  const latestPending = latestTrial === trialId && latestVersion.isPending;
+  const latestDone = latestOutcomes[trialId]?.done ?? null;
+  const latestError = latestOutcomes[trialId]?.error ?? null;
+  const latestPending = latestPendingTrial === trialId;
   useEffect(() => {
     if (replacementJobId === null) return;
     if (active) {
@@ -216,7 +232,7 @@ export function TrialGradingRetryControl({
             <>
               <Button
                 disabled={latestPending}
-                onClick={() => latestVersion.mutate(offer)}
+                onClick={() => latestVersion.mutate({ offer, trialId })}
               >
                 {latestPending ? "Starting…" : "Use latest version"}
               </Button>

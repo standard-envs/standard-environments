@@ -778,10 +778,14 @@ async def test_a_shared_reader_gets_no_trial_rerun_offer(
     trial.submitted_by = LAB
     session.add(trial)
     await session.commit()
-    await _repoint(session, forks[0])
+    fixed = await _repoint(session, forks[0])
+    _share_with_lab(session, fixed)
+    await session.commit()
 
+    lab_detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(LAB))
+    assert lab_detail.status_code == 200, lab_detail.text
+    assert lab_detail.json()["latest_version_rerun"] is not None
     detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
-
     assert detail.status_code == 200, detail.text
     assert detail.json()["latest_version_rerun"] is None
 
