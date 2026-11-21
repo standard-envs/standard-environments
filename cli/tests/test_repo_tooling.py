@@ -268,26 +268,24 @@ def _proxy_task(tmp_path: Path, socket_root: Path) -> subprocess.CompletedProces
 def test_the_proxy_refuses_a_socket_path_libpq_cannot_use(tmp_path: Path) -> None:
     """The default root follows `HOME`; past libpq's 103 bytes the proxy would start
     and every connection fail, so the task stops first and names the setting."""
-    too_long = tmp_path / ("s" * 80)
+    refused = _proxy_task(tmp_path / "long", tmp_path / ("s" * 80))
+    assert refused.returncode == 2, refused.stdout
+    assert "GE_CLOUD_SQL_PROXY_SOCKET_ROOT" in refused.stderr
+    assert "started" not in refused.stdout
+
     cache = Path.home() / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
     # The started case needs root + "/<instance>/.s.PGSQL.5432" within libpq's limit.
     short = Path(tempfile.mkdtemp(prefix="", dir=cache))
-    socket = f"{short.resolve()}/{PROXY_INSTANCE}/.s.PGSQL.5432"
-    if len(socket.encode()) > LIBPQ_SOCKET_BYTES:
-        shutil.rmtree(short, ignore_errors=True)
-        pytest.skip(
-            f"$HOME/.cache is too long here for a {LIBPQ_SOCKET_BYTES}-byte socket"
-        )
     try:
-        refused = _proxy_task(tmp_path / "long", too_long)
+        socket = f"{short.resolve()}/{PROXY_INSTANCE}/.s.PGSQL.5432"
+        if len(socket.encode()) > LIBPQ_SOCKET_BYTES:
+            pytest.skip(
+                f"$HOME/.cache is too long for a {LIBPQ_SOCKET_BYTES}-byte socket"
+            )
         started = _proxy_task(tmp_path / "short", short)
     finally:
         shutil.rmtree(short, ignore_errors=True)
-
-    assert refused.returncode == 2, refused.stdout
-    assert "GE_CLOUD_SQL_PROXY_SOCKET_ROOT" in refused.stderr
-    assert "started" not in refused.stdout
     assert started.returncode == 0, started.stderr
     assert "started --unix-socket" in started.stdout
 
