@@ -2955,9 +2955,18 @@ def _scrubbed_json_file_chunks(
     try:
         pending: list[str] = []
         size = 0
+        lengths_of = getattr(scrubber, "composite_lengths", None)
+        schema_drafts = (
+            _draft3_schema_flags(opened)
+            if preserve_atif_structure and callable(lengths_of) and lengths_of()
+            else None
+        )
         tokens = _JsonTokens(_decoded_chunks(opened))
         for piece in _scrubbed_json_tokens(
-            tokens, scrubber, preserve_atif_structure=preserve_atif_structure
+            tokens,
+            scrubber,
+            preserve_atif_structure=preserve_atif_structure,
+            schema_drafts=schema_drafts,
         ):
             pending.append(piece)
             size += len(piece)
@@ -3124,36 +3133,116 @@ class _CompositeCandidate:
 
 @dataclass(slots=True)
 class _CompositeFrame:
-    """The path and current key for one JSON container."""
+    """The path, schema role, and current key for one JSON container."""
 
     path: tuple[str, ...] | None
     is_object: bool
+    schema_kind: str | None = None
     key: str | None = None
     seen_keys: dict[str, int] | None = None
     seen_key_length: int = 0
+    schema_over_span: bool = False
+    schema_draft3: bool = False
 
 
-_ATIF_OBJECT_PATHS = frozenset(
+_ATIF_SCHEMA_ROOT_PATHS = frozenset(
     {
-        (),
-        ("agent",),
-        ("agent", "extra"),
-        ("agent", "tool_definitions", "[]"),
-        ("agent", "tool_definitions", "[]", "function"),
-        ("extra",),
-        ("final_metrics",),
-        ("steps", "[]"),
-        ("steps", "[]", "extra"),
-        ("steps", "[]", "extra", "tool_call_details"),
-        ("steps", "[]", "extra", "tool_call_details", "*"),
-        ("steps", "[]", "metrics"),
-        ("steps", "[]", "metrics", "extra"),
-        ("steps", "[]", "observation"),
-        ("steps", "[]", "observation", "results", "[]"),
-        ("steps", "[]", "observation", "results", "[]", "extra"),
-        ("steps", "[]", "tool_calls", "[]"),
-        ("steps", "[]", "tool_calls", "[]", "extra"),
+        ("agent", "tool_definitions", "[]", "parameters"),
+        ("agent", "tool_definitions", "[]", "function", "parameters"),
     }
+)
+# Code rule 12 needs a dated incident for a cap; none is recorded.
+# The 8 MiB MCP catalog admits this schema size, so preserve stored ATIF metadata.
+_ATIF_SCHEMA_CHILD_KINDS = {
+    "$anchor": "value",
+    "$comment": "value",
+    "$defs": "map",
+    "$dynamicAnchor": "value",
+    "$dynamicRef": "value",
+    "$id": "value",
+    "$recursiveAnchor": "value",
+    "$recursiveRef": "value",
+    "$ref": "value",
+    "$schema": "value",
+    "$vocabulary": "value",
+    "additionalItems": "schema",
+    "additionalProperties": "schema",
+    "allOf": "array",
+    "anyOf": "array",
+    "contains": "schema",
+    "const": "value",
+    "contentEncoding": "value",
+    "contentMediaType": "value",
+    "contentSchema": "schema",
+    "default": "value",
+    "definitions": "map",
+    "dependencies": "schema_or_value_array_map",
+    "dependentRequired": "value_map",
+    "dependentSchemas": "map",
+    "deprecated": "value",
+    "description": "value",
+    "else": "schema",
+    "enum": "value_array",
+    "example": "value",
+    "examples": "value_array",
+    "exclusiveMaximum": "value",
+    "exclusiveMinimum": "value",
+    "format": "value",
+    "if": "schema",
+    "items": "schema_or_array",
+    "maxContains": "value",
+    "maxItems": "value",
+    "maxLength": "value",
+    "maxProperties": "value",
+    "maximum": "value",
+    "minContains": "value",
+    "minItems": "value",
+    "minLength": "value",
+    "minProperties": "value",
+    "minimum": "value",
+    "multipleOf": "value",
+    "not": "schema",
+    "nullable": "value",
+    "oneOf": "array",
+    "pattern": "value",
+    "patternProperties": "map",
+    "prefixItems": "array",
+    "properties": "map",
+    "propertyNames": "schema",
+    "readOnly": "value",
+    "required": "value_array",
+    "then": "schema",
+    "title": "value",
+    "type": "value_array",
+    "uniqueItems": "value",
+    "unevaluatedItems": "schema",
+    "unevaluatedProperties": "schema",
+    "writeOnly": "value",
+}
+_ATIF_OBJECT_PATHS = (
+    frozenset(
+        {
+            (),
+            ("agent",),
+            ("agent", "extra"),
+            ("agent", "tool_definitions", "[]"),
+            ("agent", "tool_definitions", "[]", "function"),
+            ("extra",),
+            ("final_metrics",),
+            ("steps", "[]"),
+            ("steps", "[]", "extra"),
+            ("steps", "[]", "extra", "tool_call_details"),
+            ("steps", "[]", "extra", "tool_call_details", "*"),
+            ("steps", "[]", "metrics"),
+            ("steps", "[]", "metrics", "extra"),
+            ("steps", "[]", "observation"),
+            ("steps", "[]", "observation", "results", "[]"),
+            ("steps", "[]", "observation", "results", "[]", "extra"),
+            ("steps", "[]", "tool_calls", "[]"),
+            ("steps", "[]", "tool_calls", "[]", "extra"),
+        }
+    )
+    | _ATIF_SCHEMA_ROOT_PATHS
 )
 _ATIF_ARRAY_PATHS = frozenset(
     {
@@ -3163,10 +3252,62 @@ _ATIF_ARRAY_PATHS = frozenset(
         ("steps", "[]", "tool_calls"),
     }
 )
-# 2026-11-21 measured: an 8,000-level 16,001-byte stream
-# used about 257 MB with full paths.
-# Review (PR 2449): Code rule 12 requires the measured date beside this bound.
+# 2026-11-21: full paths used about 257 MB for an 8,000-level,
+# 16,001-byte stream; only the known ATIF path depth is retained.
 _MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
+_ATIF_DRAFT_3_SCHEMA_URIS = frozenset({"http://json-schema.org/draft-03/schema#"})
+
+
+def _draft3_schema_flags(opened: _Opened) -> list[bool]:
+    """Read declared Draft 3 versions at direct ATIF tool-parameter schema roots."""
+    paths: list[tuple[str, ...] | None] = []
+    objects: list[bool] = []
+    keys: list[str | None] = []
+    schema_roots: list[bool] = []
+    draft3: list[bool] = []
+    schema_seen: list[bool] = []
+    schema_ambiguous: list[bool] = []
+    flags: list[bool] = []
+    events = _json_events(_JsonTokens(_decoded_chunks(opened)))
+    for role, token, value in events:
+        if role == "open":
+            path: tuple[str, ...] | None
+            if not paths:
+                path = ()
+            else:
+                parent = paths[-1]
+                if parent is None or len(parent) >= _MAX_ATIF_PATH_DEPTH:
+                    path = None
+                elif objects[-1]:
+                    path = (*parent, keys[-1] if keys[-1] is not None else "")
+                else:
+                    path = (*parent, "[]")
+            paths.append(path)
+            objects.append(token == "{")
+            keys.append(None)
+            schema_roots.append(token == "{" and path in _ATIF_SCHEMA_ROOT_PATHS)
+            draft3.append(False)
+            schema_seen.append(False)
+            schema_ambiguous.append(False)
+        elif role == "key" and keys:
+            keys[-1] = value
+            if schema_roots[-1] and value == "$schema":
+                if schema_seen[-1]:
+                    schema_ambiguous[-1] = True
+                schema_seen[-1] = True
+                draft3[-1] = False
+        elif role == "value" and keys and schema_roots[-1] and keys[-1] == "$schema":
+            draft3[-1] = not schema_ambiguous[-1] and value in _ATIF_DRAFT_3_SCHEMA_URIS
+        elif role == "close" and keys:
+            if schema_roots.pop():
+                flags.append(draft3[-1])
+            paths.pop()
+            objects.pop()
+            keys.pop()
+            draft3.pop()
+            schema_seen.pop()
+            schema_ambiguous.pop()
+    return flags
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
@@ -3176,6 +3317,7 @@ def _composite_events(
     scrubber: Callable[[str], str],
     *,
     preserve_atif_structure: bool = False,
+    schema_drafts: list[bool] | None = None,
 ) -> Iterator[tuple[str, str, Any]]:
     """Match credentials and fail closed on ambiguity or over-bound candidates.
     Preserve structural ATIF containers while matching nested credentials.
@@ -3196,6 +3338,7 @@ def _composite_events(
     skip_depth = 0
     pending_duplicate_value = False
     frames: list[_CompositeFrame] = []
+    schema_draft_index = 0
 
     def path_for_open() -> tuple[str, ...] | None:
         """The field path of the next container."""
@@ -3210,8 +3353,65 @@ def _composite_events(
             return (*parent.path, parent.key if parent.key is not None else "")
         return (*parent.path, "[]")
 
-    def is_atif_structure(token: str, path: tuple[str, ...] | None) -> bool:
+    def schema_draft_for_open(path: tuple[str, ...] | None, token: str) -> bool:
+        """Inherit the declared dialect, or read it for a parameter schema root."""
+        nonlocal schema_draft_index
+        if token == "{" and path in _ATIF_SCHEMA_ROOT_PATHS:
+            if schema_drafts is None:
+                return False
+            draft3 = (
+                schema_drafts[schema_draft_index]
+                if schema_draft_index < len(schema_drafts)
+                else False
+            )
+            schema_draft_index += 1
+            return draft3
+        return frames[-1].schema_draft3 if frames else False
+
+    def schema_kind_for_open(path: tuple[str, ...] | None, token: str) -> str | None:
+        """Classify schema containers without assigning schema roles to data values."""
+        if path in _ATIF_SCHEMA_ROOT_PATHS and token == "{":
+            return "schema"
+        if not frames:
+            return None
+        parent = frames[-1]
+        if parent.schema_kind == "value_map" and parent.is_object and token == "[":
+            return "value_array"
+        if (
+            parent.schema_kind in {"map", "schema_or_value_array_map"}
+            and parent.is_object
+        ):
+            if token == "{":
+                return "schema"
+            if parent.schema_kind == "schema_or_value_array_map" and token == "[":
+                return "value_array"
+            return None
+        if parent.schema_kind == "array" and not parent.is_object:
+            return "schema" if token == "{" else None
+        if parent.schema_kind != "schema" or not parent.is_object:
+            return None
+        kind = _ATIF_SCHEMA_CHILD_KINDS.get(parent.key or "")
+        if kind == "schema_or_array":
+            return {"{": "schema", "[": "array"}.get(token)
+        if (
+            kind in {"schema", "map", "value_map", "schema_or_value_array_map"}
+            and token == "{"
+        ):
+            return kind
+        if kind in {"array", "value_array"} and token == "[":
+            return kind
+        return None
+
+    def is_atif_structure(
+        token: str, path: tuple[str, ...] | None, schema_kind: str | None
+    ) -> bool:
         """Whether this direct trajectory container is structural ATIF data."""
+        if schema_kind is not None:
+            return (
+                token == "{"
+                and schema_kind
+                in {"map", "schema", "value_map", "schema_or_value_array_map"}
+            ) or (token == "[" and schema_kind in {"array", "value_array"})
         if path is None:
             return False
         if token == "[":
@@ -3254,8 +3454,7 @@ def _composite_events(
 
     def install_mask(start: int, end: int, marker: str) -> None:
         """Replace nested masks, then install a covering range in document order."""
-        # Review (PR 2449): the deferred duplicate-range scan is gone.
-        # Duplicate masks install at close.
+        # A covering match supersedes nested credential matches within its range.
         while masked_starts and masked_starts[-1] > start:
             del masked[masked_starts.pop()]
         masked[start] = (end, marker)
@@ -3278,6 +3477,8 @@ def _composite_events(
         frame = frames[candidate.depth - 1]
         if not frame.is_object:
             return
+        if frame.schema_kind == "schema":
+            frame.schema_over_span = True
         keys = candidate.members
         if frame.key is not None:
             keys.setdefault(frame.key, 0)
@@ -3293,12 +3494,26 @@ def _composite_events(
             if role == "key" and frames:
                 frames[-1].key = value
             elif role == "open":
-                frames.append(_CompositeFrame(path_for_open(), token == "{"))
+                open_path = path_for_open()
+                schema_kind = schema_kind_for_open(open_path, token)
+                frames.append(
+                    _CompositeFrame(
+                        open_path,
+                        token == "{",
+                        schema_kind,
+                        schema_draft3=schema_draft_for_open(open_path, token),
+                    )
+                )
             elif role == "close" and frames:
                 frames.pop()
             if skip_depth == 0:
                 clear_skipped(index + 1)
             continue
+        open_path = path_for_open() if role == "open" else None
+        schema_kind = schema_kind_for_open(open_path, token) if role == "open" else None
+        schema_draft3 = (
+            schema_draft_for_open(open_path, token) if role == "open" else False
+        )
         duplicate_scalar = pending_duplicate_value and role == "value"
         if pending_duplicate_value and role in ("open", "value"):
             pending_duplicate_value = False
@@ -3307,13 +3522,34 @@ def _composite_events(
                 skip_depth = 1
                 frames.append(
                     _CompositeFrame(
-                        path_for_open(),
+                        open_path,
                         token == "{",
+                        schema_kind,
+                        schema_draft3=schema_draft3,
                     )
                 )
                 continue
         top = candidates[-1] if candidates else None
         frame = frames[-1] if frames and frames[-1].is_object else None
+        unknown_schema_scalar = (
+            role == "value"
+            and bool(frames)
+            and frames[-1].schema_kind == "schema"
+            and frames[-1].schema_over_span
+            and frames[-1].key not in _ATIF_SCHEMA_CHILD_KINDS
+        )
+        invalid_schema_map_scalar = (
+            role == "value"
+            and bool(frames)
+            and frames[-1].schema_kind
+            in {"map", "schema_or_value_array_map", "value_map"}
+            and not isinstance(value, bool)
+            and not (
+                frames[-1].schema_kind == "schema_or_value_array_map"
+                and frames[-1].schema_draft3
+                and isinstance(value, str)
+            )
+        )
         duplicate_key = role == "key" and (
             (top is not None and top.members is not None and value in top.members)
             or (
@@ -3335,12 +3571,11 @@ def _composite_events(
                 pending_duplicate_value = True
             else:
                 candidate.duplicate = True
-        open_path = path_for_open() if role == "open" else None
-        structural = role == "open" and is_atif_structure(token, open_path)
+        structural = role == "open" and is_atif_structure(token, open_path, schema_kind)
         if role == "key":
             size = canonical_json_length(value) if candidates else 0
         elif role == "value":
-            # Review (PR 2449): values without open candidates skip canonical sizing.
+            # With no open candidate, this scalar cannot form a composite match.
             if candidates:
                 try:
                     size = canonical_json_length(value)
@@ -3373,6 +3608,13 @@ def _composite_events(
         if role == "key" and frames:
             frame = frames[-1]
             frame.key = value
+            if (
+                frame.schema_kind == "schema"
+                and value not in _ATIF_SCHEMA_CHILD_KINDS
+                and candidates
+                and candidates[-1].depth == len(frames)
+            ):
+                candidates[-1].structural = False
             if frame.seen_keys is not None and value not in frame.seen_keys:
                 key_weight = canonical_json_length(value)
                 if frame.seen_key_length + key_weight > span:
@@ -3385,7 +3627,7 @@ def _composite_events(
                     frame.seen_key_length += key_weight
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
-        if duplicate_scalar:
+        if duplicate_scalar or unknown_schema_scalar or invalid_schema_map_scalar:
             install_mask(index, index + 1, fail_closed_marker)
         if candidates and weight - candidates[0].weight > span:
             failed_closed = False
@@ -3408,7 +3650,14 @@ def _composite_events(
                 break
             if failed_closed:
                 if role == "open":
-                    frames.append(_CompositeFrame(path_for_open(), token == "{"))
+                    frames.append(
+                        _CompositeFrame(
+                            open_path,
+                            token == "{",
+                            schema_kind,
+                            schema_draft3=schema_draft3,
+                        )
+                    )
                 elif role == "close" and frames:
                     frames.pop()
                 continue
@@ -3447,6 +3696,8 @@ def _composite_events(
                 _CompositeFrame(
                     open_path,
                     token == "{",
+                    schema_kind,
+                    schema_draft3=schema_draft3,
                 )
             )
         elif role == "close" and frames:
@@ -3481,6 +3732,7 @@ def _scrubbed_json_tokens(
     scrubber: Callable[[str], str],
     *,
     preserve_atif_structure: bool = False,
+    schema_drafts: list[bool] | None = None,
 ) -> Iterator[str]:
     """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
 
@@ -3499,7 +3751,10 @@ def _scrubbed_json_tokens(
         return frame.key
 
     for role, token, value in _composite_events(
-        _json_events(tokens), scrubber, preserve_atif_structure=preserve_atif_structure
+        _json_events(tokens),
+        scrubber,
+        preserve_atif_structure=preserve_atif_structure,
+        schema_drafts=schema_drafts,
     ):
         if role == "masked":
             # A registered JSON credential matches whole first, as in the parsed path.

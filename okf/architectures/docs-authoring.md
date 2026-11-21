@@ -63,8 +63,9 @@ a run carrying a private skill's instructions is owner-only even for an admin. R
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
 SE analyze report opens; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound; its Traces row says direct ATIF trajectory downloads keep recognized metadata and record containers
-while the document exceeds the saved composite credential span; nested over-bound containers and repeated-key
-objects are replaced whole with `[redacted:credential]`. Custom
+while the document exceeds the saved composite credential span; over-bound non-structural candidates and buffered
+objects with repeated keys are replaced whole with `[redacted:credential]`, while other in-span containers remain unless
+they match a saved login; an unrecognized schema keyword before overflow makes that schema fail closed as a whole, while a scalar extension value first seen after overflow is masked in place. Custom
 benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip.
 The Tasks and Custom benchmarks guides name the persistent Update fork action. The Tasks guide
