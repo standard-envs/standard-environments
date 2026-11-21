@@ -170,6 +170,27 @@ async def test_explicit_pin_inspection_cannot_replace_it_with_a_signed_neighbor(
     runner.publication_verifier.assert_not_awaited()
 
 
+async def test_a_pin_deleted_before_its_config_read_is_missing_by_digest(
+    harness,
+    monkeypatch,
+):
+    """A pin the registry drops between its HEAD and its config read is reported
+    missing by that digest, the reason the worker matches to prepare again."""
+    runner, *_ = harness
+    configured = runner.settings.skill2env.generator_image
+    images = Images(configured)
+    monkeypatch.setattr(
+        images, "metadata_for", AsyncMock(side_effect=ImageMissingError("deleted"))
+    )
+    await install_images(runner, images)
+    runner.publication_verifier = AsyncMock(return_value=True)
+    reasons, digest = await runner.inspect_runner_image(configured)
+    assert reasons == [f"runner_image_missing: {configured}"]
+    assert digest is None
+    assert images.asked == [configured]
+    runner.publication_verifier.assert_not_awaited()
+
+
 def test_worker_trust_survives_profile_pinning_and_phase_admission(harness):
     """Actual creation adapters receive the worker's verified-publication client."""
     from ge_api.services.temporal_control import configure_runner_publications

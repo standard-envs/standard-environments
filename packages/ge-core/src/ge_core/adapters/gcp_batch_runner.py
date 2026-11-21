@@ -700,10 +700,8 @@ class GcpBatchRunner:
                     )
                 return None  # an older ImageResolver implementation: nothing to read
             try:
-                # Spec 43: one config read per check gives the labels and entrypoint.
-                # Review (spec 43): a launch's three reads are the intended cost of
-                # Code rule 13; sharing inspect's read with submit needs a
-                # RunnerImagePreparation port change; fault handling is unchanged.
+                # One config read per check gives the labels and the entrypoint; a
+                # later check reads it again instead of keeping it (Code rule 13).
                 metadata = await metadata_for(digest)
             except ImageMissingError:
                 if refresh:

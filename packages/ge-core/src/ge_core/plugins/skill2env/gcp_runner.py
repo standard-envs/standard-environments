@@ -332,9 +332,8 @@ class Skill2EnvGcpRunner:
         if "@sha256:" in sidecar:
             await c.images.confirm(sidecar)
         else:
-            # Review (spec 43): a registry outage refuses a tag here, as `confirm`
-            # already does for a digest pin; Code rule 13 removed the five-minute
-            # tag map that used to answer from memory during an outage.
+            # A registry outage refuses a tag here, as `confirm` does for a digest
+            # pin, because no process keeps a tag's digest in memory (Code rule 13).
             sidecar = await c.images.digest_for(sidecar)
         if re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", sidecar) is None:
             raise ValueError("Skill2Env egress sidecar requires an immutable digest")

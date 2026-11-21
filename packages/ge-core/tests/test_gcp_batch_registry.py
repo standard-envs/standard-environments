@@ -19,7 +19,10 @@ LABEL = "ge.harbor.commit"
 
 
 def _resolver(handler) -> RegistryImageResolver:
+    """A resolver whose registry requests all go to *handler*."""
+
     async def token() -> str:
+        """A fixed bearer token for the mocked registry."""
         return "tok"
 
     return RegistryImageResolver(

@@ -463,9 +463,8 @@ class FakeImages:
         return self.entrypoint
 
     async def metadata_for(self, reference: str) -> ImageMetadata:
-        """Join `labels_for` and `entrypoint_for`, so either override still applies.
-        Review (spec 43): the one-read tests count requests on the real resolver, and
-        `ImageResolver` has no `labels_for`, so this join cannot hide a second read."""
+        """Join `labels_for` and `entrypoint_for`, so either override still applies;
+        the one-read tests count requests on the real resolver, not on this fake."""
         return ImageMetadata(
             await self.labels_for(reference), await self.entrypoint_for(reference)
         )
