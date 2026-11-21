@@ -161,14 +161,14 @@ playback takes precedence over an incomplete `.ge-live` root snapshot.
 Combined playback budgets repeated source labels and call IDs before allocating
 rewritten steps, then enforces the 64 MiB encoded-document limit. Oversized
 combined aliases are unavailable; individual step artifacts remain downloadable.
-All trajectory downloads, including direct step and original-root paths, scrub
-complete JSON values before serialization, preserving
-credential and sensitive-key context across output chunks. Each reads its source once
-and streams token by token (`_scrubbed_json_file_chunks`), holding one value in memory
-at a time. A direct tool-parameter schema is staged in a private temporary file until
-its unique `$schema` dialect is known, so a tool-free transcript begins streaming
-before EOF. The existing source-size limit remains in force, and downloads take no
-slot. A trace artifact
+File-backed trajectory downloads, including direct step and original-root paths, scrub
+complete JSON values before serialization, preserving credential and sensitive-key
+context across output chunks. They stream token by token (`_scrubbed_json_file_chunks`),
+holding one value at a time. When saved redaction context includes a composite-length
+credential, a pre-scan reads direct tool-parameter schema roots for an unambiguous
+`$schema` dialect before the second streaming pass. Without those spans, the reader
+streams in one pass. No temporary file is used. The existing source-size limit remains
+in force, and downloads take no slot. A trace artifact
 (`GET /trials/{id}/artifacts/{name}`) is scrubbed on both local and stored-artifact
 lanes and returns at most its last 4 MiB with `truncated` set, so no request holds a whole
 file; `fetchTrialTrace` then reads an agent transcript or trajectory whole from the

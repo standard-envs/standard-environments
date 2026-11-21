@@ -26,3 +26,24 @@
   status: unknown
   method: "Dependency-only: Dependency-only search: searched for trajectory, artifact, scrub, and dataset-loading-pipeline references in this note; did not read the full note or re-audit workflow and schedule sections."
   details: "The changed dataset-loading-pipeline section describes local trajectory-download streaming and does not add temporal workflow or schedule behavior."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/agent6"
+  at: "2026-11-21T23:42:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed trajectory-download and Draft 3 sections in these three notes against trial_artifacts.py lines 2955-2969 and 3266-3305; confirmed conditional composite-length pre-scan followed by streaming, the one-pass path without composite spans, both Draft 3 URI spellings, and strict duplicate handling; unrelated note sections were not reread."
+  details: "Corrected the earlier mistaken one-pass/staging attestation: the download notes now describe the conditional pre-scan and second pass; docs-authoring describes the resulting schema behavior; no temporary file is used."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/agent6"
+  at: "2026-11-21T23:42:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed trajectory-download and Draft 3 sections in these three notes against trial_artifacts.py lines 2955-2969 and 3266-3305; confirmed conditional composite-length pre-scan followed by streaming, the one-pass path without composite spans, both Draft 3 URI spellings, and strict duplicate handling; unrelated note sections were not reread."
+  details: "Corrected the earlier mistaken one-pass/staging attestation: the download notes now describe the conditional pre-scan and second pass; docs-authoring describes the resulting schema behavior; no temporary file is used."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T23:42:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed trajectory-download and Draft 3 sections in these three notes against trial_artifacts.py lines 2955-2969 and 3266-3305; confirmed conditional composite-length pre-scan followed by streaming, the one-pass path without composite spans, both Draft 3 URI spellings, and strict duplicate handling; unrelated note sections were not reread."
+  details: "Corrected the earlier mistaken one-pass/staging attestation: the download notes now describe the conditional pre-scan and second pass; docs-authoring describes the resulting schema behavior; no temporary file is used."
