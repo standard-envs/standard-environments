@@ -745,3 +745,4 @@ async def test_an_unload_keeps_a_catalog_a_reconnect_voided_meanwhile(
     )
     assert unloaded.status_code == 200, unloaded.text
     assert unloaded.json()["last_probe_at"] is None
+    assert unloaded.json()["probe_reason"] is None
