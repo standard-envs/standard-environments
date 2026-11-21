@@ -3114,6 +3114,7 @@ class _CompositeFrame:
     is_object: bool
     key: str | None = None
     seen_keys: set[str] | None = None
+    preserve_subtree: bool = False
 
 
 _ATIF_OBJECT_PATHS = frozenset(
@@ -3144,6 +3145,15 @@ _ATIF_ARRAY_PATHS = frozenset(
         ("steps", "[]", "tool_calls"),
     }
 )
+# These ATIF payload roots contain dynamic, nested metadata objects.
+_ATIF_PRESERVED_SUBTREES = frozenset(
+    {
+        ("agent", "tool_definitions", "[]"),
+        ("steps", "[]", "extra", "tool_call_details"),
+    }
+)
+# 2026-11-21 measured: an 8,000-level 16,001-byte stream
+# used about 257 MB with full paths.
 _MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
 
 
@@ -3183,6 +3193,8 @@ def _composite_events(
         if not frames:
             return ()
         parent = frames[-1]
+        if parent.preserve_subtree:
+            return None
         if parent.path is None or len(parent.path) >= _MAX_ATIF_PATH_DEPTH:
             return None
         if parent.is_object:
@@ -3196,6 +3208,13 @@ def _composite_events(
             and path in _ATIF_OBJECT_PATHS
             or token == "["
             and path in _ATIF_ARRAY_PATHS
+        )
+
+    def preserve_subtree_for_open(path: tuple[str, ...] | None) -> bool:
+        """Keep descendants of native ATIF metadata containers structural."""
+        return preserve_atif_structure and (
+            (bool(frames) and frames[-1].preserve_subtree)
+            or path in _ATIF_PRESERVED_SUBTREES
         )
 
     def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
@@ -3284,19 +3303,25 @@ def _composite_events(
                 pending_duplicate_value = True
             else:
                 candidate.duplicate = True
+        open_path = path_for_open() if role == "open" else None
+        preserve_subtree = (
+            preserve_subtree_for_open(open_path) if role == "open" else False
+        )
         if role == "key":
-            size = canonical_json_length(value)
+            size = canonical_json_length(value) if candidates else 0
         elif role == "value":
-            try:
-                size = canonical_json_length(value)
-            except (TypeError, ValueError):
-                size = span + 1  # no canonical text: no container around it matches
+            if candidates:
+                try:
+                    size = canonical_json_length(value)
+                except (TypeError, ValueError):
+                    size = span + 1  # no canonical text: no container around it matches
+            else:
+                size = 0
         else:
             size = 1
         if top is not None and role in (",", "close"):
             end_member(top)
         if role == "open":
-            path = path_for_open()
             candidates.append(
                 _CompositeCandidate(
                     index,
@@ -3304,7 +3329,7 @@ def _composite_events(
                     length,
                     {} if token == "{" else None,
                     len(frames) + 1,
-                    is_atif_structure(token, path),
+                    is_atif_structure(token, open_path) or preserve_subtree,
                 )
             )
         # Count dropped duplicate members, but use the form retained for matching.
@@ -3390,11 +3415,12 @@ def _composite_events(
         if role == "open":
             frames.append(
                 _CompositeFrame(
-                    path_for_open(),
+                    open_path,
                     token == "{",
                     seen_keys=set()
                     if token == "{" and preserve_atif_structure
                     else None,
+                    preserve_subtree=preserve_subtree,
                 )
             )
         elif role == "close" and frames:

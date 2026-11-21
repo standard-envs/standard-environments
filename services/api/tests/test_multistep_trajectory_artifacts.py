@@ -1210,10 +1210,15 @@ def test_a_streamed_trajectory_nested_past_the_stack_fails_closed(monkeypatch):
     frame_type = trial_artifacts._CompositeFrame
     path_lengths: list[int | None] = []
 
-    def record_frame(path, is_object, seen_keys=None):
+    def record_frame(path, is_object, seen_keys=None, preserve_subtree=False):
         """Record each path size without retaining the path tuple."""
         path_lengths.append(None if path is None else len(path))
-        return frame_type(path, is_object, seen_keys=seen_keys)
+        return frame_type(
+            path,
+            is_object,
+            seen_keys=seen_keys,
+            preserve_subtree=preserve_subtree,
+        )
 
     monkeypatch.setattr(trial_artifacts, "_CompositeFrame", record_frame)
 
@@ -1336,6 +1341,50 @@ def test_duplicate_keys_stay_protected_after_an_atif_container_overflows():
     assert result["schema_version"] == "ATIF-v1.7"
     assert result["extra"]["scope"] == "[redacted:credential]"
     assert "someone@example.com" not in streamed
+
+
+def test_a_streamed_atif_skips_lengths_without_open_candidates(monkeypatch):
+    """A value after structural overflow streams without a second scan."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import Scrubber
+
+    credential = json.dumps({"scope": {"refresh_token": "saved", "account": "acct"}})
+    scrubber = Scrubber([credential])
+    before = "x" * (max(scrubber.composite_lengths()) + 1)
+    after = "z" * (max(scrubber.composite_lengths()) + 1)
+    document = json.dumps(
+        {
+            "schema_version": "ATIF-v1.7",
+            "before": before,
+            "after": after,
+            "steps": [{"step_id": 1, "source": "agent", "message": "done"}],
+        },
+        separators=(",", ":"),
+    )
+    original = trial_artifacts.canonical_json_length
+    scanned_after: list[int] = []
+
+    def count_after(value):
+        """Record any redundant scan of the later value."""
+        if value == after:
+            scanned_after.append(len(value))
+        return original(value)
+
+    monkeypatch.setattr(trial_artifacts, "canonical_json_length", count_after)
+    output = json.loads(
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([document]),
+                scrubber,
+                preserve_atif_structure=True,
+            )
+        )
+    )
+
+    assert output["before"] == before
+    assert output["after"] == after
+    assert output["steps"][0]["message"] == "done"
+    assert scanned_after == []
 
 
 def test_streamed_composite_matches_nan_overwritten_by_a_duplicate_key():

@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the streamed trajectory download guidance against _composite_events and the ATIF regression tests; verified deferred whole-candidate masking, late duplicate-value masking after structural overflow, and Local Docker/GCP Batch scope."
   details: "The guide now distinguishes buffered duplicate candidates from repeated values encountered after an ATIF structural container exceeds the credential span."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/pr2449"
+  at: "2026-11-21T03:31:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-download paragraph against _composite_events, the production-shaped route fixture for tool definitions and call details, duplicate-key tests, and the measured no-candidate path; checked Local Docker and GCP Batch scope."
+  details: "Documented preserved metadata subtrees and that other nested over-bound metadata objects are replaced whole."

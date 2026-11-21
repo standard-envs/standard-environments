@@ -4168,9 +4168,8 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
     from ge_core.benchmark_agents.artifacts import messages_to_atif
 
-    credential = json.dumps(
-        {"refresh_token": "saved-composite-token", "account": "acct-1"}
-    )
+    saved_login = {"refresh_token": "saved-composite-token", "account": "acct-1"}
+    credential = json.dumps(saved_login)
     task = await _task(
         session, name="long-clean-atif", visibility=TaskVisibility.PRIVATE
     )
@@ -4211,6 +4210,19 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
         session="session-2449",
         status="completed",
         usage={},
+        tool_definitions=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "description": "read " + "x" * (len(credential) + 500),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}},
+                    },
+                },
+            }
+        ],
     )
     document["agent"]["extra"] = {"cwd": "x" * (len(credential) + 500)}
     document["steps"][0]["metrics"] = {
@@ -4218,7 +4230,17 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
         "completion_tokens": 45,
         "extra": {"source": "x" * (len(credential) + 500)},
     }
-    document["steps"][0]["extra"] = {"note": "x" * (len(credential) + 500)}
+    document["steps"][0]["extra"] = {
+        "note": "x" * (len(credential) + 500),
+        "tool_call_details": {
+            "call-1": {
+                "raw_arguments": "a" * (len(credential) + 500),
+                "item_type": "custom_tool_call",
+                "status": "completed",
+                "saved_login": saved_login,
+            }
+        },
+    }
     document = {
         "steps": document["steps"],
         "agent": document["agent"],
@@ -4227,6 +4249,10 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
         "final_metrics": document["final_metrics"],
         "schema_version": document["schema_version"],
     }
+    expected_document = json.loads(json.dumps(document))
+    expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
+        "saved_login"
+    ] = "[redacted:credential]"
     trajectory.write_text(json.dumps(document))
 
     response = await client.get(
@@ -4235,7 +4261,7 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == document
+    assert response.json() == expected_document
 
 
 def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() -> None:
