@@ -43,6 +43,8 @@ if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
       fix="put -o ServerAliveInterval=60 in GIT_SSH_COMMAND $ahead"
     elif [ -n "$configured" ]; then
       fix="put -o ServerAliveInterval=60 in core.sshCommand ($configured) $ahead"
+    elif [ -n "${GIT_SSH-}" ] && [ "${GIT_SSH##*/}" != ssh ]; then
+      fix="GIT_SSH ($GIT_SSH) has no ServerAliveInterval under the cutoff; set one where that program reads it, or use GIT_SSH_COMMAND with -o ServerAliveInterval=60 $ahead"
     else
       fix="run \`make install-hooks\` in $checkout, which sets core.sshCommand to ssh -o ServerAliveInterval=60 for its remotes, or \`git config core.sshCommand 'ssh -o ServerAliveInterval=60'\` for a URL no remote names"
     fi
