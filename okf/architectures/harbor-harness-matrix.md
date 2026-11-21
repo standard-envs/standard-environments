@@ -236,12 +236,14 @@ now empty by default) resolves them by `(credential_provider, kind)` instead.
 No API process holds a source's list across requests (2026-11-21, Code rule 13): in
 `ge_core.adapters.provider_http_catalogs` a page read takes a stored row at any age,
 the platform key's `platform_catalogs` row or the caller's group list in
-`user_cli_models`, and only paid admission lists live, on every read. The platform
+`user_cli_models` (only for the key the group's newest good list was `listed_with`; any
+other key of the group lists live on a page read until the per-credential store, T14b),
+and only paid admission lists live, on every read. The platform
 rows are filled at worker start and by the `POST
 /settings/credentials/catalogs/refresh` action, which for a provider whose list is a stored
 row, a public list or a gateway provider's listing fetches that list and stores it,
 answering 502 when the provider does not answer, and names each provider it stored or
-cleared in `cleared`. `GE_API_CATALOG_REFRESH_SECONDS` (300 s) only sets the
+cleared in `cleared`, a gateway provider included once its proxy is wired. `GE_API_CATALOG_REFRESH_SECONDS` (300 s) only sets the
 `fresh_until` stamped on a listing. Since
 2026-10-07 the same router serves the caller's own profile (`GET`/`PUT
 /settings/profile`), which touches no harness or catalog rule; its `/settings/spend-limit`

@@ -163,6 +163,11 @@ class _HttpCatalog:
         """Whether the platform key's list is a stored row a sync keeps."""
         return self._platform_key is not None and self._stored is not None
 
+    @property
+    def has_stored_account(self) -> bool:
+        """Whether a credential's page read takes its stored group list."""
+        return self._stored_account is not None
+
     def reading(self, stored_account: StoredAccountCatalog) -> _HttpCatalog:
         """A copy of this adapter whose page reads of a credential's list take
         *stored_account*."""
@@ -199,19 +204,15 @@ class _HttpCatalog:
         *,
         prefer_credential: bool,
     ) -> ModelCatalog | None:
-        """A page read's stored list at any age (Code rule 13), or None when the read
-        lists live: admission, or a reader built with no stored list."""
+        """A page read's stored list at any age (Code rule 13), or None to list live:
+        admission, no stored reader, or a list another key took."""
         if freshness is not FreshnessRequirement.DISPLAY_ALLOW_STALE:
             return None
         if self._uses_credential(credential, prefer_credential=prefer_credential):
             assert credential is not None
             if self._stored_account is None:
                 return None
-            return await self._stored_account.read(
-                self._provider, credential
-            ) or self._unavailable(
-                CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential.credential_id
-            )
+            return await self._stored_account.read(self._provider, credential)
         if self._stored is None or self._platform_key is None:
             return None
         # Review (a read before any sync answers `provider_unavailable`) does not hold:

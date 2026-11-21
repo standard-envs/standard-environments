@@ -1200,6 +1200,63 @@ describe("AgentSelector", () => {
     }
   });
 
+  it("does not ask again for a listing whose prices were already a day old when it loaded (PR 2552)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const providerModelId = "cheaperinference/acme-model";
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        modelRoutes: [
+          {
+            provider: "cheaperinference",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialLabel: "Personal CI",
+            gateway: "litellm",
+            catalog: { state: "gateway_proven", choices: [providerModelId], freshness: "fresh" },
+          },
+        ],
+      };
+      const byokTarget: RunTargetSelection = {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      };
+      const base = { ...model("acme-model"), harborModelName: providerModelId, provider: "cheaperinference" };
+      // A stored list is read at any age: its price was observed 25 h before it loaded.
+      const aged = {
+        ...base,
+        price: { ...base.price, observedAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() },
+      };
+      const loadCredentialModels = vi
+        .fn()
+        .mockResolvedValue({ items: [aged], total: 1, freshness: "fresh" });
+
+      render(
+        <AgentSelector
+          {...selectorRoster([routed])}
+          targets={[byokTarget]}
+          onTargetsChange={vi.fn()}
+          loadCredentialModels={loadCredentialModels}
+        />,
+      );
+
+      await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+      // Asking again returns the same stored row, so no read follows the failure window.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(loadCredentialModels).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();

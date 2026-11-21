@@ -241,6 +241,73 @@ async def test_a_failing_platform_catalog_is_reported() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("stored", "state", "reason"),
+    [
+        (True, "on", None),
+        (False, "off", "catalog unavailable (provider_unavailable)"),
+    ],
+)
+async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
+    stored: bool, state: str, reason: str | None
+) -> None:
+    """PR 2552: the start-up report reads a platform key's catalog from its stored row,
+    on with a row and off without one, and never calls the provider."""
+    import httpx
+
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    asked: list[str] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        """A provider that is down, noting each ask."""
+        asked.append(str(request.url))
+        return httpx.Response(500)
+
+    class _NoSecrets:
+        """A secret store a platform-key read never opens."""
+
+        async def get(self, ref: str) -> str:
+            """Refuse: the adapter holds a platform key."""
+            raise AssertionError(f"platform reads need no stored secret: {ref}")
+
+    class _Row:
+        """The stored row as production reads it: a fresh catalog, or nothing."""
+
+        async def read(self) -> ModelCatalog | None:
+            """The stored list, when a sync has filled it."""
+            if not stored:
+                return None
+            return ModelCatalog(
+                provider=CredentialProvider.OPENAI,
+                credential_id=None,
+                endpoint="https://api.openai.com/v1/models",
+                freshness=CatalogFreshness.FRESH,
+                models=(),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+            )
+
+    source = OpenAIModelsCatalog(
+        MODEL_PROVIDERS["openai"],
+        _NoSecrets(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
+        platform_key="sk-operator",
+        stored=_Row(),
+    )
+    service = ModelCatalogService({"openai": source}, MODEL_PROVIDERS)
+
+    items = await catalog_capabilities(service)
+
+    assert [(item.name, item.state, item.reason) for item in items] == [
+        ("catalog:openai", state, reason)
+    ]
+    assert asked == []
+
+
 async def test_capabilities_read_is_admin_only(api_app, client, users, monkeypatch):
     """A contributor is refused; an admin reads the same list startup logs."""
 

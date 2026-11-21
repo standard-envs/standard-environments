@@ -929,8 +929,8 @@ async def refresh_credential_catalog(
     stored = (pid for pid in catalogs.stored_provider_ids() if provider in (None, pid))
     cleared = tuple(dict.fromkeys((*catalogs.clear_cache(provider), *stored)))
     # Review (a gateway provider answers 200 with `cleared=[]` when no proxy is wired)
-    # does not hold: each gateway row keeps a clearable cache, so `cleared` names it;
-    # with no proxy wired the refresh below answers 502 naming the missing gateway.
+    # does not hold: with no proxy wired the refresh below answers 502 naming the
+    # missing gateway, and with one it names each gateway it stored.
     # Review (409 for a named direct provider with no platform key, once a 200) does not
     # hold: it has no stored list or cache to refresh, the case the 409 states.
     if provider is not None and not cleared and provider not in gateway_providers():
@@ -950,7 +950,12 @@ async def refresh_credential_catalog(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
         ) from exc
-    return CatalogRefreshRead(cleared=list(cleared))
+    gateways = (
+        pid
+        for pid in gateway_providers()
+        if provider in (None, pid) and services.litellm_proxy is not None
+    )
+    return CatalogRefreshRead(cleared=list(dict.fromkeys((*cleared, *gateways))))
 
 
 def _key_read(

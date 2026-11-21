@@ -920,6 +920,10 @@ def test_a_credential_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> Non
             """This service: the fake lists no stored account."""
             return self
 
+        def reads_stored_account(self, _provider_id):
+            """No source of this fake reads a stored account list."""
+            return False
+
         async def own_key_catalog(self, provider_id, *, credential, freshness):
             """The listing for the key the caller passed."""
             return f"listing for {credential.secret_ref}"
@@ -932,6 +936,157 @@ def test_a_credential_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> Non
     )
 
     assert listed == "listing for vault:new-key"
+
+
+async def test_two_keys_of_one_provider_each_read_their_own_models(
+    client: httpx.AsyncClient,
+    api_app,
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """PR 2552: a group's stored list belongs to the key it was listed with, so the
+    other key lists live and shows its own models, never the first key's."""
+
+    async def accept(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    secrets = {
+        "first": "ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        "second": "ci-backup-key-B8y_Le4Rx9Fy3nRx9Fy3n",
+    }
+    models = {"first": "claude-opus-5", "second": "glm-5.3"}
+    ids: dict[str, UUID] = {}
+    for name, secret in secrets.items():
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "cheaperinference",
+                "kind": "api_key",
+                "label": f"{name}_cheaperinference",
+                "secret": secret,
+            },
+            headers=as_user(users["contributor"]),
+        )
+        assert created.status_code == 201, created.text
+        ids[name] = UUID(created.json()["credential_id"])
+    asked: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Each key's own account list, noting which key asked."""
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        name = next(n for n, secret in secrets.items() if secret == key)
+        asked.append(name)
+        body = _recorded_catalog_now()
+        body["data"] = [m for m in body["data"] if m["id"] == models[name]]
+        return httpx.Response(200, json=body)
+
+    source = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    service = ModelCatalogService({"cheaperinference": source}, MODEL_PROVIDERS)
+    # Registration lists each key once; the second registration's list is the group's.
+    for name in ("first", "second"):
+        await _store_listing(session, ids[name], service, "cheaperinference")
+    asked.clear()
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        listed = {
+            name: await client.get(
+                f"/settings/credentials/{ids[name]}/models",
+                headers=as_user(users["contributor"]),
+            )
+            for name in ("first", "second")
+        }
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert {n: r.status_code for n, r in listed.items()} == {
+        "first": 200,
+        "second": 200,
+    }
+    assert {
+        name: [item["provider_model_id"] for item in response.json()["items"]]
+        for name, response in listed.items()
+    } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
+    # Only the key that did not list the group's stored list asks the provider.
+    assert asked == ["first"]
+
+
+@pytest.mark.parametrize(
+    ("reads_stored", "expected"),
+    [(True, "display_allow_stale"), (False, "admission_fresh")],
+)
+def test_a_credential_page_reads_a_stored_list_only_where_its_source_has_one(
+    monkeypatch, reads_stored: bool, expected: str
+) -> None:
+    """PR 2552: OpenRouter's gateway source keeps its own cache and reads no stored
+    account list, so it keeps the live read; only a stored-list source reads stale."""
+    from types import SimpleNamespace
+
+    import ge_api.services.model_catalogs as catalogs
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+    )
+    from ge_core.ports.model_gateway import (
+        CatalogUnavailableReason,
+        FreshnessRequirement,
+    )
+
+    monkeypatch.setattr(
+        catalogs, "credential_health", lambda *_a, **_k: CredentialHealth.VALID
+    )
+    asked: list[FreshnessRequirement] = []
+
+    class _Source:
+        """A source that records how fresh each account read had to be."""
+
+        has_stored_account = reads_stored
+
+        def reading(self, _stored_account):
+            """This source: it binds no stored account."""
+            return self
+
+        async def list_account_models(self, credential, freshness):
+            """Record the freshness asked and list nothing."""
+            asked.append(freshness)
+            return catalogs.unavailable_catalog(
+                MODEL_PROVIDERS["openrouter"],
+                "openrouter",
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+            )
+
+    class _Session:
+        """A session whose refresh leaves the credential as it was."""
+
+        async def refresh(self, credential: Any) -> None:
+            """No edit lands while the provider is listed."""
+
+    credential = SimpleNamespace(
+        credential_id=uuid4(),
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault:key",
+    )
+    service = ModelCatalogService({"openrouter": _Source()}, MODEL_PROVIDERS)
+
+    asyncio.run(
+        catalogs.credential_models_catalog(_Session(), service, credential)  # type: ignore[arg-type]
+    )
+
+    assert [f.value for f in asked] == [expected]
 
 
 def test_a_provider_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> None:

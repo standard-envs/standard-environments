@@ -43,6 +43,10 @@ async def test_a_key_revoked_during_the_read_is_not_offered_unlisted() -> None:
 
         providers = {row.id: row}
 
+        def reading(self, stored_account):
+            """The service binding a stored reader; this fake lists without one."""
+            return self
+
         async def own_key_catalog(
             self, provider_id, *, credential=None, freshness=None
         ):

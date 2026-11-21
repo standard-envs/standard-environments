@@ -567,7 +567,10 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
     ),
   ].filter((value) => !Number.isNaN(value));
   if (deadlines.length === 0) return undefined;
-  return Math.max(Math.min(...deadlines), window);
+  // A deadline already past at load is a stored list read at any age: asking again
+  // returns the same row, so it waits for a roster change, not a timer.
+  const earliest = Math.min(...deadlines);
+  return earliest <= loadedAt ? undefined : Math.max(earliest, window);
 }
 
 /** A locked target keeps its options: its fieldset blocks input, and this drops a default's effect. */

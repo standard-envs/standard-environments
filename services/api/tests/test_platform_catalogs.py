@@ -908,8 +908,8 @@ async def test_a_gateway_that_lists_no_models_keeps_the_stored_row_and_fails(
 async def test_the_admins_refresh_now_stores_a_gateway_providers_listing(
     client, api_app, session, users, wakes
 ) -> None:
-    """36: Refresh-now for `cheaperinference` reads the gateway into its row; it has
-    no cache to clear, yet is not refused with the 409 for a provider with none."""
+    """36: Refresh-now for `cheaperinference` reads the gateway into its row and names
+    it in `cleared`, though it has no cache, and is not refused with the 409."""
     import dataclasses
 
     from ge_api.deps import get_model_catalogs
@@ -934,6 +934,7 @@ async def test_the_admins_refresh_now_stores_a_gateway_providers_listing(
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 200, response.text
+    assert response.json() == {"cleared": ["cheaperinference"]}
     assert proxy.asked == ["cheaperinference"]
     stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
     assert stored is not None and [m.display_name for m in stored] == ["nano"]

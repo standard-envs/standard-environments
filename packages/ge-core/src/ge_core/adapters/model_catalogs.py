@@ -66,7 +66,8 @@ class StoredAccountCatalog(Protocol):
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The stored list of the credential's group, or None when it is gone."""
+        """The credential's stored list, or None to list live: another key of its
+        group took the list, or the credential is gone."""
         ...
 
 
@@ -271,6 +272,12 @@ class ModelCatalogService:
             pid
             for pid, source in self._sources.items()
             if getattr(source, "has_stored_list", False)
+        )
+
+    def reads_stored_account(self, provider_id: str) -> bool:
+        """Whether *provider_id*'s credential page read takes a stored list."""
+        return bool(
+            getattr(self._sources.get(provider_id), "has_stored_account", False)
         )
 
     def reading(self, stored_account: StoredAccountCatalog) -> ModelCatalogService:

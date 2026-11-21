@@ -17,6 +17,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.adapters.provider_http_catalogs import (
     HTTP_CATALOG_ADAPTERS,
     AnthropicModelsCatalog,
@@ -287,6 +288,43 @@ async def test_a_read_lists_live_each_time_and_keeps_no_copy(
     after = await listed()
 
     assert (before, after) == (["claude-sonnet-5"], ["claude-sonnet-5.1"])
+
+
+async def test_only_a_source_that_binds_a_stored_account_reads_one() -> None:
+    """PR 2552: a credential page read takes a stored list only where its source can
+    bind one, so a gateway source with its own cache keeps its live read."""
+
+    class _Stored:
+        """A stored account reader that finds nothing."""
+
+        async def read(self, provider, credential):
+            """No stored list."""
+            return None
+
+    class _Gateway:
+        """A source that keeps its own cache and has no `reading` to bind."""
+
+    service = ModelCatalogService(
+        {
+            "claude-code": AnthropicModelsCatalog(
+                MODEL_PROVIDERS["claude-code"],
+                _SecretStore(),
+                transport=_client(lambda request: httpx.Response(500)),
+            ),
+            "openrouter": _Gateway(),
+        },
+        MODEL_PROVIDERS,
+    )
+    bound = service.reading(_Stored())
+
+    assert [
+        (
+            view.reads_stored_account("claude-code"),
+            view.reads_stored_account("openrouter"),
+        )
+        for view in (service, bound)
+    ] == [(False, False), (True, False)]
+    assert bound.reads_stored_account("not-a-provider") is False
 
 
 # --- OpenAI: fixture shape cited from the lane-191 brief. --------------------

@@ -24,6 +24,7 @@ from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingVersionRefused,
     group_entries,
+    last_listed_with,
     legacy_request_sign_ins,
     listing_key,
     read_listing,
@@ -205,10 +206,20 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The stored list of *credential*'s group, or None if it is gone."""
+        """The group's stored list for the key it was listed with; None to list live,
+        for another key of the group or one that is gone."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
+                return None
+            stored = await read_listing(
+                self._session,
+                user_id=row.user_id,
+                harness=listing_provider_id(provider),
+            )
+            versions = stored.versions if stored is not None else {}
+            taken = last_listed_with(versions, row.kind.value)
+            if taken is not None and taken != str(row.credential_id):
                 return None
             return await user_listed_catalog(self._session, provider, row, version=None)
 
@@ -500,10 +511,10 @@ async def credential_models_catalog(
     service: ModelCatalogService,
     credential: UserCredential,
     *,
-    freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    freshness: FreshnessRequirement | None = None,
 ) -> ModelCatalog:
     """One credential's own priced account catalog (424), read from its group's stored
-    list, independent of the roster's per-agent `choices` embedding."""
+    list where its source has one, independent of the roster's `choices` embedding."""
     provider = provider_for_credential(service, credential)
     # An unusable credential is refused before its key goes anywhere.
     reason = (
@@ -528,6 +539,12 @@ async def credential_models_catalog(
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, credential, version=None)
     service = service.reading(StoredAccountCatalogs(session))
+    if freshness is None:
+        freshness = (
+            FreshnessRequirement.DISPLAY_ALLOW_STALE
+            if service.reads_stored_account(provider.id)
+            else FreshnessRequirement.ADMISSION_FRESH
+        )
     for _ in range(_LISTING_FOLLOWS):
         listed = credential.secret_ref
         catalog = (
