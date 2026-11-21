@@ -426,4 +426,7 @@ def test_another_policy_firing_after_the_window_leaves_the_proof_and_the_file_al
     monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Once(kw["tools"]))
     run.invoke()
     assert proof._alert_has_closed(run.out, "inside") is True
-    assert "alertPolicies/2" not in (run.out / "evidence" / "gcp-alerts.json").read_text()
+    rows = json.loads((run.out / "evidence" / "gcp-alerts.json").read_text())
+    # No marker row of any form, named or not, and nothing naming the other policy.
+    assert [row for row in rows.values() if row.get("state") == "FIRED_AGAIN_AFTER_WINDOW"] == []
+    assert "alertPolicies/2" not in json.dumps(rows)
