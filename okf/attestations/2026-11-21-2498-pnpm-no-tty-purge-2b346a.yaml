@@ -36,3 +36,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for scripts/polling_guard/parser/pnpm-workspace.yaml. Searched for pnpm-workspace, pnpm install and node_modules; the hits describe the parser loading only its own node_modules and its pinned setup, which this change leaves as they were. The rest was not read"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:37:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Node package passage against the five pnpm-workspace.yaml files after the review round; other sections not re-read"
+  details: "Adds that a developer's own pnpm install no longer asks before recreating node_modules"

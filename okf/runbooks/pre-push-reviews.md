@@ -326,6 +326,7 @@ Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_
 recreates a `node_modules` whose recorded settings no longer match instead of aborting with
 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs
 (#2498; `cli/tests/test_pnpm_modules_purge.py` runs each root's pinned pnpm against a stale `node_modules`).
+A developer's own `pnpm install` in a terminal no longer asks before recreating `node_modules` either.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no
