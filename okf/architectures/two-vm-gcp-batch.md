@@ -731,7 +731,9 @@ the labels and the Entrypoint from that one config. A prepared launch takes its 
 its stored `preparation_builds` row, and its three steps (inspect, submit, phase check) each make
 one such read, so a launch makes three config reads. Inspect and submit run in one worker
 activity and still read the same digest twice: sharing that read needs a change to the
-`RunnerImagePreparation` port. During a registry outage the runner now refuses a launch whose egress
+`RunnerImagePreparation` port. Adopting a signed `toolchain-*` replacement reads its config once:
+`compatible_publication` returns the digest with the `ImageMetadata` it matched, and the provenance
+check (`_check_source_commit`) reuses it. During a registry outage the runner now refuses a launch whose egress
 sidecar is a tag (`egress sidecar image … did not resolve to a digest`), where the old
 five-minute tag map answered from memory. A sidecar pinned by digest still fails open on a
 transport fault, and an unreadable label or entrypoint leaves the image unchecked on an ordinary

@@ -1,0 +1,38 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:33:04Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-11-21): re-read the config-read paragraph and the Verified runner adoption and Runner preparation sections against GcpBatchRunner's adoption path, _check_source_commit and compatible_publication on this branch. The rest of the note was not re-read."
+  details: "Added that adopting a signed toolchain-* replacement reads its config once: compatible_publication returns the digest with its ImageMetadata and _check_source_commit reuses it."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:33:05Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-11-21): re-read the creator proxy paragraph against source_network._approved_hosts (with_companions since #2399) and the readiness/inspection metadata_for paragraph against gcp_runner.inspect_runner_image, which now takes the digest from compatible_publication's (digest, metadata) pair. The rest of the note was not re-read."
+  details: "No text change: Skill2Env behavior is unchanged; the seventh-wave test now expects github.com's companions, which the creator proxy already allowed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:33:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Review round 1 (2026-11-21): named because gcp_batch_runner.py changed. Searched both notes for compatible_publication, adopt, config read, metadata_for and runner image; only dataset-loading-pipeline's line that readiness can adopt a verified runner publication matched, and it still holds. Not otherwise read."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:33:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Review round 1 (2026-11-21): named because gcp_batch_runner.py changed. Searched both notes for compatible_publication, adopt, config read, metadata_for and runner image; only dataset-loading-pipeline's line that readiness can adopt a verified runner publication matched, and it still holds. Not otherwise read."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Review round 1 (2026-11-21): named because infra/gcpbatch/README.md changed. Searched both for RUNNER_IMAGE, batch-runner, runner image, 300 s, five minutes and resolver cache; only benchmark-onboarding's digest-pinned image family example matched, which the tag-lookup wording does not affect. Not otherwise read."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Review round 1 (2026-11-21): named because infra/gcpbatch/README.md changed. Searched both for RUNNER_IMAGE, batch-runner, runner image, 300 s, five minutes and resolver cache; only benchmark-onboarding's digest-pinned image family example matched, which the tag-lookup wording does not affect. Not otherwise read."
