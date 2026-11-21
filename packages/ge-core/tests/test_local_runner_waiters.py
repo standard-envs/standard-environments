@@ -748,3 +748,73 @@ async def test_non_blocking_recovery_leaves_a_relaunchs_intent_published_after_i
     )
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_a_look_whose_stage_another_look_cleared_leaves_a_relaunchs_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look that saw A's stage, which another look recovered before this look read
+    its nonce, leaves launch B's intent published in between in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    run_b = str(uuid4())
+    real_observe = local_runner_waiters.observed_stage_nonce
+
+    def cleared_then_relaunched(path: Path) -> str | None:
+        """Another look recovers A's stage and B publishes its intent before this
+        look reads the stage nonce, which is then gone."""
+        harbor_runtime.try_recover_staged_publication(path, real_observe(path))
+        write_launch_intent(path, run_b)
+        return real_observe(path)
+
+    monkeypatch.setattr(
+        local_runner_waiters, "observed_stage_nonce", cleared_then_relaunched
+    )
+    await asyncio.to_thread(
+        runner._watch_surviving_runtime, job_id, supervisor_exited=True
+    )
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_publication_waiter_without_a_stage_nonce_leaves_a_relaunchs_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flock waiter armed while no single valid stage existed, probing after the
+    stages are gone and launch B wrote its intent, leaves B's intent in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    (job_dir / ".runtime.json.unreadable.tmp").write_text("{")
+    run_b = str(uuid4())
+    real_recover = local_runner_waiters.recover_staged_publication_blocking
+
+    def stages_gone_then_relaunch(path: Path, nonce: str | None) -> None:
+        """Recover with the observed nonce, drop the stages as their writer does on
+        failure, then publish B's intent as `_submit_sync` does before Popen."""
+        real_recover(path, nonce)
+        for staged in job_dir.glob(".runtime.json.*.tmp"):
+            staged.unlink()
+        write_launch_intent(path, run_b)
+
+    monkeypatch.setattr(
+        local_runner_waiters,
+        "recover_staged_publication_blocking",
+        stages_gone_then_relaunch,
+    )
+    lock_fd = os.open(job_dir / ".runtime.json.launch.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        state, _ = await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+        assert state is RuntimeState.UNKNOWN
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+    assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b

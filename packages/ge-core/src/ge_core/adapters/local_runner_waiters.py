@@ -438,10 +438,11 @@ class LocalSupervisorWaiters:
             recover_staged_publication_blocking(runtime_path, nonce)
             with self._lock:
                 current = self._launch_epoch.get(job_id) is registration[0]
-            # A relaunch writes its intent before its epoch exists, so the exit
-            # proof covers only the launch intent for the staged *nonce* seen here.
+            # A relaunch writes its intent before its epoch exists, so the exit proof
+            # covers only the intent for the staged *nonce* seen, and none without it.
             if (
                 current
+                and nonce is not None
                 and runner._runtime_state_sync(
                     job_id, supervisor_exited=True, nonce=nonce
                 )
@@ -491,11 +492,14 @@ class LocalSupervisorWaiters:
                         runner, job_id, runtime_path, nonce
                     )
                 return state, None
-            state = runner._runtime_state_sync(
-                job_id, supervisor_exited=True, nonce=nonce
-            )
-            if state is RuntimeState.INACTIVE:
-                return state, None
+            # With no nonce the stage was gone or unreadable, so the exit proof waits
+            # for a look that has one, and the deadline below covers the intent.
+            if nonce is not None:
+                state = runner._runtime_state_sync(
+                    job_id, supervisor_exited=True, nonce=nonce
+                )
+                if state is RuntimeState.INACTIVE:
+                    return state, None
         if state is RuntimeState.UNKNOWN:
             if any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
                 return state, None

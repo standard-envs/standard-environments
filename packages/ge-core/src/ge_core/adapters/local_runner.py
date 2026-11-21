@@ -526,9 +526,8 @@ class LocalHarborRunner:
             )
             if state is RuntimeState.UNKNOWN and supervisor_exited:
                 staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
-                # Review note: a None *nonce* comes only from a caller that saw no
-                # single valid stage, and recovery for None leaves every stage in
-                # place, so `staged_runtime` still blocks this unfenced abandon.
+                # A caller that saw a stage passes its nonce or skips this proof, so a
+                # None *nonce* means no stage was seen; `staged_runtime` still guards.
                 if not staged_runtime and abandon_owned_launch_intent(
                     runtime_path, run_id=nonce
                 ):

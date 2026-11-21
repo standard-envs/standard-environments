@@ -888,7 +888,9 @@ authorization and durable evidence rules.
    launch intent, or arms a kernel exit waiter on a live non-zombie group member.
    After that wait, and after a stage recovery that needed no wait, the supervisor-exit
    proof retires only the launch intent carrying the staged nonce observed, because a
-   relaunch writes its own intent before its launch epoch exists.
+   relaunch writes its own intent before its launch epoch exists. When the stage was
+   gone or unreadable by the time its nonce was read, neither look uses that proof: the
+   waiter only wakes the job, and the no-wait path falls through to the intent's deadline.
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and
