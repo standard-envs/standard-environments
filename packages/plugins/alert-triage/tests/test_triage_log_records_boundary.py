@@ -1,6 +1,8 @@
 """The triage agent's `log_records` reads only around the alert it was given, whatever the alert text asks."""
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import httpx
@@ -286,7 +288,7 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
         json.dumps(
             {
                 "alerts/inside": {"state": "CLOSED", "policy": "p1", "opened": end, "closed": end},
-                "after-window:x": {
+                "after-window:p1": {
                     "state": "FIRED_AGAIN_AFTER_WINDOW",
                     "policy": "p1",
                     "opened": end,
@@ -315,9 +317,14 @@ def test_a_staged_alert_with_no_receipt_time_refuses_only_the_google_reads(tmp_p
         lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(lambda r: sent.append(r))),
     )
     agents: list[Injected] = []
-    monkeypatch.setattr(
-        triage_run, "build_triage_agent", lambda **kw: agents.append(Injected(kw["tools"], seen)) or agents[-1]
-    )
+
+    def build(**kw) -> Injected:
+        """Build the injected agent and keep it, so the test can call its other tools."""
+        agent = Injected(kw["tools"], seen)
+        agents.append(agent)
+        return agent
+
+    monkeypatch.setattr(triage_run, "build_triage_agent", build)
     run.invoke()
     assert sent == [] and "no receipt time" in seen["out"]
     # The two Monitoring reads refuse the same way, before any request.
@@ -331,16 +338,21 @@ def test_a_staged_alert_with_no_receipt_time_refuses_only_the_google_reads(tmp_p
 
 
 def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tmp_path, repo, monkeypatch):
-    """A turn's calls run on threads, so the one seeing the later alert may write first; the proof still counts it."""
+    """A turn's calls run on threads at once; whichever writes the evidence last, the recurrence still counts."""
     mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
     pages = [
         [{"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}],
         [{"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}],
     ]
 
+    lock, met = threading.Lock(), threading.Barrier(2, timeout=5)
+
     def answer(request: httpx.Request) -> httpx.Response:
-        """Answer the first call to finish with only the recurrence, and the second with the closed alert."""
-        return httpx.Response(200, json={"alerts": pages.pop(0)})
+        """Hold each call until both are in flight, so their evidence writes overlap as a turn's do."""
+        with lock:
+            page = pages.pop(0)
+        met.wait()
+        return httpx.Response(200, json={"alerts": page})
 
     class Racing:
         """A triage agent whose recurrence call lands before its call for the closed alert."""
@@ -350,9 +362,11 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
             self.tools = {t.name: t for t in tools}
 
         async def ainvoke(self, input_value, config=None):
-            """Call `gcp_alerts` from after the alert, then from before it."""
-            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T10:00:00Z"})
-            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            """Call `gcp_alerts` from after the alert and from before it at once, as the tool node does."""
+            tool = self.tools["gcp_alerts"]
+            starts = ["2026-11-08T10:00:00Z", "2026-11-08T09:00:00Z"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda start: tool.invoke({"opened_after": start}), starts))
             return {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
