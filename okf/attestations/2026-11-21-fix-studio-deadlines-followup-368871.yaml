@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Reread the refresh paragraph against refresh_endpoint's relay re-read (session.refresh with_for_update=True) and relay_plugin.decide (now taken after _authenticated, NEW_PROXY dating probed_at)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:58:55Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against relay_plugin.decide's NEW_PROXY branch (session.refresh with_for_update=True before deciding) and refresh_endpoint's locked re-read."

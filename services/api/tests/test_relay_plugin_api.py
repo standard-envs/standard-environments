@@ -733,3 +733,56 @@ async def test_a_relay_refresh_locks_the_row_it_rereads(
     assert any("FROM model_endpoints" in s and "FOR UPDATE" in s for s in statements), (
         statements
     )
+
+
+async def test_a_reconnect_voids_a_catalog_committed_after_its_lookup(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refresh that dates the catalog after the reconnect read a null one still
+    loses it: the reconnect re-reads the row under its lock before deciding."""
+    from ge_api.services import relay_plugin
+
+    user, token, port = await _registered(client, users["contributor"])
+
+    def bind(run_id: str) -> dict[str, Any]:
+        """A NewProxy for this connector run."""
+        return _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            run_id=run_id,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r1"))).json()[
+        "reject"
+    ] is False
+    real_authenticated = relay_plugin._authenticated
+
+    async def authenticated(db, *args, **kwargs):
+        """The real lookup, then a refresh committing its catalog date behind it."""
+        endpoint = await real_authenticated(db, *args, **kwargs)
+        await (await db.connection()).execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            .values(last_probe_at=sa.func.now())
+        )
+        return endpoint
+
+    monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    dated = await session.scalar(
+        sa.select(ModelEndpoint.last_probe_at).where(
+            ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+        )
+    )
+    assert dated is None

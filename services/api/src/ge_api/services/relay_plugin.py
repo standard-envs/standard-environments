@@ -94,6 +94,12 @@ async def decide(
             return reject("remote port does not match the assigned relay port")
         if request.proxy_name not in (f"{request.user}.models", "models"):
             return reject("proxy name must be 'models'")
+        # Read what a refresh committed: clearing an already-null date writes nothing.
+        await session.refresh(
+            endpoint,
+            ["status", "last_seen_at", "relay_run_id", "last_probe_at", "probed_at"],
+            with_for_update=True,
+        )
         new_session = bool(
             request.run_id
             and endpoint.relay_run_id
