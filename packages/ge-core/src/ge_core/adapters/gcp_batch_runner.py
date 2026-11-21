@@ -684,6 +684,9 @@ class GcpBatchRunner:
         metadata: ImageMetadata | None
         try:
             # Spec 43: one config read per check gives the labels and the entrypoint.
+            # Review (spec 43): a launch's three reads are the intended cost of Code
+            # rule 13; sharing inspect's read with submit needs a RunnerImagePreparation
+            # port change, and the fault handling below is unchanged from before.
             metadata = await metadata_for(digest)
         except ImageMissingError:
             if refresh:

@@ -479,3 +479,13 @@ def test_missing_manifest_exception_is_public():
     from ge_core.gcp_batch import registry
 
     assert "ImageMissingError" in registry.__all__
+
+
+def test_the_metadata_type_is_public():
+    """The type `ImageResolver.metadata_for` returns is exported with the protocol."""
+    from typing import get_type_hints
+
+    from ge_core.gcp_batch import registry
+
+    returned = get_type_hints(registry.ImageResolver.metadata_for)["return"]
+    assert returned.__name__ in registry.__all__

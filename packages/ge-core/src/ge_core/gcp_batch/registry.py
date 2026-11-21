@@ -342,6 +342,7 @@ def _select_platform(entries: list[Any]) -> str | None:
 
 
 __all__ = [
+    "ImageMetadata",
     "ImageNotFound",
     "ImageResolveError",
     "ImageMissingError",

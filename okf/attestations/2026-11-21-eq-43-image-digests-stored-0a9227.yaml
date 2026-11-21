@@ -1,44 +1,3 @@
-- note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/eq-43-image-digests-stored"
-  at: "2026-11-21T14:38:53Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named by the impact check through security-threat-model.md and test_gcp_batch_runner.py. Searched the body for resolver, registry, sidecar, digest_for, labels_for, entrypoint and cache: the per-request resolver bounded to 16 dependencies is skill2env/_upstream/buildaudit.py (MAX_BASE_IMAGES), not RegistryImageResolver, and the sidecar paragraphs state pin and host requirements this change does not touch. The rest of the note was not read."
-- note: "okf/architectures/two-vm-gcp-batch.md"
-  by: "claude/eq-43-image-digests-stored"
-  at: "2026-11-21T14:38:54Z"
-  kind: reread
-  status: pass
-  method: "Read only the edited sentences against gcp_batch/registry.py (no tag or config map, digest_for and fresh_digest_for HEAD every time), GcpBatchRunner._resolve_image, _platform_images and _confirm_pin, skill2env/gcp_runner.py's sidecar lookup, and service.py's prepared-digest launch; test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_labels_for_reads_the_registry_on_every_call red before the change, green after. The rest of each note was not re-read."
-  details: "The registry resolver keeps no tag or config cache: the five-minute tag map, its forget() fences and the per-digest config map are gone. two-vm-gcp-batch.md states the six config reads per prepared launch and the outage behavior: a sidecar configured as a tag is refused when the registry is down, where memory used to answer."
-- note: "okf/architectures/harbor-fork-chain.md"
-  by: "claude/eq-43-image-digests-stored"
-  at: "2026-11-21T14:38:54Z"
-  kind: reread
-  status: pass
-  method: "Read only the edited sentences against gcp_batch/registry.py (no tag or config map, digest_for and fresh_digest_for HEAD every time), GcpBatchRunner._resolve_image, _platform_images and _confirm_pin, skill2env/gcp_runner.py's sidecar lookup, and service.py's prepared-digest launch; test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_labels_for_reads_the_registry_on_every_call red before the change, green after. The rest of each note was not re-read."
-  details: "The registry resolver keeps no tag or config cache: the five-minute tag map, its forget() fences and the per-digest config map are gone. two-vm-gcp-batch.md states the six config reads per prepared launch and the outage behavior: a sidecar configured as a tag is refused when the registry is down, where memory used to answer."
-- note: "okf/architectures/security-threat-model.md"
-  by: "claude/eq-43-image-digests-stored"
-  at: "2026-11-21T14:38:54Z"
-  kind: reread
-  status: pass
-  method: "Read only the edited sentences against gcp_batch/registry.py (no tag or config map, digest_for and fresh_digest_for HEAD every time), GcpBatchRunner._resolve_image, _platform_images and _confirm_pin, skill2env/gcp_runner.py's sidecar lookup, and service.py's prepared-digest launch; test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_labels_for_reads_the_registry_on_every_call red before the change, green after. The rest of each note was not re-read."
-  details: "The registry resolver keeps no tag or config cache: the five-minute tag map, its forget() fences and the per-digest config map are gone. two-vm-gcp-batch.md states the six config reads per prepared launch and the outage behavior: a sidecar configured as a tag is refused when the registry is down, where memory used to answer."
-- note: "okf/runbooks/isolated-worktree-dev-stack.md"
-  by: "claude/eq-43-image-digests-stored"
-  at: "2026-11-21T14:38:54Z"
-  kind: reread
-  status: pass
-  method: "Read only the edited sentences against gcp_batch/registry.py (no tag or config map, digest_for and fresh_digest_for HEAD every time), GcpBatchRunner._resolve_image, _platform_images and _confirm_pin, skill2env/gcp_runner.py's sidecar lookup, and service.py's prepared-digest launch; test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_labels_for_reads_the_registry_on_every_call red before the change, green after. The rest of each note was not re-read."
-  details: "The registry resolver keeps no tag or config cache: the five-minute tag map, its forget() fences and the per-digest config map are gone. two-vm-gcp-batch.md states the six config reads per prepared launch and the outage behavior: a sidecar configured as a tag is refused when the registry is down, where memory used to answer."
-- note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/eq-43-image-digests-stored"
-  at: "2026-11-21T14:47:51Z"
-  kind: reread
-  status: pass
-  method: "Read the readiness paragraph and the added sentences against skill2env/gcp_runner.py ensure_ready (sidecar confirm or digest_for, then one digest_for per runner_image_profiles() entry feeding entrypoint_for and labels_for, skipped when for_runner_image_admission bound _admit_image) and the worker's binding in service.py; test_readiness_reads_entrypoint_and_labels_from_one_tag_digest red before the fix, green after. The rest of the note was not re-read."
-  details: "Readiness without a bound image admission resolves each phase image to one digest before reading its entrypoint and labels, and a registry outage now fails readiness on a tag-configured sidecar and on those reads."
 - note: "okf/architectures/two-vm-gcp-batch.md"
   by: "claude/eq-43-image-digests-stored"
   at: "2026-11-21T15:10:08Z"
@@ -53,3 +12,24 @@
   status: pass
   method: "Read the readiness paragraph against skill2env/gcp_runner.py ensure_ready (one metadata_for per runner_image_profiles() entry, skipped when for_runner_image_admission bound _admit_image) and inspect_runner_image (one metadata_for, runner_image_missing keeps the digest the worker matches); test_readiness_reads_entrypoint_and_labels_from_one_tag_digest and test_one_inspection_reads_the_conversion_config_once red before, green after. The rest of the note was not re-read."
   details: "Readiness and inspection each read a phase image's entrypoint and labels from one metadata_for config read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence this branch changed in each note against gcp_batch/registry.py on 4ea822fdce: RegistryImageResolver holds no tag or config map, digest_for and fresh_digest_for HEAD the registry on every call, and metadata_for fetches the manifest and config on every call. test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_metadata_for_reads_the_registry_on_every_call were red before the change and are green after. The rest of each note was not re-read."
+  details: "The registry resolver keeps no tag or config cache, so every tag lookup and every label and entrypoint read goes to the registry."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence this branch changed in each note against gcp_batch/registry.py on 4ea822fdce: RegistryImageResolver holds no tag or config map, digest_for and fresh_digest_for HEAD the registry on every call, and metadata_for fetches the manifest and config on every call. test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_metadata_for_reads_the_registry_on_every_call were red before the change and are green after. The rest of each note was not re-read."
+  details: "The registry resolver keeps no tag or config cache, so every tag lookup and every label and entrypoint read goes to the registry."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence this branch changed in each note against gcp_batch/registry.py on 4ea822fdce: RegistryImageResolver holds no tag or config map, digest_for and fresh_digest_for HEAD the registry on every call, and metadata_for fetches the manifest and config on every call. test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_metadata_for_reads_the_registry_on_every_call were red before the change and are green after. The rest of each note was not re-read."
+  details: "The registry resolver keeps no tag or config cache, so every tag lookup and every label and entrypoint read goes to the registry."
