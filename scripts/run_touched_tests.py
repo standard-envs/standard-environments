@@ -259,6 +259,10 @@ def web_readers(paths: list[str]) -> list[str]:
             names.update({stem, stem.removesuffix("/index")})
     if not names:
         return []
+    # Review finding shown invalid: a dot after the stem still matches, so `queries.ts`
+    # also selects a test naming `queries.test.ts`. Over-selection is the accepted
+    # direction: an extra test costs seconds, a missed one hides a regression, and
+    # the same dot lets a test name the file with its extension.
     named = re.compile(
         "|".join(re.escape(name) + r"(?![\w/-])" for name in sorted(names))
     )

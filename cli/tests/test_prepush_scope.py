@@ -1542,6 +1542,7 @@ VITEST = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
 ZERO_IMPORT = 'import { q } from "../../../services/zero/src/queries";\n'
 ZERO_EXTRA = 'import { q } from "../../../services/zero/src/queries-extra";\n'
 VIEWER_READ = 'read("../packages/ge-okf/src/graph_viewer.html")\n'
+ZERO_NAMED = 'read("../../../services/zero/src/queries.ts")\n'
 
 
 def web_tree(
@@ -1599,6 +1600,17 @@ def test_a_web_test_importing_a_changed_script_without_its_extension_runs(
     commands.clear()
     gate.execute(["services/zero/src/query.ts"])
     assert commands == []
+
+
+def test_a_web_test_naming_a_changed_script_with_its_extension_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test may name the script with its extension, so a dot after the stem counts."""
+    commands = web_tree(
+        tmp_path, monkeypatch, {"web/src/lib/named.test.ts": ZERO_NAMED}
+    )
+    gate.execute(["services/zero/src/queries.ts"])
+    assert commands == [[*VITEST, "src/lib/named.test.ts"]]
 
 
 def test_a_web_test_importing_a_changed_index_by_its_folder_runs(

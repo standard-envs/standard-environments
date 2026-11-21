@@ -253,12 +253,13 @@ behaviour changed adds:
 Since 2026-11-21 the hook also runs the web tests, under `web/src` and `web/scripts`, whose text
 names a changed file outside `web/`. A test names a file by its path (`services/api/openapi.json`)
 or by the path an import uses, which leaves off a script's extension and an index file's name
-(`services/zero/src/queries` for `queries.ts`), and a longer name that only starts like the path is
-not a match. They run on their own, with no lint of files nobody changed, and the hook prints them
-as `web tests naming a changed file`. A full web run already includes them. A web test that
-reaches a changed file only through another module it imports is not selected. Before then a push
-that changed no `web/` file ran no web test, so a web test reading the API contract or importing
-Zero's queries was skipped when only the API or Zero changed.
+(`services/zero/src/queries` for `queries.ts`). A name that goes on as a word, a `/` or a `-`
+(`queries-extra`) is not a match, but one that goes on after a dot (`queries.tsx`, `queries.test.ts`)
+is, which only runs one more test. They run on their own, with no lint of files nobody changed, and
+the hook prints them as `web tests naming a changed file`. A full web run already includes them. A
+web test that reaches a changed file only through another module it imports is not selected.
+Before then a push that changed no `web/` file ran no web test, so a web test reading the API
+contract or importing Zero's queries was skipped when only the API or Zero changed.
 
 `ge-okf surface <base>` draws the same selection as graph nodes (`okf/surface.html`),
 and `ge-okf graph` adds a layer linking each test to the files it is aimed at. The
