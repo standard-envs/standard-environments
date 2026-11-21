@@ -623,6 +623,10 @@ class Skill2EnvGcpRunner:
         )
         bootstrap = expected_entrypoint(PLUGIN.plugin_id)
         reuse_lane_image = phase.runner_image_provider == PLUGIN.environment
+        # The handle forbids unknown fields, so the owner comes from the frozen request.
+        frozen = GenerationInput.model_validate_json(
+            await c.named.read(object_name(state.job_id, "control", "request.json"))
+        )
         request = BatchJobRequest(
             job_id=state.batch_name.rsplit("/", 1)[-1],
             image=image,
@@ -650,6 +654,7 @@ class Skill2EnvGcpRunner:
                 "ge-phase": state.phase,
             },
             region=g.region,
+            user_id=frozen.owner_id,
             network=_network_path(g.network),
             subnetwork=_subnetwork_path(g.subnetwork, g.region),
             external_ip=g.external_ip,

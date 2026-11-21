@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from test_runtime import harness as harness
 
 from ge_core.gcp_batch.client import GoogleBatchClient
-from ge_core.plugins.skill2env.gcp_runner import ConversionHandle
+from ge_core.plugins.skill2env.gcp_runner import ConversionHandle, object_name
 from ge_core.plugins.skill2env.plugin import PLUGIN
 from ge_core.runner_images import expected_entrypoint
 
@@ -21,12 +21,18 @@ def publication_key(monkeypatch):
     monkeypatch.setattr(runner_publications, "public_key", lambda: key)
 
 
+async def _frozen(named, request) -> None:  # noqa: ANN001
+    """Store the request as submit does before any phase launches (#1796 reads it)."""
+    path = object_name(request.job_id, "control", "request.json")
+    await named.write(path, request.model_dump_json().encode())
+
+
 @pytest.mark.parametrize("phase", ["generation", "validation"])
 async def test_ordinary_runner_builds_and_launches_the_conversion_module(
     harness, phase
 ):
     """Absent phase images use the lane image and launch the packaged converter."""
-    runner, batch, _, _, request, spec = harness
+    runner, batch, _, named, request, spec = harness
     settings = runner.settings
     settings.skill2env.generator_image = settings.skill2env.validation_image = None
     configured = settings.gcpbatch.runner_image
@@ -54,6 +60,7 @@ async def test_ordinary_runner_builds_and_launches_the_conversion_module(
     if phase == "generation":
         await runner.submit(spec)
     else:
+        await _frozen(named, request)
         await selected._launch(state)
     launch = batch.requests[0]
     assert launch.image == configured
@@ -82,7 +89,7 @@ async def test_explicit_phase_image_retains_its_own_publication_authority(
     harness, phase
 ):
     """A configured override still requires the conversion image's publication."""
-    runner, batch, _, _, request, spec = harness
+    runner, batch, _, named, request, spec = harness
     selected = runner.for_preparation(
         None,
         {"skill2env": {"revalidate_task_id": "task"}} if phase == "validation" else {},
@@ -93,6 +100,7 @@ async def test_explicit_phase_image_retains_its_own_publication_authority(
     if phase == "generation":
         await selected.submit(spec)
     else:
+        await _frozen(named, request)
         await selected._launch(
             ConversionHandle(
                 job_id=request.job_id,
@@ -148,7 +156,7 @@ async def test_enabled_conversion_reuses_normal_runner_identity(harness, phase):
 
     from ge_core.config import Skill2EnvSettings
 
-    runner, batch, secrets, _, request, spec = harness
+    runner, batch, secrets, named, request, spec = harness
     runner.settings.skill2env = Skill2EnvSettings(enabled=True)
     images = (await runner._clients()).images
     images.entrypoint = expected_entrypoint("gcpbatch")
@@ -159,6 +167,7 @@ async def test_enabled_conversion_reuses_normal_runner_identity(harness, phase):
             runner.settings.gcpbatch.runner_service_account
         }
     else:
+        await _frozen(named, request)
         await runner._launch(
             ConversionHandle(
                 job_id=request.job_id,

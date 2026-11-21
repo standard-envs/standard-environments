@@ -156,9 +156,10 @@ class _Jobs(ExecutionListing, Protocol):
         record: LaunchRecorder,
         lane: str = "cloud-run",
         resources: ResourcesSpec | None = None,
+        user_id: str | None = None,
     ) -> str:
         """Record the launch, then start one execution on *lane* (a Batch one on the VM
-        *resources* need); its name."""
+        *resources* need, labelled with *user_id*); its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -571,6 +572,7 @@ class PluginRunActivities:
             ),
             lane=found.manifest.lane,
             resources=found.manifest.resources,
+            user_id=launcher,
         )
         try:
             async with deps.sessions() as session, session.begin():

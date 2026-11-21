@@ -97,6 +97,7 @@ class FakeJobs:
         self.runs: list[tuple[dict[str, str], int]] = []
         self.cancelled: list[str] = []
         self.lanes: list[str] = []
+        self.users: list[str | None] = []
         #: The recorded 2026-10-18 template's shape and execution times.
         self.shape = JobShape("ge-plugin-run", "us-east1", Decimal(2), 8192)
         self.start_time: datetime | None = None
@@ -110,11 +111,13 @@ class FakeJobs:
         record: LaunchRecorder,
         lane: str = "cloud-run",
         resources=None,  # noqa: ANN001
+        user_id: str | None = None,
     ) -> str:
-        """Record the launch and its lane, then start one execution."""
+        """Record the launch, its lane and its user, then start one execution."""
         await record(self.shape)
         self.runs.append((env, timeout_seconds))
         self.lanes.append(lane)
+        self.users.append(user_id)
         return EXECUTION
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -301,6 +304,8 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     assert timeout == 21600 + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
     # A plugin that names no lane runs on the Cloud Run job, as before.
     assert jobs.lanes == ["cloud-run"]
+    # #1796: the lane labels a Batch VM with whoever launched the run.
+    assert jobs.users == [LAUNCHER]
     async with sessions() as session:
         row = await session.get(Analysis, analysis_id)
     assert row is not None and (row.execution, launched.execution) == (
@@ -1338,7 +1343,7 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
     started = jobs.run
 
     async def run_then_lose_the_row(
-        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None, user_id=None
     ):  # noqa: ANN001, ANN202
         """Start the execution, then drop the row so the launch cannot record it."""
         name = await started(env, timeout_seconds=timeout_seconds, record=record)
@@ -1475,7 +1480,7 @@ async def test_a_launch_holds_no_transaction_across_the_cloud_calls(
     idle: list[int] = []
 
     async def counting(
-        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None, user_id=None
     ):  # noqa: ANN001, ANN202
         """Start the execution, counting open transactions meanwhile."""
         async with sessions() as looking:
@@ -1510,7 +1515,7 @@ async def test_a_run_cancelled_while_it_starts_is_recorded_and_stopped_by_the_po
     started = jobs.run
 
     async def run_then_cancel(
-        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None, user_id=None
     ):  # noqa: ANN001, ANN202
         """Start the execution, then cancel the analysis as a revoke would."""
         name = await started(env, timeout_seconds=timeout_seconds, record=record)
@@ -2235,7 +2240,9 @@ async def test_a_launch_records_its_usage_before_the_execution_starts(
     seen_before_run: list[object] = []
     record_run = jobs.run
 
-    async def run(env, *, timeout_seconds, record, lane="cloud-run", resources=None):  # noqa: ANN001, ANN202
+    async def run(
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None, user_id=None
+    ):  # noqa: ANN001, ANN202
         """Run with a recorder that also checks the attempt exists before `:run`."""
 
         async def watched(shape):  # noqa: ANN001, ANN202
@@ -2274,7 +2281,9 @@ async def test_a_batch_launch_whose_create_failed_still_closes_its_attempt(
     analysis_id = await _seed(sessions, store)
     jobs, secrets = FakeJobs(), FakeSecrets()
 
-    async def run(env, *, timeout_seconds, record, lane="cloud-run", resources=None):  # noqa: ANN001, ANN202
+    async def run(
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None, user_id=None
+    ):  # noqa: ANN001, ANN202
         """Record a Batch job as BatchPluginJobs does, then fail its create call."""
         await record(
             JobShape(

@@ -117,6 +117,8 @@ class GcpBatchHandle(BaseModel):
     project: str
     region: str
     bucket: str
+    #: The submitter, labelled on each phase's VMs; None on a handle saved before #1796.
+    submitted_by: str | None = None
     machine_type: str | None = None
     #: The job named a machine type; otherwise each candidate's own order is tried.
     machine_type_requested: bool = False

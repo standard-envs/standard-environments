@@ -314,6 +314,39 @@ The eligible-session query joins the current generation's recorded start by atte
 The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
 Existing closes are preserved, including a provider report that the execution never started.
 
+## Spend by user in Google billing (#1796)
+
+Every Batch VM started for a user carries the label `ge-user`, that user's `User.user_id`, so
+Google's own billing tools can show spend by user without these books. `BatchJobRequest.user_id`
+is the one place it is set. `GoogleBatchClient` writes it as `USER_LABEL` on the job and its
+allocation policy, and Batch copies allocation labels onto each VM and disk. Trial phases take
+the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), skill2env phases the
+request's `owner_id`, and `gcpbatch`-lane plugin runs their launcher. The value is the UUID,
+never an email: label values cannot hold `@` or `.`, and the export would carry personal data.
+Only VMs started after this shipped carry it.
+
+To read it, open Cloud Billing → Reports, filter Labels to the key `ge-user` and group by that
+label. For totals per user, query the resource-level export the `ge-billing` job imports
+(`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users` table:
+
+```sql
+SELECT l.value AS user_id, SUM(cost) AS cost
+FROM `<billing export table>`, UNNEST(labels) AS l
+WHERE l.key = 'ge-user'
+GROUP BY user_id
+ORDER BY cost DESC
+```
+
+Three kinds of compute carry no `ge-user`:
+
+- Cloud Run executions: plugin runs on the default lane and every Task QA generation. A `:run`
+  can override env, task count and timeout but not labels, so every execution of the one
+  shared job carries only the job's labels in the export. Their usage attempts in these books
+  still name the user.
+- Reservation holds: Compute's `Reservation` has no labels field. A hold is named
+  `<batch job id>-res`, and its unused time is the `reservation-hold` platform line.
+- Review runners (`ge-purpose=review-runner`): they serve GitHub review jobs, not a user's run.
+
 ## Access
 
 Terraform gives the main VM's runtime account `READER` on the `billing_export`

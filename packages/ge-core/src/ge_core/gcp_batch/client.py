@@ -104,6 +104,8 @@ CANCELLATION_IN_PROGRESS = "CANCELLATION_IN_PROGRESS"
 CANCELLED = "CANCELLED"
 TERMINAL_STATES = frozenset({SUCCEEDED, FAILED, CANCELLED})
 LIVE_STATES = frozenset({QUEUED, SCHEDULED, RUNNING, CANCELLATION_IN_PROGRESS})
+#: Names the user a job runs for (#1796), so Google billing can group VM spend by it.
+USER_LABEL = "ge-user"
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +164,8 @@ class BatchJobRequest:
     labels: dict[str, str]
     #: The Batch location (`projects/{p}/locations/{region}`) this job is created in.
     region: str
+    #: The `User.user_id` the job runs for, written as `USER_LABEL` on the job and VMs.
+    user_id: str | None = None
     network: str | None = None
     subnetwork: str | None = None
     #: The VM takes a temporary public address instead of leaving through Cloud NAT.
@@ -325,6 +329,9 @@ class GoogleBatchClient:
     def _build(self, request: BatchJobRequest) -> batch_v1.Job:
         """The Batch job for `request`: one container on one VM, using the request's
         own Docker options and volumes when it gives them."""
+        labels = dict(request.labels)
+        if request.user_id is not None:
+            labels[USER_LABEL] = request.user_id
         container = batch_v1.Runnable.Container(
             image_uri=request.image,
             commands=list(request.args),
@@ -408,7 +415,7 @@ class GoogleBatchClient:
         allocation = batch_v1.AllocationPolicy(
             instances=[instance],
             service_account=batch_v1.ServiceAccount(email=request.service_account),
-            labels=dict(request.labels),
+            labels=labels,
         )
         if request.zone:
             allocation.location = batch_v1.AllocationPolicy.LocationPolicy(
@@ -427,7 +434,7 @@ class GoogleBatchClient:
         return batch_v1.Job(
             task_groups=[group],
             allocation_policy=allocation,
-            labels=dict(request.labels),
+            labels=labels,
             logs_policy=batch_v1.LogsPolicy(
                 destination=batch_v1.LogsPolicy.Destination.CLOUD_LOGGING
             ),

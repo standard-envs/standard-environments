@@ -1525,6 +1525,56 @@ def test_google_batch_job_without_a_reservation_keeps_todays_shape() -> None:
     ]
 
 
+USER = "6f1c2a9e-0d4b-4c51-9a63-2f0e7b1d8c44"
+
+
+def test_google_batch_job_labels_the_job_and_its_vms_with_the_user() -> None:
+    """#1796: Batch copies allocation labels onto each VM the billing export bills."""
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    job = client._build(_bound_request(labels={"ge-job-id": "j"}, user_id=USER))
+    assert dict(job.labels) == {"ge-job-id": "j", "ge-user": USER}
+    assert dict(job.allocation_policy.labels) == {"ge-job-id": "j", "ge-user": USER}
+    unowned = client._build(_bound_request(labels={"ge-job-id": "j"}))
+    assert dict(unowned.labels) == {"ge-job-id": "j"}
+    assert dict(unowned.allocation_policy.labels) == {"ge-job-id": "j"}
+
+
+async def test_every_phase_of_a_trial_is_launched_for_its_submitter(
+    tmp_path: Path,
+) -> None:
+    """#1796: the grader phase reads the submitter from the stored handle."""
+    h = Harness(tmp_path)
+    spec = h.spec().model_copy(update={"submitted_by": USER})
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).phase is BatchPhase.GRADER
+    assert [request.user_id for request in h.batch.requests] == [USER, USER]
+
+
+async def test_a_regrade_is_launched_for_its_submitter(tmp_path: Path) -> None:
+    """#1796: a regrade-only job starts in the grader phase with the submitter kept."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    config = {
+        "tasks": spec.harbor_job_config["tasks"],
+        "source_jobs": [
+            {
+                "action": "regrade",
+                "type": "cas",
+                "path": f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}",
+            }
+        ],
+    }
+    spec = spec.model_copy(update={"harbor_job_config": config, "submitted_by": USER})
+    handle = await h.runner.submit(spec)
+    await h.runner.status(handle)
+    assert [request.user_id for request in h.batch.requests] == [USER]
+
+
 class _RecordingReservationsApi:
     """Stands in for `compute_v1.ReservationsClient`; records the insert."""
 

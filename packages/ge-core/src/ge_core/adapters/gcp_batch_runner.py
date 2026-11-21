@@ -1357,6 +1357,7 @@ class GcpBatchRunner:
         code_env: dict[str, str] | None = None,
         max_run_seconds: int | None = None,
         limits_env: dict[str, str] | None = None,
+        user_id: str | None = None,
     ) -> BatchJobRequest:
         """One phase's Batch job request; *max_run_seconds* replaces the settings'
         `max_run_seconds` with the limit derived from the task's declared clocks."""
@@ -1405,6 +1406,7 @@ class GcpBatchRunner:
             max_run_seconds=max_run_seconds or s.max_run_seconds,
             labels=labels,
             region=region,
+            user_id=user_id,
             notification_topic=s.events_topic,
             network=_network_path(s.network),
             external_ip=s.external_ip,
@@ -2540,6 +2542,7 @@ class GcpBatchRunner:
             subnetwork=position.subnetwork,
             skip_quota_check=skip_quota_check,
             max_run_seconds=typed.run_seconds.get(typed.phase.value),
+            user_id=typed.submitted_by,
         )
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
@@ -2860,6 +2863,7 @@ class GcpBatchRunner:
             project=s.project,
             region=s.region,
             bucket=s.bucket,
+            submitted_by=spec.submitted_by,
             machine_type=shape.machine_type,
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
@@ -2959,6 +2963,7 @@ class GcpBatchRunner:
             project=s.project,
             region=s.region,
             bucket=s.bucket,
+            submitted_by=spec.submitted_by,
             machine_type=shape.machine_type,
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,

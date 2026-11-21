@@ -1,0 +1,28 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T02:21:32Z"
+  kind: reread
+  status: pass
+  method: "Read only the added passages against gcp_batch/client.py (USER_LABEL, _build), handle.py (submitted_by), gcp_batch_runner.py (_job_request, both GcpBatchHandle constructions), skill2env/gcp_runner.py (_launch), batch_plugin_jobs.py (BatchPluginJobs.run, LaneJobs.run), plugin_runs.py (launch), review_runners.py, cloud_run_jobs.py (:run overrides) and compute_v1.Reservation's fields; the six new tests failed before the change and pass after. The rest of each note was not re-read; the Cloud Billing Reports steps and Batch's copying of allocation labels onto VMs are from Google's documented behaviour, not a live read (no GCP calls)."
+  details: "ge-user label (#1796): BatchJobRequest.user_id becomes the ge-user label on each Batch job and its VMs; trial handles keep submitted_by, skill2env reads owner_id from control/request.json, gcpbatch plugin runs pass the launcher; the metering note says how to read spend by ge-user in Cloud Billing and names the unlabelled Cloud Run executions, reservation holds and review runners."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T02:21:32Z"
+  kind: reread
+  status: pass
+  method: "Read only the added passages against gcp_batch/client.py (USER_LABEL, _build), handle.py (submitted_by), gcp_batch_runner.py (_job_request, both GcpBatchHandle constructions), skill2env/gcp_runner.py (_launch), batch_plugin_jobs.py (BatchPluginJobs.run, LaneJobs.run), plugin_runs.py (launch), review_runners.py, cloud_run_jobs.py (:run overrides) and compute_v1.Reservation's fields; the six new tests failed before the change and pass after. The rest of each note was not re-read; the Cloud Billing Reports steps and Batch's copying of allocation labels onto VMs are from Google's documented behaviour, not a live read (no GCP calls)."
+  details: "ge-user label (#1796): BatchJobRequest.user_id becomes the ge-user label on each Batch job and its VMs; trial handles keep submitted_by, skill2env reads owner_id from control/request.json, gcpbatch plugin runs pass the launcher; the metering note says how to read spend by ge-user in Cloud Billing and names the unlabelled Cloud Run executions, reservation holds and review runners."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T02:21:32Z"
+  kind: reread
+  status: pass
+  method: "Read only the added passages against gcp_batch/client.py (USER_LABEL, _build), handle.py (submitted_by), gcp_batch_runner.py (_job_request, both GcpBatchHandle constructions), skill2env/gcp_runner.py (_launch), batch_plugin_jobs.py (BatchPluginJobs.run, LaneJobs.run), plugin_runs.py (launch), review_runners.py, cloud_run_jobs.py (:run overrides) and compute_v1.Reservation's fields; the six new tests failed before the change and pass after. The rest of each note was not re-read; the Cloud Billing Reports steps and Batch's copying of allocation labels onto VMs are from Google's documented behaviour, not a live read (no GCP calls)."
+  details: "ge-user label (#1796): BatchJobRequest.user_id becomes the ge-user label on each Batch job and its VMs; trial handles keep submitted_by, skill2env reads owner_id from control/request.json, gcpbatch plugin runs pass the launcher; the metering note says how to read spend by ge-user in Cloud Billing and names the unlabelled Cloud Run executions, reservation holds and review runners."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T02:21:32Z"
+  kind: reread
+  status: pass
+  method: "Read only the added passages against gcp_batch/client.py (USER_LABEL, _build), handle.py (submitted_by), gcp_batch_runner.py (_job_request, both GcpBatchHandle constructions), skill2env/gcp_runner.py (_launch), batch_plugin_jobs.py (BatchPluginJobs.run, LaneJobs.run), plugin_runs.py (launch), review_runners.py, cloud_run_jobs.py (:run overrides) and compute_v1.Reservation's fields; the six new tests failed before the change and pass after. The rest of each note was not re-read; the Cloud Billing Reports steps and Batch's copying of allocation labels onto VMs are from Google's documented behaviour, not a live read (no GCP calls)."
+  details: "ge-user label (#1796): BatchJobRequest.user_id becomes the ge-user label on each Batch job and its VMs; trial handles keep submitted_by, skill2env reads owner_id from control/request.json, gcpbatch plugin runs pass the launcher; the metering note says how to read spend by ge-user in Cloud Billing and names the unlabelled Cloud Run executions, reservation holds and review runners."
