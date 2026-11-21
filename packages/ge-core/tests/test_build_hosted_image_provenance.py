@@ -310,6 +310,43 @@ def test_build_rebuilds_a_registry_hit_without_a_matching_record(
     )
 
 
+@pytest.mark.parametrize("image", ["control-plane", "web", "plugin-run"])
+def test_deploy_reuses_an_existing_debian_release_without_probing(
+    image: str, monkeypatch, capsys
+) -> None:
+    """Deploy resolves its exact release digest before probing or staging a build."""
+    mod = _load()
+    tag = f"r/ge/{image}:sha-existing"
+    ref = f"r/ge/{image}@sha256:" + "a" * 64
+
+    def inspect(requested: str) -> str:
+        """Refuse any registry call beyond reading the requested release tag."""
+        assert requested == tag
+        return ref
+
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
+    monkeypatch.setattr(mod, "pushed_reference", inspect)
+    monkeypatch.setattr(
+        mod, "apt_fingerprint", lambda *_: pytest.fail("Deploy probed Debian packages")
+    )
+    monkeypatch.setattr(
+        mod.subprocess, "call", lambda *_: pytest.fail("Deploy started a build")
+    )
+    args = [
+        image,
+        "--registry",
+        "r/ge",
+        "--image-version",
+        "sha-existing",
+        "--reuse",
+        "--json",
+    ]
+    assert mod.main(args) == 0
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert record["tag"] == tag
+    assert record["ref"] == ref
+
+
 def test_a_default_control_plane_build_publishes_the_plugin_base_alias(
     monkeypatch,
 ) -> None:
