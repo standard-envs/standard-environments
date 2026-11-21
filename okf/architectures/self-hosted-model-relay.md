@@ -338,11 +338,15 @@ rows are never rewritten.
    old connector yields; a refresh never moves `probed_at` back, and one whose probe a reconnect
    overtook records `connector_replaced`. The refresh re-reads the relay row with `FOR UPDATE`, so a
    later reconnect waits for its commit, re-reads the row under that lock and then voids the
-   catalog, and the plugin dates a reconnect after that lock wait and never moves `probed_at`
-   back past a refresh that dated it later, so a probe that started before either is older. A load superseded into an endpoint with no catalog
+   catalog. Every relay plugin operation that writes the row (login, bind, heartbeat, close)
+   re-reads it under that row lock before deciding, so a close from a replaced connector checks
+   the run that committed, not the one its token lookup saw; each is dated after that lock wait,
+   and a bind never moves `probed_at` back past a refresh that dated it later, so a probe that
+   started before either is older. A load superseded into an endpoint with no catalog
    fails with "model loaded, but a newer refresh left the endpoint without models"; an unload
    superseded by a reconnect answers with the voided endpoint (it holds the lock from before its
-   probe, so only a reconnect, which takes no lock, can land in between; a route edit is refused
+   probe, so only a reconnect, which takes the row lock but skips the endpoint's advisory lock,
+   can land in between; a route edit is refused
    by the load's routing check). The progress route's reads are each bounded by the probe's
    `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s: an untracked read answers
    502 when it passes, and a tracked load's read answers still loading with no numbers.

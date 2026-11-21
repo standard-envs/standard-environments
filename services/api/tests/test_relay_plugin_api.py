@@ -857,3 +857,100 @@ async def test_a_bind_never_moves_a_newer_probe_date_back(
     ).one()
     assert last_probe_at is None
     assert probed_at > datetime.now(UTC)
+
+
+async def test_a_bind_is_dated_after_its_lock_wait(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bind reads the clock once it holds the row, so a refresh it waited behind
+    is never dated after it."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    user, token, port = await _registered(client, users["contributor"])
+    real_refresh = AsyncSession.refresh
+    locked: list[datetime] = []
+
+    async def refresh(self, instance, *args, **kwargs):
+        """The real refresh, noting when a locking one returned."""
+        await real_refresh(self, instance, *args, **kwargs)
+        if kwargs.get("with_for_update"):
+            locked.append(datetime.now(UTC))
+
+    monkeypatch.setattr(AsyncSession, "refresh", refresh)
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    seen = await session.scalar(
+        sa.select(ModelEndpoint.last_seen_at).where(
+            ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+        )
+    )
+    assert locked and seen is not None and seen >= locked[-1]
+
+
+async def test_a_close_from_a_replaced_run_spares_the_bind_that_overtook_it(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A close looked up before a new run bound checks ownership on the committed row,
+    so the old run's close leaves the new binding connected."""
+    from ge_api.services import relay_plugin
+    from ge_core.models.self_hosted import EndpointStatus
+
+    user, token, port = await _registered(client, users["contributor"])
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        run_id="r1",
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+        "reject"
+    ] is False
+    real_authenticated = relay_plugin._authenticated
+
+    async def authenticated(db, *args, **kwargs):
+        """The real lookup, then run r2 binding behind it."""
+        endpoint = await real_authenticated(db, *args, **kwargs)
+        await (await db.connection()).execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            .values(relay_run_id="r2", status=EndpointStatus.CONNECTED)
+        )
+        return endpoint
+
+    monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
+    close = _proxy_op(
+        "CloseProxy", user, token, run_id="r1", proxy_name=f"{user}.models"
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=close)).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    run, status = (
+        await session.execute(
+            sa.select(ModelEndpoint.relay_run_id, ModelEndpoint.status).where(
+                ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+            )
+        )
+    ).one()
+    assert (run, status) == ("r2", EndpointStatus.CONNECTED)

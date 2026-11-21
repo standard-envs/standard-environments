@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Reread the refresh paragraph against relay_plugin.decide's NEW_PROXY branch: locked re-read, now taken after it, probed_at written only when null or older."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T23:20:45Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconnect paragraph against relay_plugin.decide: every writing op re-reads the row FOR UPDATE before deciding and dates itself after; bind keeps probed_at monotonic; reconnect skips only the advisory lock."
