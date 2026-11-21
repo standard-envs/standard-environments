@@ -257,3 +257,17 @@
   status: pass
   method: "Read item 10 of the poll-site list against Skill2EnvLocalRunner.runtime_state, status and _probe in packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py; the rest of the note was not re-read for this stamp."
   details: "Item 10 now says each Skill2Env runtime probe, a /proc walk on Linux, runs on a worker thread through asyncio.to_thread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T01:56:35Z"
+  kind: reread
+  status: pass
+  method: "Read the exited-sweep paragraph against JobService.mark_exited_supervisors, LocalHarborRunner.exited, _status_sync and LocalRunnerWaiters.watch_surviving_runtime (an armed waiter returns no next_look_at, so the status pass writes due_at None) and JobService._local_runners' host gate."
+  details: "Review round 6 (Devin): the sweep was said to recover only post-reap rows; it now says it marks every unscheduled RUNNING row with a dead supervisor, re-wakes one whose runtime is live under an armed waiter on each pass, and runs only in a worker serving host and control."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T01:56:36Z"
+  kind: reread
+  status: pass
+  method: "Read item 9 against JobService._local_runners, mark_exited_supervisors and watch_surviving_runtime, and item 10 against harbor_runtime.runtime_state and process_start_identity (killpg signal 0, /proc/<pid>/stat and boot_id on Linux, ps on macOS; no /proc enumeration)."
+  details: "Review round 6 (Devin): item 10 no longer calls each Skill2Env runtime probe a /proc walk and names what it reads; item 9 says the exited step runs only in a worker serving host and control and re-wakes a row whose runtime is live under an armed waiter."

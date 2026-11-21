@@ -359,6 +359,28 @@ async def test_supervisor_exit_survives_concurrent_runtime_waiter_registration(
             p.wait(timeout=5)
 
 
+async def _ready_line(fifo: Path, timeout: float = 30.0) -> str:
+    """Read the wrapper's line from *fifo* on the loop, failing after *timeout* s;
+    it opens the FIFO read-write, so an early-exiting wrapper blocks no thread."""
+    loop = asyncio.get_running_loop()
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    line: asyncio.Future[str] = loop.create_future()
+    chunks: list[bytes] = []
+
+    def readable() -> None:
+        """Collect what arrived; the wrapper's newline completes the line."""
+        chunks.append(os.read(fd, 4096))
+        if b"\n" in chunks[-1] and not line.done():
+            line.set_result(b"".join(chunks).decode())
+
+    loop.add_reader(fd, readable)
+    try:
+        return await asyncio.wait_for(line, timeout)
+    finally:
+        loop.remove_reader(fd)
+        os.close(fd)
+
+
 async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
     tmp_path: Path,
 ) -> None:
@@ -417,7 +439,7 @@ async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
         start_new_session=True,
     )
     try:
-        assert (await asyncio.to_thread(fifo1.read_text)).strip() == "staged"
+        assert (await _ready_line(fifo1)).strip() == "staged"
         during = await runner.status(handle1)
         assert during.status is RunStatus.RUNNING
 
@@ -468,7 +490,7 @@ async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
         start_new_session=True,
     )
     try:
-        assert (await asyncio.to_thread(fifo2.read_text)).strip() == "staged"
+        assert (await _ready_line(fifo2)).strip() == "staged"
         assert (await runner.status(handle2)).status is RunStatus.RUNNING
         assert writer2.stdin is not None
         writer2.stdin.write(b"proceed\n")

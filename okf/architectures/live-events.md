@@ -889,18 +889,22 @@ authorization and durable evidence rules.
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and
    `OSError` / `PermissionError` on failed arming or restricted `/proc` propagates for
-   failure-retry recovery; a worker without `host` scope keeps no local runner. Because
+   failure-retry recovery; a worker without `host` scope keeps no local runner, so the
+   `exited` step below runs only in a worker serving both `host` and `control`. Because
    only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group `INACTIVE`
    and the last member's exit event fires while that member is still an unreaped zombie,
    `sweep_batch_status` retains its `exited` step (`JobService.mark_exited_supervisors`,
    waking unscheduled `RUNNING` local rows whose supervisor is dead) in the same shape as
    the Zero timers in Code rule 11, only until ticket `zombie-fence` provides the
-   post-reap event, and removes it in that ticket's PR.
+   post-reap event, and removes it in that ticket's PR. A row whose runtime is still live
+   under an armed waiter is woken again on every pass, because its status pass sets no
+   `due_at`.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
-    runtime state every 200 ms, each runtime probe (a `/proc` walk on Linux) on a worker
-    thread through `asyncio.to_thread`; cancellation writes a marker file. The vendored
+    runtime state every 200 ms, each runtime probe (record reads, a `killpg` signal-0
+    check, and the leader's start identity from `/proc/<pid>/stat` on Linux or `ps` on
+    macOS) on a worker thread through `asyncio.to_thread`; cancellation writes a marker file. The vendored
     `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py` checks that
     marker during retry waits in slices of at most 2 s. Preserve the sandbox boundary
     when replacing these reads with child-exit and cancellation signals.

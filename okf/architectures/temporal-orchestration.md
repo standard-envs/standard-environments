@@ -712,9 +712,12 @@ subscriptions without `waitpid` or retirement authority, closing proven mismatch
 membership without permanently consuming bare PIDs, and propagating `OSError` / `PermissionError`
 on failed arming or restricted `/proc`). Because `ESRCH` on `os.killpg` is the sole `INACTIVE`
 proof for a runtime process group and the last member's exit event arrives while it is still an
-unreaped zombie, `mark_exited_supervisors` in `sweep_batch_status` remains solely for post-reap
-recovery of unscheduled `RUNNING` rows with a dead supervisor until ticket `zombie-fence`
-provides the event and removes that wake in its PR.
+unreaped zombie, `mark_exited_supervisors` in `sweep_batch_status` remains for post-reap
+recovery until ticket `zombie-fence` provides the event and removes that wake in its PR. It
+marks every unscheduled `RUNNING` row whose supervisor is dead, including one whose runtime is
+still live under an armed exit waiter. That row's status pass sets no `due_at`, so each sweep
+wakes it again until the runtime exits. It runs only in a worker serving both `host` and
+`control`, as dev's default worker does.
 
 ## Errors and history
 

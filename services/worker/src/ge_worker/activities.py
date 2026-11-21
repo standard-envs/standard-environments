@@ -728,8 +728,8 @@ class JobActivities:
         with pass_lap("wake"):
             woken = await self.wake(runs, PLUGIN_RUNS)
             woken += await self.wake(conversations, TASK_QA)
-        # Kept only until `zombie-fence` replaces post-reap zombie recovery with an
-        # event; removed in that ticket's PR (Code rule 11, live-events.md).
+        # A runtime's last member exits as an unreaped zombie, so its reap sends no
+        # event; this step wakes the runtime's row instead (live-events.md).
         with pass_lap("exited"):
             exited = await self._service.mark_exited_supervisors()
         with pass_lap("wake"):

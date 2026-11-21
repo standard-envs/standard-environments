@@ -7093,6 +7093,10 @@ class JobService:
     def _local_runners(self) -> dict[str, LocalHarborRunner]:
         """The local runners this worker serves, by lane: empty without `host` scope,
         even when `build_services` constructed a local default."""
+        # Review note: no configured worker runs `host` and `control` apart on one disk;
+        # production has no host queue (compose.yaml) and dev serves all six queues in
+        # one process. The sweep reads only its own worker's disk, so a host-only worker
+        # elsewhere never had it; Code rule 10 bars a recurring per-host reconcile.
         if "host" not in self._settings.serves:
             return {}
         served = {
@@ -7139,8 +7143,8 @@ class JobService:
         return await adopt_and_mark_exited_supervisors(self)
 
     async def mark_exited_supervisors(self) -> list[UUID]:
-        """Unscheduled running local rows whose supervisor ended: set `look_at`; kept
-        until `zombie-fence` gives post-reap zombie recovery an event (Code rule 11)."""
+        """Set `look_at` on unscheduled running local rows whose supervisor ended.
+        After a runtime's last member is reaped, this is its row's only wake."""
         local = self._local_runners()
         if not local:
             return []
