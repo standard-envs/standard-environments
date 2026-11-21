@@ -290,6 +290,51 @@ async def test_a_read_lists_live_each_time_and_keeps_no_copy(
     assert (before, after) == (["claude-sonnet-5"], ["claude-sonnet-5.1"])
 
 
+@pytest.mark.parametrize(
+    ("adapter", "provider_id"),
+    [
+        (AnthropicModelsCatalog, "claude-code"),
+        (OpenAIModelsCatalog, "openai"),
+        (GoogleModelsCatalog, "google"),
+    ],
+)
+async def test_a_page_read_before_the_first_sync_asks_no_provider(
+    adapter: type[AnthropicModelsCatalog | OpenAIModelsCatalog | GoogleModelsCatalog],
+    provider_id: str,
+) -> None:
+    """PR 2552 review: with a platform key and no stored row yet, a page read answers
+    provider_unavailable and sends no request, so each view cannot spend quota."""
+
+    class _NoRow:
+        """A platform catalog before the first sync wrote its row."""
+
+        async def read(self) -> None:
+            """No stored snapshot."""
+            return None
+
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Note the request; a page read must send none."""
+        sent.append(request)
+        return httpx.Response(200, content=b"{}")
+
+    catalog = adapter(
+        MODEL_PROVIDERS[provider_id],
+        _SecretStore("sk-operator"),
+        transport=_client(handler),
+        platform_key="sk-operator",
+        stored=_NoRow(),
+    )
+    result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert (result.reason, result.models, sent) == (
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+        (),
+        [],
+    )
+
+
 async def test_only_a_source_that_binds_a_stored_account_reads_one() -> None:
     """PR 2552: a credential page read takes a stored list only where its source can
     bind one, so a gateway source with its own cache keeps its live read."""

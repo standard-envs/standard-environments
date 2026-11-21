@@ -2015,7 +2015,7 @@ const catalogRefreshWireSchema = z.object({
   cleared: z.array(z.string()),
 });
 
-/** Stores each public list and gateway listing now; resolves with the ids cleared. */
+/** Stores each public list and gateway listing now; resolves with the ids refreshed. */
 export async function refreshCredentialCatalog(): Promise<readonly string[]> {
   const response = await fetch(
     `${API_BASE_URL}/settings/credentials/catalogs/refresh`,

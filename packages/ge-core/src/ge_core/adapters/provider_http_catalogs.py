@@ -1,5 +1,5 @@
 """Live provider-key model catalogs (191; OpenAI-compatible rows, 460).
-Each fetches the provider's listing endpoint, platform key first, TTL-cached."""
+Each lists the provider's endpoint live, platform key first, and holds nothing."""
 
 from __future__ import annotations
 
@@ -268,9 +268,10 @@ class _HttpCatalog:
         self, credential: ModelCredentialRef | None, *, prefer_credential: bool
     ) -> ModelCatalog:
         """A live listing with the credential's key or the platform key."""
-        # Review (each live listing is its own upstream request) does not hold:
-        # admission lists live, nothing is held (Code rule 13), and a 429 reads as
-        # `provider_rate_limited`.
+        # Review (each live listing is its own upstream request, with no coalescing
+        # or limit) does not hold: admission lists live until a stored row serves it
+        # (37-admission-stored-row), nothing is held (Code rule 13, no cap without an
+        # incident), and a 429 reads as `provider_rate_limited`.
         # The provider row says which credential kinds may enumerate (192).
         if self._uses_credential(credential, prefer_credential=prefer_credential):
             assert credential is not None

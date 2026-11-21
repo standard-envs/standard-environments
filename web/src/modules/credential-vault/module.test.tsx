@@ -2104,7 +2104,7 @@ describe("refresh models and catalog", () => {
     expect(screen.getByRole("button", { name: "Refresh models for a key" })).toBeInTheDocument();
   });
 
-  it("says when a sign-in has no stored list, and names the catalogs an admin cleared", async () => {
+  it("says when a sign-in has no stored list, and names the catalogs an admin refreshed", async () => {
     const user = userEvent.setup();
     const refreshCatalog = vi.fn(async () => ["openai"]);
     renderVault([credential()], refreshConfig, {
@@ -2119,11 +2119,11 @@ describe("refresh models and catalog", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
     expect(refreshCatalog).toHaveBeenCalledWith();
-    const cleared = screen.getByText("Cleared openai.");
+    const cleared = screen.getByText("Refreshed openai.");
     expect(cleared.className).toContain("text-ok");
   });
 
-  it("says when an admin refresh cleared no catalog", async () => {
+  it("says when an admin refresh names no catalog", async () => {
     const user = userEvent.setup();
     const refreshCatalog = vi.fn(async () => []);
     renderVault([credential()], refreshConfig, {
@@ -2132,7 +2132,7 @@ describe("refresh models and catalog", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
     expect(refreshCatalog).toHaveBeenCalledWith();
-    const status = screen.getByText("No catalog was cleared.");
+    const status = screen.getByText("No catalog was refreshed.");
     expect(status).toHaveAttribute("role", "status");
     expect(status.className).toContain("text-ok");
     expect(screen.queryByRole("alert")).toBeNull();
@@ -2201,9 +2201,9 @@ describe("refresh models and catalog", () => {
     expect(screen.queryByText("Queued codex 0.159.3.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
-    expect(screen.getByText("Cleared openai.")).toBeInTheDocument();
+    expect(screen.getByText("Refreshed openai.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
-    expect(screen.queryByText("Cleared openai.")).toBeNull();
+    expect(screen.queryByText("Refreshed openai.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
