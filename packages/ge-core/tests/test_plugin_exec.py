@@ -1814,6 +1814,8 @@ def test_a_held_trace_of_short_lines_is_read_again_only_after_another_hold(
     plugin_exec._mask_stream(io.StringIO(line), target, ())
 
     assert target.getvalue() == plugin_exec._masked(line, ())
+    # Review (PR 2568, CI) shown invalid: the first forced cut writes `x `, so the held
+    # carry starts at `-----BEGIN`; before the fix this counted 7 such scans and failed.
     assert len([text for text in calls if text.startswith("-----BEGIN")]) <= 3
 
 

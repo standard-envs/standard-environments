@@ -82,7 +82,7 @@ def _keyed_spans(text: str, held: int) -> Iterator[tuple[int, int]]:
         if key_close is None:
             # Review (PR 2519, Devin) shown invalid: the close of `"hello"` is held, as
             # the scrub retries it as a key: `"hello" and the api_key": "x"` masks "x";
-            # live text that waits on such a quote is the principal's option A.
+            # live text after such a quote waits for it to close or the turn to end.
             yield key_open, held  # a key still open may yet name a secret
             cursor = key_open + 1  # walk on: a released hold still guards later pairs
             continue
