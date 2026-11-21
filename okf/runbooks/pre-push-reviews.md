@@ -142,7 +142,8 @@ script about every remote's push URL, without the shell's own `GIT_SSH_COMMAND` 
 outranks `core.sshCommand` and may be unset in the next shell). It sets `core.sshCommand`
 to `ssh -o ServerAliveInterval=60` only when one URL has no keepalive, the clone has no
 `core.sshCommand`, and no `GIT_SSH` other than OpenSSH is set. When that OpenSSH is
-`GIT_SSH`, the value is that path plus the interval, so the config does not switch to
+`GIT_SSH`, the value is that path plus the interval, shell-quoted when the path would
+split, because git reads `core.sshCommand` as a shell command. The config does not switch to
 whichever `ssh` is on `PATH`. A custom `GIT_SSH` is left
 in place. A `simple` command whose first word is `ssh` is not judged by a default
 `ssh -G`; only an interval written in the command counts. It warns when the probe would run and the resolved host's `controlmaster` is on (`true`,

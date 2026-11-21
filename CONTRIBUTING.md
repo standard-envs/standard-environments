@@ -40,7 +40,7 @@ trials or build images. Local PostgreSQL and `psql` are for disposable test
 databases. Terraform and PostgreSQL 18 dump/restore clients are needed only for
 checks or operator work that uses them.
 
-Perl has to be on PATH. The pre-push SSH keepalive probe is a perl process, and `make install-hooks` and a push stop when it is missing.
+Perl has to be on PATH for an SSH push. The keepalive probe is a perl process, and `make install-hooks` and a push stop when an SSH remote is checked and perl is missing. An HTTPS remote never runs that probe.
 
 Authenticate Git so it can read the private Harbor fork, then run:
 

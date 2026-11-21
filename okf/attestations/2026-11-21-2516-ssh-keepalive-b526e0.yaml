@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the empty-answer sentences against scripts/ssh_keepalive.sh after the simple-ssh wording; the rest of the runbook was not re-read"
   details: "An empty answer is handed to default ssh -G only when the command's first word is not ssh. A simple ssh is not."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T23:47:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the core.sshCommand sentence against the Makefile install-hooks target; the rest of the runbook was not re-read"
+  details: "When GIT_SSH is the OpenSSH that was measured, its path is shell-quoted in core.sshCommand when the path would split, because git reads that value as a shell command."

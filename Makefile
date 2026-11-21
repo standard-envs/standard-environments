@@ -94,6 +94,7 @@ install-hooks:
 # target whether core.sshCommand would outrank GIT_SSH. Variant does not change
 # that last decision, so one shared exit code would mix the three.
 # `check` exits the target when perl is missing and returns every other status.
+# A GIT_SSH path is shell-quoted: core.sshCommand is read by the shell.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
 		configured=$$(git config --get core.sshCommand || true); \
 		custom=; \
@@ -123,7 +124,14 @@ install-hooks:
 		done; \
 		if [ -n "$$missing" ]; then \
 			program=ssh; \
-			[ -z "$${GIT_SSH-}" ] || program=$$GIT_SSH; \
+			if [ -n "$${GIT_SSH-}" ]; then \
+				case $$GIT_SSH in \
+					*[!A-Za-z0-9_@%+=:,./-]*) \
+						q=$$(printf '%s' "$$GIT_SSH" | sed "s/'/'\\\\''/g"); \
+						program="'$$q'" ;; \
+					*) program=$$GIT_SSH ;; \
+				esac; \
+			fi; \
 			git config core.sshCommand "$$program -o ServerAliveInterval=60" && \
 			echo "set core.sshCommand so GitHub keeps an SSH push connected through the gate"; \
 		fi && \

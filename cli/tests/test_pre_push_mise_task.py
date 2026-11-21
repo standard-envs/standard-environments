@@ -819,6 +819,57 @@ def test_install_hooks_keeps_the_git_ssh_binary_it_measured(tmp_path) -> None:
     assert kept.stdout.strip() == f"{chosen} -o ServerAliveInterval=60"
 
 
+def test_install_hooks_quotes_a_git_ssh_path_that_contains_a_space(tmp_path) -> None:
+    """core.sshCommand is a shell command, so a GIT_SSH path with a space
+    stays one program."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    _command(tmp_path / "bin", "ssh", "print('serveraliveinterval 60')\n")
+    chosen = _command(
+        tmp_path / "with space", "ssh", "print('serveraliveinterval 0')\n"
+    )
+
+    subprocess.run(
+        ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+        cwd=repo,
+        env=base | {"GIT_SSH": str(chosen)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    kept = subprocess.run(
+        ["git", "config", "core.sshCommand"],
+        cwd=repo,
+        env=base,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    ran = subprocess.run(
+        ["sh", "-c", kept.stdout.strip()],
+        capture_output=True,
+        text=True,
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == "serveraliveinterval 0"
+
+
 @pytest.mark.parametrize(
     ("interval", "reaches_gate"),
     [("0", False), ("60", True)],
