@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -195,12 +195,9 @@ async def backfill_attempt_outcomes(
             continue
         reclassified.append(trial.trial_id)
         if dry_run:
-            failed.add(trial.trial_id)
-            # As apply does, only a stored agent failure fails the replacements.
-            if recorded_agent_failure({ATTEMPT_FAILURE_KEY: failure.projection()}):
-                replaced.extend(
-                    await _replacements_failed_with(session, trial, done=failed)
-                )
+            replaced.extend(
+                await _replacements_failed_with(session, trial, failure, done=failed)
+            )
             continue
         rewards_errored += await fail_stored_attempt(
             session, trial, failure, replaced=replaced
@@ -233,22 +230,12 @@ async def fail_stored_attempt(
 ) -> int:
     """Mark a stored trial failed as live ingest does, return how many scored rewards
     it errored, and add each replacement it failed with it to *replaced*."""
-    rewritten = 0
-    queued = {trial.trial_id}
-    pending = [(trial, failure)]
-    # A worklist, as the dry run uses, since a retry chain has no depth limit (#2524).
-    while pending:
-        current, current_failure = pending.pop()
-        rewritten += await _fail_one_attempt(session, current, current_failure)
-        if not (source_failure := recorded_agent_failure(current.harbor_payload)):
-            continue
-        # Each scored replacement graded from this agent fails with it, as ingest does.
-        for replacement in await _graded_replacements(session, current):
-            if replacement.trial_id not in queued:
-                queued.add(replacement.trial_id)
-                if replaced is not None:
-                    replaced.append(replacement.trial_id)
-                pending.append((replacement, source_failure))
+    rewritten = await _fail_one_attempt(session, trial, failure)
+    walk = _walk_replacements(session, trial, failure, done=set())
+    async for replacement, inherited in walk:
+        if replaced is not None:
+            replaced.append(replacement.trial_id)
+        rewritten += await _fail_one_attempt(session, replacement, inherited)
     return rewritten
 
 
@@ -289,25 +276,43 @@ async def _fail_one_attempt(
 
 
 async def _replacements_failed_with(
-    session: AsyncSession, trial: Trial, *, done: set[UUID]
+    session: AsyncSession, trial: Trial, failure: AttemptFailure, *, done: set[UUID]
 ) -> list[UUID]:
     """The replacements an apply would fail with *trial*, read without writing; one in
-    *done* was failed earlier in this run, and each one found is added to it."""
+    *done* was failed earlier in this run, and each one reached is added to it."""
+    walk = _walk_replacements(session, trial, failure, done=done)
+    return [replacement.trial_id async for replacement, _ in walk]
+
+
+async def _walk_replacements(
+    session: AsyncSession, trial: Trial, failure: AttemptFailure, *, done: set[UUID]
+) -> AsyncIterator[tuple[Trial, AttemptFailure]]:
+    """Yield each replacement graded from *trial*, directly or down a chain, that agent
+    *failure* fails, with that failure; one in *done* is skipped, each reached added."""
     done.add(trial.trial_id)
-    found: list[UUID] = []
+    # Only a stored agent failure fails the replacements, as ingest reads it back.
+    inherited = recorded_agent_failure({ATTEMPT_FAILURE_KEY: failure.projection()})
+    if inherited is None:
+        return
+    # A worklist, since a retry chain has no depth limit (#2524).
     pending = [trial]
     while pending:
-        for replacement in await _graded_replacements(session, pending.pop()):
-            if replacement.trial_id not in done:
-                done.add(replacement.trial_id)
-                found.append(replacement.trial_id)
-                pending.append(replacement)
-    return found
+        for replacement, scored in await _graded_replacements(session, pending.pop()):
+            if replacement.trial_id in done:
+                continue
+            done.add(replacement.trial_id)
+            pending.append(replacement)
+            # Ingest of a later retry walks up through this one whatever its rewards
+            # (#2563); one already failed with no score to rewrite keeps its failure.
+            if scored or ATTEMPT_OUTCOME_KEY not in (replacement.harbor_payload or {}):
+                yield replacement, inherited
 
 
-async def _graded_replacements(session: AsyncSession, trial: Trial) -> list[Trial]:
-    """The scored replacements graded from *trial*'s agent: its retries, and the
-    source-only jobs that name it or, when its job ran one trial, name no trial."""
+async def _graded_replacements(
+    session: AsyncSession, trial: Trial
+) -> list[tuple[Trial, bool]]:
+    """The replacements graded from *trial*'s agent and whether each holds a score: its
+    retries, and the source-only jobs naming it or, when its job ran one trial, none."""
     names = {str(trial.trial_id)}
     config = (trial.harbor_payload or {}).get("config")
     linked = config.get("source_trial") if isinstance(config, Mapping) else None
@@ -328,18 +333,16 @@ async def _graded_replacements(session: AsyncSession, trial: Trial) -> list[Tria
                 sa.or_(named.in_(names), *unnamed),
             )
         )
-    replacements = await session.scalars(
-        sa.select(Trial)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .where(
-            sa.or_(JobSubmission.retry_of_trial_id == trial.trial_id, *sourced),
-            sa.exists().where(
-                TrialReward.trial_id == Trial.trial_id,
-                TrialReward.status == RewardStatus.SCORED.value,
-            ),
-        )
+    scored = sa.exists().where(
+        TrialReward.trial_id == Trial.trial_id,
+        TrialReward.status == RewardStatus.SCORED.value,
     )
-    return list(replacements)
+    replacements = await session.execute(
+        sa.select(Trial, scored)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(sa.or_(JobSubmission.retry_of_trial_id == trial.trial_id, *sourced))
+    )
+    return [(replacement, bool(holds)) for replacement, holds in replacements]
 
 
 async def _stamp_score_reason(

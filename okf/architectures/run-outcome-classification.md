@@ -641,7 +641,9 @@ Rules that keep it honest:
   its stdout is read for diagnosis the same way. Its mounted agent digest is laid out
   under the source job's id (`regrade_source_job_id`), and ingest reads the source
   agent trial there (#2524): the stored trial takes that run's window, token usage and
-  retained metrics, and its `lock.json` task digest. A failed grader phase stays
+  retained metrics. The agent trial's `lock.json` task digest is read only to check,
+  for a source-only regrade, that it names the source job's task; `Trial.task_digest`
+  keeps the grader lock's digest, which may differ (#2563). A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
   ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
   detail adds the exception that ends a traceback, or the last line when none
@@ -1200,7 +1202,11 @@ Trials ingested before the classification existed keep their stored document.
 only: verifier stdout was not retained), rewrites their scored rewards to
 `errored`, and is idempotent. In the same write it rewrites each scored replacement
 graded from such a trial, and the replacements graded from those, as ingest does once
-the source failure is stored (`fail_stored_attempt`, #2524). A replacement whose
+the source failure is stored (`fail_stored_attempt`, #2524). The walk passes through a
+replacement with no score, and stores the source's failure on each one not yet failed,
+since ingest of a retry reads that failure up the whole chain (#2563); one already
+failed with no score keeps its own failure. Only an agent failure is passed on, so the
+grader-refusal backfill's verifier failure leaves replacements scored. A replacement whose
 provenance names no trial is rewritten only when its source job ran one trial, the case
 ingest reads, and a trial rewritten this way is not classified again later in the same
 page. A trial stored with no job is no job's source, so only its own retries are

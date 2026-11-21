@@ -926,11 +926,12 @@ async def refresh_credential_catalog(
     provider: str | None = Query(
         None,
         description="A provider id with a stored list or a gateway listing, e.g. "
-        "`openai`, `google`; omitted refreshes every one.",
+        "`openai`, `google`; omitted refreshes every one. With no LiteLLM proxy set, "
+        "gateway listings are skipped, and a named gateway provider answers 502.",
     ),
 ) -> CatalogRefreshRead:
-    """Drop each gateway's cached listing (191) and store each public list and gateway
-    listing now; admin only: a public list spends shared quota."""
+    """Drop each gateway's cached listing (191), store each public list, and store each
+    gateway listing if a proxy is set; admin only: a public list spends shared quota."""
     del principal
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)

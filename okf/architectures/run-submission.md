@@ -1097,7 +1097,10 @@ since in production they were mostly quotas that reset hours later.
   that failure (`fail_stored_attempt`) also errors, in the same write, the scored
   grades of replacements already graded from that trial, and of the replacements
   graded from those (#2524); a replacement whose provenance names no trial is included
-  only when its source job ran one trial, as ingest reads it. A trial stored with no
+  only when its source job ran one trial, as ingest reads it. The walk passes through a
+  replacement whatever its rewards and stores the source's failure on one not yet
+  failed, as its ingest would, so a scored retry of an all-errored retry is errored too;
+  one already failed with no score keeps its own failure (#2563). A trial stored with no
   job is no job's source, so only its own retries are included. The backfill report
   and CLI list these replacement trials (`replacement: <id>`), and a `--dry-run` lists
   the same ones without writing.

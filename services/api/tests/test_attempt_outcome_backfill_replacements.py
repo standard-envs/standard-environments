@@ -1,5 +1,5 @@
-"""The attempt-outcome backfill failing the scored replacements graded from a trial
-it fails, as ingest does once that failure is stored (#2524)."""
+"""The attempt-outcome backfill failing the replacements graded from a trial it fails,
+as ingest does once that failure is stored (#2524, #2563)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,14 @@ from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.attempt_outcome_backfill import (
     _replacements_failed_with,
     backfill_attempt_outcomes,
+    fail_stored_attempt,
 )
-from ge_core.harbor.attempt_outcome import AGENT_NO_MODEL_CALLS, ATTEMPT_FAILURE_KEY
+from ge_core.harbor.attempt_outcome import (
+    AGENT_NO_MODEL_CALLS,
+    ATTEMPT_FAILURE_KEY,
+    VERIFIER_NOT_SCORED,
+    AttemptFailure,
+)
 from ge_core.ports.runner import RunStatus
 
 
@@ -41,6 +47,25 @@ async def _scored_in(session, trial: Trial, job_id: UUID) -> Trial:
     session.add(
         TrialReward(
             trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    return trial
+
+
+async def _grader_errored_in(session, trial: Trial, job_id: UUID) -> Trial:
+    """Store *trial* in *job_id* with only the errored reward a failed judge leaves."""
+    trial.job_id = job_id
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=None,
+            status="errored",
+            error="judge unavailable",
+            kind="llm",
         )
     )
     await session.flush()
@@ -108,6 +133,62 @@ async def test_a_replacement_failed_with_its_source_is_not_classified_again(
         )
 
 
+async def test_a_replacement_naming_its_source_trial_fails_with_it(
+    session, users
+) -> None:
+    """A replacement naming its source trial fails with it though the source's job ran
+    two trials; one naming the job's other trial stays scored."""
+    source = await _batch_job(session)
+    failed = await _scored_in(session, _trial(0), source)
+    sibling = await _scored_in(session, _trial(412), source)
+
+    async def graded_from(named: Trial) -> Trial:
+        """A scored source-only replacement whose provenance names *named*."""
+        provenance = {"outcome": "unknown", "trial_id": str(named.trial_id)}
+        job = await _batch_job(
+            session, source_agent_job_id=source, source_agent_provenance=provenance
+        )
+        return await _scored_in(session, _trial(412), job)
+
+    graded = await graded_from(failed)
+    other = await graded_from(sibling)
+
+    report = await backfill_attempt_outcomes(session)
+
+    assert report.reclassified_trial_ids == [failed.trial_id]
+    assert report.replacement_trial_ids == [graded.trial_id]
+    assert {row[1] for row in await _reward_rows(session, graded.trial_id)} == {
+        "errored"
+    }
+    assert {row[1] for row in await _reward_rows(session, other.trial_id)} == {"scored"}
+
+
+async def test_a_verifier_failure_leaves_its_agents_replacements_scored(
+    session, users
+) -> None:
+    """Only an agent failure fails the replacements graded from that agent, so failing
+    a source on its grader, as the grader-refusal backfill does, leaves them scored."""
+    source = await _batch_job(session)
+    failed = await _scored_in(session, _trial(412), source)
+    graded = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+    replaced: list[UUID] = []
+    failure = AttemptFailure("verifier", VERIFIER_NOT_SCORED, "judge refused", True)
+
+    await fail_stored_attempt(session, failed, failure, replaced=replaced)
+
+    assert replaced == []
+    assert {row[1] for row in await _reward_rows(session, failed.trial_id)} == {
+        "errored"
+    }
+    assert {row[1] for row in await _reward_rows(session, graded.trial_id)} == {
+        "scored"
+    }
+
+
 async def test_a_dry_run_adds_each_replacement_it_finds_to_the_shared_set(
     session, users
 ) -> None:
@@ -120,8 +201,9 @@ async def test_a_dry_run_adds_each_replacement_it_finds_to_the_shared_set(
     )
     graded = await _scored_in(session, _trial(412), replacement)
     done: set[UUID] = set()
+    failure = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, None, False)
 
-    found = await _replacements_failed_with(session, trial, done=done)
+    found = await _replacements_failed_with(session, trial, failure, done=done)
 
     assert found == [graded.trial_id]
     assert done == {trial.trial_id, graded.trial_id}
@@ -200,6 +282,40 @@ async def test_a_failed_trial_fails_its_retries_and_theirs_in_one_write(
         }
 
 
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_retry_whose_grade_all_errored_passes_its_source_failure_on(
+    session, users, dry_run
+) -> None:
+    """Ingest of a retry walks up through an earlier retry whatever its rewards, so a
+    retry with no score still fails with the source and so does its scored retry."""
+    failed = await _scored_in(
+        session, _trial(0, trial_id=UUID(int=1)), await _batch_job(session)
+    )
+    errored = await _grader_errored_in(
+        session,
+        _trial(412, trial_id=UUID(int=2)),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+    nested = await _scored_in(
+        session,
+        _trial(412, trial_id=UUID(int=3)),
+        await _batch_job(session, retry_of_trial_id=errored.trial_id),
+    )
+
+    report = await backfill_attempt_outcomes(session, dry_run=dry_run)
+
+    assert report.reclassified_trial_ids == [failed.trial_id]
+    assert report.replacement_trial_ids == [errored.trial_id, nested.trial_id]
+    assert {row[1] for row in await _reward_rows(session, nested.trial_id)} == {
+        "scored" if dry_run else "errored"
+    }
+    if not dry_run:
+        for trial in (errored, nested):
+            await session.refresh(trial)
+            failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+            assert failure["code"] == AGENT_NO_MODEL_CALLS
+
+
 async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_limit(
     monkeypatch,
 ) -> None:
@@ -209,7 +325,6 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
     from types import SimpleNamespace
 
     from ge_api.services import attempt_outcome_backfill as backfill
-    from ge_core.harbor.attempt_outcome import AttemptFailure
 
     links = [_trial(412) for _ in range(sys.getrecursionlimit() + 10)]
     following = {
@@ -225,7 +340,7 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
 
     async def graded(_session, trial):
         """The next link, the one scored replacement graded from *trial*'s agent."""
-        return following.get(trial.trial_id, [])
+        return [(after, True) for after in following.get(trial.trial_id, [])]
 
     monkeypatch.setattr(backfill, "_graded_replacements", graded)
     replaced: list[UUID] = []

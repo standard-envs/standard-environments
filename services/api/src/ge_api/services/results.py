@@ -449,6 +449,23 @@ class _TrialEvidence:
     #: The Harbor commit that wrote the record, for a run the platform launched.
     harbor_commit: str | None = None
 
+    @property
+    def source_agent(self) -> _SourceAgentEvidence:
+        """The agent record, lock digest and whether a Batch tree held the trial, as the
+        regrade source check reads them."""
+        return _SourceAgentEvidence(
+            self.agent_record, self.agent_lock_digest, self.batch_tree
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceAgentEvidence:
+    """The retained agent trial a regrade's source failure is checked against."""
+
+    record: Mapping[str, Any] | None
+    lock_digest: str | None
+    batch_tree: bool
+
 
 @dataclass(frozen=True, slots=True)
 class _TrialCandidate:
@@ -1662,9 +1679,7 @@ async def _regrade_source_failure(
     source_agent_job_id: UUID | None,
     provenance: Mapping[str, Any] | None,
     source_payload: Mapping[str, Any] | None,
-    agent_record: Mapping[str, Any] | None,
-    agent_lock_digest: str | None,
-    batch_tree: bool,
+    agent: _SourceAgentEvidence,
     trial_result: Mapping[str, Any],
     reward_errors: Mapping[str, Any] | None,
     scored_error: bool,
@@ -1689,13 +1704,13 @@ async def _regrade_source_failure(
                 return unknown_source_agent_failure()
             if root.source_failure:
                 return root.source_failure
-        if agent_record is None:
+        if agent.record is None:
             return None
-        if not scored_error and (failure := classify_agent_record(agent_record)):
+        if not scored_error and (failure := classify_agent_record(agent.record)):
             return failure
         failure = classify_step_failures(
             {**trial_result, "step_results": []},
-            agent_record=agent_record,
+            agent_record=agent.record,
             reward_errors=reward_errors,
         )
         return failure if failure is not None and failure.phase == "agent" else None
@@ -1711,7 +1726,7 @@ async def _regrade_source_failure(
         if source_trial is None:
             return unknown_source_agent_failure()
         records = (
-            {source_trial.trial_id: agent_record} if agent_record is not None else None
+            {source_trial.trial_id: agent.record} if agent.record is not None else None
         )
         root = (
             await resolve_regrade_roots(session, [source_trial], agent_records=records)
@@ -1729,9 +1744,9 @@ async def _regrade_source_failure(
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
         failure = source_agent_trial_failure(
-            rows.get(source_agent_job_id, []), agent_record=agent_record
+            rows.get(source_agent_job_id, []), agent_record=agent.record
         )
-        if failure is None and batch_tree:
+        if failure is None and agent.batch_tree:
             # As admission does, a Batch answer must be read and its lock must name the
             # source's task (a source with no task fails); the grader's task may differ.
             source_digest = await session.scalar(
@@ -1740,18 +1755,18 @@ async def _regrade_source_failure(
                 .where(JobSubmission.job_id == source_agent_job_id)
             )
             if (
-                agent_record is None
-                or agent_lock_digest is None
-                or agent_lock_digest != source_digest
+                agent.record is None
+                or agent.lock_digest is None
+                or agent.lock_digest != source_digest
             ):
                 failure = unknown_source_agent_failure()
-    if failure is not None or agent_record is None:
+    if failure is not None or agent.record is None:
         return failure
     # Ignoring a failed source agent step could count its answer.
     # Keep agent failures; only earlier verifier failures yield to the new grader.
     step_failure = classify_step_failures(
         {**trial_result, "step_results": []},
-        agent_record=agent_record,
+        agent_record=agent.record,
         reward_errors=reward_errors,
     )
     return (
@@ -1944,9 +1959,7 @@ async def ingest_trial_result(
             source_agent_job_id=lineage.source_agent_job_id,
             provenance=lineage.source_agent_provenance,
             source_payload=lineage.source_payload,
-            agent_record=evidence.agent_record,
-            agent_lock_digest=evidence.agent_lock_digest,
-            batch_tree=evidence.batch_tree,
+            agent=evidence.source_agent,
             trial_result=scrubbed_trial,
             reward_errors=reward_errors,
             scored_error=scored_error,

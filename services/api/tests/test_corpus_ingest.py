@@ -942,6 +942,38 @@ async def test_job_re_ingest_is_idempotent_and_refreshes_stats(
     assert job.finished_at is not None
 
 
+async def test_a_job_re_import_looks_its_submission_up_once(
+    session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """A re-import reads the submission an earlier import wrote in one lookup, shared by
+    the agent-lock check and the submission reuse."""
+    from ge_api.services import ingest
+
+    job_dir = write_job(tmp_path / "job", finished=True, n_running=0)
+    write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        trial_id=UUID("11111111-1111-1111-1111-111111111111"),
+    )
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    lookup = ingest._imported_submission
+    calls: list[object] = []
+
+    async def counted(session, payload):
+        """The real lookup, counted."""
+        calls.append(payload.get("id"))
+        return await lookup(session, payload)
+
+    monkeypatch.setattr(ingest, "_imported_submission", counted)
+
+    second = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert second.job_created is False
+    assert len(calls) == 1
+
+
 async def test_agents_and_models_are_interned_not_repeated(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

@@ -1525,7 +1525,7 @@ async def ingest_job(
         return report
 
     submission, created = await _ensure_submission(
-        session, principal, job_dir, job_payload
+        session, principal, job_dir, job_payload, existing
     )
     report.job_id = submission.job_id
     report.job_created = created
@@ -1664,6 +1664,7 @@ async def _ensure_submission(
     principal: Principal,
     job_dir: Path,
     payload: dict[str, Any],
+    existing: JobSubmission | None,
 ) -> tuple[JobSubmission, bool]:
     """Reconstruct the `job_submissions` row a corpus job never had.
 
@@ -1677,7 +1678,6 @@ async def _ensure_submission(
     job row we already wrote and reuses its `job_id` rather than creating a
     second submission that would split one job's trials across two records.
     """
-    existing = await _imported_submission(session, payload)
     if existing is not None:
         return existing, False
 

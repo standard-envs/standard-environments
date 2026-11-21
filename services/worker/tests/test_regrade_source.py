@@ -687,9 +687,8 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     expected,
     source_trial,
 ) -> None:
-    """An unreadable retained answer or lock, or a lock missing, malformed or naming
-    another task, scores only if the request verified it and its source later recorded
-    no agent failure."""
+    """A retained answer or lock that is unreadable, missing or names another task
+    scores only if the request verified it and its source recorded no agent failure."""
     import json
     from pathlib import Path
 

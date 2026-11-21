@@ -53039,11 +53039,11 @@
     },
     "/settings/credentials/catalogs/refresh": {
       "post": {
-        "description": "Drop each gateway's cached listing (191) and store each public list and gateway\nlisting now; admin only: a public list spends shared quota.",
+        "description": "Drop each gateway's cached listing (191), store each public list, and store each\ngateway listing if a proxy is set; admin only: a public list spends shared quota.",
         "operationId": "refreshCredentialCatalog",
         "parameters": [
           {
-            "description": "A provider id with a stored list or a gateway listing, e.g. `openai`, `google`; omitted refreshes every one.",
+            "description": "A provider id with a stored list or a gateway listing, e.g. `openai`, `google`; omitted refreshes every one. With no LiteLLM proxy set, gateway listings are skipped, and a named gateway provider answers 502.",
             "in": "query",
             "name": "provider",
             "required": false,
@@ -53056,7 +53056,7 @@
                   "type": "null"
                 }
               ],
-              "description": "A provider id with a stored list or a gateway listing, e.g. `openai`, `google`; omitted refreshes every one.",
+              "description": "A provider id with a stored list or a gateway listing, e.g. `openai`, `google`; omitted refreshes every one. With no LiteLLM proxy set, gateway listings are skipped, and a named gateway provider answers 502.",
               "title": "Provider"
             }
           }

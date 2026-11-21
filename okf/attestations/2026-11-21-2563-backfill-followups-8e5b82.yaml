@@ -1,0 +1,49 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, run-submission.md or routers/settings.py changed; searched for fail_stored_attempt, attempt-outcome-backfill, graded/scored replacements, agent_lock_digest, the lock.json task digest, catalogs/refresh and LiteLLM proxy: no matches; the rest of the note was not read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-21T20:42:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the catalogs/refresh passage (lines 240-249) against refresh_credential_catalog in routers/settings.py and refresh_platform_catalogs in platform_catalogs.py: a gateway provider is named in cleared only once its proxy is wired, which still holds; the rest of the note was not re-read."
+  details: "No change needed; the route's docstring and provider description now say gateway listings are skipped without a LiteLLM proxy (#2563)."
