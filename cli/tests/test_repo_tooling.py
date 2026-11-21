@@ -269,7 +269,9 @@ def test_the_proxy_refuses_a_socket_path_libpq_cannot_use(tmp_path: Path) -> Non
     too_long = tmp_path / ("s" * 80)
     cache = Path.home() / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
-    short = Path(tempfile.mkdtemp(prefix="ge-s", dir=cache))
+    # No prefix: the random name alone keeps the root within libpq's 103 bytes under a
+    # longer home (2026-11-21: `/Users/erickson_mac2` and "ge-s" made the socket 105).
+    short = Path(tempfile.mkdtemp(prefix="", dir=cache))
     try:
         refused = _proxy_task(tmp_path / "long", too_long)
         started = _proxy_task(tmp_path / "short", short)
