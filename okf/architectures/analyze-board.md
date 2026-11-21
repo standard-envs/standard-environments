@@ -1305,17 +1305,22 @@ request's own rows, score families, watched-run turns, board owners, board marks
 campaigns, then issues. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
-repoint (`repoint_members`) and a score (`mark_family_boards`) both take every owner's
+released savepoint's locks stay held to the outer commit, so `reach` keeps their records,
+and a rollback to a savepoint drops them (`after_soft_rollback`), since the locks go with
+it. A repoint (`repoint_members`) and a score (`mark_family_boards`) both take every owner's
 advisory lock before their first mark, in sorted order, so two owners marked in opposite
 orders by a fork save and a score cannot deadlock. A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
-their first mark, so those marks land there and not at commit. A drain only try-locks a
+their first mark, so those marks land there and not at commit. Deleting a draft removes
+every version first and then projects and marks once (`mark_removed`), since a second
+version's removal would queue a family after the first one's marks began. A drain only try-locks a
 family while it skips the unscored ones and blocks on the families it projects after that.
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,
-and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint runs its comparison step, the only one that locks an issue, after
+and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint locks its pinned campaigns `FOR UPDATE` at once
+(`follow_queued_jobs`, `ending`), since a weaker lock upgraded later deadlocks with a sweep's key share. A repoint runs its comparison step, the only one that locks an issue, after
 its campaign locks.
 Only `testing.py` and tests clear the record (`forget_for_harness`), where a test stands in
 for a request's commit.

@@ -129,3 +129,17 @@
   status: unknown
   method: "Dependency-only: searched for set_member_order, project_before_locks, score family, lock order, lock stage, _finish and board mark; no match, so none of its text describes the build's finish step. The rest of the note was not read."
   details: "benchmark-builder.md gained one sentence on the build projecting queued scores before set_member_order marks; nothing here depends on it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-21T01:29:35Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph, the remove_version/mark_removed sentence and the follow_queued_jobs campaign-lock sentence against lock_order.py, task_deletion.py, draft_deletion.py, campaign_cells.py and test_transaction_lock_order.py; the rest of the note was not re-read."
+  details: "Savepoint release keeps lock records and rollback drops them; draft deletion removes every version then projects and marks once; a repoint locks pinned campaigns FOR UPDATE at once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-21T01:29:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Ending bullet against campaigns.py _end and test_campaigns_api.py test_an_end_that_a_join_overtakes_refuses_then_cancels_its_group; the rest of the note was not re-read."
+  details: "An End that a concurrent join overtook answers 409 and the second End cancels the joined group."
