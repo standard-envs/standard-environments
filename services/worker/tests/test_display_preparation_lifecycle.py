@@ -957,3 +957,29 @@ async def test_cli_consumer_exit_stops_worker(lifecycle, monkeypatch):
     monkeypatch.setattr(main, "run_listing_consumer", AsyncMock())
     with pytest.raises(WorkerFailFast, match="cli listing consumer stopped"):
         await asyncio.wait_for(main.run(), 2)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("host", True), ("control", False)])
+async def test_only_a_host_worker_runs_exited_supervisor_start_pass(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a worker serving `host` checks local supervisors at startup."""
+    lifecycle.settings.serves = [scope]
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+    start_pass = Mock()
+    monkeypatch.setattr("ge_worker.local_supervisors.wake_exited_beside", start_pass)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        assert start_pass.called is starts
+        if starts:
+            assert start_pass.call_args.args[0] is lifecycle.service
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)

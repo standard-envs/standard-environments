@@ -337,6 +337,13 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.local_supervisors import (
+    adopt_and_mark_exited_supervisors,
+    watch_local_supervisors,
+)
+from ge_worker.local_supervisors import (
+    wake_exited_beside as wake_exited_beside,
+)
 from ge_worker.metering import (
     JobUsageMeter,
     close_job_attempts,
@@ -7097,8 +7104,14 @@ class JobService:
                 logger.exception("refinement collection reconcile failed")
 
     def _local_runners(self) -> dict[str, LocalHarborRunner]:
-        """The local runners this worker serves, by lane: the default lane's runner
-        is no row of `Services.runners`, which holds only the lanes beyond it."""
+        """The local runners this worker serves, by lane: empty without `host` scope,
+        even when `build_services` constructed a local default."""
+        # Review note: no configured worker runs `host` and `control` apart on one disk;
+        # production has no host queue (compose.yaml) and dev serves all six queues in
+        # one process. The sweep reads only its own worker's disk, so a host-only worker
+        # elsewhere never had it; Code rule 10 bars a recurring per-host reconcile.
+        if "host" not in self._settings.serves:
+            return {}
         served = {
             self._services.settings.runner.environment.value: self._services.runner,
             **self._services.runners,
@@ -7114,34 +7127,11 @@ class JobService:
         loop: asyncio.AbstractEventLoop,
         wake: Callable[[list[UUID]], Awaitable[int]],
     ) -> None:
-        """Have each local runner wake its job's workflow when its supervisor exits."""
-        for runner in self._local_runners().values():
-            runner.on_supervisor_exit = functools.partial(
-                self._supervisor_exited, loop, wake
-            )
+        """Wire each local runner's supervisor exit callback to *wake*."""
+        watch_local_supervisors(self, loop, wake)
 
-    def _supervisor_exited(
-        self,
-        loop: asyncio.AbstractEventLoop,
-        wake: Callable[[list[UUID]], Awaitable[int]],
-        job_id: UUID,
-    ) -> None:
-        """From a waiter thread: hand the exit to the worker's event loop."""
-        asyncio.run_coroutine_threadsafe(self._wake_exited(wake, job_id), loop)
-
-    async def _wake_exited(
-        self, wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
-    ) -> None:
-        """Set the look, then signal now: a look alone waits for the dispatcher's pass,
-        up to 30 s per job. A failed signal leaves the look for that pass."""
-        await self.mark_looks([job_id])
-        try:
-            await wake([job_id])
-        except Exception:  # noqa: BLE001 -- the look stands and the next pass delivers it
-            logger.exception("waking %s after its supervisor exited failed", job_id)
-
-    async def mark_looks(self, job_ids: list[UUID]) -> None:
-        """Set `look_at` on these rows while they are still active."""
+    async def mark_looks(self, job_ids: list[UUID]) -> bool:
+        """Set `look_at` on these rows while active; True when the commit succeeded."""
         try:
             async with self._sessionmaker() as session:
                 await session.execute(
@@ -7155,33 +7145,54 @@ class JobService:
                     .values(look_at=sa.func.now())
                 )
                 await session.commit()
-        except Exception:  # noqa: BLE001 -- the reconcile reads the exit file later
+        except Exception:  # noqa: BLE001 -- callers retry or wait for the next pass
             logger.exception("marking %s due failed", job_ids)
+            return False
+        return True
+
+    async def adopt_supervisors_at_start(self) -> list[UUID]:
+        """Adopt every running local row's live supervisor or runtime at worker start,
+        and set `look_at` on exited rows that have neither `look_at` nor `due_at`."""
+        return await adopt_and_mark_exited_supervisors(self)
 
     async def mark_exited_supervisors(self) -> list[UUID]:
-        """Running local rows whose supervisor ended with no worker waiting on it (a
-        restart), by exit-code file or dead pid: set `look_at`. A row with a due time
-        keeps it, so a terminalize retry holds its backoff."""
+        """Set `look_at` on unscheduled running local rows whose supervisor ended.
+        After a runtime's last member is reaped, this is its row's only wake."""
         local = self._local_runners()
         if not local:
             return []
         async with self._sessionmaker() as session:
-            rows = await session.execute(
-                sa.select(JobSubmission.job_id, JobSubmission.environment).where(
-                    JobSubmission.deployment == self.deployment,
-                    JobSubmission.environment.in_(list(local)),
-                    JobSubmission.status == RunStatus.RUNNING,
-                    JobSubmission.workflow_run_id.is_not(None),
-                    JobSubmission.look_at.is_(None),
-                    JobSubmission.due_at.is_(None),
-                )
-            )
-            due = [job_id for job_id, env in rows if local[env].exited(job_id)]
-            if due:
+            rows = (
                 await session.execute(
-                    sa.update(JobSubmission)
-                    .where(JobSubmission.job_id.in_(due))
-                    .values(look_at=sa.func.now())
+                    sa.select(JobSubmission.job_id, JobSubmission.environment).where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.environment.in_(list(local)),
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.look_at.is_(None),
+                        JobSubmission.due_at.is_(None),
+                    )
+                )
+            ).all()
+        due = [
+            job_id
+            for job_id, env in rows
+            if await asyncio.to_thread(local[env].exited, job_id)
+        ]
+        if due:
+            async with self._sessionmaker() as session:
+                due = list(
+                    await session.scalars(
+                        sa.update(JobSubmission)
+                        .where(
+                            JobSubmission.job_id.in_(due),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.look_at.is_(None),
+                            JobSubmission.due_at.is_(None),
+                        )
+                        .values(look_at=sa.func.now())
+                        .returning(JobSubmission.job_id)
+                    )
                 )
                 await session.commit()
         return due

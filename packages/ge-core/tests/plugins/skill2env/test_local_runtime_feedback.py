@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -265,6 +266,28 @@ async def test_pending_cleanup_waits_for_both_runtime_identities_to_stop(
     assert current.status is RunStatus.RUNNING
     assert probe.cleanups == probe.finalizations == 1
     assert probe.launches == ["validation"]
+
+
+async def test_runtime_probes_run_off_the_event_loop(conversion, monkeypatch):
+    """Each liveness probe runs on a worker thread, off the event loop."""
+    probe = conversion
+    loop_thread = threading.get_ident()
+    probe_threads: list[int] = []
+
+    def record(path):
+        """Note the probing thread and answer with the fixture's liveness."""
+        probe_threads.append(threading.get_ident())
+        return probe.liveness[path.name]
+
+    monkeypatch.setattr(local_runner, "runtime_state", record)
+    probe.liveness = {
+        "runtime.json": RuntimeState.INACTIVE,
+        "phase-runtime.json": RuntimeState.ACTIVE,
+    }
+    assert await probe.runner.runtime_state(probe.state.job_id) is RuntimeState.ACTIVE
+    current = await probe.runner.status(probe.handle)
+    assert current.status is RunStatus.RUNNING
+    assert len(probe_threads) > 2 and loop_thread not in probe_threads
 
 
 def test_existing_state_without_cleanup_marker_remains_readable(conversion):

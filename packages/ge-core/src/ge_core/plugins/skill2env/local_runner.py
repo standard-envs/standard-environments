@@ -46,6 +46,11 @@ async def _reap_process(process: subprocess.Popen[bytes]) -> None:
         await asyncio.sleep(0.2)
 
 
+async def _probe(path: Path) -> RuntimeState:
+    """Probe one runtime identity on a worker thread: on Linux it walks `/proc`."""
+    return await asyncio.to_thread(runtime_state, path)
+
+
 class LocalConversionState(BaseModel):
     """Record local phase progress without retaining credential values."""
 
@@ -267,8 +272,7 @@ class Skill2EnvLocalRunner:
         """Probe both supervisor and phase identities before permitting cleanup."""
         root = self._directory(job_id)
         states = [
-            runtime_state(root / name)
-            for name in ("runtime.json", "phase-runtime.json")
+            await _probe(root / name) for name in ("runtime.json", "phase-runtime.json")
         ]
         if RuntimeState.ACTIVE in states:
             return RuntimeState.ACTIVE
@@ -285,15 +289,15 @@ class Skill2EnvLocalRunner:
             return current
         root = self._directory(handle.job_id)
         if (
-            runtime_state(root / "runtime.json") is RuntimeState.INACTIVE
-            and runtime_state(root / "phase-runtime.json") is RuntimeState.ACTIVE
+            await _probe(root / "runtime.json") is RuntimeState.INACTIVE
+            and await _probe(root / "phase-runtime.json") is RuntimeState.ACTIVE
         ):
             signal_runtime(root / "phase-runtime.json", signal.SIGTERM)
             for _ in range(25):
-                if runtime_state(root / "phase-runtime.json") is RuntimeState.INACTIVE:
+                if await _probe(root / "phase-runtime.json") is RuntimeState.INACTIVE:
                     break
                 await asyncio.sleep(0.2)
-            if runtime_state(root / "phase-runtime.json") is RuntimeState.ACTIVE:
+            if await _probe(root / "phase-runtime.json") is RuntimeState.ACTIVE:
                 signal_runtime(root / "phase-runtime.json", signal.SIGKILL)
         if await self.runtime_state(handle.job_id) is RuntimeState.INACTIVE:
             latest = self.read_handle(handle.job_id)

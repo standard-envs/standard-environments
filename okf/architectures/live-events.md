@@ -109,6 +109,7 @@ covers:
   - "services/orchestrator/tests/test_runner_build_executor_events.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - "packages/ge-core/src/ge_core/adapters/local_runner_waiters.py"
   - "scripts/bake_batch_boot_image.py"
   - "packages/ge-core/src/ge_core/adapters/billing_export.py"
   - "scripts/watch_pr.py"
@@ -134,6 +135,7 @@ covers:
   - "packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py"
   - "packages/ge-core/src/ge_core/runner_bootstrap.py"
   - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/local_supervisors.py"
   - "services/worker/src/ge_worker/workflows/job_workflow.py"
   - "services/worker/src/ge_worker/workflows/task_qa.py"
   - "services/worker/src/ge_worker/workflows/plugin_run.py"
@@ -861,12 +863,48 @@ authorization and durable evidence rules.
    Keep the current capability boundary.
 9. `packages/ge-core/src/ge_core/adapters/local_runner.py` subscribes to native
    receipt and runtime changes before cancellation and waits for a receipt or its
-   six-second deadline. The worker's exit callback wakes active workflows, while
-   `mark_exited_supervisors` finds adopted processes during a batch pass. Existing
-   process-group cleanup, receipt authority and macOS process handling remain.
+   six-second deadline. `start_local_supervisors` in
+   `services/worker/src/ge_worker/local_supervisors.py` wires `watch_supervisors`
+   (retrying a failed `mark_looks` on failure-only backoff) and, on a `host`-queue
+   worker, runs `wake_exited_beside` (`adopt_supervisors_at_start`) once at worker start
+   across all running local rows with per-row error handling (marking and waking healthy
+   exited siblings that have neither `look_at` nor `due_at`, while `retry_beside` retries
+   any row whose adoption raised, reusing already-armed live supervisor waiters) to arm
+   kernel exit waiters (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS, implemented
+   in `local_runner_waiters.py`) before the dead-pid check on live supervisors. Separate
+   supervisor and runtime registrations, each fenced by the job's launch epoch (an object
+   `clear_job` drops, so a retired job leaves no per-job entry), keep kernel-confirmed
+   supervisor exit proof across `_status_sync` even when a runtime waiter arms
+   concurrently or an adopted non-child supervisor remains a zombie. When a supervisor
+   dies without an exit receipt while its separate Harbor runtime group remains active,
+   `LocalSupervisorWaiters.watch_surviving_runtime` (called from `_status_sync` and
+   `adopt_or_exited`) waits once off-thread on `_launch_lock` if a staged `runtime.json`
+   publication is in flight (adopting a committed record, and removing only the `.tmp`
+   stage whose launch nonce the caller observed: the matching launch intent is first renamed
+   over that stage, so a crash between the two steps leaves the revoked nonce on disk for
+   the next look to finish; a later launch's stage and ambiguous metadata stay blocked),
+   sets a one-shot `due_at` for an unclaimed dead-owner
+   launch intent, or arms a kernel exit waiter on a live non-zombie group member.
+   In-group members with an unreadable start identity remain armed as wake-hint-only
+   subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
+   mismatches or lost membership close without permanently consuming the bare PID, and
+   `OSError` / `PermissionError` on failed arming or restricted `/proc` propagates for
+   failure-retry recovery; a worker without `host` scope keeps no local runner, so the
+   `exited` step below runs only in a worker serving both `host` and `control`. Because
+   only `ESRCH` (`ProcessLookupError` on `os.killpg`) proves a process group `INACTIVE`
+   and the last member's exit event fires while that member is still an unreaped zombie,
+   `sweep_batch_status` retains its `exited` step (`JobService.mark_exited_supervisors`,
+   waking unscheduled `RUNNING` local rows whose supervisor is dead) in the same shape as
+   the Zero timers in Code rule 11, only until ticket `zombie-fence` provides the
+   post-reap event, and removes it in that ticket's PR. A row whose runtime is still live
+   under an armed waiter is woken again on every pass, because its status pass sets no
+   `due_at`.
+   Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
-    runtime state every 200 ms; cancellation writes a marker file. The vendored
+    runtime state every 200 ms, each runtime probe (record reads, a `killpg` signal-0
+    check, and the leader's start identity from `/proc/<pid>/stat` on Linux or `ps` on
+    macOS) on a worker thread through `asyncio.to_thread`; cancellation writes a marker file. The vendored
     `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py` checks that
     marker during retry waits in slices of at most 2 s. Preserve the sandbox boundary
     when replacing these reads with child-exit and cancellation signals.

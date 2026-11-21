@@ -93,6 +93,127 @@ def process_start_identity(pid: int) -> str | None:
     return None
 
 
+def _proc_hides_pids() -> bool:
+    """True when Linux `/proc` is unreadable or mounted with `hidepid` enabled."""
+    try:
+        mounts = Path("/proc/mounts").read_text()
+    except OSError:
+        return True
+    for line in mounts.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] == "/proc" and parts[2] == "proc":
+            for opt in parts[3].split(","):
+                if opt.startswith("hidepid=") and opt.split("=", 1)[1] not in {
+                    "0",
+                    "off",
+                }:
+                    return True
+            return False
+    return False
+
+
+def _group_member_states(
+    pgid: int, *, strict: bool = False
+) -> list[tuple[int, int, bool]] | None:
+    """Return `(pid, uid, is_zombie)` for each process in *pgid*, or None if unread."""
+    if pgid <= 0:
+        return []
+    if sys.platform.startswith("linux"):
+        if strict and _proc_hides_pids():
+            return None
+        members: list[tuple[int, int, bool]] = []
+        try:
+            entries = list(Path("/proc").iterdir())
+        except OSError:
+            return None
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                uid = entry.stat().st_uid
+                stat_text = (entry / "stat").read_text()
+                fields = stat_text[stat_text.rfind(")") + 2 :].split()
+                if int(fields[2]) == pgid:
+                    members.append((int(entry.name), uid, fields[0] in {"Z", "X", "x"}))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except (OSError, UnicodeError, IndexError, ValueError):
+                if strict:
+                    return None
+                continue
+        return members
+    if sys.platform == "darwin":
+        ps = Path("/bin/ps")
+        if not ps.exists():
+            ps = Path("/usr/bin/ps")
+        try:
+            process = _SYSTEM_POPEN(
+                [str(ps), "-axo", "pid=,pgid=,uid=,state="],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+            stdout, _ = process.communicate(timeout=5)
+        except (OSError, UnicodeError, ValueError):
+            return None
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            return None
+        if process.returncode != 0:
+            return None
+        members = []
+        for line in stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            try:
+                pid, group, uid = int(parts[0]), int(parts[1]), int(parts[2])
+            except ValueError:
+                continue
+            if group == pgid:
+                members.append((pid, uid, parts[3].upper().startswith("Z")))
+        return members
+    return None
+
+
+def non_zombie_group_members(pgid: int) -> list[int]:
+    """Return live non-zombie PIDs owned by this user in process group *pgid*."""
+    states = _group_member_states(pgid, strict=False)
+    if not states:
+        return []
+    my_uid = os.getuid()
+    return [pid for pid, uid, is_zombie in states if uid == my_uid and not is_zombie]
+
+
+def group_visibility_restricted(pgid: int) -> bool:
+    """True when process-group membership for *pgid* cannot be read completely."""
+    return pgid > 0 and _group_member_states(pgid, strict=True) is None
+
+
+def pid_is_zombie(pid: int) -> bool:
+    """True when Linux `/proc/<pid>/stat` proves *pid* is in zombie or dead state."""
+    if pid <= 0 or not sys.platform.startswith("linux"):
+        return False
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text()
+        fields = stat_text[stat_text.rfind(")") + 2 :].split()
+    except (OSError, UnicodeError, IndexError, ValueError):
+        return False
+    return bool(fields) and fields[0] in {"Z", "X", "x"}
+
+
+def _sync_directory(directory: Path) -> None:
+    """Fsync *directory* so a rename or unlink inside it survives a crash."""
+    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    directory_fd = os.open(directory, directory_flags)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
 def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
     """Atomically publish one owner-only, fsynced runtime state payload."""
     staged = path.with_name(f".{path.name}.{run_id}.tmp")
@@ -107,12 +228,7 @@ def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(staged, path)
-        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-        directory_fd = os.open(path.parent, directory_flags)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        _sync_directory(path.parent)
     except BaseException:
         staged.unlink(missing_ok=True)
         raise
@@ -241,12 +357,7 @@ def _publish_launch_intent(path: Path, intent: LaunchIntent) -> None:
 
 def _unlink_durable(path: Path) -> None:
     path.unlink(missing_ok=True)
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    directory_fd = os.open(path.parent, directory_flags)
-    try:
-        os.fsync(directory_fd)
-    finally:
-        os.close(directory_fd)
+    _sync_directory(path.parent)
 
 
 def write_launch_intent(path: Path, run_id: str) -> None:
@@ -354,6 +465,80 @@ def launch_intent_remaining(
     except (OSError, UnicodeError, ValueError):
         return None
     return max(0.0, timeout_seconds - (time.time() - intent.created_at))
+
+
+def _single_stage(path: Path) -> tuple[Path, str] | None:
+    """The one staged file beside *path* and the run id in its name, else None."""
+    staged_files = list(path.parent.glob(f".{path.name}.*.tmp"))
+    if len(staged_files) != 1 or staged_files[0].is_symlink():
+        return None
+    stage_run_id = staged_files[0].name[len(f".{path.name}.") : -len(".tmp")]
+    try:
+        canonical = str(UUID(stage_run_id)) == stage_run_id
+    except ValueError:
+        return None
+    return (staged_files[0], stage_run_id) if canonical else None
+
+
+def observed_stage_nonce(path: Path) -> str | None:
+    """The launch nonce of the stage a caller sees beside *path*, for recovery to
+    compare under `_launch_lock`; None when there is no single valid stage."""
+    stage = _single_stage(path)
+    return None if stage is None else stage[1]
+
+
+def _intent_run_id(path: Path) -> str | None:
+    """The launch nonce *path* holds as a valid launch intent, else None."""
+    try:
+        return _read_launch_intent(path).run_id
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
+def _recover_staged_under_lock(path: Path, nonce: str | None) -> None:
+    """Under `_launch_lock`, rename the launch intent for *nonce*, the stage a caller
+    saw, over that stage to revoke it, then remove the stage; all else stands."""
+    stage = _single_stage(path)
+    if stage is None or stage[1] != nonce:
+        return
+    staged = stage[0]
+    if _intent_run_id(path) == nonce:
+        # The intent's bytes become the stage in one rename: the revoked nonce
+        # survives a crash here until the stage is removed.
+        os.replace(path, staged)
+        _sync_directory(path.parent)
+    elif _intent_run_id(staged) != nonce or path.exists() or path.is_symlink():
+        return
+    _unlink_durable(staged)
+
+
+def try_recover_staged_publication(path: Path, nonce: str | None) -> bool:
+    """Recover the stage for *nonce* non-blockingly under `_launch_lock`; returns False
+    only while a live writer holds the lock."""
+    lock_path = path.with_name(f".{path.name}.launch.lock")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        try:
+            _recover_staged_under_lock(path, nonce)
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        return True
+    finally:
+        os.close(fd)
+
+
+def recover_staged_publication_blocking(path: Path, nonce: str | None) -> None:
+    """Wait on `_launch_lock` until the active writer commits or dies, then recover
+    the stage for *nonce* under the same lock."""
+    with _launch_lock(path):
+        _recover_staged_under_lock(path, nonce)
 
 
 def runtime_state(

@@ -718,7 +718,7 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Wake what changes with no event: lost access, unwatched local exits, deleted
+        """Wake what changes with no event: lost access, post-reap local exits, deleted
         rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
@@ -728,6 +728,8 @@ class JobActivities:
         with pass_lap("wake"):
             woken = await self.wake(runs, PLUGIN_RUNS)
             woken += await self.wake(conversations, TASK_QA)
+        # A runtime's last member exits as an unreaped zombie, so its reap sends no
+        # event; this step wakes the runtime's row instead (live-events.md).
         with pass_lap("exited"):
             exited = await self._service.mark_exited_supervisors()
         with pass_lap("wake"):

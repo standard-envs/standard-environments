@@ -1154,6 +1154,7 @@ async def test_dead_supervisor_with_staged_runtime_record_remains_unknown(
     current = await runner.status(handle)
 
     assert current.status is RunStatus.RUNNING
+    assert current.next_look_at is None
     assert await runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
     with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)
@@ -4789,9 +4790,12 @@ async def test_a_supervisor_that_exits_tells_the_worker_its_job_ended(
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
     loop = asyncio.get_running_loop()
     ended: asyncio.Future[UUID] = loop.create_future()
-    runner.on_supervisor_exit = lambda job_id: loop.call_soon_threadsafe(
-        ended.set_result, job_id
-    )
+
+    def notify_ended(job_id: UUID) -> None:
+        """Deliver the supervisor exit callback onto the running event loop."""
+        loop.call_soon_threadsafe(ended.set_result, job_id)
+
+    runner.on_supervisor_exit = notify_ended
     spec = _spec()
     await runner.submit(spec)
     assert await asyncio.wait_for(ended, timeout=10) == spec.job_id

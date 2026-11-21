@@ -1,0 +1,280 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks and wake_exited_beside passages against pass_timing.py, activities.py, service.py and main.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, and retry failed mark_looks."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks and wake_exited_beside passages against pass_timing.py, activities.py, service.py and main.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, and retry failed mark_looks."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 16 notes for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status, wake_exited, SweepStep and batch status sweep; read the two unrelated hits in skill2env-authoring.md:1053 and run-submission.md:4189 and confirmed no claim in these notes moved. Rest of notes not read."
+  details: "Dependency-only impact from pass_timing.py, activities.py, service.py and main.py for local supervisor host gate and start pass."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T16:57:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/in-app-docs.md for mark_exited_supervisors, watch_supervisors, _local_runners, exited_ms, sweep_batch_status and wake_exited: zero hits. Rest of note not read."
+  details: "Dependency-only impact from okf/architectures/live-events.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T17:46:37Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks, wake_exited_beside and adopt_or_exited passages against pass_timing.py, activities.py, service.py, main.py and local_runner.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, arm kernel exit waiters (pidfd_open / kqueue NOTE_EXIT) before the dead-pid check on live adopted supervisors, and retry failed mark_looks."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T17:46:37Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sweep_batch_status, SweepStep, _local_runners, mark_looks, wake_exited_beside and adopt_or_exited passages against pass_timing.py, activities.py, service.py, main.py and local_runner.py; the rest of both notes was not re-read."
+  details: "Drop exited from sweep_batch_status and SweepStep, gate _local_runners on host scope, run wake_exited_beside once at host worker start, arm kernel exit waiters (pidfd_open / kqueue NOTE_EXIT) before the dead-pid check on live adopted supervisors, and retry failed mark_looks."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:15:22Z"
+  kind: reread
+  status: pass
+  method: "Read the updated local supervisor adoption, per-row start-pass handling, surviving-runtime exit-waiter arming, zombie-group retry_beside handoff and launch-intent deadline passages against harbor_runtime.py, local_runner.py and service.py; the rest of both notes was not re-read."
+  details: "Round 1 fixes: adopt live supervisors on rows with look_at/due_at, per-row error handling in mark_exited_supervisors, _watch_surviving_runtime for active Harbor groups and dead-owner launch intents, and non-zombie group member selection."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:15:22Z"
+  kind: reread
+  status: pass
+  method: "Read the updated local supervisor adoption, per-row start-pass handling, surviving-runtime exit-waiter arming, zombie-group retry_beside handoff and launch-intent deadline passages against harbor_runtime.py, local_runner.py and service.py; the rest of both notes was not re-read."
+  details: "Round 1 fixes: adopt live supervisors on rows with look_at/due_at, per-row error handling in mark_exited_supervisors, _watch_surviving_runtime for active Harbor groups and dead-owner launch intents, and non-zombie group member selection."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:40:42Z"
+  kind: reread
+  status: pass
+  method: "Read the updated off-session asyncio.to_thread adoption in mark_exited_supervisors and the surviving-runtime / zombie-group / launch-intent passages against service.py, local_runner.py and harbor_runtime.py; the rest of both notes was not re-read."
+  details: "Close mark_exited_supervisors read session before running adopt_or_exited via asyncio.to_thread and commit look_at in a short follow-up session."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T19:40:42Z"
+  kind: reread
+  status: pass
+  method: "Read the updated off-session asyncio.to_thread adoption in mark_exited_supervisors and the surviving-runtime / zombie-group / launch-intent passages against service.py, local_runner.py and harbor_runtime.py; the rest of both notes was not re-read."
+  details: "Close mark_exited_supervisors read session before running adopt_or_exited via asyncio.to_thread and commit look_at in a short follow-up session."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:17:08Z"
+  kind: reread
+  status: pass
+  method: "Read the local_runner_waiters.py, harbor_runtime.py, local_runner.py and service.py changes against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; the rest of both notes was not re-read."
+  details: "Extract LocalSupervisorWaiters into local_runner_waiters.py, close pidfd on selector failure, and report owned zombie-only runtime groups INACTIVE in harbor_runtime without retry_beside polling."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:17:08Z"
+  kind: reread
+  status: pass
+  method: "Read the local_runner_waiters.py, harbor_runtime.py, local_runner.py and service.py changes against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; the rest of both notes was not re-read."
+  details: "Extract LocalSupervisorWaiters into local_runner_waiters.py, close pidfd on selector failure, and report owned zombie-only runtime groups INACTIVE in harbor_runtime without retry_beside polling."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:26:12Z"
+  kind: reread
+  status: pass
+  method: "Re-verified item 9 of live-events.md after closing kqueue on kevent failure and waking/re-arming on adopted waiter errors in local_runner_waiters.py; rest of note not re-read."
+  details: "Close kqueue descriptor on kevent error and wake/unmark live runtime PID if wait_exit raises."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T21:51:40Z"
+  kind: reread
+  status: pass
+  method: "Re-verified item 9 of live-events.md after re-checking exit_code_path.exists() post-_pid_alive in local_runner.py and gating post-killpg group_is_zombie_only to Linux in harbor_runtime.py; rest of note not re-read."
+  details: "Re-check exit_code after _pid_alive in _status_sync and gate post-killpg zombie check to Linux."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T22:12:21Z"
+  kind: reread
+  status: pass
+  method: "Read local_runner_waiters.py and harbor_runtime.py against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; rest of both notes not re-read."
+  details: "Propagate OSError when runtime-member exit subscriptions fail and fail closed on restricted/unreadable Linux /proc."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T22:12:21Z"
+  kind: reread
+  status: pass
+  method: "Read local_runner_waiters.py and harbor_runtime.py against item 9 of live-events.md and the local-supervisor paragraph of temporal-orchestration.md; rest of both notes not re-read."
+  details: "Propagate OSError when runtime-member exit subscriptions fail and fail closed on restricted/unreadable Linux /proc."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T22:44:30Z"
+  kind: reread
+  status: pass
+  method: "Re-verified item 9 of live-events.md after removing unused _watched_supervisors alias in local_runner.py; rest of note not re-read."
+  details: "Remove unused _watched_supervisors alias on LocalHarborRunner."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T23:51:58Z"
+  kind: reread
+  status: pass
+  method: "Read both okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and verified item 9 and the local-supervisor recovery section against harbor_runtime.py, local_runner_waiters.py, local_runner.py, local_supervisors.py, service.py and main.py."
+  details: "Extract local_supervisors.py from JobService, preserve kernel-confirmed supervisor exit proof across _status_sync for non-child zombies, retry restricted /proc zombie-group checks, and cover live waiter reuse across start-pass retries."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-19T23:51:58Z"
+  kind: reread
+  status: pass
+  method: "Read both okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and verified item 9 and the local-supervisor recovery section against harbor_runtime.py, local_runner_waiters.py, local_runner.py, local_supervisors.py, service.py and main.py."
+  details: "Extract local_supervisors.py from JobService, preserve kernel-confirmed supervisor exit proof across _status_sync for non-child zombies, retry restricted /proc zombie-group checks, and cover live waiter reuse across start-pass retries."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-20T02:07:16Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and re-verified item 9, batch-status-sweep, SweepStep, start_local_supervisors, adopt_supervisors_at_start and mark_exited_supervisors against harbor_runtime.py, local_runner_waiters.py, local_supervisors.py, main.py, pass_timing.py, activities.py and service.py."
+  details: "Round 5: restore ESRCH-only INACTIVE rule and post-reap exited step in sweep_batch_status until zombie-fence, keep unreadable in-group start identities as wake-hint-only subscriptions, separate generation-fenced supervisor and runtime waiter slots, recover abandoned staged runtime publications under _launch_lock, and move main.py supervisor wiring into start_local_supervisors."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/eq-35b-exited-host-gate"
+  at: "2026-11-20T02:07:16Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and re-verified item 9, batch-status-sweep, SweepStep, start_local_supervisors, adopt_supervisors_at_start and mark_exited_supervisors against harbor_runtime.py, local_runner_waiters.py, local_supervisors.py, main.py, pass_timing.py, activities.py and service.py."
+  details: "Round 5: restore ESRCH-only INACTIVE rule and post-reap exited step in sweep_batch_status until zombie-fence, keep unreadable in-group start identities as wake-hint-only subscriptions, separate generation-fenced supervisor and runtime waiter slots, recover abandoned staged runtime publications under _launch_lock, and move main.py supervisor wiring into start_local_supervisors."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T01:08:42Z"
+  kind: reread
+  status: pass
+  method: "Read item 10 of the poll-site list against Skill2EnvLocalRunner.runtime_state, status and _probe in packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py; the rest of the note was not re-read for this stamp."
+  details: "Item 10 now says each Skill2Env runtime probe, a /proc walk on Linux, runs on a worker thread through asyncio.to_thread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T01:56:35Z"
+  kind: reread
+  status: pass
+  method: "Read the exited-sweep paragraph against JobService.mark_exited_supervisors, LocalHarborRunner.exited, _status_sync and LocalRunnerWaiters.watch_surviving_runtime (an armed waiter returns no next_look_at, so the status pass writes due_at None) and JobService._local_runners' host gate."
+  details: "Review round 6 (Devin): the sweep was said to recover only post-reap rows; it now says it marks every unscheduled RUNNING row with a dead supervisor, re-wakes one whose runtime is live under an armed waiter on each pass, and runs only in a worker serving host and control."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T01:56:36Z"
+  kind: reread
+  status: pass
+  method: "Read item 9 against JobService._local_runners, mark_exited_supervisors and watch_surviving_runtime, and item 10 against harbor_runtime.runtime_state and process_start_identity (killpg signal 0, /proc/<pid>/stat and boot_id on Linux, ps on macOS; no /proc enumeration)."
+  details: "Review round 6 (Devin): item 10 no longer calls each Skill2Env runtime probe a /proc walk and names what it reads; item 9 says the exited step runs only in a worker serving host and control and re-wakes a row whose runtime is live under an armed waiter."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T02:31:42Z"
+  kind: reread
+  status: pass
+  method: "Read the shortened local-exit paragraph against watch_supervisors and wake_exited_beside (local_supervisors.py), JobService._local_runners' host gate and mark_exited_supervisors, and checked that live-events.md item 9 still carries the waiter, startup adoption, staged-publication and sweep details the paragraph dropped."
+  details: "Review round 7 (github-actions): the paragraph repeated live-events.md item 9's lifecycle; it now keeps the wake path, host gate and post-reap sweep, and points to item 9 for the rest."

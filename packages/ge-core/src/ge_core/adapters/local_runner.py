@@ -55,6 +55,12 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
+from ge_core.adapters.local_runner_waiters import (
+    LocalSupervisorWaiters,
+)
+from ge_core.adapters.local_runner_waiters import (
+    arm_pid_exit_wait as _arm_pid_exit_wait,
+)
 from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.filesystem_events import _NativeTreeChanges
@@ -95,6 +101,7 @@ from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
     abandon_owned_launch_intent,
+    pid_is_zombie,
     read_runtime_record,
     signal_runtime,
     write_launch_intent,
@@ -444,6 +451,7 @@ class LocalHarborRunner:
         # either published a handle or can no longer start a process.
         self._submission_gate = threading.Lock()
         self._rolled_back_submissions: set[UUID] = set()
+        self._waiters = LocalSupervisorWaiters(arm_wait=lambda: _arm_pid_exit_wait)
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
@@ -530,7 +538,9 @@ class LocalHarborRunner:
                     and handle.external_ref is not None
                 ):
                     try:
-                        supervisor_alive = _pid_alive(int(handle.external_ref))
+                        supervisor_alive = not self._waiters.supervisor_exited(
+                            job_id, handle.external_ref
+                        ) and _pid_alive(int(handle.external_ref))
                     except ValueError:
                         supervisor_alive = True
                     staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
@@ -562,7 +572,11 @@ class LocalHarborRunner:
                     supervisor_pid = int(handle.external_ref)
                 except ValueError:
                     return RuntimeState.UNKNOWN
-                if not supervisor_exited and _pid_alive(supervisor_pid):
+                if (
+                    not supervisor_exited
+                    and not self._waiters.supervisor_exited(job_id, handle.external_ref)
+                    and _pid_alive(supervisor_pid)
+                ):
                     return RuntimeState.ACTIVE
                 # With no published or staged runtime record, this supervisor
                 # died before the write-before-exec boundary. `_status_sync`
@@ -573,6 +587,7 @@ class LocalHarborRunner:
 
     def _retire_completed_runtime_record(self, job_id: UUID) -> None:
         """Remove a valid stale record after the durable exit boundary."""
+        self._waiters.clear_job(job_id)
         runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
         if not runtime_path.exists() and not runtime_path.is_symlink():
             return
@@ -1604,12 +1619,7 @@ class LocalHarborRunner:
                     started_at=datetime.now(UTC),
                 )
                 self._write_handle(handle)
-                threading.Thread(
-                    target=self._await_supervisor,
-                    args=(process, spec.job_id),
-                    name=f"supervisor-{spec.job_id}",
-                    daemon=True,
-                ).start()
+                self._waiters.watch_launched_supervisor(self, process, spec.job_id)
             return handle
         except BaseException:
             # No durable handle means the worker will retry. Do not leave a
@@ -1641,10 +1651,7 @@ class LocalHarborRunner:
 
     def _await_supervisor(self, process: subprocess.Popen[bytes], job_id: UUID) -> None:
         """Reap the supervisor when it exits, then tell the worker its job ended."""
-        process.wait()
-        callback = self.on_supervisor_exit
-        if callback is not None:
-            callback(job_id)
+        self._waiters.await_launched(self, process, job_id)
 
     def exited(self, job_id: UUID) -> bool:
         """The job's supervisor published its exit code, or died without one: a kill
@@ -1655,9 +1662,28 @@ class LocalHarborRunner:
         # It takes a kill with no exit file, a worker restart and a pid reused while the
         # job waits, on the development lane.
         handle = self.read_handle(job_id)
-        return bool(
-            handle and handle.external_ref and not _pid_alive(int(handle.external_ref))
+        if not handle or not handle.external_ref:
+            return False
+        if self._waiters.supervisor_exited(job_id, handle.external_ref):
+            return True
+        return not _pid_alive(int(handle.external_ref))
+
+    def _watch_surviving_runtime(
+        self, job_id: UUID, *, supervisor_exited: bool = False
+    ) -> tuple[RuntimeState, datetime | None]:
+        """Arm a runtime exit waiter or launch-intent deadline once the supervisor is
+        gone; idempotent and safe to call twice for the same job."""
+        return self._waiters.watch_surviving_runtime(
+            self,
+            job_id,
+            supervisor_exited=supervisor_exited,
+            pid_alive=_pid_alive,
         )
+
+    def adopt_or_exited(self, job_id: UUID) -> bool:
+        """True if *job_id*'s supervisor and runtime ended; else arm a kernel exit
+        waiter (`pidfd_open` or `kqueue`) before the dead-pid check."""
+        return self._waiters.adopt_or_exited(self, job_id, pid_alive=_pid_alive)
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
@@ -1850,6 +1876,39 @@ class LocalHarborRunner:
             if fd >= 0:
                 os.close(fd)
 
+    def _consume_exit_code(
+        self, job_id: UUID, persisted: RunHandle, exit_code_path: Path
+    ) -> RunHandle:
+        """Apply the supervisor's authoritative `exit_code` receipt to *persisted*."""
+        # The trusted supervisor writes this only after its Harbor group has been
+        # reaped; it outranks a supervisor PID that may still be an unreaped zombie.
+        if persisted.status in (
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        ):
+            self._retire_completed_runtime_record(job_id)
+            return persisted
+        code = _read_exit_code(exit_code_path)
+        cancellation_requested = (
+            self.job_dir(job_id) / _CANCEL_REQUESTED_FILE
+        ).exists()
+        if cancellation_requested and code == 128 + signal.SIGTERM:
+            persisted.status = RunStatus.CANCELLED
+        elif code == 0:
+            persisted.status = RunStatus.SUCCEEDED
+        else:
+            persisted.status = RunStatus.FAILED
+        persisted.finished_at = datetime.now(UTC)
+        if persisted.status is RunStatus.FAILED:
+            persisted.error = _failed_run_error(self.job_dir(job_id), code)
+        else:
+            persisted.error = None
+        self._write_handle(persisted)
+        (self.job_dir(job_id) / _FAILURE_LOG_START_FILE).unlink(missing_ok=True)
+        self._retire_completed_runtime_record(job_id)
+        return persisted
+
     def _status_sync(
         self, handle: RunHandle, *, supervisor_exited: bool = False
     ) -> RunHandle:
@@ -1857,46 +1916,22 @@ class LocalHarborRunner:
         persisted = self.read_handle(handle.job_id) or handle
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
-            # The trusted supervisor writes this only after its Harbor group
-            # has been reaped. It is stronger evidence than a supervisor PID,
-            # which may still be a zombie until its parent reaps it.
-            if persisted.status in (
-                RunStatus.SUCCEEDED,
-                RunStatus.FAILED,
-                RunStatus.CANCELLED,
-            ):
-                self._retire_completed_runtime_record(handle.job_id)
-                return persisted
-            code = _read_exit_code(exit_code_path)
-            cancellation_requested = (
-                self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE
-            ).exists()
-            if cancellation_requested and code == 128 + signal.SIGTERM:
-                persisted.status = RunStatus.CANCELLED
-            elif code == 0:
-                persisted.status = RunStatus.SUCCEEDED
-            else:
-                persisted.status = RunStatus.FAILED
-            persisted.finished_at = datetime.now(UTC)
-            if persisted.status is RunStatus.FAILED:
-                persisted.error = _failed_run_error(self.job_dir(handle.job_id), code)
-            else:
-                persisted.error = None
-            self._write_handle(persisted)
-            (self.job_dir(handle.job_id) / _FAILURE_LOG_START_FILE).unlink(
-                missing_ok=True
-            )
-            self._retire_completed_runtime_record(handle.job_id)
-            return persisted
+            return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
+        supervisor_exited = supervisor_exited or self._waiters.supervisor_exited(
+            handle.job_id, persisted.external_ref
+        )
 
-        runtime_state = (
-            self._runtime_state_sync(handle.job_id, supervisor_exited=True)
-            if supervisor_exited
-            else self._runtime_state_sync(handle.job_id)
+        runtime_state, next_look_at = self._watch_surviving_runtime(
+            handle.job_id, supervisor_exited=supervisor_exited
         )
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(
-                update={"status": RunStatus.RUNNING, "finished_at": None, "error": None}
+                update={
+                    "status": RunStatus.RUNNING,
+                    "finished_at": None,
+                    "error": None,
+                    "next_look_at": next_look_at,
+                }
             )
         if persisted.status in (
             RunStatus.SUCCEEDED,
@@ -1913,6 +1948,8 @@ class LocalHarborRunner:
         ):
             persisted.status = RunStatus.RUNNING
             return persisted
+        if exit_code_path.exists():
+            return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
 
         # No exit code and no process: the child was killed before its wrapper
         # could record anything. Report it rather than leaving the job RUNNING
@@ -2063,6 +2100,7 @@ class LocalHarborRunner:
 
 
 def _pid_alive(pid: int) -> bool:
+    """True when *pid* still executes; reaps own zombies and skips Linux `Z` PIDs."""
     # A launcher-owned zombie still answers kill(pid, 0). Reap only this exact
     # child so dead pre-claim supervisors cannot keep launch intent alive.
     if pid > 0:
@@ -2074,8 +2112,8 @@ def _pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True  # exists, owned by someone else
-    return True
+        return not pid_is_zombie(pid)
+    return not pid_is_zombie(pid)
 
 
 def _read_exit_code(path: Path) -> int:

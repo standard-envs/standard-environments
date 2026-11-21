@@ -197,6 +197,7 @@ covers:
   - "services/worker/src/ge_worker/workflows/*.py"
   - "services/worker/src/ge_worker/activities.py"
   - "services/worker/src/ge_worker/image_build.py"
+  - "services/worker/src/ge_worker/local_supervisors.py"
   - "services/worker/src/ge_worker/main.py"
   - "services/worker/src/ge_worker/service.py"
   - "services/worker/src/ge_worker/activity_heartbeat.py"
@@ -545,8 +546,8 @@ keeps, and every other row's line is unchanged.
   no longer has is not counted), `due` (rows marked for a look), `held` (held rows retried,
   the oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
   `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (reading those jobs by name,
-  concurrently; the step kept the name it had as one list call), `batch_marks_ms`,
-  `held_ms` and `wake_ms`.
+  concurrently; the step kept the name it had as one list call), `batch_marks_ms`, `held_ms`
+  and `wake_ms`.
 - `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
   `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
   task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
@@ -668,24 +669,29 @@ there is no per-item timer.
 
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
 sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
-own check), running local rows whose supervisor wrote its exit code or died without one
-(`mark_exited_supervisors`), open plugin and Task QA workflows whose row a delete removed
-(`wake_deleted_rows`, one visibility listing of this deployment's control queue, since an analysis
-delete leaves a tombstone but a benchmark delete cascades its Task QA rows away), live Batch jobs
-whose listing shows status events their handle has not seen, and the oldest placement-held row of
-each run group (`held_heads`; a head that places wakes the next one). The first three come before
-Batch so an outage there cannot delay them. The sweep lists only live Batch states, and lists
-nothing when no Batch row is running.
+own check), unscheduled `RUNNING` local rows whose supervisor is dead (`mark_exited_supervisors`,
+kept in the shape of the Zero timers in Code rule 11 only until ticket `zombie-fence` provides a
+post-reap event and removed in that ticket's PR), open plugin and Task QA workflows whose row a
+delete removed (`wake_deleted_rows`, one visibility listing of this deployment's control queue,
+since an analysis delete leaves a tombstone but a benchmark delete cascades its Task QA rows
+away), live Batch jobs whose listing shows status events their handle has not seen, and the
+oldest placement-held row of each run group (`held_heads`; a head that places wakes the next
+one). The first three come before Batch so an outage there cannot delay them. The sweep lists
+only live Batch states, and lists nothing when no Batch row is running.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row
 past them, or gone, cancels the execution and ends the wait, and `finish` raises until Cloud Run
 reports the stop, retried by Temporal.
 
-A local supervisor's exit normally skips the sweep: the waiter thread `LocalHarborRunner` starts at
-launch sets `look_at` and signals the workflow at once (`watch_supervisors`, which reads the default
-lane's runner as well as `Services.runners`). The sweep covers a supervisor a restarted worker
-adopted, which has no waiter, and leaves a row with a `due_at` to that retry.
+Local supervisor and surviving-runtime exits set their row's `look_at` from kernel exit events
+(`watch_supervisors`), and a `host` worker adopts every running local row once at start
+(`wake_exited_beside`), adopting each row off the event loop after its read session closes.
+`_local_runners` is empty when `host` is not in `WorkerSettings.serves`. Until ticket
+`zombie-fence` provides a post-reap event, `mark_exited_supervisors` in `sweep_batch_status`
+wakes rows whose supervisor is dead, re-waking on every pass a row whose runtime is still live
+under an armed waiter. `live-events.md` item 9 describes the waiters, startup adoption, staged
+publication recovery and this sweep in full.
 
 ## Errors and history
 
