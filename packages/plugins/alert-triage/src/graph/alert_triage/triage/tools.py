@@ -98,9 +98,11 @@ def read_tools(
     @tool
     @_reported
     def gcp_alerts(opened_after: str) -> str:
-        """List Google Cloud alerts, open and closed, opened at or after `opened_after`, each with its policy name then.
+        """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        alerts = monitoring.alerts(opened_after=_inside(window, opened_after)[0])
+        # Monitoring filters only from the start, so an alert opened past the window is dropped here.
+        opened = monitoring.alerts(opened_after=_inside(window, opened_after)[0])
+        alerts = [a for a in opened if a.open_time <= window[1]]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}

@@ -112,3 +112,39 @@ def test_an_injected_monitoring_read_months_before_the_alert_is_refused(tmp_path
     run.invoke()
     assert sent == []
     assert "around this alert" in seen["metric"] and "around this alert" in seen["alerts"]
+
+
+class LateAlerts:
+    """A triage agent listing alerts from inside the window, on a run made days later."""
+
+    def __init__(self, tools: list, seen: dict) -> None:
+        """Keep the tools by name and the dict the tool's answer goes into."""
+        self.tools, self.seen = {t.name: t for t in tools}, seen
+
+    async def ainvoke(self, input_value, config=None):
+        """Call `gcp_alerts` from an hour before the alert, inside its window."""
+        self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"}))
+        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+
+def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, monkeypatch):
+    """Monitoring has no upper bound on open time, so an alert opened past the window is dropped."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """List one alert inside the window and one opened four days after it."""
+        alerts = [
+            {"name": "alerts/inside", "openTime": "2026-11-08T09:30:00Z", "policy": {"displayName": "inside-policy"}},
+            {"name": "alerts/later", "openTime": "2026-11-12T10:00:00Z", "policy": {"displayName": "later-policy"}},
+        ]
+        return httpx.Response(200, json={"alerts": alerts})
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: LateAlerts(kw["tools"], seen))
+    run.invoke()
+    assert "inside-policy" in seen["alerts"]
+    assert "later-policy" not in seen["alerts"]
