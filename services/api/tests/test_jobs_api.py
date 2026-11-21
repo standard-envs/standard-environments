@@ -3394,6 +3394,81 @@ async def test_a_model_route_agent_retry_with_a_judge_keeps_its_agent_credential
     }
 
 
+@pytest.mark.parametrize(
+    ("source_selector", "status"),
+    [(None, 202), ("claude-code", 409)],
+    ids=["no_selector", "stored_selector"],
+)
+async def test_a_model_route_retry_keeps_a_google_judge_key_only_with_no_selector(
+    client, api_app, session, users, task, tmp_path, source_selector, status
+) -> None:
+    """The model-route branch re-selects the stored judge itself, so a Google key stays
+    only when the stored env names no judge selector."""
+    from run_groups_api_support import _model_route
+
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    api_app.state.services = replace(
+        api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
+    )
+    router = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route_key",
+            "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert router.status_code == 201, router.text
+    router_id = UUID(router.json()["credential_id"])
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    # hermes, because pinned Harbor routes OpenRouter for it and refuses nop.
+    config = dict(source.harbor_job_config)
+    config["agents"] = [{**row, "name": "hermes"} for row in config["agents"]]
+    source.harbor_job_config = config
+    judge = await _google_key(client, "gemini")
+    source.credentials[:] = [
+        JobCredential(role=CredentialRole.AGENT, credential_id=router_id),
+        JobCredential(role=CredentialRole.JUDGE, credential_id=UUID(judge)),
+    ]
+    if source_selector is not None:
+        source.env = [JobEnv(name="REWARDKIT_JUDGE", value=source_selector)]
+    source.model_route = _model_route(router_id, model="model-a")
+    source.model_route.targets[0].harness_name = "hermes"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == status, response.text
+    if status == 409:
+        assert _GOOGLE_NAMED_SELECTOR_REFUSAL in response.json()["detail"]
+    else:
+        replacement = await session.get(JobSubmission, response.json()["job_id"])
+        assert replacement is not None
+        await session.refresh(replacement, ["credentials"])
+        assert {row.role: row.credential_id for row in replacement.credentials} == {
+            CredentialRole.AGENT: router_id,
+            CredentialRole.JUDGE: UUID(judge),
+        }
+
+
 async def test_concurrent_agent_retries_return_one_replacement(
     engine, tmp_path
 ) -> None:
@@ -5537,6 +5612,56 @@ async def test_an_exact_target_run_refuses_a_compute_credential_as_its_judge(
 
     assert response.status_code == 409, response.text
     assert "compute credential" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("selector", "status"),
+    [(None, 202), ("claude-code", 409)],
+    ids=["no_selector", "named_selector"],
+)
+async def test_an_exact_target_run_takes_a_google_judge_key_only_with_no_selector(
+    client, api_app, session, task, tmp_path, selector, status
+) -> None:
+    """A Google key judges an exact-target run only when no judge selector is named;
+    this branch admits its judge on its own."""
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    api_app.state.services = replace(
+        api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
+    )
+    route_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route_key",
+            "secret": "sk-or-v1-google-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert route_key.status_code == 201, route_key.text
+    judge = await _google_key(client, "gemini")
+    body = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "credential_id": route_key.json()["credential_id"],
+        "judge_credential_id": judge,
+    }
+    if selector is not None:
+        body["env"] = {"REWARDKIT_JUDGE": selector}
+
+    response = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+
+    assert response.status_code == status, response.text
+    if status == 409:
+        assert _GOOGLE_NAMED_SELECTOR_REFUSAL in response.json()["detail"]
+    else:
+        job = await session.get(JobSubmission, response.json()["job_id"])
+        assert job is not None
+        await session.refresh(job, ["credentials"])
+        assert {row.role: str(row.credential_id) for row in job.credentials} == {
+            CredentialRole.AGENT: route_key.json()["credential_id"],
+            CredentialRole.JUDGE: judge,
+        }
 
 
 async def test_a_gateway_run_refuses_a_compute_credential_as_its_judge(
