@@ -89,10 +89,15 @@ def metadata_tree(data: bytes) -> dict[str, int]:
 
 
 async def tree_sizes(
-    session: AsyncSession, client: httpx.AsyncClient, repo: str, revision: str
+    session: AsyncSession,
+    client: httpx.AsyncClient,
+    repo: str,
+    revision: str,
+    *,
+    store: bool = False,
 ) -> dict[str, int]:
-    """Read a commit's stored file sizes; its first listing downloads and stores them.
-    Only an exact commit is stored, because a tag or branch can move."""
+    """Read a commit's stored file sizes, downloading them when it has no row.
+    Only a commit the server chose (`store`) gets a row, and only an exact commit."""
     if not is_exact_commit(revision):
         # Review (eq-42), shown invalid: a pin that is not a full sha is refused, not
         # listed, since its stored row never expires while a tag can move; no catalog
@@ -122,6 +127,9 @@ async def tree_sizes(
             16 * 1024 * 1024,
         )
         sizes = await source_thread(metadata_tree, data)
+    if not store:
+        # Listed, never stored: only server-chosen commits may add a permanent row.
+        return sizes
     # A commit's files never change, so a racing listing's skipped insert loses nothing.
     await session.execute(
         insert(HarnessUpstreamTree)

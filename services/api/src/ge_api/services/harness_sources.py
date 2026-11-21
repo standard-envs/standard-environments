@@ -196,10 +196,14 @@ async def source_tree(
             view=view,
         )
     repo = repository_name(location.repository)
+    # The catalog pin and a HEAD resolved here are server-chosen; any other is not.
+    chosen = not requested_revision or requested_revision == revision
     revision = requested_revision or (None if refresh else revision)
     if not revision:
         revision = await harness_upstream.head_commit(client, repo)
-    sizes = await harness_upstream.tree_sizes(session, client, repo, revision)
+    sizes = await harness_upstream.tree_sizes(
+        session, client, repo, revision, store=chosen
+    )
     paths = sorted(sizes)
     entrypoints = [
         path

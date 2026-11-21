@@ -4,6 +4,7 @@ import asyncio
 import importlib
 
 import httpx
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -57,6 +58,51 @@ async def test_a_tree_seen_before_is_read_from_its_row_after_a_restart(
     assert len(reads) == 1
 
 
+async def test_commits_a_caller_names_are_listed_but_never_stored(
+    client, session, monkeypatch
+):
+    """A revision named in the request is downloaded and listed but adds no row,
+    so a caller cannot grow the shared table by walking a repository's history."""
+    reads: list[str] = []
+    stub_upstream(monkeypatch, reads, {"main.py": 9})
+    for digit in "01234":
+        response = await client.get(
+            "/harnesses/codex/tree",
+            params={"revision": digit * 40},
+            headers=as_user("dev-contributor"),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["sizes"] == {"main.py": 9}
+    assert len(reads) == 5
+    assert await session.scalar(table_rows()) == 0
+
+
+@pytest.mark.parametrize("params", [{}, {"revision": REVISION}, {"refresh": "true"}])
+async def test_a_commit_the_server_chose_is_stored(
+    client, session, monkeypatch, params
+):
+    """The catalog pin, named in the request or not, and the HEAD a Refresh resolves
+    are commits the server chose, so each gets its row."""
+    stub_upstream(monkeypatch, [], {"main.py": 9})
+    pinned = harness_sources.SourceLocation(
+        kind="github",
+        repository="https://github.com/example/pinned",
+        revision=REVISION,
+        paths=[],
+    )
+    monkeypatch.setattr(harness_sources, "source_location", lambda name, view: pinned)
+    response = await client.get(
+        "/harnesses/codex/tree", params=params, headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 200, response.text
+    assert await session.scalar(table_rows()) == 1
+
+
+def table_rows() -> sa.Select:
+    """Count every stored tree row."""
+    return sa.select(sa.func.count()).select_from(HarnessUpstreamTree)
+
+
 async def test_a_catalog_revision_that_is_not_a_commit_is_refused(client, monkeypatch):
     """A catalog pin that is not a commit sha is never listed or stored.
     A tag or branch can move, so its tree can change under the same name."""
@@ -95,7 +141,9 @@ async def test_two_first_listings_of_one_commit_store_one_row(
     async def list_once() -> dict[str, int]:
         """List the commit in its own session, committed as `get_session` does."""
         async with httpx.AsyncClient() as http, sessions() as session:
-            sizes = await upstream.tree_sizes(session, http, "example/race", REVISION)
+            sizes = await upstream.tree_sizes(
+                session, http, "example/race", REVISION, store=True
+            )
             await session.commit()
         return sizes
 
@@ -127,7 +175,7 @@ async def test_a_first_listing_holds_no_transaction_while_it_downloads(
 
         monkeypatch.setattr(upstream, "read_bounded", read)
         monkeypatch.setattr(upstream, "archive_tree", lambda data: {"main.py": 9})
-        await upstream.tree_sizes(session, http, "example/held", REVISION)
+        await upstream.tree_sizes(session, http, "example/held", REVISION, store=True)
     assert held == [False]
 
 
@@ -138,7 +186,7 @@ async def test_a_stored_tree_outlives_a_request_that_fails_after_listing(
     stub_upstream(monkeypatch, [], {"main.py": 9})
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with httpx.AsyncClient() as http, sessions() as session:
-        await upstream.tree_sizes(session, http, "example/kept", REVISION)
+        await upstream.tree_sizes(session, http, "example/kept", REVISION, store=True)
         # `get_session` rolls back when the handler raises after this call.
         await session.rollback()
     assert await stored_rows(sessions) == 1

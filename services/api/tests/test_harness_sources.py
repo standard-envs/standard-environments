@@ -224,7 +224,7 @@ async def test_large_public_tree_uses_stored_metadata_fallback(session, monkeypa
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
         for _ in range(2):
             assert await harness_upstream.tree_sizes(
-                session, client, "example/source", "a" * 40
+                session, client, "example/source", "a" * 40, store=True
             ) == {"main.py": 9}
     assert hosts == ["codeload.github.com", "api.github.com"]
     assert await stored_sizes(session, "example/source", "a" * 40) == {"main.py": 9}
@@ -254,7 +254,7 @@ async def test_public_tree_fallback_bounds_metadata_entries(session, monkeypatch
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
         with pytest.raises(ValueError, match="count"):
             await harness_upstream.tree_sizes(
-                session, client, "example/large", "a" * 40
+                session, client, "example/large", "a" * 40, store=True
             )
     assert await stored_sizes(session, "example/large", "a" * 40) is None
 
@@ -474,12 +474,12 @@ async def test_archive_tree_budget_fallback_never_stores_rejected_metadata(
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
         if truncated:
             with pytest.raises(ValueError, match="incomplete"):
-                await harness_upstream.tree_sizes(session, client, *key)
+                await harness_upstream.tree_sizes(session, client, *key, store=True)
             assert await stored_sizes(session, *key) is None
         else:
-            assert await harness_upstream.tree_sizes(session, client, *key) == {
-                "fallback.py": 1
-            }
+            assert await harness_upstream.tree_sizes(
+                session, client, *key, store=True
+            ) == {"fallback.py": 1}
             assert await stored_sizes(session, *key) == {"fallback.py": 1}
     assert requests == ["codeload.github.com", "api.github.com"]
 
