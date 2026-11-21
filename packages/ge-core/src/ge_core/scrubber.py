@@ -497,33 +497,43 @@ def _scrub_keyed_json_strings(text: str) -> str:
 
 
 def before_open_match(text: str, cut: int) -> int:
-    """*cut* moved back until no shape match or sensitive keyed value runs from before
-    it up to it, so a windowed scrub keeps each whole; 0 when one opens the text."""
-    while cut and (start := _open_match_start(text[:cut])) is not None:
-        cut = start
-    return cut
+    """*cut* moved back out of each shape match, keyed pair and backslash run of *text*
+    that spans it or that the end leaves open, so a windowed scrub keeps each whole."""
+    held = len(text) + 1  # past the end: a span reaching it may run on in the file
+    spans = sorted(
+        [
+            (match.start(), held if match.end() == len(text) else match.end())
+            for pattern in _partial_shapes()
+            for match in pattern.finditer(text, partial=True)
+            if match.start() < match.end()
+        ]
+        + _keyed_spans(_shapes_filled(text), held)
+        # A cut in or just after a backslash run gives the next quote a wrong depth.
+        + [(run.start(), run.end() + 1) for run in re.finditer(r"\\+", text)]
+    )
+    start, end = 0, 0  # overlapping spans merged, so one move clears a chain of them
+    for span_start, span_end in spans:
+        if span_start >= cut:
+            break
+        if span_start >= end:
+            start = span_start
+        end = max(end, span_end)
+    return start if start < cut < end else cut
 
 
-def _open_match_start(text: str) -> int | None:
-    """Where the earliest shape match or sensitive keyed value that could still run on
-    past *text*'s end starts; a match ending there may be longer in the whole file."""
+def _shapes_filled(text: str) -> str:
+    """*text* with each shape match filled to its own length, so keys and values pair
+    on the offsets of *text* as they do once `scrub` has masked its shapes."""
+    for _label, pattern in SHAPES:
+        text = pattern.sub(lambda match: "#" * len(match[0]), text)
+    return text
+
+
+def _keyed_spans(text: str, held: int) -> list[tuple[int, int]]:
+    """Each key and value `_scrub_keyed_json_strings` pairs, ending at *held* when the
+    end leaves it open: a cut inside a pair puts the next window out of step."""
     end = len(text)
-    starts = [
-        match.start()
-        for pattern in _partial_shapes()
-        for match in pattern.finditer(text, partial=True)
-        if match.start() < match.end() == end
-    ]
-    keyed = _open_keyed_value(text)
-    if keyed is not None:
-        starts.append(keyed)
-    return min(starts, default=None)
-
-
-def _open_keyed_value(text: str) -> int | None:
-    """Where a key whose value `_scrub_keyed_json_strings` would mask starts when
-    *text*'s end leaves the key or value open, a trailing escape run included."""
-    end = len(text)
+    spans = []
     cursor = 0
     while (key_open := text.find('"', cursor)) >= 0:
         depth = _preceding_backslashes(text, key_open)
@@ -532,8 +542,8 @@ def _open_keyed_value(text: str) -> int | None:
             continue
         key_close = _closing_quote(text, key_open + 1, depth)
         if key_close is None:
-            return key_open  # a key still open may yet end as a secret's name
-        key = text[key_open + 1 : key_close - depth]
+            spans.append((key_open, held))  # a key still open may yet name a secret
+            break
         separator = key_close + 1
         while separator < end and text[separator].isspace():
             separator += 1
@@ -542,23 +552,26 @@ def _open_keyed_value(text: str) -> int | None:
             value_open += 1
         value_open += depth
         if separator >= end or (text[separator] == ":" and value_open >= end):
-            if is_sensitive_key(key):
-                return key_open
+            spans.append((key_open, held))  # its value may yet follow
+            break
+        if text[separator] != ":" or text[value_open] != '"':
             cursor = key_open + 1
-        elif text[separator] != ":" or text[value_open] != '"':
+            continue
+        sensitive = is_sensitive_key(text[key_open + 1 : key_close - depth])
+        value_close = _closing_quote(text, value_open + 1, depth)
+        if value_close is None and sensitive:
+            spans.append((key_open, held))
+            break
+        if value_close is None:
+            spans.append((key_open, value_open + 1))
             cursor = key_open + 1
-        elif (value_close := _closing_quote(text, value_open + 1, depth)) is None:
-            if is_sensitive_key(key):
-                return key_open
-            # The value is open, and may yet hold encoded JSON with keys of its own.
-            cursor = value_open + 1
-        elif text.find('\\"', value_open + 1, value_close - depth) < 0:
-            cursor = value_close + 1
+            continue
+        if not sensitive and text.find('\\"', value_open + 1, value_close - depth) >= 0:
+            cursor = value_open + 1  # encoded JSON, whose own keys pair inside it
         else:
-            cursor = value_close + 1 if is_sensitive_key(key) else value_open + 1
-    # A cut inside a quote's backslashes gives the next window the wrong depth.
-    trailing = end - len(text.rstrip("\\"))
-    return end - trailing if trailing else None
+            cursor = value_close + 1
+        spans.append((key_open, cursor))
+    return spans
 
 
 #: A JSON unicode escape as `json.dumps` writes it, in lowercase hex.

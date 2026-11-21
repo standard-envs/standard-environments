@@ -96,3 +96,10 @@
   status: pass
   method: "Read the trial-records sentence naming SCRUB_VERSION against file_scrub.SCRUB_VERSION and trial_records._record_at's version match; the rest of the note was not re-read."
   details: "file_scrub.SCRUB_VERSION is 3: trial-record copies made while the forced 16 MiB cut could split a shape match are rebuilt."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T07:03:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the streamed-window passage and the plugin trace-masking passage against scrubber.before_open_match / _keyed_spans / _shapes_filled, file_scrub.scrubbed_text_chunks and plugin_exec._mask_stream after the hold-back rewrite; the rest of the note was not read."
+  details: "The forced-cut hold-back now finds every shape match, JSON key-and-value pair (not only sensitive ones) and backslash run in one pass over the buffer, and a JSON string over 16 MiB is held to its end; the passages say so."

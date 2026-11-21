@@ -3163,11 +3163,14 @@ copies, each reading the vault. A
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
 limit included (`Scrubber.straddle`). Since 2026-11-21 that forced cut also moves back
 before any unregistered shape match (a JWT, a provider key, a `bearer` value, a private-key
-block) or sensitive keyed value it would split, or that the buffer's end leaves open
-(`scrubber.before_open_match`, using the `regex` module's partial matching on the same
-`SHAPES`). Such a buffer waits for that match's end, so a stray `-----BEGIN … PRIVATE
-KEY-----` or an unclosed quote on a line over 16 MiB holds the rest of that line, and it is
-looked at again only once it grows by another 16 MiB. A preview whose first byte falls inside one drops the
+block), JSON key-and-value pair or backslash run it would split, or that the buffer's end
+leaves open (`scrubber.before_open_match`, using the `regex` module's partial matching on the
+same `SHAPES`, with every span found in one pass over the buffer). Every pair counts, not only
+sensitive ones, because a cut inside an innocuous pair makes the next window pair its quotes
+out of step and miss a later keyed value. Such a buffer waits for that match's end, so a stray
+`-----BEGIN … PRIVATE KEY-----`, an unclosed quote, or a JSON string longer than 16 MiB (a
+data URL) holds the rest of that string or line, and it is looked at again only once it
+grows by another 16 MiB. A preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
 quotes, at every encoding depth, so the document still parses. A window is searched for a
 key's forms only as deep as its longest run of backslashes allows (a form JSON-encoded d
@@ -4367,9 +4370,9 @@ container killed during that upload still leaves the result the run is filed fro
   not run. Its counts are `summary.json`'s, read by `populate_context_post_run`.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
 holding 16 MiB: only a longer line is cut, at a space, tab, quote, `,` or `;`, and never
-through one of the run's own values or through a shape match or sensitive keyed value
-(`scrubber.before_open_match`, since 2026-11-21: a `bearer` value or `"api_key": "…"`
-holds spaces and quotes). A line held for such a match is looked at again once it grows by
+through one of the run's own values or through a shape match, key-and-value pair or
+backslash run (`scrubber.before_open_match`, since 2026-11-21: a `bearer` value or
+`"api_key": "…"` holds spaces and quotes). A line held for such a match is looked at again once it grows by
 another 16 MiB. A private-key block is held until its END line, so the key shape matches it
 whole, past 16 MiB too. Each file streams straight into its object, with
 no second copy in the job's memory-backed `/work`, and nothing is refused. A name that

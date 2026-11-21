@@ -217,6 +217,64 @@ def test_a_forced_cut_at_any_offset_serves_what_one_scrub_serves(
         assert "".join(windows) == scrub(text) != text, pad
 
 
+#: Lines whose cut, placed inside an innocuous pair, a value left open or a key block,
+#: once paired the next window's quotes out of step and missed a later keyed value.
+OUT_OF_STEP = (
+    (
+        '} { "client_secret" :   "spaced out value 123" }  eyJx "k": "v", }'
+        'Bearerx ":": {"api_key": "correcthorse.battery staple 9f8e7d", "other": 1} '
+        '{x  "abc}word'
+    ),
+    (
+        '{"k": "v", Bearer"k": "v", }\\ "o": "{\\"p\\": \\"{\\\\\\"secret\\\\\\": '
+        '\\\\\\"horsebattery77 staple\\\\\\"}\\"}" :\\": {"api_key": "correcthorse.'
+        'battery staple 9f8e7d", "other": 1} abc,x  bearer Mn4Bv6Cx8Zl0Kj2Hg4Fd '
+        "Bearer,x"
+    ),
+    (
+        '"k-----BEGIN RSA PRIVATE KEY-----": "-----END RSA PRIVATE KEY----- '
+        '"api_key": "secret value 99" tail tail tail'
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "line", OUT_OF_STEP, ids=["innocuous-pair", "open-value", "masked-key-block"]
+)
+def test_a_forced_cut_keeps_the_next_window_pairing_in_step(line: str) -> None:
+    """Fuzzing handoff D: at every buffer size, the windows of a line serve what one
+    scrub serves, so no cut leaves a keyed value unmasked."""
+    for limit in range(8, 90):
+        windows = scrubbed_text_chunks(
+            [line], read_bytes=1, flush_chars=limit // 3, max_buffer_chars=limit
+        )
+        assert "".join(windows) == scrub(line), limit
+
+
+#: Lines whose every trailing quote or `Bearer` looks like an opening, yet hold nothing.
+OPEN_LOOKING = (
+    json.dumps(["ab", "", "cd e"] * 400),
+    '"' * 4000,
+    '\\"' * 2000,
+    "Bearer " * 600,
+)
+
+
+@pytest.mark.parametrize(
+    "line", OPEN_LOOKING, ids=["json", "quotes", "escaped", "bearer"]
+)
+def test_a_forced_cut_is_not_walked_back_through_a_line_of_quotes(line: str) -> None:
+    """Verify (handoff D): a cut moved before one open-looking quote or `Bearer` is not
+    moved again for the one before it, so such a line is still served in windows."""
+    windows = list(
+        scrubbed_text_chunks(
+            [line], read_bytes=50, flush_chars=50, max_buffer_chars=600
+        )
+    )
+    assert "".join(windows) == scrub(line)
+    assert len(windows) >= len(line) // 1200 and max(map(len, windows)) <= 1200
+
+
 def test_a_held_buffer_is_read_again_only_after_another_full_buffer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -1705,6 +1705,36 @@ def test_a_cut_at_the_hold_never_splits_a_bearer_or_keyed_value(
         assert target.getvalue() == plugin_exec._masked(line, ()) != line, pad
 
 
+@pytest.mark.parametrize(
+    "line",
+    [json.dumps(["ab", "", "cd e"] * 400), '"' * 4000, '\\"' * 2000, "Bearer " * 600],
+    ids=["json", "quotes", "escaped", "bearer"],
+)
+def test_a_trace_cut_is_not_walked_back_through_a_line_of_quotes(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """Verify (handoff D): a line past the hold made of open-looking quotes or `Bearer`
+    is still copied in pieces of about the hold, never held whole."""
+    import io
+
+    from ge_core import plugin_exec
+
+    pieces: list[str] = []
+    real = plugin_exec._masked
+
+    def counted(text: str, material: object) -> str:
+        """The real mask, noting each piece it is given."""
+        pieces.append(text)
+        return real(text, material)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 50)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 600)
+    monkeypatch.setattr(plugin_exec, "_masked", counted)
+    target = io.StringIO()
+    plugin_exec._mask_stream(io.StringIO(line), target, ())
+    assert "".join(pieces) == line and max(map(len, pieces)) <= 1200
+
+
 def test_a_held_trace_line_is_read_again_only_after_another_hold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
