@@ -419,14 +419,34 @@ def test_the_briefs_false_pass_rule_names_the_ratings_the_registry_flags(api, ou
     assert 'doesn\'t earn "Good", no matter' in text and "top rating" not in text
 
 
-def test_a_registry_that_flags_no_rating_for_false_passes_is_refused():
-    """Review (Devin, PR B): with no rating flagged the method's rule 2 rendered a blank prohibition,
-    so the brief refuses a registry that leaves the rule nothing to refuse."""
-    registry = copy.deepcopy(ra_common.diagnosis())
+def unflagged_registry(monkeypatch):
+    """diagnosis.toml as shipped but with no rating flagged `refused_on_false_pass`."""
+    real = ra_common.load_config
+    registry = copy.deepcopy(real("diagnosis.toml"))
     for row in registry["ratings"].values():
         row.pop("refused_on_false_pass", None)
+    monkeypatch.setattr(ra_common, "load_config", lambda name: registry if name == "diagnosis.toml" else real(name))
+
+
+def test_a_registry_that_flags_no_rating_for_false_passes_is_refused(monkeypatch):
+    """Review (Devin, PR B): with no rating flagged the method's rule 2 rendered a blank prohibition,
+    so the registry loader refuses one that leaves the rule nothing to refuse."""
+    unflagged_registry(monkeypatch)
     with pytest.raises(ra_common.Fatal, match="refused_on_false_pass"):
-        ra_plan.diagnosis_slots(registry)
+        ra_common.diagnosis()
+
+
+def test_a_plan_with_nothing_left_to_analyze_still_refuses_an_unflagged_registry(api, out, capsys, monkeypatch):
+    """Review (Devin, PR B, round 4): the refusal ran only while rendering a task brief, so a plan whose
+    analyses were all valid went ahead on a registry with no false-pass rating."""
+    index = fetch(out, EARLY, LATE, RERUN)
+    for task_id, executions in ra_common.rounds(index).items():
+        if executions:
+            write_analysis(out, index, task_id)
+    unflagged_registry(monkeypatch)
+    capsys.readouterr()
+    assert ra_plan.main(["--out", str(out), "--json"]) == ra_common.EXIT_FATAL
+    assert "refused_on_false_pass" in capsys.readouterr().err
 
 
 def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):

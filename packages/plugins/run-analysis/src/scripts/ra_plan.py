@@ -312,8 +312,6 @@ def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
         ceiling = row["max_gap"]
     keys = [f"`{key}`" for key in registry["ratings"]]
     flagged = [key for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")]
-    if not flagged:
-        raise ra_common.Fatal("diagnosis.toml flags no rating `refused_on_false_pass`; the method's rule 2 needs one")
     refused = [f"`{key}`" for key in flagged]
     realism = {True: "a point the task should meet", False: "a flaw the task should not show"}
     return {

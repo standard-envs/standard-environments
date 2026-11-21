@@ -74,9 +74,12 @@ def load_config(name: str) -> dict[str, Any]:
 
 
 def diagnosis() -> dict[str, Any]:
-    """The Task QA registry of issue #2341: the pass line, tiers, ratings, owners, issue kinds and
-    realism points that the task brief renders and ra_check holds each block to."""
-    return load_config("diagnosis.toml")
+    """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to,
+    refused when no rating is flagged `refused_on_false_pass`, which the method's rule 2 needs."""
+    registry = load_config("diagnosis.toml")
+    if not any(row.get("refused_on_false_pass") for row in registry["ratings"].values()):
+        raise Fatal("diagnosis.toml flags no rating `refused_on_false_pass`; the method's rule 2 needs one")
+    return registry
 
 
 def grader_gap(own_score: float, reward: float) -> float:
