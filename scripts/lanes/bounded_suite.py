@@ -791,8 +791,6 @@ def run(
             # markers that keep its folders: nothing is left behind on a SIGTERM.
             for pid in list(running):
                 end([pid])  # the unreaped leader pins its process group
-                with contextlib.suppress(ChildProcessError):
-                    os.waitpid(pid, 0)
                 for vouched_folder in markers.get(pid, []):
                     forget_lane(vouched_folder, pid)
             stops.restore()
