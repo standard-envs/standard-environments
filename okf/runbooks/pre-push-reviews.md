@@ -98,12 +98,16 @@ An SSH push needs a keepalive (#2496). git connects to the remote and reads its 
 before it runs the hook, then leaves that connection idle while the gate runs. GitHub
 closed it during the gate, so the hook passed, git was killed by SIGPIPE writing the pack
 (exit 141, with no `failed to push some refs` line), and nothing was pushed. The hook's
-first stage refuses a push to an SSH URL (`ssh://`, `git+ssh://` or `user@host:path`),
-before mise or any lane starts, unless `GIT_SSH_COMMAND`, `core.sshCommand` or
-`ssh -G <host>` sets a nonzero `ServerAliveInterval`. The refusal names
-`make install-hooks`, which sets `core.sshCommand` to `ssh -o ServerAliveInterval=60`
-when the clone has none and keeps one already set. An HTTPS push is not checked, because
-it sends the pack on a new request.
+first stage refuses a push to an SSH URL (`ssh://`, `git+ssh://` or `user@host:path`,
+IPv6 hosts included), before mise or any lane starts, unless the ssh command git runs
+(`GIT_SSH_COMMAND`, else `core.sshCommand`) or its answer to `ssh -G -- <host>`, which
+reads its own `-F` and `-o`, sets a nonzero `ServerAliveInterval`. A command that is not
+`ssh` is checked by its text and by plain `ssh -G`. A `GIT_SSH` program, which git runs
+only when neither command is set, is not checked. The refusal names the setting to
+change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, else `make install-hooks`.
+That target sets `core.sshCommand` to `ssh -o ServerAliveInterval=60` only when the clone
+has none and no `GIT_SSH` is set, since `core.sshCommand` outranks `GIT_SSH`. An HTTPS
+push is not checked, because it sends the pack on a new request.
 
 The gate runs every project `uv` command on the selected tree's own environment. For each
 pushed revision it binds `UV_PROJECT_ENVIRONMENT` to that tree's absolute `.venv` (the
