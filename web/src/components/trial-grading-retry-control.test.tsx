@@ -627,7 +627,15 @@ it("keeps a second trial pending when the first finishes", async () => {
       <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
     </QueryClientProvider>,
   );
-  await screen.findByRole("status", { name: "Use latest version result" });
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+  // A's refreshed detail drops the offer only after its pending cleanup has run.
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Use latest version" }),
+    ).toBeNull(),
+  );
   view.rerender(
     <QueryClientProvider client={queryClient}>
       <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
