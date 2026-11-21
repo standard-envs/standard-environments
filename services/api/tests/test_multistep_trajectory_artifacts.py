@@ -1343,6 +1343,205 @@ def test_duplicate_keys_stay_protected_after_an_atif_container_overflows():
     assert "someone@example.com" not in streamed
 
 
+def test_duplicate_scalar_after_atif_overflow_keeps_download_valid():
+    """A duplicate scalar after structural overflow leaves later fields readable."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    padding = "x" * (max(run.composite_lengths()) + 1)
+    document = (
+        '{"schema_version":"ATIF-v1.7","extra":{"padding":'
+        + json.dumps(padding)
+        + ',"label":0,"label":1},"final_metrics":{"done":true}}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "extra": {"padding": padding, "label": "[redacted:credential]"},
+        "final_metrics": {"done": True},
+    }
+
+
+def test_duplicate_object_is_masked_before_a_later_sibling_flushes():
+    """A buffered later step cannot flush an earlier duplicate object raw."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Hold forty canonical characters without matching a composite value."""
+
+        def composite_lengths(self):
+            """The match span used to reproduce structural overflow."""
+            return [40]
+
+        def scrub_composite(self, value):
+            """No input fixture is itself a registered credential."""
+            return None
+
+        def __call__(self, value):
+            """Leave scalar values unchanged for this event-level fixture."""
+            return value
+
+    document = (
+        '{"schema_version":"ATIF-v1.7","steps":['
+        '{"label":1,"label":2},{"message":"xxxxxxxxxx"}]}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            StubScrubber(),
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "steps": ["[redacted:credential]", {"message": "xxxxxxxxxx"}],
+    }
+
+
+def test_duplicate_object_is_masked_before_a_later_sibling_fails_closed():
+    """A later over-bound step cannot flush an earlier duplicate object raw."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Hold forty canonical characters without matching a composite value."""
+
+        def composite_lengths(self):
+            """The match span used to reproduce structural overflow."""
+            return [40]
+
+        def scrub_composite(self, value):
+            """No input fixture is itself a registered credential."""
+            return None
+
+        def __call__(self, value):
+            """Leave scalar values unchanged for this event-level fixture."""
+            return value
+
+    document = (
+        '{"schema_version":"ATIF-v1.7","steps":['
+        '{"label":1,"label":2},{"later":{"padding":"' + "x" * 80 + '"}}]}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            StubScrubber(),
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "steps": [
+            "[redacted:credential]",
+            {"later": "[redacted:credential]"},
+        ],
+    }
+
+
+def test_duplicate_siblings_do_not_reorder_all_prior_masks(monkeypatch):
+    """Many duplicate siblings install masks without repeatedly sorting ranges."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Hold the full sibling list without matching any composite value."""
+
+        def composite_lengths(self):
+            """The registered span keeps every sibling buffered until the end."""
+            return [5000]
+
+        def scrub_composite(self, value):
+            """No input fixture is itself a registered credential."""
+            return None
+
+        def __call__(self, value):
+            """Leave scalar values unchanged for this event-level fixture."""
+            return value
+
+    sizes = []
+    original_sorted = sorted
+
+    def count_sorted(values, *args, **kwargs):
+        """Count how many range entries a sorting pass revisits."""
+        values = list(values)
+        sizes.append(len(values))
+        return original_sorted(values, *args, **kwargs)
+
+    monkeypatch.setattr(trial_artifacts, "sorted", count_sorted, raising=False)
+    document = "[" + ",".join('{"label":1,"label":2}' for _ in range(40)) + "]"
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]), StubScrubber()
+        )
+    )
+
+    assert json.loads(streamed) == ["[redacted:credential]"] * 40
+    assert sum(sizes) <= 40
+
+
+def test_atif_duplicate_key_tracking_stops_when_keys_cannot_match_a_credential(
+    monkeypatch,
+):
+    """A wide object drops its key index but still masks a nested saved login."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+
+    frames = []
+    frame_type = trial_artifacts._CompositeFrame
+
+    def capture_frame(path, is_object, seen_keys=None, preserve_subtree=False):
+        """Retain the structural frame to inspect its bounded key index."""
+        frame = frame_type(
+            path,
+            is_object,
+            seen_keys=seen_keys,
+            preserve_subtree=preserve_subtree,
+        )
+        frames.append(frame)
+        return frame
+
+    monkeypatch.setattr(trial_artifacts, "_CompositeFrame", capture_frame)
+    extra = {f"key-{index}": index for index in range(100)}
+    members = [f"{json.dumps(key)}:{json.dumps(value)}" for key, value in extra.items()]
+    members.extend(
+        [
+            '"late":0',
+            '"late":1',
+            f'"saved":{json.dumps(SAVED_LOGIN, separators=(",", ":"))}',
+        ]
+    )
+    document = '{"schema_version":"ATIF-v1.7","extra":{' + ",".join(members) + "}}"
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    extra_frame = next(frame for frame in frames if frame.path == ("extra",))
+    assert extra_frame.seen_keys is None
+    expected_extra = {**extra, "late": 1, "saved": "[redacted:credential]"}
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "extra": expected_extra,
+    }
+
+
 def test_a_streamed_atif_skips_lengths_without_open_candidates(monkeypatch):
     """A value after structural overflow streams without a second scan."""
     from ge_api.services import trial_artifacts

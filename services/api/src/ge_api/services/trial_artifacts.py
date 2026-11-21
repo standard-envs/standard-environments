@@ -3113,7 +3113,8 @@ class _CompositeFrame:
     path: tuple[str, ...] | None
     is_object: bool
     key: str | None = None
-    seen_keys: set[str] | None = None
+    seen_keys: dict[str, int] | None = None
+    seen_key_length: int = 0
     preserve_subtree: bool = False
 
 
@@ -3122,12 +3123,10 @@ _ATIF_OBJECT_PATHS = frozenset(
         (),
         ("agent",),
         ("agent", "extra"),
-        ("agent", "tool_definitions", "[]"),
         ("extra",),
         ("final_metrics",),
         ("steps", "[]"),
         ("steps", "[]", "extra"),
-        ("steps", "[]", "extra", "tool_call_details"),
         ("steps", "[]", "metrics"),
         ("steps", "[]", "metrics", "extra"),
         ("steps", "[]", "observation"),
@@ -3154,7 +3153,9 @@ _ATIF_PRESERVED_SUBTREES = frozenset(
 )
 # 2026-11-21 measured: an 8,000-level 16,001-byte stream
 # used about 257 MB with full paths.
-_MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
+_MAX_ATIF_PATH_DEPTH = max(
+    map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS | _ATIF_PRESERVED_SUBTREES)
+)
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
@@ -3180,7 +3181,6 @@ def _composite_events(
     candidates: deque[_CompositeCandidate] = deque()  # open, outermost first
     masked: dict[int, tuple[int, str]] = {}  # a held match: start -> (end, marker)
     masked_starts: deque[int] = deque()  # match starts in document order
-    deferred_duplicates: list[tuple[int, int]] = []
     fail_closed_marker = "[redacted:credential]"
     skip_depth = 0
     pending_duplicate_value = False
@@ -3205,7 +3205,7 @@ def _composite_events(
         """Whether this direct trajectory container is structural ATIF data."""
         return path is not None and (
             token == "{"
-            and path in _ATIF_OBJECT_PATHS
+            and (path in _ATIF_OBJECT_PATHS or path in _ATIF_PRESERVED_SUBTREES)
             or token == "["
             and path in _ATIF_ARRAY_PATHS
         )
@@ -3237,9 +3237,15 @@ def _composite_events(
         candidates.clear()
         masked.clear()
         masked_starts.clear()
-        deferred_duplicates.clear()
         held_start = first = next_index
         weight = length = 0
+
+    def install_mask(start: int, end: int, marker: str) -> None:
+        """Replace nested masks, then install a covering range in document order."""
+        while masked_starts and masked_starts[-1] > start:
+            del masked[masked_starts.pop()]
+        masked[start] = (end, marker)
+        masked_starts.append(start)
 
     def end_member(top: _CompositeCandidate) -> None:
         """Count *top*'s finished member once: a repeated key keeps only its last."""
@@ -3250,6 +3256,22 @@ def _composite_events(
         if (earlier := top.members.get(top.key)) is not None:
             length -= earlier + 1  # the dropped member and its comma
         top.members[top.key] = size
+
+    def retain_duplicate_keys(candidate: _CompositeCandidate) -> None:
+        """Transfer bounded member keys when a structural candidate leaves the hold."""
+        if candidate.members is None or candidate.depth > len(frames):
+            return
+        frame = frames[candidate.depth - 1]
+        if not frame.is_object:
+            return
+        keys = candidate.members
+        if frame.key is not None:
+            keys.setdefault(frame.key, 0)
+        key_length = sum(len(key) + 2 for key in keys)
+        candidate.members = None
+        if key_length <= span:
+            frame.seen_keys = keys
+            frame.seen_key_length = key_length
 
     for index, (role, token, value) in enumerate(events):
         if skip_depth:
@@ -3263,23 +3285,19 @@ def _composite_events(
             if skip_depth == 0:
                 clear_skipped(index + 1)
             continue
+        duplicate_scalar = pending_duplicate_value and role == "value"
         if pending_duplicate_value and role in ("open", "value"):
             pending_duplicate_value = False
-            if role == "value":
+            if role == "open":
                 yield "masked", "", fail_closed_marker
-                continue
-            yield "masked", "", fail_closed_marker
-            skip_depth = 1
-            frames.append(
-                _CompositeFrame(
-                    path_for_open(),
-                    token == "{",
-                    seen_keys=set()
-                    if token == "{" and preserve_atif_structure
-                    else None,
+                skip_depth = 1
+                frames.append(
+                    _CompositeFrame(
+                        path_for_open(),
+                        token == "{",
+                    )
                 )
-            )
-            continue
+                continue
         top = candidates[-1] if candidates else None
         frame = frames[-1] if frames and frames[-1].is_object else None
         duplicate_key = role == "key" and (
@@ -3307,6 +3325,9 @@ def _composite_events(
         preserve_subtree = (
             preserve_subtree_for_open(open_path) if role == "open" else False
         )
+        structural = role == "open" and (
+            is_atif_structure(token, open_path) or preserve_subtree
+        )
         if role == "key":
             size = canonical_json_length(value) if candidates else 0
         elif role == "value":
@@ -3329,7 +3350,7 @@ def _composite_events(
                     length,
                     {} if token == "{" else None,
                     len(frames) + 1,
-                    is_atif_structure(token, open_path) or preserve_subtree,
+                    structural,
                 )
             )
         # Count dropped duplicate members, but use the form retained for matching.
@@ -3340,16 +3361,27 @@ def _composite_events(
         if role == "key" and top is not None:
             top.key = value
         if role == "key" and frames:
-            frames[-1].key = value
-            if frames[-1].seen_keys is not None:
-                frames[-1].seen_keys.add(value)
+            frame = frames[-1]
+            frame.key = value
+            if frame.seen_keys is not None and value not in frame.seen_keys:
+                key_weight = len(value) + 2
+                if frame.seen_key_length + key_weight > span:
+                    # Distinct key names alone now exceed any registered match.
+                    # Nested values still open their own credential candidates.
+                    frame.seen_keys = None
+                    frame.seen_key_length = 0
+                else:
+                    frame.seen_keys[value] = 0
+                    frame.seen_key_length += key_weight
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
+        if duplicate_scalar:
+            install_mask(index, index + 1, fail_closed_marker)
         if candidates and weight - candidates[0].weight > span:
             failed_closed = False
             while candidates and weight - candidates[0].weight > span:
                 if candidates[0].structural and not candidates[0].duplicate:
-                    candidates.popleft()
+                    retain_duplicate_keys(candidates.popleft())
                     continue
                 start = candidates[0].start
                 skip_depth = (
@@ -3372,32 +3404,20 @@ def _composite_events(
                 continue
         if role == "close" and candidates:
             closed = candidates.pop()
-            if closed.duplicate:
-                deferred_duplicates.append((closed.start, index + 1))
             # A nest's containers differ in length: one per length is canonicalised.
+            marker = None
             if length - closed.length in lengths:
                 start = closed.start - held_start
                 end = index + 1 - held_start
-                if (marker := match(_held_value(held[start:end]))) is not None:
-                    while masked_starts and masked_starts[-1] > closed.start:
-                        del masked[masked_starts.pop()]
-                    masked[closed.start] = (index + 1, marker)
-                    masked_starts.append(closed.start)
-        if not candidates and deferred_duplicates:
-            for duplicate_start, duplicate_end in sorted(deferred_duplicates):
-                if any(
-                    start <= duplicate_start and end >= duplicate_end
-                    for start, (end, _) in masked.items()
-                ):
-                    continue
-                for start in tuple(masked):
-                    end, _ = masked[start]
-                    if duplicate_start <= start and end <= duplicate_end:
-                        del masked[start]
-                        masked_starts.remove(start)
-                masked[duplicate_start] = (duplicate_end, fail_closed_marker)
-                masked_starts = deque(sorted((*masked_starts, duplicate_start)))
-            deferred_duplicates.clear()
+                marker = match(_held_value(held[start:end]))
+            if closed.duplicate:
+                install_mask(
+                    closed.start,
+                    index + 1,
+                    marker or fail_closed_marker,
+                )
+            elif marker is not None:
+                install_mask(closed.start, index + 1, marker)
         limit = candidates[0].start if candidates else index + 1
         while first < limit:
             if first in masked:
@@ -3417,9 +3437,6 @@ def _composite_events(
                 _CompositeFrame(
                     open_path,
                     token == "{",
-                    seen_keys=set()
-                    if token == "{" and preserve_atif_structure
-                    else None,
                     preserve_subtree=preserve_subtree,
                 )
             )
