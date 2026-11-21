@@ -35,6 +35,9 @@ command=${GIT_SSH_COMMAND-$configured}
 case ${command:-ssh} in
   ssh | ssh\ * | */ssh | */ssh\ *) ask=${command:-ssh} given= ;;
   *)
+    # Review (#2506), shown invalid: a non-OpenSSH client such as plink that names no
+    # interval is judged by OpenSSH's config. No dev host runs one (mise.lock serves only
+    # linux-x64 and macos-arm64), and such a push still reaches the gate, as before #2496.
     ask=ssh
     given=$(printf '%s\n' "$command" |
       grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
