@@ -1103,6 +1103,9 @@ def _shared_guard_readers(path: str) -> list[str]:
     ]
 
 
+# Motion's install from its own lockfile, which its check and its compile graph run.
+MOTION_INSTALL = ("pnpm", "--dir", "motion", "install", "--frozen-lockfile")
+
 # Self-contained JavaScript packages outside web/: a path prefix and the commands, run
 # from the repository root, that check everything under it. The next one is a row.
 NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -1129,7 +1132,7 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     # Motion renders web's components, and its imports resolve from web's packages.
     "motion/": (
         ("make", "web/node_modules"),
-        ("pnpm", "--dir", "motion", "install", "--frozen-lockfile"),
+        MOTION_INSTALL,
         ("pnpm", "--dir", "motion", "run", "typecheck"),
         ("pnpm", "--dir", "motion", "test"),
     ),
@@ -1146,24 +1149,64 @@ NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
 }
 
 # Each package's tsconfig, whose `tsc --listFilesOnly` names the files outside the
-# package's prefix that it compiles. The next one is a row.
-NODE_PACKAGE_GRAPHS: dict[str, str] = {"motion/": "motion/tsconfig.json"}
+# package's prefix that it compiles, and the install that puts that tsc in place.
+NODE_PACKAGE_GRAPHS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "motion/": ("motion/tsconfig.json", MOTION_INSTALL),
+}
 
 # What tsc can compile or resolve; a change to anything else never reads a graph.
 TSC_SUFFIXES = frozenset(
     {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"}
 )
 
+# The files a package's node_modules is installed from.
+PACKAGE_MANIFESTS = ("package.json", "pnpm-lock.yaml", "package-lock.json")
+
+# Each declaration file's runtime module, which a package's tests load instead.
+DECLARATION_RUNTIMES = {".d.ts": ".js", ".d.mts": ".mjs", ".d.cts": ".cjs"}
+
+
+def _graph_entries(root: Path, path: Path) -> list[str]:
+    """The repository files one compiled *path* stands for: itself, its runtime module,
+    and the manifests of the nearest package under *root* that holds it."""
+    name = path.as_posix()
+    runtimes = [
+        name.removesuffix(declaration) + runtime
+        for declaration, runtime in DECLARATION_RUNTIMES.items()
+        if name.endswith(declaration)
+    ]
+    package = next(
+        (
+            folder
+            for folder in path.parents
+            if (root / folder / "package.json").is_file()
+        ),
+        None,
+    )
+    manifests = [
+        (package / manifest).as_posix()
+        for manifest in PACKAGE_MANIFESTS
+        if package is not None and (root / package / manifest).is_file()
+    ]
+    return [name, *runtimes, *manifests]
+
 
 @functools.cache
 def compile_graph(root: str, prefix: str) -> frozenset[str] | None:
-    """The repository files under *root* that *prefix*'s own tsc compiles, or None
-    when that tsc is not installed or fails, so the caller selects the package."""
+    """The repository files under *root* that *prefix*'s own tsc compiles or installs
+    from, installing that tsc when absent; None when either step fails."""
+    tsconfig, install = NODE_PACKAGE_GRAPHS[prefix]
     tsc = Path(root, prefix, "node_modules", ".bin", "tsc")
     if not tsc.is_file():
-        return None
+        installed = subprocess.run(
+            list(install), cwd=root, capture_output=True, text=True, check=False
+        )
+        if installed.returncode or not tsc.is_file():
+            return None
+    # Review (pre-push), shown invalid: no timeout, as Code rule 12 allows no cap
+    # without a recorded incident, and no tsc hang is on record.
     listed = subprocess.run(
-        [str(tsc), "-p", NODE_PACKAGE_GRAPHS[prefix], "--listFilesOnly"],
+        [str(tsc), "-p", tsconfig, "--listFilesOnly"],
         cwd=root,
         capture_output=True,
         text=True,
@@ -1171,22 +1214,40 @@ def compile_graph(root: str, prefix: str) -> frozenset[str] | None:
     )
     if listed.returncode:
         return None
+    base = Path(root)
     files = (Path(line).resolve() for line in listed.stdout.splitlines() if line)
     return frozenset(
-        path.relative_to(root).as_posix()
+        entry
         for path in files
-        if path.is_relative_to(root) and "node_modules" not in path.parts
+        if path.is_relative_to(base)
+        and "node_modules" not in path.relative_to(base).parts
+        for entry in _graph_entries(base, path.relative_to(base))
     )
 
 
+def _reads_graph(path: str) -> bool:
+    """Whether a change to *path* can alter a compile graph: TS, JS, JSON or a
+    package manifest."""
+    return Path(path).suffix in TSC_SUFFIXES or Path(path).name in PACKAGE_MANIFESTS
+
+
+def _reached(path: str, graph: frozenset[str]) -> bool:
+    """Whether *graph* holds a file in *path*'s folder, to two levels, where a deleted
+    file may have been compiled; tsc skips a missing import and still exits 0."""
+    folder = Path(path).parent.parts[:2]
+    return any(Path(name).parent.parts[:2] == folder for name in graph)
+
+
 def _compiles(prefix: str, paths: list[str]) -> bool:
-    """Whether *prefix*'s compile graph holds a changed TS, JS or JSON path; a missing
-    graph or a deleted path the graph cannot place selects the package."""
-    compiled = [p for p in paths if Path(p).suffix in TSC_SUFFIXES]
-    if prefix not in NODE_PACKAGE_GRAPHS or not compiled:
+    """Whether *prefix*'s compile graph holds a changed path that can alter it; a
+    missing graph, or a deleted path in a folder the graph reaches, selects it."""
+    changed = [p for p in paths if _reads_graph(p)]
+    if prefix not in NODE_PACKAGE_GRAPHS or not changed:
         return False
     graph = compile_graph(str(Path.cwd().resolve()), prefix)
-    return graph is None or any(p in graph or not Path(p).exists() for p in compiled)
+    return graph is None or any(
+        p in graph or (not Path(p).exists() and _reached(p, graph)) for p in changed
+    )
 
 
 def node_packages(paths: list[str]) -> list[str]:
