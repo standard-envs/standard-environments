@@ -393,8 +393,8 @@ connected makes no read and holds no subscription while it has rows for the page
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state, and `20261115_retry_state_missed_wakes` replaces
 its triggers (its downgrade rebuilds the first set exactly). The current registry,
-`RETRY_TABLES`, watches each column `read_run_group_operator_retry_state` and its helpers
-use that is written after insert: a job's `status`, `finished_at`, `cancel_requested_at`,
+`RETRY_TABLES`, watches the independently changed columns `read_run_group_operator_retry_state`
+and its helpers use after insert: a job's `status`, `finished_at`, `cancel_requested_at`,
 `terminal_status`, `failure_stage`, `failure_reason`, `failure_retryable`,
 `retained_output_ref` or `purged_at`; a trial's `job_id`, `finished_at`, `exception_type`,
 `harbor_payload` or `task_id` (a Regrade joins its task by it and `recorded_version_refusal`
@@ -418,6 +418,8 @@ and `job_gateway_routes` (which stops a Regrade). Every retry trigger fires once
 statement and reads its transition tables: an update pairs each new row with its old one by
 the table's primary key and wakes only for rows where a watched entry's value changed. A
 registry entry is a column or an expression led by its column (`state = 'open'`).
+The local-lane regrade also reads `trial_name`: ingestion writes it with the watched
+`harbor_payload` in the same upsert, and the real-ingest test holds that coupling and wake.
 
 A job's, trial's or reward's write names the groups of its job and, for a trial-page
 regrade (which joins no group), the groups of the trial it regrades. A member or campaign
@@ -466,7 +468,8 @@ window.
 
 The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
-each naming its writers), `RETRY_ACCESS` or `RETRY_LOADED` (the four tables SQLAlchemy
+each naming its writers), `RETRY_CO_WRITTEN` (mapping a column to the watched field its
+writer changes with it), `RETRY_ACCESS` or `RETRY_LOADED` (the four tables SQLAlchemy
 loads with each job, placed on their `job_id` join column alone, so a value of theirs
 that the read uses fails the guard). It holds the head's triggers to
 the registry, each per statement with its transition tables, and the downgrade's to
@@ -484,7 +487,7 @@ joined) relationship loads with it, deferring its unplaced columns (not listed, 
 primary key, its table not `row`) so that reading one raises, and fails naming the
 column; a joined eager load or a refresh that fills one past the deferral fails too.
 The guard's group holds one row of each `RETRY_LOADED` table on its slots' jobs, so
-that pass has rows to defer. `RETRY_PLACES` merges the four lists for it.
+that pass has rows to defer. `RETRY_PLACES` merges those lists for it.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
