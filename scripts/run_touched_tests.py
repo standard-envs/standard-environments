@@ -24,9 +24,6 @@ try:
     import surface_map
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
-=======
-    from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
->>>>>>> 29795af6a (Keep a nested scope under the gate's root, honor an ignored signal, and reap every open scope)
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -34,10 +31,7 @@ try:
     from surface_map import test_roots
 except ModuleNotFoundError:
     from scripts import surface_map
-<<<<<<< HEAD
     from scripts.compile_graph import compile_graph, reached, reads_graph
-=======
->>>>>>> 29795af6a (Keep a nested scope under the gate's root, honor an ignored signal, and reap every open scope)
     from scripts.gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
