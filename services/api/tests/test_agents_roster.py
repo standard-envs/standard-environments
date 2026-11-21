@@ -618,11 +618,14 @@ async def test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform
 async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     """460: every LITELLM_BYOK row's runnable keys become user-funded routes,
-    listed through the real adapter over the recorded `/models` body."""
+    listed from the stored list the real adapter took over the recorded body."""
+    from test_credential_models_api import _store_listing
+
     from ge_api.deps import get_harness_registry, get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
@@ -682,10 +685,10 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
             transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
         ),
     )
+    service = ModelCatalogService({"deepseek": source}, MODEL_PROVIDERS)
+    await _store_listing(session, UUID(credential_id), service, "deepseek")
     api_app.dependency_overrides[get_harness_registry] = retained_registry
-    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
-        {"deepseek": source}, MODEL_PROVIDERS
-    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
@@ -715,12 +718,16 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
 async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
     case: str,
 ) -> None:
     """Issue 1784: every own key is a route, but a read lists the default (else the
-    newest) and named keys, and a provider's others only when those list no model."""
+    newest) and named keys, and a provider's others only when those list no model.
+    PR 2552: the key that took the stored list reads it, any other asks its provider."""
+    from test_credential_models_api import _store_listing
+
     from ge_api.deps import get_harness_registry, get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
@@ -800,14 +807,21 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         Path(__file__).resolve().parents[3]
         / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
     ).read_bytes()
+    asked: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """The recorded reply, noting each request the provider receives."""
+        asked.append(str(request.url))
+        return httpx.Response(200, content=body)
+
     source = OpenAICompatibleModelsCatalog(
         MODEL_PROVIDERS["deepseek"],
         api_app.state.services.secrets,
-        transport=httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
-        ),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
     service = _Recorded({"deepseek": source}, MODEL_PROVIDERS)
+    await _store_listing(session, UUID(ids[0]), service, "deepseek")
+    asked.clear()
     api_app.dependency_overrides[get_harness_registry] = retained_registry
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
     api_app.state.services = dataclasses.replace(
@@ -849,16 +863,21 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         assert sorted(service.listed) == sorted(ids)
         assert set(routes) == set(ids) - {service.listed[0]}
         assert all(choices == listed for choices in routes.values())
+    # The key the list was taken with asks no one; every other listed key asks once.
+    assert len(asked) == len([key for key in service.listed if key != ids[0]])
 
 
 async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     """The opencode bug (2026-10-22): an Anthropic key funds a gateway harness;
     claude-code takes the key itself, so it gets no own-key gateway route."""
+    from test_credential_models_api import _store_listing
+
     from ge_api.deps import get_harness_registry, get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
@@ -921,10 +940,10 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
             transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body))
         ),
     )
+    service = ModelCatalogService({"anthropic": source}, MODEL_PROVIDERS)
+    await _store_listing(session, UUID(credential_id), service, "anthropic")
     api_app.dependency_overrides[get_harness_registry] = retained_registry
-    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
-        {"anthropic": source}, MODEL_PROVIDERS
-    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
@@ -959,8 +978,8 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
 async def _own_key_gateway(
     api_app, monkeypatch: pytest.MonkeyPatch, *, listing_status: int = 200
 ):
-    """The gateway set up for own keys, listing Anthropic from its recorded reply;
-    `listing_status=401` is Anthropic refusing the key, as it does a dead one."""
+    """The gateway set up for own keys, yielding the service that lists Anthropic from
+    its recorded reply; `listing_status=401` is Anthropic refusing a dead key."""
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
@@ -992,11 +1011,10 @@ async def _own_key_gateway(
         ),
         gateway_route_lifecycle=object(),
     )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
-        {"anthropic": source}, MODEL_PROVIDERS
-    )
+    service = ModelCatalogService({"anthropic": source}, MODEL_PROVIDERS)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
-        yield
+        yield service
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
         api_app.state.services = before
@@ -1005,13 +1023,16 @@ async def _own_key_gateway(
 async def test_plugin_picks_offer_a_graph_harness_on_a_key_the_gateway_can_call(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     """The Alert triage card (2026-11-12): langgraph has no trial route, yet a plugin
     runs it on an Anthropic key, so the plugin picker offers it; a launch does not."""
+    from test_credential_models_api import _store_listing
+
     headers = as_user(users["contributor"])
-    async with _own_key_gateway(api_app, monkeypatch):
+    async with _own_key_gateway(api_app, monkeypatch) as service:
         credential_id = await _register(
             client,
             users,
@@ -1020,6 +1041,7 @@ async def test_plugin_picks_offer_a_graph_harness_on_a_key_the_gateway_can_call(
             label="my_anthropic",
             secret="sk-ant-api03-private-A9x_Kd3Qw8Ex2mQw8Ex2m",
         )
+        await _store_listing(session, UUID(credential_id), service, "anthropic")
         picked = await client.get(
             "/agents?agent=langgraph&plugin_picks=true", headers=headers
         )
@@ -1108,11 +1130,14 @@ async def test_plugin_picks_say_so_when_no_key_lists_its_models(
 async def test_plugin_picks_offer_no_key_route_a_plugin_save_refuses(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     """grok-build (CodeRabbit, PR 1803): a trial routes own keys through its gateway
     proof, a plugin run takes its sign-in only, so a plugin pick lists no key route."""
+    from test_credential_models_api import _store_listing
+
     from ge_api.deps import get_harness_registry
 
     observed = datetime.now(UTC)
@@ -1146,7 +1171,7 @@ async def test_plugin_picks_offer_no_key_route_a_plugin_save_refuses(
     headers = as_user(users["contributor"])
     api_app.dependency_overrides[get_harness_registry] = retained_registry
     try:
-        async with _own_key_gateway(api_app, monkeypatch):
+        async with _own_key_gateway(api_app, monkeypatch) as service:
             credential_id = await _register(
                 client,
                 users,
@@ -1155,6 +1180,7 @@ async def test_plugin_picks_offer_no_key_route_a_plugin_save_refuses(
                 label="my_anthropic",
                 secret="sk-ant-api03-private-A9x_Kd3Qw8Ex2mQw8Ex2m",
             )
+            await _store_listing(session, UUID(credential_id), service, "anthropic")
             trial = await client.get("/agents?agent=grok-build", headers=headers)
             picked = await client.get(
                 "/agents?agent=grok-build&plugin_picks=true", headers=headers
@@ -3167,9 +3193,9 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
     assert claude(second) == ["anthropic/claude-b"]
 
 
-async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() -> None:
-    """191 item 3: one warm fetch per platform-keyed provider (openrouter always, 193);
-    the CLI rows read stored lists, so an Anthropic catalog key warms nothing."""
+async def test_platform_keyed_providers_are_the_ones_holding_a_platform_key() -> None:
+    """191 item 3: openrouter is always platform-keyed (193); the CLI rows read stored
+    lists, so an Anthropic catalog key adds none."""
     from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -3195,22 +3221,12 @@ async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() ->
             CredentialProvider.ANTHROPIC: "sk-ant-operator",
         },
     )
-    assert set(keyed.platform_keyed_provider_ids()) == {"openai", "openrouter"}
-    tasks = catalogs_service.schedule_platform_catalog_warm(keyed)
-    try:
-        assert len(tasks) == 2
-        await asyncio.gather(*tasks)
-    finally:
-        for task in tasks:
-            task.cancel()
-
     unkeyed = build_model_catalog_service(
         _NoOpenRouterGateway(), secret_store=_FakeSecretStore(), catalog_keys={}
     )
+
+    assert set(keyed.platform_keyed_provider_ids()) == {"openai", "openrouter"}
     assert unkeyed.platform_keyed_provider_ids() == ("openrouter",)
-    unkeyed_tasks = catalogs_service.schedule_platform_catalog_warm(unkeyed)
-    assert len(unkeyed_tasks) == 1
-    await asyncio.gather(*unkeyed_tasks)
 
 
 async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
@@ -4074,24 +4090,6 @@ def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> N
     )
 
 
-async def test_shutdown_awaits_cancelled_warm_up_tasks() -> None:
-    """Codex, PR 262: cancel() alone left HTTP cleanup running past lifespan."""
-    import asyncio
-
-    from ge_api.services.model_catalogs import cancel_platform_catalog_warm
-
-    started = asyncio.Event()
-
-    async def hang() -> None:
-        started.set()
-        await asyncio.Event().wait()
-
-    task = asyncio.create_task(hang())
-    await started.wait()
-    await cancel_platform_catalog_warm([task])
-    assert task.done() and task.cancelled()
-
-
 async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_rows() -> (
     None
 ):
@@ -4146,6 +4144,10 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
     class FakeCatalogs:
         def provider_for_harness(self, name: str) -> ModelProvider | None:
             return None
+
+        def reading(self, _stored_account):
+            """This service: the fake lists no stored account."""
+            return self
 
         async def catalog(self, provider_id, *, credential=None, freshness=None):
             fetched.append(
@@ -4225,6 +4227,10 @@ async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog(
     class FakeCatalogs:
         def provider_for_harness(self, name: str):
             return None
+
+        def reading(self, _stored_account):
+            """This service: the fake lists no stored account."""
+            return self
 
         async def catalog(self, provider_id, *, credential=None, freshness=None):
             return ModelCatalog(

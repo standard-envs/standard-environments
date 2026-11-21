@@ -1,0 +1,161 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:31:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited harbor-harness-matrix paragraph and the platform-gateway secret-ref, failure-cache, paid-admission and platform_catalogs paragraphs against provider_http_catalogs.py, model_catalogs.py (stored_provider_ids, has_stored_list, the stored-ids test) and the settings Refresh route (409/502 branches); other sections of both notes were not re-read."
+  details: "Provider catalog cache removed (2026-11-21): provider_http_catalogs.py lists live and holds no list; page reads take stored platform_catalogs rows (openrouter, openai, anthropic, google) or the group list in user_cli_models; the Refresh route stores and names those providers in cleared."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:31:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited harbor-harness-matrix paragraph and the platform-gateway secret-ref, failure-cache, paid-admission and platform_catalogs paragraphs against provider_http_catalogs.py, model_catalogs.py (stored_provider_ids, has_stored_list, the stored-ids test) and the settings Refresh route (409/502 branches); other sections of both notes were not re-read."
+  details: "Provider catalog cache removed (2026-11-21): provider_http_catalogs.py lists live and holds no list; page reads take stored platform_catalogs rows (openrouter, openai, anthropic, google) or the group list in user_cli_models; the Refresh route stores and names those providers in cleared."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:31:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored-list and catalog refresh paragraph against the settings Refresh route and CatalogRefreshRead (cleared names stored providers); the rest of the note was not re-read."
+  details: "The Refresh catalog sentence now says the call also stores the OpenAI, Anthropic and Google lists that have a platform key (2026-11-21)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:31:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Deployment switches and the capability report section against capabilities.catalog_capabilities, ModelCatalogService.catalog (display read) and StoredPlatformCatalog.read (a stored row reads FRESH, a missing row reads provider_unavailable); the rest of the runbook was not re-read."
+  details: "Added the sentence saying catalog:openai, catalog:anthropic and catalog:google read like catalog:openrouter since the stored-list change (2026-11-21)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for warm, schedule_live_report, platform_catalog, model_catalogs, catalogs/refresh, refreshCredentialCatalog and provider_http_catalogs. Only live-events.md names the platform_models row, which still states what refresh_platform_catalogs sends; the other bodies were not read beyond the hits."
+  details: "Named only because main.py (boot warm-up removed) and web/src/data/client.ts (one doc comment) changed; the notes' own text did not change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for warm, schedule_live_report, platform_catalog, model_catalogs, catalogs/refresh, refreshCredentialCatalog and provider_http_catalogs. Only live-events.md names the platform_models row, which still states what refresh_platform_catalogs sends; the other bodies were not read beyond the hits."
+  details: "Named only because main.py (boot warm-up removed) and web/src/data/client.ts (one doc comment) changed; the notes' own text did not change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for warm, schedule_live_report, platform_catalog, model_catalogs, catalogs/refresh, refreshCredentialCatalog and provider_http_catalogs. Only live-events.md names the platform_models row, which still states what refresh_platform_catalogs sends; the other bodies were not read beyond the hits."
+  details: "Named only because main.py (boot warm-up removed) and web/src/data/client.ts (one doc comment) changed; the notes' own text did not change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for warm, schedule_live_report, platform_catalog, model_catalogs, catalogs/refresh, refreshCredentialCatalog and provider_http_catalogs. Only live-events.md names the platform_models row, which still states what refresh_platform_catalogs sends; the other bodies were not read beyond the hits."
+  details: "Named only because main.py (boot warm-up removed) and web/src/data/client.ts (one doc comment) changed; the notes' own text did not change."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for warm, schedule_live_report, platform_catalog, model_catalogs, catalogs/refresh, refreshCredentialCatalog and provider_http_catalogs. Only live-events.md names the platform_models row, which still states what refresh_platform_catalogs sends; the other bodies were not read beyond the hits."
+  details: "Named only because main.py (boot warm-up removed) and web/src/data/client.ts (one doc comment) changed; the notes' own text did not change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for settings-credentials, catalogs/refresh, Refresh catalog, clear_cache, provider_http_catalogs, model_catalogs, test_credentials and test_jobs_api. docs-authoring.md only names a different paragraph; the other bodies were not read beyond the hits."
+  details: "Named only because settings-credentials.json, test_credentials.py and test_jobs_api.py changed; the note's own text did not change."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for settings-credentials, catalogs/refresh, Refresh catalog, clear_cache, provider_http_catalogs, model_catalogs, test_credentials and test_jobs_api. docs-authoring.md only names a different paragraph; the other bodies were not read beyond the hits."
+  details: "Named only because settings-credentials.json, test_credentials.py and test_jobs_api.py changed; the note's own text did not change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:32:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for settings-credentials, catalogs/refresh, Refresh catalog, clear_cache, provider_http_catalogs, model_catalogs, test_credentials and test_jobs_api. docs-authoring.md only names a different paragraph; the other bodies were not read beyond the hits."
+  details: "Named only because settings-credentials.json, test_credentials.py and test_jobs_api.py changed; the note's own text did not change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:06:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key route paragraph, the per-key listing paragraph and the gateway stored-list paragraph of agent-roster.md against own_key_catalogs.py, StoredAccountCatalogs in services/model_catalogs.py (the listed_with check), _HttpCatalog._stored_display and the picker's listingExpiresAt; the rest of the note was not re-read."
+  details: "Round 1 of PR 2552: an own-key route's choices come from the group list for the key it was listed_with and any other key lists live until T14b; the per-key page read takes a stored list only where its source binds one; the picker no longer re-asks an already-expired stored list."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:06:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list and Refresh paragraphs of harbor-harness-matrix.md against StoredAccountCatalogs, the Refresh route's cleared list and the gateway proxy check in routers/settings.py; other sections were not re-read."
+  details: "Round 1 of PR 2552: the stored group list serves only the key it was listed_with, and Refresh names a gateway provider in cleared once its proxy is wired."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:29:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited picker paragraph (listingExpiresAt, rosterObservedAt, rosterWithListings) and the own-key route paragraph against agent-selector.tsx, harness-routing.ts, own_key_catalogs.py (a key with no stored list is dropped) and StoredAccountCatalogs/listed_catalog in services/model_catalogs.py; the rest of the note was not re-read."
+  details: "Round 2 of PR 2552: a roster route observed after a held listing wins and the picker asks again once per roster read; a key whose group has no stored list yet is dropped as a refused key is; the owner read is one snapshot."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:29:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read and listed_catalog in services/model_catalogs.py; other sections were not re-read."
+  details: "The listed_with check and the list answered come from one read of the group row (PR 2552 round 2)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:39:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph and the own-key route paragraph against agent-selector.tsx (the listings subscription, rosterObservedAt) and StoredAccountCatalogs.read in services/model_catalogs.py (a group with only failed listings reads live); the rest of the note was not re-read."
+  details: "Round 3 of PR 2552: a listings event drops held credential listings; any key of a group with only failed listings lists live."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:39:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read (the failed-only group branch); other sections were not re-read."
+  details: "A key of a group with only failed listings lists live (PR 2552 round 3)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:48:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph against agent-selector.tsx (the listings subscription and its heardAt guard) and the own-key paragraph against StoredAccountCatalogs.read (a refused key reads its own refusal); other sections were not re-read."
+  details: "Round 4 of PR 2552: the ready replay asks nothing; a not-refused key of a failed-only group lists live."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:48:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read (a refused key keeps its own refusal); other sections were not re-read."
+  details: "A key not refused of a failed-only group lists live (PR 2552 round 4)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:53:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on subscriptions and readUntil against LiveEvents in web/src/lib/live-events.tsx (add, rerun, the ready and resync handlers, heardAt); the rest of the note was not re-read."
+  details: "Round 4 of PR 2552: heardAt and the recovery time a callback subscription can compare."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:53:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph against agent-selector.tsx and live-events.tsx (heardAt covers frames, reconnects and resync); other sections were not re-read."
+  details: "Round 4 of PR 2552: a reconnect or resync re-asks held listings; the first ready replay does not."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events, LiveEvents, heardAt, listings and resync mentions and read its Live subjects section (lines 69-80); it covers documentation live subjects and says nothing about callback subscriptions or ready replay. The rest of the note was not read."
+  details: "Named only because live-events.md changed in PR 2552 (heardAt, recovery time for callback subscriptions)."

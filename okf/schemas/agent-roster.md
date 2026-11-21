@@ -100,7 +100,15 @@ the worker's start pass and the admin refresh store each provider's
 returns the models as the last sync marked them (the sync marks a price older than 24
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
-no rows. A read loads these rows only for a full (not `defer_models`) read by a caller who
+no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) reads the roster again
+at the earliest price deadline still ahead when it loaded, and for none already past,
+since a stored list read at any age returns the same row. It also drops a held
+credential listing and asks again once, per roster read, when a route of that credential
+was observed after the listing (`rosterObservedAt`), and `rosterWithListings` leaves such
+a route to the roster until then. A `listings:{viewer}` frame (a sweep or Refresh models
+storing a group list, or a refresh queued or claimed) drops every held listing and aborts
+the reads in flight, as does a reconnect or resync, which may have missed one; the first
+ready replay of the subject is neither (`LiveEvents.heardAt`) and asks nothing. A read loads these rows only for a full (not `defer_models`) read by a caller who
 may spend owner keys and not on a `plugin_picks` read, in a deployment with the gateway
 route lifecycle and LiteLLM proxy configured; whether a harness then lists the platform
 route still depends on its retained gateway proof. A sync whose stored
@@ -135,7 +143,7 @@ route tuple instead of deduplicating by model string alone.
 Every runnable API key of a provider with an own-key row (CheaperInference, DeepSeek
 since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
 route to each gateway-proven harness, its `provider` the key's own and its `choices` the
-key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
+key's stored list, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
 Since 2026-11-13 (#1784) a full read lists only the keys a `credential=<id>` names and
 each provider's default key. A provider with no default key has its newest key listed
 instead, because a fresh pick takes the first route, so a first pick still gets a model.
@@ -144,7 +152,13 @@ keys too, in one more round. Every other key's route is still offered, with empt
 and no `freshness`, and costs no listing. Those keys are rechecked in one query once the
 listings return, so a key revoked during the read is dropped, as a listed one is. `own_key_catalogs` in
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
-`list_agent_roster` builds the routes from what it returns.
+`list_agent_roster` builds the routes from what it returns. Since 2026-11-21 (PR 2552) a
+listed key reads the group list in `user_cli_models` with no call to its provider, but only
+the key that list was `listed_with` (the group row is read once, so the owner and the
+list come from one snapshot); another key of the group, or any key not refused of a
+group with only failed listings, asks its provider on each read, until each key has its
+own stored list (T14b); a refused key reads its own refusal. A key whose group has no stored list
+yet reads `listing` and is dropped, as a key its provider refuses is.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
@@ -157,7 +171,9 @@ OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same che
 prompt lets through is also launched. The per-key listing those routes read
 (`GET /settings/credentials/{id}/models`) lists an API key through its provider's own-key row
 with `own_key_catalog`, the catalog the roster and admission use; before, an Anthropic key took
-claude-code's CLI-listed row and read `listing` forever, hiding the route.
+claude-code's CLI-listed row and read `listing` forever, hiding the route. Since
+2026-11-21 that read takes the stored list wherever its source binds one and lists live
+where it does not (the OpenRouter gateway source keeps its own cache).
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.

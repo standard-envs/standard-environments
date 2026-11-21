@@ -3911,7 +3911,8 @@ class AgentCatalogModelRead(BaseModel):
 
 
 class CatalogRefreshRead(BaseModel):
-    """Acknowledges an operator "refresh now" request (191)."""
+    """Acknowledges an operator "refresh now" request (191); `cleared` names each
+    provider whose list was stored or cleared."""
 
     cleared: list[str]
 

@@ -142,10 +142,6 @@ from ge_api.services.gateway_cleanup import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
-from ge_api.services.model_catalogs import (
-    cancel_platform_catalog_warm,
-    schedule_platform_catalog_warm,
-)
 from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
@@ -294,7 +290,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     artifact_storage = None
     original_artifact_storage = None
-    warm_tasks = []
     live_tasks = []
     site_counts: SiteCountsPublisher | None = None
     catalog_search: CatalogSearchHolder | None = None
@@ -316,9 +311,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
             catalog_keys=resolved_catalog_keys(api_settings),
             stored=stored_platform_catalogs(app.state.sessionmaker),
         )
-        # 191: best-effort, non-blocking -- a broken platform key must not delay
-        # boot, and the TTL cache already covers every read that follows.
-        warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
         # Catalog writes notify; this recounts once per burst for the landing's KV.
         site_counts = SiteCountsPublisher(
             app.state.sessionmaker, landing_kv(api_settings)
@@ -396,7 +388,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.services,
             app.state.model_catalogs,
             app.state.sessionmaker,
-            warm_tasks,
         )
         yield
     finally:
@@ -408,7 +399,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # The start pass and every background start end before the engine does.
         await stop_beside()
         await cancel_live_report(live_tasks)
-        await cancel_platform_catalog_warm(warm_tasks)
         try:
             if listener is not None:
                 await listener.close()

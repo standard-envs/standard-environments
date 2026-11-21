@@ -186,10 +186,8 @@ async def _live_report(
     services: Services,
     catalogs: ModelCatalogService,
     sessionmaker: async_sessionmaker[AsyncSession],
-    after: Sequence[asyncio.Task[None]],
 ) -> None:
-    """Wait for the catalog warm-up, then log live capabilities; a failure only logs."""
-    await asyncio.gather(*after, return_exceptions=True)
+    """Log live capabilities; a failure only logs."""
     try:
         async with sessionmaker() as session:
             log_capabilities(await live_capabilities(services, catalogs, session))
@@ -201,10 +199,9 @@ def schedule_live_report(
     services: Services,
     catalogs: ModelCatalogService,
     sessionmaker: async_sessionmaker[AsyncSession],
-    after: Sequence[asyncio.Task[None]],
 ) -> list[asyncio.Task[None]]:
     """Start the live report in the background, so boot never waits on a probe."""
-    return [asyncio.create_task(_live_report(services, catalogs, sessionmaker, after))]
+    return [asyncio.create_task(_live_report(services, catalogs, sessionmaker))]
 
 
 async def cancel_live_report(tasks: Sequence[asyncio.Task[None]]) -> None:

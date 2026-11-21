@@ -639,6 +639,8 @@ async def test_an_anthropic_keys_route_listing_is_its_own_key_catalog(
 ) -> None:
     """Live launcher (2026-10-22): the per-key listing took claude-code's CLI-listed
     row, read `listing` forever, and hid the opencode Anthropic route."""
+    from test_credential_models_api import _store_listing
+
     from ge_core.models.model_providers import MODEL_PROVIDERS
 
     credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
@@ -647,6 +649,7 @@ async def test_an_anthropic_keys_route_listing_is_its_own_key_catalog(
         "claude-code": MODEL_PROVIDERS["claude-code"],
         **service._providers,
     }
+    await _store_listing(session, credential.credential_id, service, "anthropic")
 
     response = await client.get(
         f"/settings/credentials/{credential.credential_id}/models",

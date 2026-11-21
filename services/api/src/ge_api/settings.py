@@ -274,8 +274,8 @@ class ApiSettings(BaseSettings):
     credential_model_catalogs: list[CredentialModelCatalog] = Field(
         default_factory=_default_credential_model_catalogs
     )
-    #: `GE_API_CATALOG_REFRESH_SECONDS`: how long a direct-API model list is
-    #: reused; the shared window every provider list refreshes on (2026-09-30).
+    #: `GE_API_CATALOG_REFRESH_SECONDS`: the `fresh_until` a direct-API model list
+    #: is stamped with (2026-09-30); no process reuses a list for that long.
     catalog_refresh_seconds: int = Field(default=MODEL_LIST_REFRESH_SECONDS, gt=0)
 
     @model_validator(mode="after")

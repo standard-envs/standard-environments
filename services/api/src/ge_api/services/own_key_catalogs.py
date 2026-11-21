@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import credential_health, preferred_credential
-from ge_api.services.model_catalogs import credential_ref
+from ge_api.services.model_catalogs import StoredAccountCatalogs, credential_ref
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -64,8 +64,9 @@ async def own_key_catalogs(
     credentials: Sequence[UserCredential],
     credential_ids: frozenset[UUID],
 ) -> list[tuple[UserCredential, ModelCatalog | None]]:
-    """Each runnable own API key and its listing (None: offered, not listed). Named and
-    default keys are listed; a provider's others only when those offer no model."""
+    """Each runnable own API key and its stored listing (None: offered, not listed).
+    Named and default keys are listed; a provider's others only when none offers one."""
+    catalogs = catalogs.reading(StoredAccountCatalogs(session))
     keys = [
         (credential, row)
         for credential in credentials
@@ -103,6 +104,9 @@ async def own_key_catalogs(
             if pair[0].provider in bare and pair[0].credential_id not in fetched
         ],
     )
+    # Review: a key with no stored list yet is dropped like one its provider refuses
+    # (2026-11-12); registration stores the list its validation read, else queues a
+    # sweep, so a plugin pick says no key lists, not that one is pending.
     unlisted = [
         key.credential_id for key, _row in keys if key.credential_id not in fetched
     ]

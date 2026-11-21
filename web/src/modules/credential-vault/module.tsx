@@ -184,8 +184,8 @@ export default function CredentialVault({
     setCatalogError(null);
     setCatalogNote(null);
     try {
-      const cleared = await actions["credentials.refreshCatalog"]();
-      if (cleared) setCatalogNote(catalogRefreshNote(cleared));
+      const refreshed = await actions["credentials.refreshCatalog"]();
+      if (refreshed) setCatalogNote(catalogRefreshNote(refreshed));
     } catch (error) {
       setCatalogNote(null);
       setCatalogError(error instanceof Error ? error.message : "Refresh failed.");
@@ -408,10 +408,10 @@ function modelsRefreshNote(queued: readonly CliListing[]): ModelsNote {
   };
 }
 
-/** Status for a catalog clear: names every id the server dropped. */
-function catalogRefreshNote(cleared: readonly string[]): string {
-  if (cleared.length === 0) return "No catalog was cleared.";
-  return `Cleared ${cleared.join(", ")}.`;
+/** Status for a catalog refresh: names every provider the server stored or cleared. */
+function catalogRefreshNote(refreshed: readonly string[]): string {
+  if (refreshed.length === 0) return "No catalog was refreshed.";
+  return `Refreshed ${refreshed.join(", ")}.`;
 }
 
 /** The chips for one credential's windows, money, and detail. */

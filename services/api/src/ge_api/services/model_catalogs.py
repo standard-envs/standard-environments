@@ -7,7 +7,6 @@ listed, credential-scoped and revocation-checked identically on both.
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -25,6 +24,7 @@ from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingVersionRefused,
     group_entries,
+    last_listed_with,
     legacy_request_sign_ins,
     listing_key,
     read_listing,
@@ -52,21 +52,18 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
 )
 
-logger = logging.getLogger(__name__)
-
 __all__ = [
     "UNVERSIONED",
     "CredentialScope",
     "ListingVersionRefused",
+    "StoredAccountCatalogs",
     "listing_key",
     "user_listed_catalog",
     "enumeration_credential",
-    "cancel_platform_catalog_warm",
     "credential_models_catalog",
     "credential_ref",
     "credential_scope",
     "provider_for_credential",
-    "schedule_platform_catalog_warm",
     "single_provider_catalog",
     "borrowed_catalog",
     "rejected_elsewhere",
@@ -130,6 +127,22 @@ async def user_listed_catalog(
 ) -> ModelCatalog:
     """The list of `credential`'s group (its user, CLI and kind) at `version`, default
     the newest release, else the group's newest list; no read asks for a listing."""
+    row = await read_listing(
+        session, user_id=credential.user_id, harness=listing_provider_id(provider)
+    )
+    return await listed_catalog(session, provider, credential, row, version=version)
+
+
+async def listed_catalog(
+    session: AsyncSession,
+    provider: ModelProvider,
+    credential: UserCredential,
+    row: UserCliModels | None,
+    *,
+    version: str | None,
+) -> ModelCatalog:
+    """`user_listed_catalog` from the group row already read, so a caller that judged
+    that row (its owner) answers from the same snapshot."""
     harness = listing_provider_id(provider)
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
@@ -150,7 +163,6 @@ async def user_listed_catalog(
 
     if key is None:
         return unavailable(CatalogUnavailableReason.LISTING_UNSUPPORTED)
-    row = await read_listing(session, user_id=credential.user_id, harness=harness)
     group = credential.kind.value
     versions = row.versions if row is not None else {}
     entries = group_entries(versions, group)
@@ -195,6 +207,47 @@ async def user_listed_catalog(
         provider_total=len(models),
         listed_release=None if listed_version == UNVERSIONED else listed_version,
     )
+
+
+class StoredAccountCatalogs:
+    """Each credential's group list as `user_cli_models` holds it, read on a request's
+    own session, one read at a time since a session runs one statement at once."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Read the lists on *session*."""
+        self._session = session
+        self._turn = asyncio.Lock()
+
+    async def read(
+        self, provider: ModelProvider, credential: ModelCredentialRef
+    ) -> ModelCatalog | None:
+        """The group's stored list for the key it was listed with; None to list live,
+        for another key, a gone one, or a group with only failed listings."""
+        async with self._turn:
+            row = await self._session.get(UserCredential, credential.credential_id)
+            if row is None:
+                return None
+            stored = await read_listing(
+                self._session,
+                user_id=row.user_id,
+                harness=listing_provider_id(provider),
+            )
+            versions = stored.versions if stored is not None else {}
+            taken = last_listed_with(versions, row.kind.value)
+            if taken is not None and taken != str(row.credential_id):
+                return None
+            # A group with only failed listings names no owner, so no key is bound to
+            # its failure; a refused key still reads its own refusal.
+            if (
+                taken is None
+                and group_entries(versions, row.kind.value)
+                and str(row.credential_id)
+                not in unusable_sign_ins(versions, row.kind.value)
+            ):
+                return None
+            return await listed_catalog(
+                self._session, provider, row, stored, version=None
+            )
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:
@@ -273,7 +326,7 @@ async def selected_account_catalog(
     `USER_LISTED` row reads that sign-in's stored list at `version` instead."""
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, selected, version=version)
-    catalog = await service.catalog(
+    catalog = await service.reading(StoredAccountCatalogs(session)).catalog(
         provider.id,
         credential=credential_ref(selected),
         freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
@@ -371,7 +424,7 @@ async def surface_catalogs(
         if provider.catalog_source is CatalogSource.USER_LISTED
         and provider.id not in exclude
     }
-    catalogs = await service.catalogs(
+    catalogs = await service.reading(StoredAccountCatalogs(session)).catalogs(
         surface,
         credentials=scope.refs,
         freshness=freshness,
@@ -421,6 +474,7 @@ async def single_provider_catalog(
     """One provider's catalog, credential-scoped and revocation-checked --
     `surface_catalogs`'s single-provider sibling (ticket 169)."""
     provider = service.providers[provider_id]
+    service = service.reading(StoredAccountCatalogs(session))
     credentials = await list_credentials(session, user_id=user_id)
     scope = credential_scope({provider_id: provider}, credentials)
     ref = scope.refs.get(provider_id)
@@ -483,11 +537,10 @@ async def credential_models_catalog(
     service: ModelCatalogService,
     credential: UserCredential,
     *,
-    freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
+    freshness: FreshnessRequirement | None = None,
 ) -> ModelCatalog:
-    """One credential's own priced account catalog (424): fetched once per
-    credential, independent of the roster's per-agent `choices` embedding.
-    Admission-fresh so a listing never shows prices launch would re-price."""
+    """One credential's own priced account catalog (424), read from its group's stored
+    list where its source has one, independent of the roster's `choices` embedding."""
     provider = provider_for_credential(service, credential)
     # An unusable credential is refused before its key goes anywhere.
     reason = (
@@ -511,8 +564,13 @@ async def credential_models_catalog(
         )
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, credential, version=None)
-    # Review (PR 2388): this live reader can show cached models after Refresh;
-    # 2a extends the gap to direct OpenAI, and T14 owns the stored-reader change.
+    service = service.reading(StoredAccountCatalogs(session))
+    if freshness is None:
+        freshness = (
+            FreshnessRequirement.DISPLAY_ALLOW_STALE
+            if service.reads_stored_account(provider.id)
+            else FreshnessRequirement.ADMISSION_FRESH
+        )
     for _ in range(_LISTING_FOLLOWS):
         listed = credential.secret_ref
         catalog = (
@@ -543,30 +601,3 @@ async def credential_models_catalog(
         stale_until=None,
         reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
     )
-
-
-def schedule_platform_catalog_warm(
-    service: ModelCatalogService,
-) -> list[asyncio.Task[None]]:
-    """191: warm every platform-keyed catalog on API start, best-effort."""
-    return [
-        asyncio.create_task(_warm_one_platform_catalog(service, provider_id))
-        for provider_id in service.platform_keyed_provider_ids()
-    ]
-
-
-async def cancel_platform_catalog_warm(tasks: Sequence[asyncio.Task[None]]) -> None:
-    """Shutdown: cancel and await the warm-up tasks so no HTTP cleanup outlives
-    the loop (Codex, PR 262)."""
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-
-
-async def _warm_one_platform_catalog(
-    service: ModelCatalogService, provider_id: str
-) -> None:
-    try:
-        await service.catalog(provider_id)
-    except Exception:  # noqa: BLE001 -- a broken key must not block boot
-        logger.warning("platform catalog warm-up failed for %s", provider_id)

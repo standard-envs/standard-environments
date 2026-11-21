@@ -465,6 +465,7 @@ async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
 async def test_a_judge_model_is_served_only_the_levels_its_selector_admits(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
@@ -474,13 +475,14 @@ async def test_a_judge_model_is_served_only_the_levels_its_selector_admits(
         DEEPSEEK_MODELS_BODY,
         _FakeSecretStore,
         _register_cheaperinference_credential,
+        _store_listing,
     )
 
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
 
-    await _register_cheaperinference_credential(
+    credential_id = await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app, provider="deepseek"
     )
     source = OpenAICompatibleModelsCatalog(
@@ -492,9 +494,9 @@ async def test_a_judge_model_is_served_only_the_levels_its_selector_admits(
             )
         ),
     )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: ModelCatalogService(
-        {"deepseek": source}, MODEL_PROVIDERS
-    )
+    service = ModelCatalogService({"deepseek": source}, MODEL_PROVIDERS)
+    await _store_listing(session, credential_id, service, "deepseek")
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
         response = await client.get(
             "/judges/models", headers=as_user(users["contributor"])

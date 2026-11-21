@@ -17,6 +17,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.adapters.provider_http_catalogs import (
     HTTP_CATALOG_ADAPTERS,
     AnthropicModelsCatalog,
@@ -253,58 +254,122 @@ async def test_platform_key_serves_even_a_credential_less_caller() -> None:
     assert [m.provider_model_id for m in result.models] == ["claude-sonnet-5"]
 
 
-async def test_platform_key_is_cached_once_regardless_of_caller() -> None:
-    """191: two different users' reads trigger exactly one HTTP fetch."""
-    calls = 0
+@pytest.mark.parametrize("platform_key", ["sk-ant-operator", None])
+async def test_a_read_lists_live_each_time_and_keeps_no_copy(
+    platform_key: str | None,
+) -> None:
+    """A platform-key or credential read asks the provider every
+    time, so a list the provider changed shows on the next read with no clear step."""
+    served = ["claude-sonnet-5"]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
+        """The provider's list as it stands now."""
         return httpx.Response(
-            200,
-            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
+            200, content=_anthropic_page(served, has_more=False, last_id=None)
         )
 
-    provider = MODEL_PROVIDERS["claude-code"]
     catalog = AnthropicModelsCatalog(
-        provider,
+        MODEL_PROVIDERS["claude-code"],
         _SecretStore(),
         transport=_client(handler),
-        platform_key="sk-ant-operator",
-    )
-    first_user = _credential(CredentialProvider.ANTHROPIC)
-    second_user = _credential(CredentialProvider.ANTHROPIC)
-
-    await catalog.list_models(first_user, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    await catalog.list_models(second_user, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-
-    assert calls == 1
-
-
-async def test_anthropic_catalog_caches_until_ttl_and_refresh_now_clears_it() -> None:
-    calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        return httpx.Response(
-            200,
-            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
-        )
-
-    provider = MODEL_PROVIDERS["claude-code"]
-    catalog = AnthropicModelsCatalog(
-        provider, _SecretStore(), transport=_client(handler), refresh_seconds=3600
+        platform_key=platform_key,
     )
     credential = _credential(CredentialProvider.ANTHROPIC)
 
-    await catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    await catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    assert calls == 1
+    async def listed() -> list[str]:
+        """The model ids this adapter lists now."""
+        result = await catalog.list_models(
+            credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+        return [model.provider_model_id for model in result.models]
 
-    catalog.clear_cache()
-    await catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    assert calls == 2
+    before = await listed()
+    served[:] = ["claude-sonnet-5.1"]
+    after = await listed()
+
+    assert (before, after) == (["claude-sonnet-5"], ["claude-sonnet-5.1"])
+
+
+@pytest.mark.parametrize(
+    ("adapter", "provider_id"),
+    [
+        (AnthropicModelsCatalog, "claude-code"),
+        (OpenAIModelsCatalog, "openai"),
+        (GoogleModelsCatalog, "google"),
+    ],
+)
+async def test_a_page_read_before_the_first_sync_asks_no_provider(
+    adapter: type[AnthropicModelsCatalog | OpenAIModelsCatalog | GoogleModelsCatalog],
+    provider_id: str,
+) -> None:
+    """PR 2552 review: with a platform key and no stored row yet, a page read answers
+    provider_unavailable and sends no request, so each view cannot spend quota."""
+
+    class _NoRow:
+        """A platform catalog before the first sync wrote its row."""
+
+        async def read(self) -> None:
+            """No stored snapshot."""
+            return None
+
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Note the request; a page read must send none."""
+        sent.append(request)
+        return httpx.Response(200, content=b"{}")
+
+    catalog = adapter(
+        MODEL_PROVIDERS[provider_id],
+        _SecretStore("sk-operator"),
+        transport=_client(handler),
+        platform_key="sk-operator",
+        stored=_NoRow(),
+    )
+    result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert (result.reason, result.models, sent) == (
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+        (),
+        [],
+    )
+
+
+async def test_only_a_source_that_binds_a_stored_account_reads_one() -> None:
+    """PR 2552: a credential page read takes a stored list only where its source can
+    bind one, so a gateway source with its own cache keeps its live read."""
+
+    class _Stored:
+        """A stored account reader that finds nothing."""
+
+        async def read(self, provider, credential):
+            """No stored list."""
+            return None
+
+    class _Gateway:
+        """A source that keeps its own cache and has no `reading` to bind."""
+
+    service = ModelCatalogService(
+        {
+            "claude-code": AnthropicModelsCatalog(
+                MODEL_PROVIDERS["claude-code"],
+                _SecretStore(),
+                transport=_client(lambda request: httpx.Response(500)),
+            ),
+            "openrouter": _Gateway(),
+        },
+        MODEL_PROVIDERS,
+    )
+    bound = service.reading(_Stored())
+
+    assert [
+        (
+            view.reads_stored_account("claude-code"),
+            view.reads_stored_account("openrouter"),
+        )
+        for view in (service, bound)
+    ] == [(False, False), (True, False)]
+    assert bound.reads_stored_account("not-a-provider") is False
 
 
 # --- OpenAI: fixture shape cited from the lane-191 brief. --------------------
@@ -628,38 +693,6 @@ async def test_catalog_rejects_a_response_reflecting_its_credential(
 # --- PR 262 review findings (controller round). ------------------------------
 
 
-async def test_refresh_during_an_in_flight_fetch_forces_a_refetch() -> None:
-    """Devin: `clear_cache` racing a fetch must not be undone by that fetch."""
-    import asyncio
-
-    calls = 0
-    release = asyncio.Event()
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        await release.wait()
-        return httpx.Response(
-            200,
-            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
-        )
-
-    provider = MODEL_PROVIDERS["claude-code"]
-    catalog = AnthropicModelsCatalog(
-        provider, _SecretStore(), transport=_client(handler), refresh_seconds=3600
-    )
-    credential = _credential(CredentialProvider.ANTHROPIC)
-    first = asyncio.create_task(
-        catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    )
-    await asyncio.sleep(0)
-    catalog.clear_cache()
-    release.set()
-    await first
-    await catalog.list_models(credential, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    assert calls == 2
-
-
 async def test_anthropic_has_more_without_last_id_is_invalid_response() -> None:
     """CodeRabbit: a truncated page sequence must not be cached FRESH."""
 
@@ -963,7 +996,7 @@ async def test_openai_adapter_still_refuses_an_oauth_credential() -> None:
     assert calls == 0
 
 
-async def test_cheaperinference_catalog_cache_is_scoped_to_the_credential() -> None:
+async def test_cheaperinference_catalog_lists_with_each_credentials_own_key() -> None:
     class PerCredentialSecrets(_SecretStore):
         async def get(self, ref: str) -> str:
             return {"vault/a": "ci-key-a", "vault/b": "ci-key-b"}[ref]
@@ -1005,21 +1038,21 @@ async def test_cheaperinference_catalog_cache_is_scoped_to_the_credential() -> N
     second = await catalog.list_models(
         credential_b, FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
-    cached = await catalog.list_models(
-        credential_a, FreshnessRequirement.DISPLAY_ALLOW_STALE
-    )
 
     assert requests == ["ci-key-a", "ci-key-b"]
-    assert first.credential_id == cached.credential_id == credential_a.credential_id
+    assert first.credential_id == credential_a.credential_id
     assert second.credential_id == credential_b.credential_id
     assert [model.provider_model_id for model in first.models] == ["model-a"]
     assert [model.provider_model_id for model in second.models] == ["model-b"]
 
 
-async def test_cheaperinference_admission_refreshes_an_expired_cached_price() -> None:
+async def test_cheaperinference_admission_asks_the_provider_on_every_read() -> None:
+    """Admission keeps no copy, so each read prices from the
+    provider's answer of that moment."""
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """The provider's list, priced as of this call."""
         nonlocal calls
         calls += 1
         observed_at = datetime.now(UTC) - (
@@ -1037,25 +1070,21 @@ async def test_cheaperinference_admission_refreshes_an_expired_cached_price() ->
     )
     credential = _credential(CredentialProvider.CHEAPERINFERENCE)
 
-    displayed = await catalog.list_models(
-        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
-    )
-    admitted = await catalog.list_models(
-        credential, FreshnessRequirement.ADMISSION_FRESH
-    )
-    cached = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
+    first = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
+    second = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
 
     assert calls == 2
-    assert displayed.models[0].price is not None
-    assert admitted.models[0].price is not None
-    assert displayed.models[0].price.observed_at < admitted.models[0].price.observed_at
-    assert cached is admitted
+    assert first.models[0].price is not None
+    assert second.models[0].price is not None
+    assert first.models[0].price.observed_at < second.models[0].price.observed_at
 
 
-async def test_cheaperinference_admission_preserves_the_failure_ttl() -> None:
+async def test_cheaperinference_failure_is_asked_again_on_the_next_read() -> None:
+    """A failed listing is held nowhere, so the next read asks the provider."""
     calls = 0
 
     def handler(_request: httpx.Request) -> httpx.Response:
+        """The provider is down."""
         nonlocal calls
         calls += 1
         return httpx.Response(503)
@@ -1070,9 +1099,8 @@ async def test_cheaperinference_admission_preserves_the_failure_ttl() -> None:
     first = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
     second = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
 
-    assert calls == 1
-    assert first is second
-    assert first.freshness is CatalogFreshness.UNAVAILABLE
+    assert calls == 2
+    assert first.freshness is second.freshness is CatalogFreshness.UNAVAILABLE
 
 
 async def test_cheaperinference_catalog_prefers_supplied_key_over_platform_key() -> (
@@ -1168,42 +1196,6 @@ async def test_different_cheaperinference_credentials_fetch_concurrently() -> No
         credential_a.credential_id,
         credential_b.credential_id,
     ]
-
-
-async def test_same_cheaperinference_credential_fetch_is_single_flight() -> None:
-    import asyncio
-
-    calls = 0
-    entered = asyncio.Event()
-    release = asyncio.Event()
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        entered.set()
-        await release.wait()
-        return httpx.Response(200, content=_cheaperinference_body(["model-a"]))
-
-    catalog = CheaperInferenceModelsCatalog(
-        MODEL_PROVIDERS["cheaperinference"],
-        _SecretStore(),
-        transport=_client(handler),
-    )
-    selected = _credential(CredentialProvider.CHEAPERINFERENCE)
-    first = asyncio.create_task(
-        catalog.list_models(selected, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    )
-    second = asyncio.create_task(
-        catalog.list_models(selected, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    )
-    await asyncio.wait_for(entered.wait(), timeout=1)
-    await asyncio.sleep(0)
-
-    assert calls == 1
-    release.set()
-    first_result, second_result = await asyncio.gather(first, second)
-    assert calls == 1
-    assert first_result is second_result
 
 
 def test_cheaperinference_prices_padded_past_the_column_scale_are_bounded() -> None:
@@ -1490,8 +1482,8 @@ def test_a_quote_too_wide_for_the_decimal_context_is_refused_as_invalid() -> Non
         _per_token("1" + "0" * 40 + ".0000000000000000000001")
 
 
-async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None:
-    """Editing a credential's key keeps its id; the cache must follow the ref."""
+async def test_a_replaced_secret_lists_with_the_new_key() -> None:
+    """Editing a credential's key keeps its id; the next read uses the new ref."""
 
     class ReplacedSecrets(_SecretStore):
         async def get(self, ref: str) -> str:
@@ -1523,12 +1515,10 @@ async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None
 
     rejected = await catalog.list_models(old, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     listed = await catalog.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
-    cached = await catalog.list_models(new, FreshnessRequirement.DISPLAY_ALLOW_STALE)
 
     assert rejected.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     assert requests == ["ci-key-old", "ci-key-new"]
     assert [model.provider_model_id for model in listed.models] == ["model-new"]
-    assert cached.models == listed.models
 
 
 #: The chat proxy's real `GET /v1/models` body for a Grok subscription, recorded
@@ -1621,3 +1611,30 @@ async def test_grok_catalog_skips_an_effort_whose_value_is_not_a_string() -> Non
         FreshnessRequirement.DISPLAY_ALLOW_STALE,
     )
     assert result.models[0].efforts == ("xhigh", "high", "medium", "low")
+
+
+def test_a_platform_key_makes_a_stored_list_for_each_direct_provider() -> None:
+    """The sync and the Refresh acknowledgement name OpenRouter and each direct
+    provider a platform key lists, never a CLI row such as `claude-code`."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+
+    keys = {
+        CredentialProvider.OPENAI: "sk-oai-operator",
+        CredentialProvider.ANTHROPIC: "sk-ant-operator",
+        CredentialProvider.GOOGLE: "goog-operator",
+    }
+    service = build_model_catalog_service(
+        SimpleNamespace(),
+        secret_store=_SecretStore(),
+        catalog_keys=keys,
+        stored=lambda _provider: SimpleNamespace(),
+    )
+
+    assert set(service.stored_provider_ids()) == {
+        "openrouter",
+        "openai",
+        "anthropic",
+        "google",
+    }

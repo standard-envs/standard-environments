@@ -26,6 +26,8 @@ export class LiveEvents {
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
+  // When the stream last recovered from a gap (a reconnect or a resync), which may have missed frames.
+  private recoveredAt = 0;
   private hidden = false;
   private held = new Set<string>();
   private heldReads = new Set<Subscription>();
@@ -59,6 +61,12 @@ export class LiveEvents {
     };
   }
 
+  /** When a frame last named *subject* or the stream last recovered from a gap, whichever is
+   *  later (ms since epoch), or 0: a newly heard subject's first ready replay is neither. */
+  heardAt(subject: string): number {
+    return Math.max(this.changedAt.get(subject) ?? 0, this.recoveredAt);
+  }
+
   /** Close every stream and forget what it heard; a later add starts afresh, as when a
    *  StrictMode or hidden-then-shown provider runs its effects again on the same instance. */
   close(): void {
@@ -75,6 +83,7 @@ export class LiveEvents {
     this.fetchedAt.clear();
     this.gates.clear();
     this.dropped = false;
+    this.recoveredAt = 0;
     this.hidden = false;
     this.held.clear();
     this.heldReads.clear();
@@ -156,11 +165,16 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
-      if (this.dropped) this.onChange();
-      else if (fresh.size > 0) this.onChange(fresh);
+      if (this.dropped) {
+        this.recoveredAt = Date.now();
+        this.onChange();
+      } else if (fresh.size > 0) this.onChange(fresh);
       this.dropped = false;
     });
-    stream.addEventListener("resync", () => this.onChange());
+    stream.addEventListener("resync", () => {
+      this.recoveredAt = Date.now();
+      this.onChange();
+    });
     // The server's one heartbeat timer retries a failed read, so a change whose re-read
     // failed is not lost; an API refusal (4xx) is final and is not asked again.
     stream.addEventListener("heartbeat", () => {

@@ -8,9 +8,10 @@ with reasons only from ``CatalogUnavailableReason``.
 from __future__ import annotations
 
 import asyncio
+import copy
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from typing import Protocol
+from typing import Any, Protocol
 
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.provider_http_catalogs import (
@@ -26,6 +27,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
     litellm_byok_provider,
 )
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -42,6 +44,7 @@ __all__ = [
     "FrozenProviderCatalog",
     "GatewayCatalogSource",
     "ModelCatalogService",
+    "StoredAccountCatalog",
     "StoredCatalog",
     "build_model_catalog_service",
     "rank_and_filter_models",
@@ -54,6 +57,17 @@ class StoredCatalog(Protocol):
 
     async def read(self) -> ModelCatalog | None:
         """The stored snapshot, or None before the first sync wrote it."""
+        ...
+
+
+class StoredAccountCatalog(Protocol):
+    """A credential's own account list, kept in a database row; page reads take it."""
+
+    async def read(
+        self, provider: ModelProvider, credential: ModelCredentialRef
+    ) -> ModelCatalog | None:
+        """The credential's stored list, or None to list live: another key of its
+        group took the list, or the credential is gone."""
         ...
 
 
@@ -253,12 +267,29 @@ class ModelCatalogService:
         return tuple(pid for pid in self._sources if self.has_platform_key(pid))
 
     def stored_provider_ids(self) -> tuple[str, ...]:
-        """The providers whose public list is a stored row, which a sync keeps."""
+        """The providers whose list is a stored row a sync keeps: public lists and
+        direct providers that have a platform key."""
         return tuple(
             pid
             for pid, source in self._sources.items()
             if getattr(source, "has_stored_list", False)
         )
+
+    def reads_stored_account(self, provider_id: str) -> bool:
+        """Whether *provider_id*'s credential page read takes a stored list."""
+        return bool(
+            getattr(self._sources.get(provider_id), "has_stored_account", False)
+        )
+
+    def reading(self, stored_account: StoredAccountCatalog) -> ModelCatalogService:
+        """This service with a credential's page read taken from *stored_account*."""
+        view = copy.copy(self)
+        view._sources = {
+            provider_id: bind(stored_account) if callable(bind) else source
+            for provider_id, source in self._sources.items()
+            for bind in [getattr(source, "reading", None)]
+        }
+        return view
 
     def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
         """ "Refresh now" (191): drop cached catalogs and return the provider ids
@@ -432,11 +463,17 @@ def build_model_catalog_service(
             continue  # free-text model, admitted by shape; nothing to enumerate
         http_adapter = http_adapters.get(provider.id)
         if http_adapter is not None and secret_store is not None:
+            # A gateway provider's row already holds the gateway's own list, so it
+            # gets no platform row of its own.
+            readers: dict[str, Any] = {}
+            if stored and provider.id not in PLATFORM_GATEWAY_PROVIDERS:
+                readers["stored"] = stored(provider)
             sources[provider.id] = http_adapter(
                 provider,
                 secret_store,
                 refresh_seconds=catalog_refresh_seconds,
                 platform_key=keys.get(provider.credential_provider),
+                **readers,
             )
         elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)
