@@ -7850,6 +7850,9 @@ async def test_a_launch_keeps_no_key_copy_and_marks_the_run_before_submit(
             agents=["nop"],
             submitted_by="dev-contributor",
             judge_credential_id=credential.credential_id,
+            # A named native CLI judge runs on the key itself; a task-default judge
+            # no longer gets it raw (#2527).
+            env={"REWARDKIT_JUDGE": "codex"},
             may_spend_owner_keys=False,
         )
         await session.commit()

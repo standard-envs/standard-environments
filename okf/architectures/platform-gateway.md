@@ -900,8 +900,9 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   its graders cannot be checked. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
   OpenAI key) freezes that model as an own-key judge route and sends the verifier
   `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` with a per-job gateway key, as a named
-  selector does, provided the task's verifier env forwards `REWARDKIT_JUDGE` (4 of 160
-  one-model tasks in the 962-task sample do not, and fail the launch); a task naming no judge drops the key, which changes nothing since Reward Kit
+  selector does, provided the task's verifier env forwards `REWARDKIT_JUDGE` (all 55
+  one-model tasks in the 962-task sample do; one that does not fails the launch); a task
+  naming no judge drops the key, which changes nothing since Reward Kit
   refuses to guess one (`NoJudgeError`). Any other rubric set (several models, a CLI judge, an
   env reference, another provider's model, a gateway reseller's key, or a Google key, which has
   no upstream row) fails the launch as `credential_unusable` with the reason in the run's
