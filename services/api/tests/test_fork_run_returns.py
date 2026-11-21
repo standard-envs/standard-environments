@@ -37,7 +37,7 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
 )
-from ge_api.services import analyze_stats
+from ge_api.services import analyze_stats, fork_run_returns
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.fork_run_returns import revalidate_returns
@@ -196,6 +196,28 @@ async def test_a_dropped_fork_that_cannot_be_returned_keeps_its_runs(
     edited = await _fork(session, library.parent, seed="edited", version=2)
 
     assert await _drop_members(client, session, CURATOR, edited) == []
+
+
+async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
+    client, session, library, monkeypatch
+) -> None:
+    """A return that errors past the checks keeps that fork's runs, the saved edit still
+    answers 200, and the other dropped forks return."""
+    broken = await _fork(session, library.parent, seed="broken", version=2)
+    broken_id, fork_id = broken.task_id, library.fork.task_id
+    real = fork_run_returns.unedited_forks
+
+    async def flaky(session, principal, storage, task_ids):
+        """The storage read timing out for the broken fork alone."""
+        if broken_id in task_ids:
+            raise TimeoutError("storage read timed out")
+        return await real(session, principal, storage, task_ids)
+
+    monkeypatch.setattr(fork_run_returns, "unedited_forks", flaky)
+
+    assert await _drop_members(client, session, CURATOR, library.fork, broken) == [
+        fork_id
+    ]
 
 
 async def test_a_contributor_dropping_their_fork_keeps_its_runs(

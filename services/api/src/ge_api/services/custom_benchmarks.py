@@ -737,6 +737,8 @@ async def _mark_member_boards(
     from ge_api.services.score_projection import project_before_locks
 
     # Queued scores project before the marks, as a repoint's do (`lock_order.STAGES`).
+    # Review finding shown invalid: a caller that projected first (the fork batch)
+    # leaves this call no rows of its transaction, so it locks nothing (test_forks_api).
     projected = await project_before_locks(
         session, [benchmark.benchmark_id], defer=True
     )

@@ -295,6 +295,8 @@ async def follow_members(
     campaigns = list(
         await session.scalars(pinned.order_by(Campaign.campaign_id).with_for_update())
     )
+    # Review finding shown invalid: no savepoint, as `repoint_members` moves tiles; a
+    # skipped rewrite would leave a removed task claimable, so a fault fails the edit.
     if campaigns:
         gained = await _match_members(session, campaigns)
         if gained:
@@ -349,6 +351,8 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         held.name == members.c.name,
     )
     sync = {"synchronize_session": False}
+    # Review finding shown invalid: a departed family's tile goes in every state, as the
+    # principal asked (2026-11-21); its score leaves, and a late run lands on no tile.
     await session.execute(
         sa.delete(CampaignTask)
         .where(
@@ -375,6 +379,8 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .values(ordinal=CampaignTask.ordinal + shift)
         .execution_options(**sync)
     )
+    # Review finding shown invalid: a family listed at two versions opens a tile for
+    # each, as `_pin` copies every member, so the tiles still match the list's count.
     gained = await session.scalars(
         sa.insert(CampaignTask)
         .from_select(
