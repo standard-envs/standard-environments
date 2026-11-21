@@ -4790,6 +4790,23 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
     assert held.probe_reason == "provider_timeout"
 
 
+def test_a_reprobe_deadline_counts_from_its_claim(monkeypatch) -> None:
+    """Time spent between dating the claim and starting the probe comes out of the
+    probe's deadline, so a late start cannot run past the claim (PR 2499 review)."""
+    from ge_api.services import endpoints as endpoints_service
+
+    monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", timedelta(seconds=4))
+    now = datetime.now(UTC)
+
+    fresh = endpoints_service._claim_left(now)
+    late = endpoints_service._claim_left(now - timedelta(seconds=1.5))
+    expired = endpoints_service._claim_left(now - timedelta(seconds=3))
+
+    assert 1.9 < fresh <= 2.0
+    assert 0.4 < late <= 0.5
+    assert expired == 0.0
+
+
 async def test_an_owners_refresh_is_not_held_to_the_background_deadline(
     client: httpx.AsyncClient,
     users: dict[str, str],

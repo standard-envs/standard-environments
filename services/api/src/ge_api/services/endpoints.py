@@ -969,7 +969,7 @@ async def _reprobe(
             # 10 s per-read bound held this probe past its claim, so it ends first.
             # Review (PR 2499, drop that date) shown invalid: Code rule 12 keeps a cap's
             # dated incident beside it.
-            async with asyncio.timeout(REPROBE_BACKOFF.total_seconds() / 2):
+            async with asyncio.timeout(_claim_left(now)):
                 found = await _probe_at(*route, store, resolver, transport)
         except TimeoutError:
             reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
@@ -1014,6 +1014,13 @@ async def _reprobe(
 # its probe within half of REPROBE_BACKOFF, and `result.ok` dates `last_probe_at` fresh
 # (`CATALOG_FRESH`, 30 min) so reads skip the row and any second probe stands down
 # under `skip_if_fresh`.
+def _claim_left(claimed_at: datetime) -> float:
+    """Seconds a re-probe claimed at *claimed_at* may still probe: half the claim, less
+    the time already spent since it was dated (its commit and scheduling)."""
+    left = claimed_at + REPROBE_BACKOFF / 2 - datetime.now(UTC)
+    return max(left.total_seconds(), 0.0)
+
+
 def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
     """The one backoff rule the read and the claim share: no re-probe claim on the row,
     or one at least REPROBE_BACKOFF old."""
