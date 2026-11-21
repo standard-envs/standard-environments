@@ -408,9 +408,6 @@ async def load_trial_detail(
             )
             if not agent_outputs_recorded(root.harbor_payload):
                 detail.grading_retry_reason = "agent execution did not complete"
-                detail.latest_version_rerun = await _latest_version_rerun(
-                    session, principal, root
-                )
             elif refusal := (
                 None if proven else source_agent_refusal(root.harbor_payload)
             ) or grading_evidence_refusal(root_job, root):
@@ -449,6 +446,12 @@ async def load_trial_detail(
                     else:
                         detail.grading_retry_reason = chosen.refusal
                         detail.grading_retryable = chosen.refusal is None
+        # The rerun does not depend on regrading: a recorded agent failure that
+        # refuses a regrade still leaves this trial's task runnable at its fix.
+        if not agent_outputs_recorded(root.harbor_payload):
+            detail.latest_version_rerun = await _latest_version_rerun(
+                session, principal, root
+            )
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
     return detail

@@ -779,6 +779,18 @@ async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
     await _fail(session, jobs[forks[1].task_id])
     session.add(Job(job_id=jobs[forks[0].task_id], harbor_payload={}, n_total_trials=1))
     trial = _api_trial(jobs[forks[0].task_id], forks[0], 0, void=False)
+    # The build failure leaves a recorded agent failure, which refuses a regrade
+    # on its own; the rerun offer must not depend on that refusal.
+    trial.harbor_payload = {
+        "_ge_evidence_authority": "batch_attested",
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "agent",
+            "code": "task_image_build_failed",
+            "message": "docker buildx failed",
+            "retryable": False,
+        },
+    }
     session.add(trial)
     await session.commit()
     fixed = await _repoint(session, forks[0])
@@ -786,6 +798,9 @@ async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
 
     detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
     assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retry_reason"] == (
+        "source agent failed; rerun the agent"
+    )
     offer = detail.json()["latest_version_rerun"]
     assert offer == {
         "group_id": first["group_id"],
