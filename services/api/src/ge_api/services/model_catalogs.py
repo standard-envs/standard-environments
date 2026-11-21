@@ -22,8 +22,8 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.user_cli_models import (
     UNVERSIONED,
-    ListingVersionRefused,
     ListingGroup,
+    ListingVersionRefused,
     asks_for,
     group_entries,
     legacy_request_sign_ins,

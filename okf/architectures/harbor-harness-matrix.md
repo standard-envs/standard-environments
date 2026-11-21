@@ -235,13 +235,10 @@ credential-path fallback (previously `settings.credential_model_catalogs`,
 now empty by default) resolves them by `(credential_provider, kind)` instead.
 No API process holds a source's list across requests (2026-11-21, Code rule 13): in
 `ge_core.adapters.provider_http_catalogs` a page read takes a stored row at any age,
-the platform key's `platform_catalogs` row or the caller's group list in
-`user_cli_models` (only for the key the group's newest good list was `listed_with`, judged
-and answered from one read of the group row; a key refused at the group's newest try reads its
-own refusal, whoever owns the list; any other key of the group, and any key not refused of a
-group with only failed listings, lists live on a page read until the per-credential
-store, T14b),
-and only paid admission lists live, on every read. The platform
+the platform key's `platform_catalogs` row or the caller's own credential entry in
+`user_cli_models`. Direct Anthropic, CheaperInference, DeepSeek, Google and OpenAI API
+keys each have their own entry; opening a page asks no provider for those lists.
+Paid admission follows its separate freshness rule. The platform
 rows are filled at worker start and by the `POST
 /settings/credentials/catalogs/refresh` action, which for a provider whose list is a stored
 row, a public list or the configured gateway's provider listing fetches that list and stores it,

@@ -771,8 +771,8 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     users: dict[str, str],
     case: str,
 ) -> None:
-    """Issue 1784: every own key is a route; a read lists the default (else newest) and
-    named keys, others if those list no model. PR 2552: the list's key reads it."""
+    """Issue 1784: list the default or named keys first, then others if none have
+    models; each selected key reads its stored list without a provider call."""
     from test_credential_models_api import _store_listing
 
     from ge_api.deps import get_harness_registry, get_model_catalogs
@@ -867,7 +867,8 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
     service = _Recorded({"deepseek": source}, MODEL_PROVIDERS)
-    await _store_listing(session, UUID(ids[0]), service, "deepseek")
+    for credential_id in ids:
+        await _store_listing(session, UUID(credential_id), service, "deepseek")
     asked.clear()
     api_app.dependency_overrides[get_harness_registry] = retained_registry
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
@@ -910,8 +911,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         assert sorted(service.listed) == sorted(ids)
         assert set(routes) == set(ids) - {service.listed[0]}
         assert all(choices == listed for choices in routes.values())
-    # The key the list was taken with asks no one; every other listed key asks once.
-    assert len(asked) == len([key for key in service.listed if key != ids[0]])
+    assert asked == []
 
 
 async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(

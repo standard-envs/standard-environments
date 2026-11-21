@@ -295,6 +295,23 @@ def asks_for(request: Mapping[str, Any], group: ListingGroup) -> bool:
     return request.get("kind") == group.kind.value and request.get("sign_in") == own
 
 
+def _after_listing(
+    request: dict[str, Any], group: ListingGroup, version: str
+) -> dict[str, Any] | None:
+    """Remove this successful listing from a matching old or current request."""
+    if request["version"] != version:
+        return request
+    if asks_for(request, group):
+        return None
+    own = None if group.sign_in is None else str(group.sign_in)
+    if request.get("kind") != group.kind.value or request.get("sign_in") is not None:
+        return request
+    if own is None or own not in request["asked"]:
+        return request
+    remaining = [sign_in for sign_in in request["asked"] if sign_in != own]
+    return {**request, "asked": remaining} if remaining else None
+
+
 def _holds(request: dict[str, Any], claim: ListingClaim) -> bool:
     """True when `request` is the one `claim` leased. A re-claim raises its attempts and
     an ask made meanwhile is a new request, so an earlier claim matches neither."""
@@ -327,11 +344,11 @@ def _grouped(
     kinds: Mapping[tuple[str, str], str],
     now: datetime,
     *,
-    per_credential: bool = False,
+    per_credential: bool,
+    live_by_kind: Mapping[str, Sequence[str]],
 ) -> list[dict[str, Any]]:
-    """`requested` with each older release's per-sign-in request moved to that sign-in's
-    kind, joining its waiting request unless still leased; missing rows are dropped.
-    On a per-credential row each such kind-wide request becomes one request per key."""
+    """Join older per-sign-in asks into kind requests, then split per-key rows;
+    missing sign-ins are dropped and a live lease keeps its own request."""
     grouped = [request for request in requested if "kind" in request]
     for request in requested:
         sign_in = _legacy_sign_in(request)
@@ -367,17 +384,18 @@ def _grouped(
             }
         )
     if per_credential:
-        return [one for request in grouped for one in _per_key(request)]
+        return [one for request in grouped for one in _per_key(request, live_by_kind)]
     return grouped
 
 
-def _per_key(request: dict[str, Any]) -> list[dict[str, Any]]:
-    """A per-credential row's request as one request per key. An older API's kind-wide
-    one names its keys in `asked`; one naming none is dropped, and the start pass
-    queues each key left unlisted."""
+def _per_key(
+    request: dict[str, Any], live_by_kind: Mapping[str, Sequence[str]]
+) -> list[dict[str, Any]]:
+    """Expand an old group request to its asked keys or all live keys of the kind."""
     if "sign_in" in request:
         return [request]
-    return [{**request, "sign_in": key, "asked": [key]} for key in request["asked"]]
+    keys = request["asked"] or live_by_kind.get(request["kind"], ())
+    return [{**request, "sign_in": key, "asked": [key]} for key in keys]
 
 
 def last_attempt(entry: dict[str, Any]) -> datetime:
@@ -553,7 +571,7 @@ async def request_unlisted_groups(
             for user_id, live in owners.items():
                 held = await read_listing(session, user_id=user_id, harness=harness)
                 # A per-credential row is one group per key, a CLI row one per kind.
-                keys = (
+                keys: list[tuple[UUID | None, set[str]]] = (
                     [(UUID(sign_in), {sign_in}) for sign_in in sorted(live)]
                     if listed.per_credential
                     else [(None, live)]
@@ -645,9 +663,9 @@ async def record_listing(
         row.requested = [r for r in row.requested if not _holds(r, claim)]
     elif reason is None:
         row.requested = [
-            r
+            kept_request
             for r in row.requested
-            if not (asks_for(r, group) and r["version"] == version)
+            if (kept_request := _after_listing(r, group, version)) is not None
         ]
     row.updated_at = now
     await session.flush()
@@ -750,6 +768,35 @@ async def claim_listings(
             ).where(UserCredential.credential_id.in_(legacy))
         )
         kinds = {(owner, str(sign_in)): kind.value for owner, sign_in, kind in found}
+    # An old start pass can queue a kind with no specific key after ours ran.
+    legacy_groups = {
+        (row.user_id, MODEL_PROVIDERS[listed.provider_id].credential_provider)
+        for row in rows
+        if (listed := listing_row(row.harness)) is not None
+        and listed.per_credential
+        and any(
+            "kind" in request and "sign_in" not in request and not request["asked"]
+            for request in row.requested
+        )
+    }
+    live_keys: dict[tuple[str, CredentialProvider, str], list[str]] = {}
+    if legacy_groups:
+        found = await session.execute(
+            sa.select(
+                UserCredential.user_id,
+                UserCredential.provider,
+                UserCredential.kind,
+                UserCredential.credential_id,
+            ).where(
+                UserCredential.user_id.in_({owner for owner, _ in legacy_groups}),
+                UserCredential.provider.in_(
+                    {provider for _, provider in legacy_groups}
+                ),
+                UserCredential.revoked_at.is_(None),
+            )
+        )
+        for owner, provider, kind, sign_in in found:
+            live_keys.setdefault((owner, provider, kind.value), []).append(str(sign_in))
     claims: list[ListingClaim] = []
     for row in rows:
         # A concurrent writer may commit after the query's snapshot but before its lock.
@@ -763,12 +810,23 @@ async def claim_listings(
         failed: list[dict[str, Any]] = []
         claimed_row = False
         listed = listing_row(row.harness)
+        provider = (
+            MODEL_PROVIDERS[listed.provider_id].credential_provider
+            if listed is not None
+            else None
+        )
+        live_by_kind = {
+            kind: keys
+            for (owner, key_provider, kind), keys in live_keys.items()
+            if owner == row.user_id and key_provider == provider
+        }
         for request in _grouped(
             row.requested,
             row.user_id,
             kinds,
             now,
             per_credential=listed is not None and listed.per_credential,
+            live_by_kind=live_by_kind,
         ):
             leased = request["claimed_until"]
             if (

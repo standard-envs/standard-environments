@@ -944,8 +944,7 @@ async def _two_cheaperinference_keys(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> tuple[dict[str, UUID], list[str], ModelCatalogService]:
-    """Register two CheaperInference keys that each list their own model, the second
-    one's list being the group's; returns their ids, the asking log and the service."""
+    """Register and store two keys' distinct lists; return ids, call log and service."""
 
     async def accept(*args, **kwargs):
         """Admit every registration, as the real check is not under test."""
@@ -994,7 +993,7 @@ async def _two_cheaperinference_keys(
         transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
     service = ModelCatalogService({"cheaperinference": source}, MODEL_PROVIDERS)
-    # Registration lists each key once; the second registration's list is the group's.
+    # Registration lists each key once and stores its own list.
     for name in ("first", "second"):
         await _store_listing(session, ids[name], service, "cheaperinference")
     asked.clear()
@@ -1008,8 +1007,7 @@ async def test_two_keys_of_one_provider_each_read_their_own_models(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """PR 2552: a group's stored list belongs to the key it was listed with, so the
-    other key lists live and shows its own models, never the first key's."""
+    """Each key reads its own stored models without a live provider call."""
 
     ids, asked, service = await _two_cheaperinference_keys(
         client, api_app, session, monkeypatch, users
@@ -1034,8 +1032,7 @@ async def test_two_keys_of_one_provider_each_read_their_own_models(
         name: [item["provider_model_id"] for item in response.json()["items"]]
         for name, response in listed.items()
     } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
-    # Only the key that did not list the group's stored list asks the provider.
-    assert asked == ["first"]
+    assert asked == []
 
 
 async def test_a_stored_account_read_answers_from_one_snapshot_of_its_group(
@@ -1077,15 +1074,14 @@ async def test_a_stored_account_read_answers_from_one_snapshot_of_its_group(
     assert [model.provider_model_id for model in stored.models] == ["glm-5.3"]
 
 
-async def test_a_group_with_only_a_failed_listing_lists_each_key_live(
+async def test_a_failed_key_listing_does_not_hide_another_keys_stored_models(
     client: httpx.AsyncClient,
     api_app,
     session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """PR 2552: a failed listing names no owner, so it is no key's answer; each key of
-    the group asks its provider rather than showing the failure another key met."""
+    """One key's failed listing cannot hide or replace the other key's stored list."""
     import sqlalchemy as sa
 
     from ge_api.db.tables import UserCliModels, UserCredential
@@ -1110,6 +1106,21 @@ async def test_a_group_with_only_a_failed_listing_lists_each_key_live(
         reason="provider_unavailable",
         reported_version=None,
     )
+    await _store_listing(session, ids["second"], service, "cheaperinference")
+    asked.clear()
+    await record_listing(
+        session,
+        group=ListingGroup(
+            user_id=user_id,
+            harness=listing_provider_id(MODEL_PROVIDERS["cheaperinference"]),
+            kind=CredentialKind.API_KEY,
+            sign_in=ids["first"],
+        ),
+        version="*",
+        models=[],
+        reason="provider_unavailable",
+        reported_version=None,
+    )
     await session.flush()
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
@@ -1123,11 +1134,17 @@ async def test_a_group_with_only_a_failed_listing_lists_each_key_live(
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
 
+    assert {name: response.status_code for name, response in listed.items()} == {
+        "first": 200,
+        "second": 200,
+    }
     assert {
         name: [item["provider_model_id"] for item in response.json()["items"]]
         for name, response in listed.items()
-    } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
-    assert sorted(asked) == ["first", "second"]
+    } == {"first": [], "second": ["glm-5.3"]}
+    assert listed["first"].json()["reason"] == "provider_unavailable"
+    assert listed["second"].json()["reason"] is None
+    assert asked == []
 
 
 async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(

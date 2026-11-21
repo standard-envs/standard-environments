@@ -65,10 +65,11 @@ keeps no state on its host and Harbor already installs the picked release per tr
 
 1. **A list is a stored fact, one per group.** Cloud SQL `user_cli_models` holds one
    row per `(user_id, harness)`. Its `versions` JSONB maps a release (`*` for an
-   unversioned list) to one entry per credential kind, so a group is a user, a CLI
-   listing row and a kind (2026-11-17, the principal: "I can have four OpenAI keys.
-   I don't need to query it four times"). Every sign-in of that kind reads the
-   group's list, and no plan or organization splits a group. An entry holds the
+   unversioned list) to entries per credential group. CLI rows share an entry by
+   credential kind (2026-11-17, the principal: "I can have four OpenAI keys. I don't
+   need to query it four times"); the direct models-API rows instead keep one entry
+   per API key because different keys can see different models. No plan or
+   organization splits a group. An entry holds the
    models, failure reason, `cause`, `listed_at`, the version the CLI reported,
    `listed_with` (the sign-in that listed it) and `unusable` (the group's sign-ins
    whose own listing was refused). `cause` is the `ListingCause` check that failed
@@ -93,6 +94,12 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `listed_at` (2026-11-19). The upgrade
    keeps the queued requests, which the claim folds into their groups (2026-11-18);
    the downgrade drops them, since main reads only per-sign-in requests.
+   T14b moves an attributable direct-provider kind entry to its live `listed_with`
+   key; other keys wait for their own listing. It keeps requests, including old
+   kind-wide requests, which a new claim expands to the named keys or to all live
+   keys when none was named. An outgoing old writer can still store a kind entry
+   during deploy; the new reader ignores that entry until the key is listed again.
+   Downgrade restores the newest good live-key entry to the shared kind.
 2. **Only the main VM lists.** The worker's CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
@@ -138,6 +145,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    baked release. A group refusal counts only if its `unusable` set covers every
    live sign-in, so the same start pass can list a group with an untried sign-in
    after migration. The sweep
+   tries a direct-provider key only for its own per-key group; for a shared CLI it
    tries the asked sign-ins first, then `listed_with`, then the group's other live
    sign-ins, newest first, and those in `unusable` last, and stops at the first good
    list. A refused sign-in joins `unusable` and reads `credential_unusable` on its
@@ -254,8 +262,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
   120 s); a dev stack without the consumer shows that state rather than running a CLI.
 - A model a provider ships appears only after a listing one of these asks for: Refresh
   models, a new or replaced sign-in, or the start pass after a deploy bakes a newer
-  CLI. Two sign-ins of one kind whose accounts see different models read one list,
-  the one `listed_with` took.
+  CLI. Two sign-ins of one kind whose accounts see different models read one list
+  for a shared CLI group, the one `listed_with` took; direct-provider API keys each
+  read their own entry.
 - The shared judge picker uses the same live wait and deadline for each
   selected credential, with a retry after the deadline; a pending catalog is not
   reported as a removed model or a rejected credential.

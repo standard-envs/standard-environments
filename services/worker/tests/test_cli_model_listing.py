@@ -628,6 +628,65 @@ async def test_claude_lists_over_anthropics_models_api(
     assert row.requested == []
 
 
+async def test_google_sweep_keeps_each_keys_result_separate(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """A refused key does not replace or borrow a different key's models."""
+    keys = ("google-test-key-one", "google-test-key-two")
+    ids = []
+    for index, secret in enumerate(keys):
+        ids.append(
+            await _seed(
+                sessions,
+                store,
+                harness="google",
+                version="*",
+                provider=CredentialProvider.GOOGLE,
+                kind=CredentialKind.API_KEY,
+                secret=secret,
+                label=f"google key {index}",
+                request=False,
+            )
+        )
+    asked = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Refuse the first key and return a model only to the second."""
+        secret = request.headers["x-goog-api-key"]
+        asked.append(secret)
+        if secret == keys[0]:
+            return httpx.Response(401)
+        assert secret == keys[1]
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=2) == 1
+        assert await run_listing_sweep(deps, limit=2) == 1
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    entries = row.versions["*"]
+    assert sorted(asked) == sorted(keys)
+    assert entries[str(ids[0])]["models"] == []
+    assert entries[str(ids[0])]["reason"] == "credential_unusable"
+    assert [model["id"] for model in entries[str(ids[1])]["models"]] == [
+        "gemini-3.1-pro"
+    ]
+    assert entries[str(ids[1])]["reason"] is None
+    assert row.requested == []
+
+
 async def test_google_reflected_key_never_reaches_stored_models(
     isolated_engine, sessions, store, tmp_path, monkeypatch
 ) -> None:
@@ -635,7 +694,7 @@ async def test_google_reflected_key_never_reaches_stored_models(
     import ge_core.adapters.provider_http_catalogs as catalogs
 
     secret = "goog-test-sensitive-key-123456789"
-    await _seed(
+    credential_id = await _seed(
         sessions,
         store,
         harness="google",
@@ -672,8 +731,8 @@ async def test_google_reflected_key_never_reaches_stored_models(
     assert secret not in stored
     assert "gemini-3.1-pro" not in stored
     assert "provider-rejected-response-marker" not in stored
-    assert row.versions["*"]["api_key"]["models"] == []
-    assert row.versions["*"]["api_key"]["reason"] == "invalid_response"
+    assert row.versions["*"][str(credential_id)]["models"] == []
+    assert row.versions["*"][str(credential_id)]["reason"] == "invalid_response"
 
 
 async def test_the_baked_clis_version_names_the_list_whatever_was_asked(

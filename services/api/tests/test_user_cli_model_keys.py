@@ -130,7 +130,7 @@ async def test_two_keys_of_a_direct_row_keep_their_own_lists(session) -> None:
 
 
 async def test_asking_for_a_direct_key_queues_that_key_alone(session) -> None:
-    """A second key's ask is its own request, and asking twice for one key waits once."""
+    """Each key has its own request; a repeated ask waits once."""
     user_id = await _user(session)
 
     asked = [await _ask(session, user_id, key) for key in (A, B, A)]
@@ -307,3 +307,42 @@ async def test_the_start_pass_queues_each_unlisted_direct_key_once(session) -> N
     row = await read_listing(session, user_id=user_id, harness=OPENAI)
     assert (queued, again) == (1, 0)
     assert [request["sign_in"] for request in row.requested] == [str(B)]
+
+
+async def test_an_old_kind_only_request_after_start_lists_each_key(session) -> None:
+    """An old worker's kind-wide request is not lost after the new start pass."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await _list(session, user_id, key)
+    assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 0
+    other_key = UUID("fbf21303-0000-4000-8000-00000000000c")
+    session.add(User(user_id="another-user", role=Role.CONTRIBUTOR))
+    await session.flush()
+    await _key(session, "another-user", other_key)
+    assert await request_listing(
+        session, user_id=user_id, harness=OPENAI, kind=KEY, version="*"
+    )
+
+    claims = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert len(claims) == 1 and claims[0].sign_in in {A, B}
+    assert {request["sign_in"] for request in row.requested} == {str(A), str(B)}
+
+
+async def test_a_new_listing_trims_only_its_key_from_an_old_request(session) -> None:
+    """A new writer clears its completed key while the old request keeps the other."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await request_listing(
+            session, user_id=user_id, harness=OPENAI, kind=KEY, version="*", asked=key
+        )
+
+    await _list(session, user_id, A)
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert [request["asked"] for request in row.requested] == [[str(B)]]
+    claims = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert len(claims) == 1 and claims[0].sign_in == B
