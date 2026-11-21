@@ -1,0 +1,7 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-1906-round5-followup"
+  at: "2026-11-21T06:28:32Z"
+  kind: reread
+  status: pass
+  method: "PR 2499 round 5 follow-up: re-read the Endpoint service row's re-probe sentence against _reprobe (the _claim_left deadline and the ProbeSuperseded skip) and _release_claim; the rest of the note was not re-read."
+  details: "Says the deadline counts from the claim and that a claim with no time left skips, releases and retries."

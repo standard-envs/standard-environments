@@ -4819,6 +4819,8 @@ async def test_a_reprobe_with_no_time_left_skips_rather_than_disconnecting(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
     )
     assert held.status == "connected" and held.probe_reason is None
+    # The claim is released, so the next read may try again at once.
+    assert held.probe_requested_at is None
 
 
 def test_a_reprobe_deadline_counts_from_its_claim(monkeypatch) -> None:
