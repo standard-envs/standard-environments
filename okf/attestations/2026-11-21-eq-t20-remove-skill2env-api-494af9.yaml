@@ -118,3 +118,10 @@
   status: pass
   method: "Re-read the retirement-migration paragraph against the migration's UPDATE (workflow_run_id = NULL) and ge_worker/service.py _owned_session, whose before_commit fence compares only workflow_run_id."
   details: "The paragraph now says the migration clears workflow_run_id, so an old worker's terminal write raises StaleRun."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:47:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retirement-migration paragraph against the migration's _exists guard on pg_constraint and its autocommit VALIDATE, and against test_retirement_reruns_after_an_upgrade_stopped_before_its_stamp."
+  details: "The paragraph now says an upgrade that dies during VALIDATE leaves the check committed, and the rerun skips the add and validates it."

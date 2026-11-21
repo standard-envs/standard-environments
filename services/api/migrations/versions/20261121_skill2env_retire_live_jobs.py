@@ -11,6 +11,21 @@ depends_on = None
 
 ERROR = "Skill2Env was removed on 2026-11-21; this conversion did not finish"
 CHECK = "ck_job_submissions_skill2env_retired"
+RULE = "kind <> 'skill2env_generate' OR status NOT IN ('pending', 'running')"
+
+
+def _exists(name: str) -> bool:
+    """Whether the check *name* is on job_submissions: an upgrade rerun after a failed
+    VALIDATE finds the autocommitted add already made."""
+    return bool(
+        op.get_bind().scalar(
+            sa.text(
+                "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = :name "
+                "AND conrelid = 'job_submissions'::regclass)"
+            ),
+            {"name": name},
+        )
+    )
 
 
 def upgrade() -> None:
@@ -18,12 +33,10 @@ def upgrade() -> None:
     # A process still on old code can admit or claim one after this runs; the check
     # refuses that write. Added first, so its lock keeps new rows out until commit.
     name = op.f(CHECK)
-    op.create_check_constraint(
-        name,
-        "job_submissions",
-        "kind <> 'skill2env_generate' OR status NOT IN ('pending', 'running')",
-        postgresql_not_valid=True,
-    )
+    if not _exists(name):
+        op.create_check_constraint(
+            name, "job_submissions", RULE, postgresql_not_valid=True
+        )
     bind = op.get_bind()
     # Clearing the workflow makes `_owned_session` raise `StaleRun` on an old worker's
     # terminal write, so a conversion it still holds cannot come back completed.

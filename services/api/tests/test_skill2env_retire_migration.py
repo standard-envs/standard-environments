@@ -244,3 +244,33 @@ def test_retirement_refuses_a_live_conversion_written_after_it(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user}
             )
         engine.dispose()
+
+
+def test_retirement_reruns_after_an_upgrade_stopped_before_its_stamp(
+    migrated_database: str,
+) -> None:
+    """An upgrade that died after its autocommitted add, before Alembic stamped the
+    revision, runs again and validates the check it finds instead of failing."""
+    migration = _migration()
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    validated = sa.text(
+        "SELECT convalidated FROM pg_constraint WHERE conname = :name "
+        "AND conrelid = 'job_submissions'::regclass"
+    )
+    try:
+        command.downgrade(config, migration.down_revision)
+        # What the first run committed before its VALIDATE died: the check, unvalidated.
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    f"ALTER TABLE job_submissions ADD CONSTRAINT {CHECK} "
+                    f"CHECK ({migration.RULE}) NOT VALID"
+                )
+            )
+        command.upgrade(config, migration.revision)
+        with engine.connect() as connection:
+            assert connection.execute(validated, {"name": CHECK}).scalar_one() is True
+    finally:
+        command.upgrade(config, "head")
+        engine.dispose()

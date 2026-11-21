@@ -1011,7 +1011,10 @@ fails in its own transaction and leaves nothing live. One such process is a loca
 that has not pulled this change, sets `GE_SKILL2ENV__ENABLED` and points at the shared
 database. The check is added
 `NOT VALID` and validated in an autocommit block, as `c81a9e20f601` does. Its lock keeps
-new rows out until the failing update commits. The downgrade drops only the check, and a
+new rows out until the failing update commits. That block commits the check before
+Alembic stamps the revision, so an upgrade that dies during `VALIDATE` leaves the check in
+place. The rerun finds it in `pg_constraint`, skips the add and validates it, as
+`20261117_draft_source_harbor_content.py` does. The downgrade drops only the check, and a
 failed conversion stays failed. The migration cannot stop a conversion already running on
 GCP Batch. That Batch job runs until it finishes, and nothing reads what it writes.
 
