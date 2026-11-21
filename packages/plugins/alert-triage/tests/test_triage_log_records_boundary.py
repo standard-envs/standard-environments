@@ -298,16 +298,21 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
     assert proof._alert_has_closed(tmp_path, "inside") is False
 
 
-def test_a_staged_alert_with_no_receipt_time_stops_the_run(tmp_path, repo, monkeypatch):
-    """A staged alert missing `received_at` stops the whole run with a clear error, before any agent or read,
-    rather than reading with a default window."""
-    run, built = Run(tmp_path, repo, monkeypatch, None, None, ""), []
+def test_a_staged_alert_with_no_receipt_time_refuses_only_the_google_reads(tmp_path, repo, monkeypatch):
+    """A staged alert missing `received_at` has no window: the run goes on, as other sources need none, and every
+    Monitoring and Logging read is refused before a request instead of reading with a default window."""
+    sent: list[httpx.Request] = []
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
     event = {key: value for key, value in ALERT.items() if key != "received_at"}
     (run.inputs / "event.json").write_text(json.dumps(event))
-    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: built.append(kw) or Injected(kw["tools"], {}))
-    with pytest.raises(ValueError, match="no received_at"):
-        run.invoke()
-    assert built == []
+    monkeypatch.setattr(
+        triage_run,
+        "LoggingClient",
+        lambda p, token: LoggingClient(p, token=token, transport=httpx.MockTransport(lambda r: sent.append(r))),
+    )
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
+    run.invoke()
+    assert sent == [] and "no receipt time" in seen["out"]
 
 
 def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tmp_path, repo, monkeypatch):
@@ -351,3 +356,26 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
             if "policy_digest" in row
         ]
     )
+
+
+def test_the_logging_client_stops_paging_once_past_the_window():
+    """Entries come oldest first, so a page reaching past the window's end is the last one fetched."""
+    asked: list[dict] = []
+    late = {"insertId": "late", "timestamp": "2026-11-08T11:00:00Z", "logName": AUDIT, "textPayload": "x"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer every page with an entry past the window and a token for one more page."""
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"entries": [late], "nextPageToken": f"p{len(asked)}"})
+
+    client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
+    start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
+    assert client.entries(f'logName="{AUDIT}"', start=start, end=end) == []
+    assert len(asked) == 1
+
+
+def test_an_alerts_start_after_the_window_says_so():
+    """`gcp_alerts` takes only a start, so one past the window is refused naming the start, not an end it never gave."""
+    window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
+    with pytest.raises(ValueError, match="is after this alert's window ends"):
+        _inside(window, "2026-11-12T10:00:00Z")

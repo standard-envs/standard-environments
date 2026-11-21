@@ -72,11 +72,10 @@ def take_run_file(home: Path) -> dict[str, str]:
     return values
 
 
-def _received_at(event: dict[str, Any]) -> datetime:
-    """When Gmail received the alert, which bounds every read; a staged alert without it is refused."""
-    if not (received := event.get("received_at")):
-        raise ValueError("the staged alert has no received_at, so its reads have no window")
-    return datetime.fromisoformat(received)
+def _window(event: dict[str, Any]) -> tuple[datetime, datetime] | None:
+    """The reads' window from when Gmail received the alert; with no receipt time there is none, and they refuse."""
+    received = event.get("received_at")
+    return incident_window(datetime.fromisoformat(received)) if received else None
 
 
 class TriageRun:
@@ -108,7 +107,7 @@ class TriageRun:
             repo_dir=repo,
             run_dir=out,
             record_start=re.compile(target.log_record_start),
-            window=incident_window(_received_at(event)),
+            window=_window(event),
             web=WebClient(sites=event.get("sites", [])),
         )
         grades: list[Any] = []

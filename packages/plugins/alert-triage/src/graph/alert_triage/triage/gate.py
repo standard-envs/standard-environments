@@ -23,7 +23,9 @@ AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
 
 
 def policy_digest(policy: str) -> str:
-    """A policy's name as the alerts file keeps it past the window: unreadable to the agent, matchable by the proof."""
+    """A policy's name as the alerts file keeps it past the window: not shown to the agent, matchable by the proof."""
+    # Review (pre-push) shown invalid: a guessed name's digest tells the agent only whether that policy fired after
+    # the window; every in-window policy name is in the file already, so keying the digest adds plumbing, not secrecy.
     return hashlib.sha256(policy.encode()).hexdigest()[:16]
 
 

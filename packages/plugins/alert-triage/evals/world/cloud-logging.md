@@ -3,9 +3,9 @@
 **Fake answers for:** logging.googleapis.com
 **Hosts:** logging.googleapis.com (logs.py:13, the default base URL).
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
-- `src/graph/alert_triage/monitoring/logs.py:13-121` (client, entry parse, paging, errors, continuation merge)
-- `src/graph/alert_triage/triage/tools.py:153-170` (the `log_records` tool)
-- `src/graph/alert_triage/triage_run.py:102,107` (client with the real host; record-start regex from the target)
+- `src/graph/alert_triage/monitoring/logs.py:13-122` (client, entry parse, paging, errors, continuation merge)
+- `src/graph/alert_triage/triage/tools.py:156-173` (the `log_records` tool)
+- `src/graph/alert_triage/triage_run.py:101,106` (client with the real host; record-start regex from the target)
 - `src/graph/targets/general-environments.toml:13` and `ge-smoke-target.toml:13` (`log_record_start`)
 - `src/graph/skills/gcp-alert/SKILL.md:22-29` (tells the agent when to read logs)
 
@@ -13,9 +13,9 @@
 
 | Method and path | What the plugin sends | What it reads from the answer | Call site |
 | --- | --- | --- | --- |
-| POST `/v2/entries:list` | JSON body: `resourceNames: ["projects/{project}"]`, `filter: "timestamp>=\"{start}\" AND timestamp<=\"{end}\" AND ({agent filter})"`, `orderBy: "timestamp asc"`, `pageSize: 1000`. Later pages add `pageToken`. Times are UTC RFC 3339 (`_time.py:13-16`), fraction only with microseconds. Header `Authorization: Bearer <token>`. | `entries[]`: `insertId`, `timestamp` (required), `logName`, `jsonPayload.message`, else `textPayload`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`. Also `nextPageToken`. A missing `entries` key means no entries. | `src/graph/alert_triage/monitoring/logs.py:98-121` (call at `:109`), `:32-43` (parse) |
+| POST `/v2/entries:list` | JSON body: `resourceNames: ["projects/{project}"]`, `filter: "timestamp>=\"{start}\" AND timestamp<=\"{end}\" AND ({agent filter})"`, `orderBy: "timestamp asc"`, `pageSize: 1000`. Later pages add `pageToken`. Times are UTC RFC 3339 (`_time.py:13-16`), fraction only with microseconds. Header `Authorization: Bearer <token>`. | `entries[]`: `insertId`, `timestamp` (required), `logName`, `jsonPayload.message`, else `textPayload`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`. Also `nextPageToken`. A missing `entries` key means no entries. | `src/graph/alert_triage/monitoring/logs.py:98-122` (call at `:109`), `:32-43` (parse) |
 
-This is the only Logging call. Paging repeats it until a page has no `nextPageToken` (logs.py:119-121). There is no cap on pages or entries.
+This is the only Logging call. Paging repeats it until a page has no `nextPageToken` (logs.py:120-122). There is no cap on pages or entries.
 
 Error handling (logs.py:115-116): status 400 or above raises `LoggingError` with `error.message`, or the raw text. The body is parsed as JSON before the status check, so a non-JSON error body raises a JSON error instead. Both reach the agent as tool error text (tools.py:24-38). The recorded error is `invalid-filter.json`: 400, `INVALID_ARGUMENT`, "Unparseable filter: syntax error at line 1, token '<EOF>'".
 
@@ -23,9 +23,9 @@ Filters the plugin builds: only the wrapper above. The inner filter is text the 
 - `logName="projects/{p}/logs/gcplogs-docker-driver" AND jsonPayload.container.metadata."com.docker.compose.service"=("api" OR "worker" ...) AND jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR |^ERROR:"` (the filter inside `metrics.json`).
 - `logName="x"`, `textPayload:*`, `jsonPayload.message=~(` (invalid), from the tests.
 
-What the agent sees from `log_records` (tools.py:160-169): a JSON list of `time` (ISO), `service`, `log` (the `logName`), `message`, after continuation merge.
+What the agent sees from `log_records` (tools.py:163-172): a JSON list of `time` (ISO), `service`, `log` (the `logName`), `message`, after continuation merge.
 
-Continuation merge (logs.py:46-62, called at tools.py:168): an entry with a `container.id` whose message does not match the target's `log_record_start` (`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ `) is joined with `"\n"` onto the last record of the same container. An entry with an empty container id is never merged.
+Continuation merge (logs.py:46-62, called at tools.py:171): an entry with a `container.id` whose message does not match the target's `log_record_start` (`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ `) is joined with `"\n"` onto the last record of the same container. An entry with an empty container id is never merged.
 
 ## State the fake must keep
 - Read-only.
@@ -71,6 +71,6 @@ Read from Google's query-language page on 2026-11-15, not from a recording: `NOT
 - What Logging answers to a time with no zone (`2026-11-05T19:00:00`) or with a space where the `T` belongs: the page shows every time with `Z` or an offset and says to write the `T`. The fake reads either as no time, so it matches nothing, whatever the operator.
 - Logging compares an omitted `LogEntry` field as its default (`httpRequest.remoteIp`, `trace`). The fake does that for `severity` alone and holds no schema, so a filter on another omitted schema field finds nothing here. For the same reason a schema field's name is matched as written (`textPayload`, never `textpayload`), where Logging ignores its case.
 - Which Logging filter features the agent uses beyond `=`, `=~`, `:`, `AND`, `OR`, `logName`, `jsonPayload.*`, `textPayload`. A fake that rejects a valid filter would mislead the agent; what this one reads is under "What the fake answers".
-- How the fake gets requests. `triage_run.py:102` passes no `base_url` and no environment override exists, so the fake must be reached by the real hostname. The same open point as in cloud-monitoring.md.
+- How the fake gets requests. `triage_run.py:101` passes no `base_url` and no environment override exists, so the fake must be reached by the real hostname. The same open point as in cloud-monitoring.md.
 - Real behavior when nothing matches: the code accepts a missing `entries` key, but no recorded empty answer exists.
 - Whether any scenario needs more than one page. Only `text-payload-mixed-sources` shows a token, an opaque string that looks recorded, not invented.

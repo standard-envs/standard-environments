@@ -74,9 +74,13 @@ def incident_window(received_at: datetime) -> tuple[datetime, datetime]:
     return received - INCIDENT_MARGIN, received + INCIDENT_MARGIN
 
 
-def _inside(window: tuple[datetime, datetime], start: str, end: str | None = None) -> tuple[datetime, datetime]:
+def _inside(window: tuple[datetime, datetime] | None, start: str, end: str | None = None) -> tuple[datetime, datetime]:
     """Parse the model's times, refusing any outside the alert's window, which the alert text cannot move."""
+    if window is None:
+        raise ValueError("this alert has no receipt time, so Monitoring and Logging reads are refused")
     first, last = utc(_when(start)), utc(_when(end)) if end is not None else window[1]
+    if end is None and first > window[1]:
+        raise ValueError(f"the start {first.isoformat()} is after this alert's window ends at {window[1].isoformat()}")
     if first < window[0] or last > window[1]:
         raise ValueError(f"reads cover only {window[0].isoformat()} to {window[1].isoformat()}, around this alert")
     if last < first:
@@ -177,7 +181,7 @@ def read_tools(
     repo_dir: Path,
     run_dir: Path,
     record_start: re.Pattern[str],
-    window: tuple[datetime, datetime],
+    window: tuple[datetime, datetime] | None,
     web: WebClient | None = None,
 ) -> list[BaseTool]:
     """Build the agent's tools; none writes outside the evidence, and only Error Reporting stats read
@@ -191,10 +195,10 @@ def read_tools(
     def gcp_alerts(opened_after: str) -> str:
         """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        first = _inside(window, opened_after)[0]
+        first, last = _inside(window, opened_after)  # with no end given, `last` is the window's end
         opened = monitoring.alerts(opened_after=first)
         # Monitoring filters only from the start, rounded down to the second, so both edges are clipped here.
-        alerts = [a for a in opened if first <= a.open_time <= window[1]]
+        alerts = [a for a in opened if first <= a.open_time <= last]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
@@ -204,11 +208,11 @@ def read_tools(
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
             # The agent can read this file, so a later alert leaves only its policy's digest, written whichever
             # of a turn's parallel calls saw it, so the proof still finds a recurrence it can match.
-            for digest in {policy_digest(a.policy_name) for a in opened if a.open_time > window[1]}:
+            for digest in {policy_digest(a.policy_name) for a in opened if a.open_time > last}:
                 kept[f"after-window:{digest}"] = {
                     "state": AFTER_WINDOW,
                     "policy_digest": digest,
-                    "opened": window[1].isoformat(),
+                    "opened": last.isoformat(),
                 }
             evidence.parent.mkdir(parents=True, exist_ok=True)
             evidence.write_text(json.dumps(kept, indent=1))
