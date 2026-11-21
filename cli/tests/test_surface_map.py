@@ -199,6 +199,30 @@ def test_a_named_source_stays_in_aim_beside_three_rarer_links() -> None:
     assert _chosen(current, change) == {test, caller}
 
 
+def test_a_test_importing_the_file_itself_runs_beside_three_rarer_links() -> None:
+    """#2537: test_creation_image_policy.py imports gcp_runner and names its class, but
+    three rarer links kept gcp_runner out of its aim, so #2484 merged untested."""
+    rare = {f"services/api/src/ge_api/r{n}.py": "def page(): ...\n" for n in range(3)}
+    rarer = "".join(f"from ge_api.r{n} import page\n" for n in range(3))
+    direct = "services/api/tests/test_direct.py"
+    common = {f"services/api/tests/test_{n}.py" for n in ("one", "two")}
+    importing = "from ge_api.visibility import count\n"
+    tests = {
+        direct: rarer + importing,
+        # test_quiet names nothing changed; test_helped imports the file via a helper.
+        "services/api/tests/test_quiet.py": rarer + "from ge_api import visibility\n",
+        "services/api/tests/test_helped.py": rarer
+        + "from visibility_support import count\n",
+        "services/api/tests/visibility_support.py": importing,
+        **dict.fromkeys(common, importing),
+    }
+    current = _map({SOURCE: "def count(): ...\n", **rare}, tests)
+    assert SOURCE not in current.aimed()[direct]
+    assert _chosen(current, _names("count")) == {direct, *common}
+    # A change that names nothing adds no importer outside the tests' aim.
+    assert _chosen(current, _names()) == common
+
+
 def test_a_changed_name_used_by_a_route_handler_runs_the_tests_calling_it() -> None:
     """074e827a1's shape: the fix is proven by a test calling the route."""
     router = "services/api/src/ge_api/routers/runs.py"

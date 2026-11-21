@@ -977,7 +977,7 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
         if change.behaves_differently:
             direct = {
                 **_through_routes(current, change),
-                **_aimed_at(current, aimed, change.path, change.names),
+                **_aimed_at(current, aimed, change.path, change.names, uses),
                 **_through_package(current, change.path),
             }
             found = (
@@ -997,11 +997,18 @@ def _aimed_at(
     aimed: dict[str, frozenset[str]],
     path: str,
     names: frozenset[str],
+    uses: Counter[str],
 ) -> dict[str, str]:
-    """Tests aimed at *path*; one that only imports it must mention a changed name."""
+    """Tests aimed at *path*, or importing it themselves when it is not scaffolding;
+    one that only imports it must mention a changed name."""
+    modules = frozenset(dotted_names(path))
     found: dict[str, str] = {}
     for test in current.tests:
-        if path not in aimed[test]:
+        if path not in aimed[test] and not (
+            uses[path] < SCAFFOLD
+            and modules & current.imports[test]
+            and names & current.words[test]
+        ):
             continue
         kind = current.links[test][path]
         if kind == "import" and names and not names & current.words[test]:
