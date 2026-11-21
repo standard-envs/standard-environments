@@ -504,6 +504,8 @@ async def recount_campaigns(
     # Imported here because the projection imports this module's step.
     from ge_api.services.score_projection import project_before_locks
 
+    # Review (move this projection out of `recount_campaigns`): five callers share it,
+    # and `project_before_locks` returns at once inside a drain, so one call serves all.
     await project_before_locks(session)
     await lock_campaigns(session, campaign_ids)
     ids = uuid_array(campaign_ids)

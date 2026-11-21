@@ -1317,13 +1317,24 @@ released savepoint's locks stay held to the outer commit, so `reach` keeps their
 and a rollback to a savepoint drops them (`after_soft_rollback`), since the locks go with
 it. A repoint (`repoint_members`) and a score (`mark_family_boards`) both take every owner's
 advisory lock before their first mark, in sorted order, so two owners marked in opposite
-orders by a fork save and a score cannot deadlock. A repoint, a task-version delete
+orders by a fork save and a score cannot deadlock. A score takes those locks in one sorted
+statement inside a savepoint and reads the owners again (`lock_family_owners`). An owner
+the re-read finds new rolls the savepoint back, which frees the locks, and the next
+attempt locks every owner found, sorted, so nothing waits for a lower owner while it
+holds a higher one. An owner committed after the last read, while the projection runs,
+can still ask for a new owner after the marks began and raise `LockOrderError`. A path
+that plans owners (`PLAN_OWNERS`, a task removal's) has them locked even when no board
+holds its families. A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
 retry scheduler (before its ask) also project the transaction's queued score rows before
 their first mark, so those marks land there and not at commit. Deleting a draft removes
 every version first and then projects and marks once (`mark_removed`), since a second
 version's removal would queue a family after the first one's marks began. A drain only try-locks a
 family while it skips the unscored ones and blocks on the families it projects after that.
+It takes those locks under `_isolated`, so its transient retry (`TRANSIENT_ATTEMPTS`)
+applies. A lock that still fails leaves the rows queued and stamped, and the caller's
+write commits; its own commit leaves those rows (`LOCK_FAILED_KEY`), since it cannot lock
+a family after the marks began, and the next change to the family projects them.
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,

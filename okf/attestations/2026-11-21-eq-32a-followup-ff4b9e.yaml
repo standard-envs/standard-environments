@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T03:48:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Ending bullet and the reconcile_campaigns paragraph against campaigns._end, _require_may_end and recount_campaigns; did not re-read the rest of the note."
+  details: "No text change: the Ending bullet already states who may end is rechecked (403) before the 409 retry prompt; the guide sentence now says the same, and recount_campaigns gained only a Review note."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T03:48:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for lock_family_owners, lock_owners, holdings, advisory owner locks and analyze_stats; found only the covers entry, no text on owner locking. Did not read the Zero sync sections."
+  details: "Named only because analyze_stats.py changed (lock_family_owners re-reads owners under their locks); the note describes no owner locking."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T03:48:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for campaigns-ending, Ending one, end it again and campaigns.json; no match. Did not read the authoring and import sections."
+  details: "Named only because the campaigns guide paragraph campaigns-ending-one-p was reworded; the note describes import mechanics, not that sentence."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T03:48:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the old sentence 'benchmark either creates', 'benchmark it creates', create_custom_benchmark(mark=False) and 'not marked at creation'; no match in any. Did not read them beyond that."
+  details: "Named only because benchmark-builder.md changed; its change is one pronoun fixed in a single sentence."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T03:48:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the old sentence 'benchmark either creates', 'benchmark it creates', create_custom_benchmark(mark=False) and 'not marked at creation'; no match in any. Did not read them beyond that."
+  details: "Named only because benchmark-builder.md changed; its change is one pronoun fixed in a single sentence."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T03:48:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the old sentence 'benchmark either creates', 'benchmark it creates', create_custom_benchmark(mark=False) and 'not marked at creation'; no match in any. Did not read them beyond that."
+  details: "Named only because benchmark-builder.md changed; its change is one pronoun fixed in a single sentence."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T04:13:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lock-order paragraph and the drain bullets (A run is scored; drain_queued and project_queued) against lock_order.py, score_projection._drain, _isolated and project_pending, and analyze_stats.lock_family_owners; did not re-read the note's leaderboard, comparison, Zero or UI sections."
+  details: "States that lock_family_owners locks owners in one sorted statement inside a savepoint and restarts whole when the re-read finds a new owner, that planned owners (PLAN_OWNERS) are locked even when no board holds the family, that the drain takes its family locks under _isolated, and that a failed family lock leaves its rows queued while the same transaction's commit leaves them (LOCK_FAILED_KEY); the projection-time LockOrderError race that remains is still named."

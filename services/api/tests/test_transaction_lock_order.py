@@ -29,6 +29,8 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     Campaign,
     CampaignTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     JobSubmission,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
@@ -42,6 +44,7 @@ from ge_api.db.tables import (
 from ge_api.deps import get_session
 from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.services import (
+    analyze_stats,
     campaign_cells,
     campaigns,
     comparison_verdicts,
@@ -51,7 +54,7 @@ from ge_api.services.analyze_parts import mark_boards, marks_of
 from ge_api.services.campaigns import end_campaign
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
-from ge_api.services.lock_order import LockOrderError, reach
+from ge_api.services.lock_order import _LOCKS, PLAN_OWNERS, LockOrderError, reach
 from ge_api.testing import as_user
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
@@ -510,6 +513,148 @@ async def test_marks_then_a_drain_in_one_transaction_raises_naming_both(
         rows = (await session.execute(sa.select(*score_projection.QUEUE_COLUMNS))).all()
         with pytest.raises(LockOrderError, match=r"'families'.*'marks'"):
             await score_projection.drain(session, rows)
+
+
+async def test_an_owner_that_lands_while_owners_are_locked_is_locked_before_any_mark(
+    session, users, monkeypatch
+):
+    """A benchmark that holds the family only after the first owner read is locked by
+    the re-read, so no mark asks for a new owner lock."""
+    _first, [task] = await _benchmark(session, 1)
+    family = {(task.org, task.name)}
+    real = analyze_stats.lock_owners
+    landed: list[UUID] = []
+
+    async def landing(held, owners):
+        """Take the locks, then land a second benchmark holding the family."""
+        await real(held, owners)
+        if landed:
+            return
+        second = CustomBenchmark(
+            owner_id=OWNER,
+            name=f"late-{uuid4().hex}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        held.add(second)
+        await held.flush()
+        held.add(
+            CustomBenchmarkTask(
+                benchmark_id=second.benchmark_id,
+                ordinal=0,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+        await held.flush()
+        landed.append(second.benchmark_id)
+
+    monkeypatch.setattr(analyze_stats, "lock_owners", landing)
+    await analyze_stats.lock_family_owners(session, family)
+    reach(session, "marks", "board")
+
+    await analyze_stats.mark_family_boards(session, family)
+
+    # The savepoint that held the late row rolled back, so its lock is the proof.
+    locked = {key for _, key, _ in session.sync_session.info[_LOCKS]}
+    assert f"analyze-judge:{landed[0]}" in locked
+
+
+async def _held(engine, key: str) -> bool:
+    """Whether a transaction other than the caller's holds the advisory lock *key*."""
+    async with engine.begin() as probe:
+        free = await probe.scalar(
+            sa.select(sa.func.pg_try_advisory_xact_lock(sa.func.hashtext(key)))
+        )
+    return not free
+
+
+async def test_a_lower_owner_found_by_the_reread_is_locked_in_order_with_the_first(
+    isolated_engine, monkeypatch
+):
+    """An owner the re-read finds below one already locked restarts the locks, so
+    nothing holds the higher while it waits."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        high, [task] = await _benchmark(seed, 1)
+        await seed.commit()
+    low = uuid4()
+    while str(low) >= str(high.benchmark_id):
+        low = uuid4()
+    real = analyze_stats.lock_owners
+    landed: list[asyncio.Task] = []
+
+    async with factory() as holder, factory() as writer, factory() as observer:
+        writer_pid = await writer.scalar(sa.text("SELECT pg_backend_pid()"))
+
+        async def write() -> None:
+            """Lock both benchmarks as a board mark does, the lower first."""
+            await real(writer, {low, high.benchmark_id})
+            await writer.commit()
+
+        async def landing(held, owners):
+            """Take the locks, then commit a lower benchmark holding the family and
+            start a writer that locks it and waits on the higher."""
+            await real(held, owners)
+            if landed:
+                return
+            async with factory() as late:
+                late.add(
+                    CustomBenchmark(
+                        benchmark_id=low,
+                        owner_id=OWNER,
+                        name=f"late-{uuid4().hex}",
+                        domain_keys=["software_computing"],
+                        capability_keys=["coding_software_maintenance"],
+                        taxonomy_version="v1",
+                    )
+                )
+                await late.flush()
+                late.add(
+                    CustomBenchmarkTask(
+                        benchmark_id=low,
+                        ordinal=0,
+                        task_id=task.task_id,
+                        task_digest=task.digest,
+                    )
+                )
+                await late.commit()
+            landed.append(asyncio.create_task(write()))
+            await _wait_locked(observer, writer_pid, landed[0])
+
+        monkeypatch.setattr(analyze_stats, "lock_owners", landing)
+        with _deadlocks(isolated_engine) as deadlocks:
+            await asyncio.wait_for(
+                analyze_stats.lock_family_owners(holder, {(task.org, task.name)}), 30
+            )
+            assert not deadlocks, deadlocks
+            # The writer finishes only once the restart freed the higher lock, so after
+            # it only the holder can still hold either.
+            await asyncio.wait_for(landed[0], 30)
+            for owner in (low, high.benchmark_id):
+                assert await _held(isolated_engine, f"analyze-judge:{owner}")
+            await holder.rollback()
+
+
+async def test_a_planned_owner_is_locked_when_no_board_holds_the_family(
+    isolated_engine,
+):
+    """A family nobody holds still takes the owners a path planned, as a removal plans
+    the owners it just dropped from the family."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    planned = uuid4()
+    async with factory() as session:
+        session.info[PLAN_OWNERS] = {planned}
+        await analyze_stats.lock_family_owners(session, {("nobody", uuid4().hex)})
+        assert await _held(isolated_engine, f"analyze-judge:{planned}")
+        await session.rollback()
 
 
 async def test_publishing_a_one_task_dataset_projects_its_family_before_the_marks(

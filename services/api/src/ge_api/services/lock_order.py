@@ -1,7 +1,7 @@
 """One lock order for every transaction, and the seal that keeps a path in it."""
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,9 +10,10 @@ from sqlalchemy.orm import Session
 
 from ge_api.db.base import uuid_array
 
+Stage = Literal["rows", "families", "turns", "owners", "marks", "campaigns", "issues"]
 #: The stages a transaction takes in order, each once: its own rows, score families,
 #: watched-run turns, owners, board marks, campaigns, then issues (the last lock).
-STAGES = ("rows", "families", "turns", "owners", "marks", "campaigns", "issues")
+STAGES: tuple[Stage, ...] = get_args(Stage)
 
 #: The locks this session's open transactions took, as (stage, key, transaction).
 _LOCKS = "lock_order_locks"
@@ -65,7 +66,7 @@ def _forget_rolled_back(session: Session, transaction: Any) -> None:
 sa.event.listen(Session, "after_soft_rollback", _forget_rolled_back)
 
 
-def reach(session: AsyncSession | Session, stage: str, key: str = "") -> bool:
+def reach(session: AsyncSession | Session, stage: Stage, key: str = "") -> bool:
     """Begin *stage* for lock *key*; False when the whole transaction holds it already.
     A stage earlier than one begun raises, since no retry makes the held locks safe."""
     chain = _open(session)
@@ -96,7 +97,9 @@ def forget_for_harness(session: AsyncSession | Session) -> None:
     session.info.pop(_LOCKS, None)
 
 
-async def _lock_sorted(session: AsyncSession, stage: str, keys: Iterable[str]) -> None:
+async def _lock_sorted(
+    session: AsyncSession, stage: Stage, keys: Iterable[str]
+) -> None:
     """Take the advisory locks of the *keys* not yet held, sorted, in one statement."""
     new = sorted(key for key in set(keys) if reach(session, stage, key))
     if not new:

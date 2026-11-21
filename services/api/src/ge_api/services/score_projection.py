@@ -96,6 +96,8 @@ TRANSIENT_ATTEMPTS = 3
 DRAINING_KEY = "score_draining"
 SETTLING_KEY = "score_settling"
 DEFER_KEY = "score_deferred"
+#: The queue rows whose family lock failed in this transaction; its commit leaves them.
+LOCK_FAILED_KEY = "score_lock_failed"
 #: SQLSTATEs worth an immediate retry: serialization, deadlock, lock not available.
 TRANSIENT_STATES = frozenset({"40001", "40P01", "55P03"})
 
@@ -862,6 +864,8 @@ async def project_pending(session: AsyncSession) -> None:
             )
         )
     ).all()
+    left = session.info.get(LOCK_FAILED_KEY, ())
+    queued = [row for row in queued if row.queue_id not in left]
     if not queued:
         return
     if can_drain() and _is_bulk(queued) and not await _removes(session, queued):
@@ -1171,7 +1175,15 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     with _lap(laps, "skip"):
         queued = await skip_unscored(session, queued, skipped)
     # The skip only try-locked its families, so a commit that skips all blocks on none.
-    await lock_families(session, {(row.task_org, row.task_name) for row in queued})
+    families = {(row.task_org, row.task_name) for row in queued}
+    failed = 0
+    # A lock that fails queues its rows for the next change, which this transaction's
+    # commit leaves: it cannot lock a family once the marks have begun.
+    if error := await _isolated(session, partial(lock_families, session, families)):
+        ids = [row.queue_id for row in queued]
+        await _fail(session, ids, "families", error)
+        session.info.setdefault(LOCK_FAILED_KEY, set()).update(ids)
+        failed, queued = len(families), []
     tally.looping = time.monotonic()
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
@@ -1201,8 +1213,11 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         ),
         *(await run_families(session, asked_runs)),
     }
+    # Review (#2492) does not hold: the owner lock stays outside `_isolated` as on main.
+    # It restarts whole and sorted, so it cannot deadlock, and rows stamped here would
+    # leave the skipped and asked marks below without their owner locks.
     await lock_family_owners(session, boards)
-    failed = await _mark_skipped(session, skipped) if skipped else 0
+    failed += await _mark_skipped(session, skipped) if skipped else 0
     projected = tally.projected
     for (org, name), plan in plans.items():
         ids = [row.queue_id for row in plan.rows]

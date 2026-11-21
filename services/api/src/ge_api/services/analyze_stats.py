@@ -2726,14 +2726,20 @@ async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) 
     """Take the owner locks of every owner holding these families or a returned fork's
     parent, which is the set `mark_family_boards` marks, before any mark."""
     changed = await _with_returned_parents(session, families)
-    await lock_owners(
-        session,
-        {
-            owner
-            for kind in BOARD_OWNERS
-            for owner in await kind.holdings(session, changed, None)
-        },
-    )
+    held = {owner for _, owner in await family_owners(session, changed)}
+    # Review (Codex P2, #2492) does not hold: a pass repeats only when a benchmark
+    # committed between its lock and re-read, and `held` only grows, so a bound on
+    # passes would be a cap with no incident behind it (CLAUDE.md Code rule 12).
+    while True:
+        async with session.begin_nested() as attempt:
+            await lock_owners(session, held)
+            found = {owner for _, owner in await family_owners(session, changed)}
+            if found <= held:
+                return
+            # A holder committed while a lock was awaited may sort below a held one,
+            # so the rollback frees the attempt and the next locks every owner sorted.
+            await attempt.rollback()
+        held |= found
 
 
 async def _with_returned_parents(
