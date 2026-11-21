@@ -1066,12 +1066,15 @@ since in production they were mostly quotas that reset hours later.
   `result.json` whose read fails, or that is not JSON, also stores the errored grade.
   A grade with a verified (`succeeded`) source record skips this check, since the request
   already verified that source from its attested trial or by reading the answer and lock
-  (`retained_agent_provenance`), so a later failed read does not withhold it. Ingest
-  reads the agent `lock.json` only for a job this check applies to (`_checks_agent_lock`,
-  before the tree read), so a failed lock read cannot fail the ingest of a verified grade or
-  of any job that is not a source-only regrade. A local corpus import (`ingest_job`) asks
-  the same of the job an earlier ingest wrote under its Harbor id, and a submission the
-  import creates names no source agent. Ingest finds that trial under the source job's id, the
+  (`retained_agent_provenance`), so a later failed read does not withhold it. For this
+  check, ingest reads the agent `lock.json` only for a job it applies to
+  (`_checks_agent_lock`, before the tree read), so this read cannot fail the ingest of a
+  verified grade or of a job that is not a source-only regrade. A local corpus import
+  (`ingest_job`) asks the same of the job an earlier ingest wrote under its Harbor id, and a
+  submission the import creates names no source agent. The gate covers no other lock read:
+  the Batch phase check (`_trial_reason`) treats an agent lock it cannot read as a
+  task-digest mismatch, and a storage error reading a trial's own `lock.json` fails the
+  ingest, which retries. Ingest finds the retained agent trial under the source job's id, the
   layout of the agent digest a regrade-only job mounts (`regrade_source_job_id`). A
   missing `lock.json`, or one that is not JSON or holds no `task` object, also stores
   the errored grade; any other read failure fails the ingest, which retries.
