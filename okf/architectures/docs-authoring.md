@@ -111,7 +111,8 @@ shows (Invoice, Difference, Credits difference), the three amounts and the five 
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
 own (Everyone until saved). The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending
-if a different key was refused. Its `settings-credentials-expiry-stops-conversations` paragraph says a
+if a different key was refused. Its catalog refresh description says the public list serves all pickers,
+while each gateway list serves pickers using that gateway. Its `settings-credentials-expiry-stops-conversations` paragraph says a
 conversation on a key or sign-in that is never refreshed stops when its expiry passes, and a Codex or
 Grok sign-in sets no such stop (`task-qa.md`). The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.

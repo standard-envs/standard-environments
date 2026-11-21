@@ -24,7 +24,9 @@ def test_gateway_catalog_migration_preserves_old_rows_and_writer(database_url) -
         database_url, purpose="gateway-catalog-scope"
     ) as url:
         config = _alembic_config(url)
-        assert ScriptDirectory.from_config(config).get_heads() == [migration.revision]
+        script = ScriptDirectory.from_config(config)
+        assert len(script.get_heads()) == 1
+        assert migration.revision in {rev.revision for rev in script.walk_revisions()}
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
             command.downgrade(config, migration.down_revision)

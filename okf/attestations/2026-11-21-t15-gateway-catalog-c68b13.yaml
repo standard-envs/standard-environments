@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: Searched GatewayPlatformCatalog, platform_catalogs and the table registry in each note; the export adds no claim to those notes. Their other sections were not reverified."
   details: "The database table registry exports the gateway-scoped catalog row."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:57:29Z"
+  kind: reread
+  status: pass
+  method: "Read the platform_models event row against both catalog write paths and their notification transaction; other event rows were not reverified."
+  details: "Gateway refresh events accompany gateway_platform_catalogs writes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:57:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Credentials guide description against the edited guide and gateway-scoped refresh; other guide sections were not reverified."
+  details: "The public list is shared while each gateway list serves that gateway."

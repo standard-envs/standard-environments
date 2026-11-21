@@ -15,6 +15,8 @@ depends_on = None
 
 def upgrade() -> None:
     """Add isolated rows without disrupting the old provider-only writer."""
+    # Review (backfill the old row) does not hold: it has no gateway identity.
+    # The worker start pass or admin refresh fills the scoped row instead.
     op.create_table(
         "gateway_platform_catalogs",
         sa.Column("gateway_id", sa.Text(), primary_key=True),
