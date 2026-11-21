@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:07Z"
+  kind: reread
+  status: pass
+  method: "Read each note's image-analysis bounds paragraph against MAX_IMAGE_WORK in ge_core/harbor/image_sources.py and MAX_GROUP_IMAGE_WORK in ge_api/services/sandbox_image_admission.py; the rest of each note was not re-read."
+  details: "Per-task image analysis work bound 16,384 -> 262,144 and group bound 65,536 -> 1,048,576; reference, byte and candidate bounds unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:07Z"
+  kind: reread
+  status: pass
+  method: "Read each note's image-analysis bounds paragraph against MAX_IMAGE_WORK in ge_core/harbor/image_sources.py and MAX_GROUP_IMAGE_WORK in ge_api/services/sandbox_image_admission.py; the rest of each note was not re-read."
+  details: "Per-task image analysis work bound 16,384 -> 262,144 and group bound 65,536 -> 1,048,576; reference, byte and candidate bounds unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:07Z"
+  kind: reread
+  status: pass
+  method: "Read each note's image-analysis bounds paragraph against MAX_IMAGE_WORK in ge_core/harbor/image_sources.py and MAX_GROUP_IMAGE_WORK in ge_api/services/sandbox_image_admission.py; the rest of each note was not re-read."
+  details: "Per-task image analysis work bound 16,384 -> 262,144 and group bound 65,536 -> 1,048,576; reference, byte and candidate bounds unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for work item, work budget, dependency work, 16,384, 65,536 and image analysis; none states the work bounds (dataset-image-readiness names image analysis checks without figures). Not re-read otherwise."
+  details: "No text change: only the two work bound constants moved."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for work item, work budget, dependency work, 16,384, 65,536 and image analysis; none states the work bounds (dataset-image-readiness names image analysis checks without figures). Not re-read otherwise."
+  details: "No text change: only the two work bound constants moved."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for work item, work budget, dependency work, 16,384, 65,536 and image analysis; none states the work bounds (dataset-image-readiness names image analysis checks without figures). Not re-read otherwise."
+  details: "No text change: only the two work bound constants moved."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for work item, work budget, dependency work, 16,384, 65,536 and image analysis; none states the work bounds (dataset-image-readiness names image analysis checks without figures). Not re-read otherwise."
+  details: "No text change: only the two work bound constants moved."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for work item, work budget, dependency work, 16,384, 65,536 and image analysis; none states the work bounds (dataset-image-readiness names image analysis checks without figures). Not re-read otherwise."
+  details: "No text change: only the two work bound constants moved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/image-work-budget"
+  at: "2026-11-20T22:25:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image-analysis bounds paragraph against MAX_IMAGE_WORK, MAX_GROUP_IMAGE_WORK and the measured Multi-step SWE run; the rest of the note was not re-read."
+  details: "Adds the measured analysis time of the largest group (51 Multi-step SWE tasks, about 23 s)."

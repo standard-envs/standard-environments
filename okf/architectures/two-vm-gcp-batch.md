@@ -330,8 +330,8 @@ defaults resolve lazily for selected dependencies under the image-analysis bound
 Ordinary prebuilt roles skip unused default recipes before fetching them, while
 on-demand and explicitly named sidecar recipes retain their file caps.
 Derived image analysis is bounded before token, edge and substitution results are
-retained: 16,384 work items, 2,048 distinct references, 8 KiB per reference and
-4 MiB of candidate bytes per task. Group admission allows 65,536 work items,
+retained: 262,144 work items, 2,048 distinct references, 8 KiB per reference and
+4 MiB of candidate bytes per task. Group admission allows 1,048,576 work items,
 32,768 distinct references and 32 MiB of candidate plus retained reference bytes,
 inspecting and draining at most 16 task results at a time. Exceeding a bound refuses
 the whole submission; no task or reference list is truncated.

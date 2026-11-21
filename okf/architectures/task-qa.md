@@ -486,9 +486,9 @@ Key-only arguments without a usable Dockerfile default follow the same refusal.
 Selected dependencies resolve earlier ARG defaults lazily under the image bounds.
 Prebuilt ordinary roles skip unused default recipes before fetching them, while
 explicit sidecar builds and on-demand recipes retain their file caps.
-Image inspection refuses a task after 16,384 dependency work items, 2,048 distinct
+Image inspection refuses a task after 262,144 dependency work items, 2,048 distinct
 references, an 8 KiB reference, or 4 MiB of candidate bytes, including projected
-argument substitutions. Docker and GCP group admission also refuse above 65,536
+argument substitutions. Docker and GCP group admission also refuse above 1,048,576
 work items, 32,768 distinct references or 32 MiB of candidate and retained reference
 bytes. These bounds apply to ordinary and on-demand images; results are not truncated.
 Docker inspects each task once for mutable and pinned image references; unindexed
