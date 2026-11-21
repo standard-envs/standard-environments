@@ -3170,7 +3170,8 @@ not only sensitive ones, because a cut inside an innocuous pair makes the next w
 quotes out of step and miss a later keyed value. Such a buffer waits for that match's end, and
 is looked at again at its next newline or once it grows by another 16 MiB. A match still open
 16 MiB past its start is no credential (principal, 2026-11-21): once the buffer reaches 32 MiB
-it is cut at its end like any line, holding back only a registered key, so a stray
+only that match is cut through, still holding back a registered key and any shorter shape
+match or keyed value at the cut (`before_open_match(..., longest=...)`), so a stray
 `-----BEGIN … PRIVATE KEY-----`, an unclosed quote or a long data URL no longer holds the rest
 of the file. A preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
@@ -4377,8 +4378,8 @@ backslash run (`scrub_cuts.before_open_match`, since 2026-11-21: a `bearer` valu
 `"api_key": "…"` holds spaces and quotes). Both checks run again after either moves the cut,
 and a line is held, never written whole, when a value or match runs from its start
 (`plugin_exec._unsplit_cut`). A line held for such a match is looked at again at its next
-newline or once it grows by another 16 MiB, and once it reaches 32 MiB the match is cut like
-any line, never through one of the run's own values (principal, 2026-11-21: a match open
+newline or once it grows by another 16 MiB, and once it reaches 32 MiB only that match is cut
+through, never one of the run's own values or a shorter shape match or keyed value (principal, 2026-11-21: a match open
 16 MiB past its start is no credential). A private-key block is held until its END line,
 so the key shape matches it whole, up to that same 32 MiB. Each file streams straight into its object, with
 no second copy in the job's memory-backed `/work`, and nothing is refused. A name that

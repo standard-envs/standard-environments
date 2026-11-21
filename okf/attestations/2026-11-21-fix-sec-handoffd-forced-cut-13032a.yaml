@@ -152,3 +152,10 @@
   status: unknown
   method: "Dependency-only: searched the body for settings-credentials, scrub, mask and source_refs; the one hit (line 113, the expiry-stops-conversations paragraph) is untouched by this change. The rest was not read."
   details: "Dependency-only: settings-credentials.json's scrubbing paragraph gained the forced-cut and Task QA live-text behaviour and two source_refs; no text here describes them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T18:10:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the streamed-window release sentence and the plugin trace release sentence against file_scrub._before_split_match, plugin_exec._unsplit_cut and scrub_cuts.before_open_match(longest=...) after round 2. The rest of the note was not read."
+  details: "The release at 32 MiB now cuts through only the match open a full buffer; a registered key and any shorter shape match or keyed value at the cut are still held whole (PR 2519 round 2, Devin and Greptile)."

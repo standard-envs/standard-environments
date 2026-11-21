@@ -25,9 +25,9 @@ def _partial_shapes() -> tuple[Any, ...]:
     return tuple(regex.compile(pattern.pattern, regex.ASCII) for _, pattern in SHAPES)
 
 
-def before_open_match(text: str, cut: int) -> int:
+def before_open_match(text: str, cut: int, longest: int | None = None) -> int:
     """*cut* moved back out of each shape match, keyed pair and backslash run of *text*
-    that spans it or that the end leaves open, so a windowed scrub keeps each whole."""
+    that spans it or the end leaves open, skipping one *longest* or longer if given."""
     held = len(text) + 1  # past the end: a span reaching it may run on in the file
     # Each source yields its spans in order, so merging them streams the spans sorted
     # without holding them all (2026-11-21, PR 2519: a list took 66x the text).
@@ -41,6 +41,8 @@ def before_open_match(text: str, cut: int) -> int:
     for span_start, span_end in spans:
         if span_start >= cut:
             break
+        if longest is not None and min(span_end, len(text)) - span_start >= longest:
+            continue  # open a full buffer past its start: no credential (principal)
         if span_start >= end:
             start = span_start
         end = max(end, span_end)
@@ -77,11 +79,13 @@ def _keyed_spans(text: str, held: int) -> Iterator[tuple[int, int]]:
             # Review (PR 2519, Devin) shown invalid: the close of `"hello"` is held, as
             # the scrub retries it as a key: `"hello" and the api_key": "x"` masks "x".
             yield key_open, held  # a key still open may yet name a secret
-            return
+            cursor = key_open + 1  # walk on: a released hold still guards later pairs
+            continue
         separator, value_open = pair.separator, pair.value_open
         if separator >= end or (text[separator] == ":" and value_open >= end):
             yield key_open, held  # its value may yet follow
-            return
+            cursor = key_open + 1
+            continue
         if text[separator] != ":" or text[value_open] != '"':
             cursor = key_open + 1
             continue
@@ -89,7 +93,8 @@ def _keyed_spans(text: str, held: int) -> Iterator[tuple[int, int]]:
         value_close = pair.value_close
         if value_close is None and sensitive:
             yield key_open, held
-            return
+            cursor = key_open + 1
+            continue
         if value_close is None:
             yield key_open, value_open + 1
             cursor = key_open + 1

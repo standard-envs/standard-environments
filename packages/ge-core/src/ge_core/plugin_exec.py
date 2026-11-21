@@ -646,10 +646,12 @@ def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
     return cut if cut >= 0 else len(text) - 1
 
 
-def _unsplit_cut(text: str, cut: int, material: Sequence[str]) -> int:
-    """*cut* moved back until it splits no run value, shape match or keyed value, both
-    checked again after either moves it; -1 when one of them runs from the start."""
-    while (held := before_open_match(text, cut + 1) - 1) >= 0:
+def _unsplit_cut(
+    text: str, cut: int, material: Sequence[str], longest: int | None = None
+) -> int:
+    """*cut* moved back until it splits no run value, or shape match or keyed value
+    shorter than *longest*; -1 when one of them runs from the start."""
+    while (held := before_open_match(text, cut + 1, longest) - 1) >= 0:
         moved = _clear_cut(text, held, material)
         if moved == held:
             return held
@@ -689,9 +691,9 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
                 cut = len(text) - longest
             unsplit = _unsplit_cut(text, cut, material)
             if unsplit < 0 and len(text) >= 2 * TRACE_HOLD:
-                # A match open a full hold past its start is no credential, so it is cut
-                # like any line (principal, 2026-11-21, PR 2519).
-                unsplit = _clear_cut(text, cut, material)
+                # A match open a full hold past its start is no credential, so only it
+                # is cut through (principal, 2026-11-21, PR 2519).
+                unsplit = _unsplit_cut(text, cut, material, longest=TRACE_HOLD)
             if unsplit < 0:
                 carry = (
                     text  # one value, shape match or keyed value runs from the start

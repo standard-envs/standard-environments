@@ -285,10 +285,10 @@ def test_a_held_buffer_is_read_again_only_after_another_full_buffer(
     calls: list[int] = []
     real = file_scrub.before_open_match
 
-    def counted(text: str, cut: int) -> int:
+    def counted(text: str, cut: int, longest: int | None = None) -> int:
         """The real hold-back, noting each call."""
         calls.append(cut)
-        return real(text, cut)
+        return real(text, cut, longest)
 
     monkeypatch.setattr(file_scrub, "before_open_match", counted)
     text = "-----BEGIN RSA PRIVATE KEY-----\n" + "word " * 120
@@ -316,6 +316,21 @@ def test_a_match_open_past_a_full_buffer_is_cut_like_any_line(line: str) -> None
     )
     assert "".join(windows) == scrub(line)
     assert len(windows) > 1 and max(map(len, windows)) <= 120
+
+
+@pytest.mark.parametrize("offset", range(100, 121))
+def test_a_released_hold_still_keeps_a_short_credential_whole(offset: int) -> None:
+    """PR 2519 (Devin, Greptile): the release cuts only a match open a full buffer, so
+    a JWT at the boundary inside a long open quote is still masked whole."""
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+    )
+    line = '"' + "a" * (offset - 2) + " " + jwt + " tail" * 40
+    windows = list(
+        scrubbed_text_chunks([line], read_bytes=1, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(line) and "eyJhbGci" not in "".join(windows)
 
 
 def test_finding_a_cut_keeps_memory_near_the_size_of_the_text() -> None:

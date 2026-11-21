@@ -1764,7 +1764,7 @@ def test_a_held_trace_line_is_read_again_only_after_another_hold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A key block left open holds the carry until the release at two holds (PR 2519),
-    reading it once per further `TRACE_HOLD`, never once per read."""
+    read once per further `TRACE_HOLD` plus the release's pass, never once per read."""
     import io
 
     from ge_core import plugin_exec
@@ -1772,10 +1772,10 @@ def test_a_held_trace_line_is_read_again_only_after_another_hold(
     calls: list[str] = []
     real = plugin_exec.before_open_match
 
-    def counted(text: str, cut: int) -> int:
+    def counted(text: str, cut: int, longest: int | None = None) -> int:
         """The real hold-back, noting the text of each call."""
         calls.append(text)
-        return real(text, cut)
+        return real(text, cut, longest)
 
     monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
     monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
@@ -1786,7 +1786,7 @@ def test_a_held_trace_line_is_read_again_only_after_another_hold(
 
     assert target.getvalue() == plugin_exec._masked(line, ())
     held = [text for text in calls if text.startswith("-----BEGIN")]
-    assert len(held) <= 2 and len(calls) - len(held) <= len(line) // 64
+    assert len(held) <= 3 and len(calls) - len(held) <= len(line) // 64
 
 
 @pytest.mark.parametrize(
@@ -1817,6 +1817,25 @@ def test_a_trace_match_open_past_a_full_hold_is_cut_like_any_line(
     plugin_exec._mask_stream(io.StringIO(line), io.StringIO(), ())
     assert "".join(pieces) == line
     assert len(pieces) > 1 and max(map(len, pieces)) <= 128
+
+
+@pytest.mark.parametrize("offset", range(96, 128))
+def test_a_released_trace_hold_still_keeps_a_bearer_value_whole(
+    monkeypatch: pytest.MonkeyPatch, offset: int
+) -> None:
+    """PR 2519 (Greptile): the release cuts only a match open a full hold, so a
+    `Bearer` value at the boundary inside a long open quote is still masked whole."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    line = '"' + "a" * (offset - 2) + " Bearer Mn4Bv6Cx8Zl0Kj2Hg4Fd tail" + " t" * 40
+    target = io.StringIO()
+    plugin_exec._mask_stream(io.StringIO(line), target, ())
+    written = target.getvalue()
+    assert written == plugin_exec._masked(line, ()) and "Mn4Bv6" not in written
 
 
 def test_a_held_trace_still_writes_each_line_its_newline_ends(

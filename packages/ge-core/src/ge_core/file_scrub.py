@@ -153,8 +153,10 @@ def scrubbed_text_chunks(
                 cut = _before_split_match(buffer, len(buffer), scrubber)
                 if cut is None and len(buffer) >= 2 * max_buffer_chars:
                     # A match open a full buffer past its start is no credential, so it
-                    # is cut like any line (principal, 2026-11-21, PR 2519).
-                    cut = _before_registered_secret(buffer, len(buffer), scrubber)
+                    # alone is cut through (principal, 2026-11-21, PR 2519).
+                    cut = _before_split_match(
+                        buffer, len(buffer), scrubber, longest=max_buffer_chars
+                    )
                 if cut is None:
                     # Review (PR 1899), shown invalid: the whole buffer is the start of
                     # one registered secret and waits for its end, so it can pass
@@ -170,12 +172,12 @@ def scrubbed_text_chunks(
 
 
 def _before_split_match(
-    buffer: str, cut: int, scrubber: Callable[[str], str]
+    buffer: str, cut: int, scrubber: Callable[[str], str], longest: int | None = None
 ) -> int | None:
-    """*cut* moved back before any registered secret, shape match or sensitive keyed
-    value it splits; None when that leaves nothing to emit."""
+    """*cut* moved back before any registered secret, or shape match or keyed value
+    shorter than *longest*, it splits; None when that leaves nothing to emit."""
     while True:
-        held = before_open_match(buffer, cut)
+        held = before_open_match(buffer, cut, longest)
         moved = _before_registered_secret(buffer, held, scrubber)
         if moved is None or moved == held:
             return moved

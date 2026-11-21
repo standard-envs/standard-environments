@@ -550,6 +550,9 @@ async def _stream_turn(
                     continue
                 prefix, buffer = masked_prefix(buffer, material)
                 held = not prefix and len(buffer) > _window(material)
+                # Review (PR 2519, Devin) kept: text after a closed match waits for the
+                # buffer to double, as rescanning sooner made a long hold quadratic (CI
+                # review, round 1); `task-qa.md` says so, and the turn's end sends all.
                 wait = 2 * len(buffer) if held else 0
                 if prefix:
                     await broker.event("text", {"text": prefix}, turn_id)
