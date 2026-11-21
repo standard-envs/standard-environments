@@ -414,9 +414,7 @@ async def launch_during_revoke(  # noqa: ANN001, ANN201
     launching = asyncio.create_task(launch())
     await asyncio.wait_for(reached.wait(), 10)
     async with sessions() as revoker, revoker.begin():
-        await revoke_credential(
-            revoker, store, credential_id=credential_id, user_id=ADMIN
-        )
+        await revoke_credential(revoker, credential_id=credential_id, user_id=ADMIN)
         release.set()
         finished, _ = await asyncio.wait({launching}, timeout=0.5)
         assert not finished, "the launch did not wait for the revoke"
@@ -1399,7 +1397,7 @@ async def test_revoking_the_credential_stops_a_run_already_executing(
         analysis = await session.get(Analysis, analysis_id)
         assert analysis is not None and analysis.credential_id is not None
         await revoke_credential(
-            session, store, credential_id=analysis.credential_id, user_id=ADMIN
+            session, credential_id=analysis.credential_id, user_id=ADMIN
         )
 
     await activities.poll(str(analysis_id), launched.execution)

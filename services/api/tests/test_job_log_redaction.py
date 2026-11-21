@@ -252,7 +252,6 @@ async def test_revocation_purges_associated_copies_but_preserves_unrelated_conte
 
     await revoke_credential(
         session,
-        context_store,
         credential_id=first.credential_id,
         user_id=users["contributor"],
     )
@@ -343,7 +342,7 @@ async def test_capture_and_revocation_serialize_without_resurrecting_material(
         async with factory() as writer:
             revoking.set()
             await revoke_credential(
-                writer, secrets, credential_id=credential.credential_id, user_id=user_id
+                writer, credential_id=credential.credential_id, user_id=user_id
             )
             await writer.commit()
 

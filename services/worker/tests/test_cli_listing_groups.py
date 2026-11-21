@@ -58,7 +58,7 @@ async def test_a_sign_in_registered_as_its_empty_group_drops_keeps_its_request(
 
     gone = await _agy(sessions, store, request=False)
     async with sessions() as session, session.begin():
-        await revoke_credential(session, store, credential_id=gone, user_id="lister")
+        await revoke_credential(session, credential_id=gone, user_id="lister")
         # A refresh that enqueued just before the revoke committed.
         await request_listing(
             session,
@@ -605,7 +605,7 @@ async def test_an_ended_lease_cannot_spin_once_its_lister_is_revoked(
 
     async def revoke(session) -> None:
         """Revoke the lister, as its owner does while the listing runs."""
-        await revoke_credential(session, store, credential_id=good, user_id="lister")
+        await revoke_credential(session, credential_id=good, user_id="lister")
 
     _before_the_first_write(monkeypatch, sessions, revoke)
     cli = _failing_agy(tmp_path, listing=_agy_listing())
@@ -629,7 +629,7 @@ async def test_a_host_without_the_cli_stores_nothing_for_a_sign_in_revoked_meanw
 
     async def revoke(session) -> None:
         """Revoke the only sign-in, as its owner does while the sweep runs."""
-        await revoke_credential(session, store, credential_id=only, user_id="lister")
+        await revoke_credential(session, credential_id=only, user_id="lister")
 
     _before_the_first_write(monkeypatch, sessions, revoke)
     deps = _deps(isolated_engine, store, tmp_path, lambda row: None, http)

@@ -234,10 +234,10 @@ async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
     )
     await revoke_credential(
         session,
-        files,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
+    await files.delete(gone)  # the route's delete after the commit
     job = JobSubmission(
         job_id=uuid4(),
         kind="harbor_run",
@@ -314,11 +314,9 @@ async def test_material_a_revoke_failed_to_delete_is_left_behind(
     )
     await revoke_credential(
         session,
-        files,
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
-    await files.put_at(gone, "sk-ant-api03-" + "n" * 40)  # the delete that failed
 
     report = await migrate_secret_store(session, files, vault)
 

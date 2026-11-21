@@ -63,9 +63,7 @@ async def test_the_start_pass_queues_each_group_the_baked_cli_has_not_listed(
             slugs=[],
             reason="invalid_response",
         )
-        await revoke_credential(
-            session, store, credential_id=ids["gone"], user_id="gone"
-        )
+        await revoke_credential(session, credential_id=ids["gone"], user_id="gone")
         # As the group migration leaves a row: its pending requests dropped.
         await session.execute(
             sa.update(UserCliModels)

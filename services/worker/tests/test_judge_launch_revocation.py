@@ -254,7 +254,6 @@ async def test_revoking_an_own_key_judge_during_launch_waits_for_route_commit(
         async with factory() as revoker, revoker.begin():
             await revoke_credential(
                 revoker,
-                service._services.secrets,
                 credential_id=judge.credential_id,
                 user_id="dev-contributor",
             )
@@ -330,7 +329,6 @@ async def test_revoking_a_shared_agent_and_judge_login_during_launch_does_not_de
         async with factory() as revoker, revoker.begin():
             await revoke_credential(
                 revoker,
-                service._services.secrets,
                 credential_id=judge.credential_id,
                 user_id="dev-contributor",
             )

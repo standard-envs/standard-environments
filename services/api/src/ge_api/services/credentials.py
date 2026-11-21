@@ -340,6 +340,11 @@ _SECRET_OWNER_RETIRED = {
     JobLogRedactionContext.__tablename__: JobLogRedactionContext.purged_at,
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
 }
+#: Rows whose marker a resumed conversation clears again; the sweep keeps their refs.
+# Review finding shown invalid (Code rule 3): a row per table, like the registries
+# above, not a special case; the migration reads `_SECRET_OWNER_RETIRED` as it is, so
+# this sweep-only fact keeps its own row.
+_SECRET_OWNER_REVIVABLE = frozenset({PluginRunGatewayRoute.__tablename__})
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 #: Refs only settings hold, which no column names; the orphan sweep keeps them.
 #: Empty since the Batch worker key was retired (OQ4): its vault copy is now an orphan.
@@ -1556,12 +1561,8 @@ async def register_credential(
     try:
         await session.flush()
     except BaseException:
-        # **The material must not outlive the row it was written for.** The
-        # duplicate check above is a read and the unique index is the real
-        # arbiter, so two concurrent registrations of the same key both reach
-        # here and one loses at flush -- leaving a mode-0600 plaintext file
-        # nothing references and nothing can ever reach, because `delete` is
-        # only called from `revoke_credential` and revocation needs a row.
+        # The loser of a concurrent registration leaves a file no row names, and nothing
+        # reaches it: `delete` runs only after a revoke commits, which needs a row.
         #
         # This closes the flush window, which is the one the race actually
         # uses. It does not close a failure *after* the flush and before the
@@ -1856,16 +1857,13 @@ async def set_default_credential(
 
 async def revoke_credential(
     session: AsyncSession,
-    store: SecretStore,
     *,
     credential_id: UUID,
     user_id: str,
 ) -> UserCredential:
-    """Revoke now; delete the original and let bounded cleanup purge retained copies.
+    """Revoke now; the caller deletes the secret once this commits, as an edit does.
 
-    Idempotent: revoking twice returns the same row untouched, because the
-    caller retrying after a timeout must not get an error for the state they
-    asked for.
+    Idempotent: a retry after a timeout gets the same row back, not an error.
     """
     # Establish ownership before taking locks on jobs that name this credential.
     # Activation already owns its JobSubmission row before it locks the
@@ -1910,7 +1908,6 @@ async def revoke_credential(
     if credential.revoked_at is not None:
         return credential
     moment = datetime.now(UTC)
-    await store.delete(credential.secret_ref)
     credential.is_default = False
     revoked_at = moment
     credential.revoked_at = revoked_at
@@ -1951,12 +1948,22 @@ async def revoke_credential(
     return credential
 
 
-async def _referenced_secret_refs(session: AsyncSession) -> set[str]:
+async def _referenced_secret_refs(
+    session: AsyncSession, *, retired: bool = True
+) -> set[str]:
+    """Every ref a row names; `retired=False` drops rows whose material is gone, except
+    those a resumed conversation can revive."""
     referenced: set[str] = set()
     for column in _SECRET_REFERENCE_COLUMNS:
-        referenced.update(
-            ref for ref in await session.scalars(sa.select(column)) if ref
-        )
+        stmt = sa.select(column)
+        # Review finding shown invalid: main's sweep kept plugin refs too, so
+        # no leak is new; a key a failed commit leaves at a released ref is
+        # replaced at that route's next mint.
+        if not retired and column.class_.__tablename__ not in _SECRET_OWNER_REVIVABLE:
+            stmt = stmt.where(
+                _SECRET_OWNER_RETIRED[column.class_.__tablename__].is_(None)
+            )
+        referenced.update(ref for ref in await session.scalars(stmt) if ref)
     return referenced
 
 
@@ -1980,14 +1987,13 @@ async def collect_orphaned_secrets(
     dry_run: bool = False,
     limit: int | None = None,
 ) -> list[str]:
-    """Sweep at most `limit` refs no row or `keep` names, matched by hex across
+    """Sweep at most `limit` refs no live row or `keep` names, matched by hex across
     backends so a migrated store's rollback copy survives; dry-run only reports."""
     if limit is not None and limit < 0:
         raise ValueError("limit must be zero or more")
     await lock_secret_registry(session)
-    referenced = {
-        _secret_hex(ref) for ref in (await _referenced_secret_refs(session)) | set(keep)
-    }
+    live_refs = await _referenced_secret_refs(session, retired=False)
+    referenced = {_secret_hex(ref) for ref in live_refs | set(keep)}
     orphaned = sorted(
         [ref async for ref in store.iter_refs() if _secret_hex(ref) not in referenced]
     )[:limit]
@@ -2029,7 +2035,8 @@ async def migrate_secret_store(
         # References are opaque `<backend>:<hex>` handles, never material, and
         # `credentials gc` prints them the same way; the operator needs them to fix it.
         raise ValueError(f"references with no material in the source: {missing}")
-    # A failed delete can leave a revoked secret's material; it must not come back.
+    # A failed delete can leave a revoked secret's material; it must not come back, so
+    # it stays in `source`, the rollback copy this migration never touches.
     retired = (await _referenced_secret_refs(session)) - live
     moving = [ref for ref in material if ref not in retired]
     if dry_run:

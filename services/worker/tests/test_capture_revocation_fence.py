@@ -163,9 +163,7 @@ async def test_capture_waits_for_an_inflight_revoke(
     )
     task_ids = {credential_id} if role == "task" else set()
     async with factory() as revoker, factory() as capture:
-        await revoke_credential(
-            revoker, _Secrets(), credential_id=credential_id, user_id=user_id
-        )
+        await revoke_credential(revoker, credential_id=credential_id, user_id=user_id)
         job = await capture.get(JobSubmission, job_id)
         await capture.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
         service = make_service(
@@ -279,7 +277,6 @@ async def test_capture_in_owned_session_locks_job_before_registry_against_revoke
         async with factory() as revoker, revoker.begin():
             await revoke_credential(
                 revoker,
-                service._services.secrets,
                 credential_id=credential_id,
                 user_id=user_id,
             )

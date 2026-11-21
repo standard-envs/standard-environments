@@ -231,7 +231,7 @@ async def test_a_credential_write_asks_for_the_cleanup_once_it_commits(
     try:
         async with factory() as session:
             if writer == "revoke":
-                await revoke_credential(session, store, **who)
+                await revoke_credential(session, **who)
             elif writer == "replace":
                 await replace_credential_secret(
                     session,
