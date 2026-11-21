@@ -1,9 +1,7 @@
 """The provider table: one row per model provider, every surface derives.
 
-Adding a provider is one row here, plus its catalog adapter unless the row is
-shape-admitted (ticket 138.A).
-Selector registries, settings catalogs, the judge endpoint, the agent roster
-and the DB CHECK parity test all read these rows rather than restating them.
+Adding a provider is one row here, plus its catalog adapter unless shape-admitted
+(ticket 138.A); every registry below reads these rows rather than restating them.
 """
 
 from __future__ import annotations
