@@ -1154,8 +1154,7 @@ async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """PR 2552 review: the group's list belongs to the second key, but the first key's
-    saved refusal still answers for it; its provider is not asked again."""
+    """A refused key reads its refusal; the other key retains its own good list."""
     from ge_api.db.tables import UserCredential
     from ge_api.services.user_cli_models import ListingGroup, record_listing
     from ge_core.cli_listing import listing_provider_id
@@ -1171,6 +1170,7 @@ async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(
             user_id=user_id,
             harness=listing_provider_id(MODEL_PROVIDERS["cheaperinference"]),
             kind=CredentialKind.API_KEY,
+            sign_in=ids["first"],
         ),
         version="*",
         models=[],
@@ -1185,12 +1185,18 @@ async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(
             f"/settings/credentials/{ids['first']}/models",
             headers=as_user(users["contributor"]),
         )
+        other = await client.get(
+            f"/settings/credentials/{ids['second']}/models",
+            headers=as_user(users["contributor"]),
+        )
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert refused.status_code == 200, refused.text
     assert refused.json()["items"] == []
     assert refused.json()["reason"] == "credential_unusable"
+    assert other.status_code == 200, other.text
+    assert [item["provider_model_id"] for item in other.json()["items"]] == ["glm-5.3"]
     assert asked == []
 
 

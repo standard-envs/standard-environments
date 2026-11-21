@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:18:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed direct-provider model-list, credential lifecycle and guide passages against cli_listing.py, user_cli_models.py, model_catalogs.py, credentials.py, cli_model_listing.py and settings-credentials.json; the rest of each note was not re-read."
+  details: "Direct provider API keys keep separate stored lists; CLI-kind lists remain shared, Refresh queues the selected key, and page reads do not fetch direct lists."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:18:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed direct-provider model-list, credential lifecycle and guide passages against cli_listing.py, user_cli_models.py, model_catalogs.py, credentials.py, cli_model_listing.py and settings-credentials.json; the rest of each note was not re-read."
+  details: "Direct provider API keys keep separate stored lists; CLI-kind lists remain shared, Refresh queues the selected key, and page reads do not fetch direct lists."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:18:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed direct-provider model-list, credential lifecycle and guide passages against cli_listing.py, user_cli_models.py, model_catalogs.py, credentials.py, cli_model_listing.py and settings-credentials.json; the rest of each note was not re-read."
+  details: "Direct provider API keys keep separate stored lists; CLI-kind lists remain shared, Refresh queues the selected key, and page reads do not fetch direct lists."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:18:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed direct-provider model-list, credential lifecycle and guide passages against cli_listing.py, user_cli_models.py, model_catalogs.py, credentials.py, cli_model_listing.py and settings-credentials.json; the rest of each note was not re-read."
+  details: "Direct provider API keys keep separate stored lists; CLI-kind lists remain shared, Refresh queues the selected key, and page reads do not fetch direct lists."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:18:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed direct-provider model-list, credential lifecycle and guide passages against cli_listing.py, user_cli_models.py, model_catalogs.py, credentials.py, cli_model_listing.py and settings-credentials.json; the rest of each note was not re-read."
+  details: "Direct provider API keys keep separate stored lists; CLI-kind lists remain shared, Refresh queues the selected key, and page reads do not fetch direct lists."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:19:52Z"
+  kind: reread
+  status: pass
+  method: "Read the updated worker-listing and key-validation passages in ADR-0012 and the Credentials guide passage in docs-authoring against credentials.py, user_cli_models.py, cli_model_listing.py, and settings-credentials.json; the rest was not re-read."
+  details: "The API still validates gateway-only keys at save and performs admission separately; direct-list page reads use the selected key\u2019s stored entry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T19:19:52Z"
+  kind: reread
+  status: pass
+  method: "Read the updated worker-listing and key-validation passages in ADR-0012 and the Credentials guide passage in docs-authoring against credentials.py, user_cli_models.py, cli_model_listing.py, and settings-credentials.json; the rest was not re-read."
+  details: "The API still validates gateway-only keys at save and performs admission separately; direct-list page reads use the selected key\u2019s stored entry."

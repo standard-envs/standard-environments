@@ -112,6 +112,14 @@ async def _group_queued(
     group = _group_of(provider, credential)
     if any(asks_for(pending, group) for pending in row.requested):
         return True
+    if group.sign_in is not None and any(
+        pending.get("kind") == group.kind.value
+        and pending.get("sign_in") is None
+        and (not pending["asked"] or str(group.sign_in) in pending["asked"])
+        for pending in row.requested
+        if "kind" in pending
+    ):
+        return True
     legacy = legacy_request_sign_ins(row.requested)
     if not legacy:
         return False

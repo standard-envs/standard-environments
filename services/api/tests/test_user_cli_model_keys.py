@@ -6,10 +6,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import User, UserCredential
+from ge_api.services.model_catalogs import user_listed_catalog
 from ge_api.services.user_cli_models import (
     ListingGroup,
     claim_listings,
@@ -22,6 +24,7 @@ from ge_api.services.user_cli_models import (
     request_unlisted_groups,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.user import Role
 
 A = UUID("51d63db1-0000-4000-8000-00000000000a")
@@ -346,3 +349,30 @@ async def test_a_new_listing_trims_only_its_key_from_an_old_request(session) -> 
     assert [request["asked"] for request in row.requested] == [[str(B)]]
     claims = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
     assert len(claims) == 1 and claims[0].sign_in == B
+
+
+@pytest.mark.parametrize("all_keys", [False, True])
+async def test_old_kind_refresh_marks_only_its_asked_keys_pending(session, all_keys):
+    """An old writer's refresh is visible as pending before the new worker claims it."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await _list(session, user_id, key, refused=True)
+    await request_listing(
+        session,
+        user_id=user_id,
+        harness=OPENAI,
+        kind=KEY,
+        version="*",
+        asked=None if all_keys else A,
+    )
+    first = await session.get(UserCredential, A)
+    second = await session.get(UserCredential, B)
+    first_catalog = await user_listed_catalog(
+        session, MODEL_PROVIDERS[OPENAI], first, version=None
+    )
+    second_catalog = await user_listed_catalog(
+        session, MODEL_PROVIDERS[OPENAI], second, version=None
+    )
+    assert first_catalog.reason == "listing"
+    assert second_catalog.reason == ("listing" if all_keys else "credential_unusable")
