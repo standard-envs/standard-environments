@@ -90,7 +90,8 @@ const eslintConfig = defineConfig([
     },
   },
 
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
+  // Generated declarations: Next.js writes next-env.d.ts, and tsc emits credential-patterns.d.mts, which its test checks against the .mjs.
+  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts", "src/lib/credential-patterns.d.mts"]),
 ]);
 
 export default eslintConfig;
